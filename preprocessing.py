@@ -7,9 +7,7 @@ from matplotlib import pyplot as plt
 raw = mne.io.read_raw_edf("unity-stroop_MN8_247299_2025.10.10T14.59.58+02.00.edf", preload=True, encoding="latin1")
 raw.pick(['T7', 'T8'])
 raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
-
-montage = mne.channels.make_standard_montage('standard_1020')
-raw.set_montage(montage)
+raw.set_montage(mne.channels.make_standard_montage('standard_1020'))
 
 raw.filter(l_freq=0.0, h_freq=40.0)
 raw.plot(

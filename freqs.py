@@ -7,7 +7,7 @@ df = pd.read_csv('test_record_folder_MN8_413186_2025.10.07T18.06.21+02.00.md.pm.
 hz = 128
 
 # Scarta eventuali colonne stringa o non numeriche se necessario
-# df = df.select_dtypes(include='number')
+# record_data = record_data.select_dtypes(include='number')
 
 # Numero di secondi presenti nei dati
 num_seconds = len(df) // hz
