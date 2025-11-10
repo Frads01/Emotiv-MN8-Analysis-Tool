@@ -2,8 +2,11 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$/../.." vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../STEW-EEG-subject-identification" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/Deep-Learning-Detection-Of-EEG-Based-Attention" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/NeuroFocus" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repos/STEW-EEG-subject-identification" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repos/eeg-stress-classification" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/eeg_stress_detection" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
