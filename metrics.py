@@ -10,8 +10,6 @@ Is the spatial density of the EEG system used crucial for their computation?
 Are some electrodes more appropriate for their computation?
 """
 
-bands = None
-
 def calculate_raw_bp(raw):
     spectrum = raw.compute_psd(method='welch', verbose=False)
     psds, freqs = spectrum.get_data(return_freqs=True)
@@ -24,6 +22,12 @@ def calculate_epoch_bp(epochs):
     return psds, freqs
 
 
+def calculate_epoch_ratios(epoch_bp, epoch_freqs):
+    # @TODO: implement ratio indexes
+    pass
+
+
+# region JSON Export
 def save_epoch_bp_to_json(powers, freqs, channels, output_path='epoch_bp.json'):
     # Formatting for JSON
     data = {}
@@ -72,13 +76,10 @@ def save_raw_bp_to_json(powers, freqs, channels, output_path='raw_bp.json'):
         json.dump(data, f, indent=2)
 
     print(f"Salvato: {output_path}")
+# endregion
 
 
-def calculate_epoch_ratios(epoch_bp, epoch_freqs):
-    # @TODO: implement ratio indexes
-    pass
-
-
+# region Main Function
 def main():
     raw_dirty = load_file(STROOP_PATH)
     raw_dirty = setup_montage(raw_dirty)
@@ -104,3 +105,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+# endregion

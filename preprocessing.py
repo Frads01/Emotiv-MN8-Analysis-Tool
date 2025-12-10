@@ -7,7 +7,7 @@ from constants import STROOP_PATH, BLOPEN_PATH, BLCLOSED_PATH, BANDS
 
 def filter_data(r):
     r.filter(l_freq=4.0, h_freq=40.0)
-    r.notch_filter(freqs=50.0)
+    r.notch_filter(freqs=[50.0, 60.0])
     return r
 
 
