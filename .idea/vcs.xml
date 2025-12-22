@@ -3,7 +3,6 @@
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$/../.." vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/BandRatios" vcs="Git" />
-    <mapping directory="$PROJECT_DIR$/repos/DeepAttNet" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
   </component>

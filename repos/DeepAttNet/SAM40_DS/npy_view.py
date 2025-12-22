@@ -62,5 +62,5 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    inspect_npy("TrialSplit_Preprocessed_DAT_NPY_128/Trial_1/Arithmetic_Stress/S01.npy")
-    inspect_npy("TrialSplit_Preprocessed_DAT_NPY_125/Trial_1/Arithmetic_Stress/S01.npy")
+    inspect_npy("TrialSplit_Preprocessed_DAT_NPY_128/Trial_2/Relax/S01.npy")
+    inspect_npy("TrialSplit_Preprocessed_DAT_NPY_128/Trial_2/Stroop_Stress/S01.npy")

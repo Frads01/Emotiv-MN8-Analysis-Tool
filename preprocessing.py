@@ -1,17 +1,22 @@
+# https://emotiv.gitbook.io/emotivpro-v3/notes-on-the-data/dc-offset
+
 import mne
+from mne.baseline import rescale
 from matplotlib import pyplot as plt
 from asrpy import ASR
-from constants import STROOP_PATH, BLOPEN_PATH, BLCLOSED_PATH, BANDS
+import constants as cst
+import edfio
+import pyedflib
 
 # region Preprocessing
 
 def filter_data(r):
-    r.filter(l_freq=4.0, h_freq=40.0)
-    r.notch_filter(freqs=[50.0, 60.0])
+    r.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
+    r.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
     return r
 
 
-def apply_asr_to_data(r):
+def apply_asr(r):
     asr = ASR(sfreq=r.info['sfreq'], cutoff=20)
     asr.fit(r)
     r = asr.transform(r)
@@ -19,26 +24,36 @@ def apply_asr_to_data(r):
 
 
 def epoch_data(r):
+    event_len = cst.EPOCH_SEC
+    event_overlap = cst.OVERLAP_SEC
+    events = mne.make_fixed_length_events(r, duration=event_len, overlap=event_overlap)
+    
     epochs = mne.Epochs(
-        r, tmin=0, tmax=1.0,
-        events=mne.make_fixed_length_events(r, overlap=0.0),
+        r, tmin=0, tmax=event_len,
+        events=events,
         baseline=None,
         preload=True
     )
-    epochs.drop_bad(reject=dict(eeg=100e-6))
+    # epochs.drop_bad(reject=dict(eeg=cst.REJECT_VOLT_V))
     return epochs
 
 
-def baseline_correction(r):
-    # @TODO: Baseline correction
-    pass
+def remove_dc(r, blo_r, blc_r=None):
+    r_data = r.get_data()
+    r_mean = r_data.mean(axis=1, keepdims=True)
+    
+    if blo_r is not None:
+        bl_data = blo_r.get_data()
+        bl_mean = bl_data.mean(axis=1, keepdims=True)
+        return mne.io.RawArray(r_data - bl_mean, r.info)
+    else:
+        return mne.io.RawArray(r_data - r_mean, r.info)
 
 
-def preprocess(r):
-    # r = baseline_correction(r)  # Baseline correction
+def process(r, blo_r=None, blc_r=None):
+    r = remove_dc(r, blo_r, blc_r)
     r = filter_data(r)          # Filtering
-    r = apply_asr_to_data(r)    # Artifact Subspace Reconstruction
-    epochs = epoch_data(r)   # Epoching
+    epochs = epoch_data(r)      # Epoching
     return epochs, r
 
 # endregion
@@ -62,7 +77,7 @@ def setup_montage(raw):
 
 
 # Signal and PSD plotting
-def plot(plot_title, r, psd_g, psd_e=None):
+def plot(plot_title, r, psd_g=None, psd_e=None):
     r.plot(
         duration=10.0,
         n_channels=2,
@@ -71,12 +86,13 @@ def plot(plot_title, r, psd_g, psd_e=None):
         show=True,
     )
 
-    psd_g.plot(
-        average=True,
-        picks="eeg",
-        exclude="bads",
-        amplitude=False,
-    )
+    if psd_g is not None:
+        psd_g.plot(
+            average=True,
+            picks="eeg",
+            exclude="bads",
+            amplitude=False,
+        )
 
     if psd_e is not None:
         psd_e.plot(
@@ -90,25 +106,32 @@ def plot(plot_title, r, psd_g, psd_e=None):
 
 # region Main Function
 
-def main():
-    fp = STROOP_PATH
-    raw = load_file(fp)
-    raw = setup_montage(raw)
+if __name__ == "__main__":
+    baseline_open = cst.BLOPEN_PATH
+    baseline_closed = cst.BLCLOSED_PATH
+    stroop_path = cst.STROOP_PATH
+    
+    blopen_raw = ""
+    blclosed_raw = ""
 
+    raw = load_file(stroop_path)
+    raw = setup_montage(raw)
     raw_dirty = raw.copy()
     psd_dirty_global = raw_dirty.compute_psd(method = 'welch', picks="eeg")
 
-    epochs, raw = preprocess(raw)
+    if baseline_open is not None:
+        blopen_raw = load_file(baseline_open)
+
+    if baseline_closed is not None:
+        blclosed_raw = load_file(baseline_closed)
+
+    epochs, raw = process(raw, blopen_raw, blclosed_raw)
     psd_global = raw.compute_psd(method = 'welch', picks="eeg")
     psd_epochs = epochs.compute_psd(method = 'multitaper', picks="eeg")
 
     # Plotting
-    plot("T7/T8 Unprocessed", raw_dirty, psd_dirty_global)
-    plot("T7/T8 Processed", raw, psd_global, psd_epochs)
+    plot("T7/T8 Unprocessed", raw_dirty, psd_g=psd_dirty_global)
+    # plot("T7/T8 Processed", raw, psd_g=psd_global, psd_e=psd_epochs)
     plt.show()
-
-
-if __name__ == "__main__":
-    main()
 
 # endregion
