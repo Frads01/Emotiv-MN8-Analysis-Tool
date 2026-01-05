@@ -3,7 +3,7 @@ clear; clc;
 
 % 1. Input/Output
 SOURCE_FOLDER = 'Raw_SAM40_MAT'; 
-OUTPUT_ROOT = 'Preprocessed_DAT_MAT_128_Merged';
+OUTPUT_ROOT = 'Merged_Preprocessed_DAT_MAT_128';
 
 % 2. Mappatura Task (Lowercase -> Folder Output)
 keys = {'relax', 'arithmetic', 'stroop', 'mirror_image'};
@@ -22,21 +22,28 @@ SAMPLES_PER_SEGMENT = TARGET_FS * TRIAL_DURATION_KEEP; % 2500 campioni
 SELECTED_CHANNELS = [10, 25]; 
 
 % Parametri Filtri
-BP_FREQ = [1.0, 40.0];    % Hz
-NOTCH_FREQ = 60.0;        % Hz
+BP_FREQ = [1.0, 45.0];    % Hz
+NOTCH_FREQ = [50.0, 60.0];        % Hz
 
 % ================= PROGETTAZIONE FILTRI (R2025b compliant) =================
 fprintf('--- Configurazione Filtri ---\n');
 
-% 1. Filtro Notch (60Hz)
-d_notch = designfilt('bandstopiir', ...
+% 1. Filtro Notch (50-60Hz)
+d_notch_50 = designfilt('bandstopiir', ...
     'FilterOrder', 2, ...
-    'HalfPowerFrequency1', 59, ...
-    'HalfPowerFrequency2', 61, ...
+    'HalfPowerFrequency1', NOTCH_FREQ(1)-1, ...
+    'HalfPowerFrequency2', NOTCH_FREQ(1)+1, ...
     'DesignMethod', 'butter', ...
     'SampleRate', ORIGINAL_FS);
 
-% 2. Filtro Bandpass (1-40 Hz)
+d_notch_60 = designfilt('bandstopiir', ...
+    'FilterOrder', 2, ...
+    'HalfPowerFrequency1', NOTCH_FREQ(2)-1, ...
+    'HalfPowerFrequency2', NOTCH_FREQ(2)+1, ...
+    'DesignMethod', 'butter', ...
+    'SampleRate', ORIGINAL_FS);
+
+% 2. Filtro Bandpass (1-45 Hz)
 d_bp = designfilt('bandpassiir', ...
     'FilterOrder', 6, ...
     'HalfPowerFrequency1', BP_FREQ(1), ...
@@ -149,7 +156,8 @@ for t_idx = 1:length(unique_tasks)
                 sig = raw(SELECTED_CHANNELS, :);
                 
                 % 2. Filtri (Notch + BP) su TUTTO il segnale
-                sig = filtfilt(d_notch, sig')'; % Filtra nel tempo
+                sig = filtfilt(d_notch_60, sig')';
+                sig = filtfilt(d_notch_50, sig')'; 
                 sig = filtfilt(d_bp, sig')';
                 
                 % 3. Resample (128 -> 125 Hz)
@@ -182,13 +190,20 @@ for t_idx = 1:length(unique_tasks)
         % --- Unione dei 3 Segmenti ---
         % Concatenazione lungo la dimensione tempo (dim 2)
         full_data = [segments{1}, segments{2}, segments{3}];
-        
+
         % Controllo finale shape (Dovrebbe essere Canali x 7500)
         expected_samples = SAMPLES_PER_SEGMENT * 3;
         if size(full_data, 2) ~= expected_samples
             fprintf('[WARN] Shape anomala: %dx%d\n', size(full_data));
         end
-        
+
+        % Standardizzazione
+        for ch = 1:size(full_data, 1)
+            ch_mean = mean(full_data(ch, :));
+            ch_std = std(full_data(ch, :));
+            full_data(ch, :) = (full_data(ch, : ) - ch_mean) / (ch_std + 1e-6);
+        end
+
         % --- Salvataggio ---
         out_path = fullfile(save_dir, [subject_str, '.mat']);
         

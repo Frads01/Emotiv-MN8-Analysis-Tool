@@ -3,8 +3,8 @@ import numpy as np
 import scipy.io
 
 # --- CONFIGURAZIONE ---
-SOURCE_ROOT = "Inference_Data"
-DEST_ROOT = "Inference_Data"
+SOURCE_ROOT = "Merged_Preprocessed_DAT_MAT_128"
+DEST_ROOT = "Merged_Preprocessed_DAT_NPY_128"
 
 # Costanti di Default (usate se non si riesce a estrarre info dal nome cartella)
 DEFAULT_SAMPLING_RATE = 128

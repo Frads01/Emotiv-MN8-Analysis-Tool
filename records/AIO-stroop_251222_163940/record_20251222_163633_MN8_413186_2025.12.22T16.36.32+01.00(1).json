@@ -1,0 +1,60 @@
+{
+    "Markers": [
+        {
+            "deleted": false,
+            "endDatetime": "2025-12-22T16:36:56.306666+01:00",
+            "extras": {
+            },
+            "index": 1,
+            "isInterval": false,
+            "label": "Marker_38",
+            "originalEndDatetime": "2025-12-22T16:36:56.303000+01:00",
+            "originalStartDatetime": "2025-12-22T16:36:38.577000+01:00",
+            "port": "Software",
+            "startDatetime": "2025-12-22T16:36:38.579690+01:00",
+            "type": "interval",
+            "uuid": "ce68a964-142a-439a-9c62-52c5ba2abf76",
+            "value": "38"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2025-12-22T16:37:25.590972+01:00",
+            "extras": {
+            },
+            "index": 2,
+            "isInterval": false,
+            "label": "Marker_07",
+            "originalEndDatetime": "2025-12-22T16:37:25.593000+01:00",
+            "originalStartDatetime": "2025-12-22T16:37:07.766000+01:00",
+            "port": "Software",
+            "startDatetime": "2025-12-22T16:37:07.768811+01:00",
+            "type": "interval",
+            "uuid": "92d77ad9-8726-4651-9aa7-8591d12cc7f6",
+            "value": "07"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2025-12-22T16:39:23.720563+01:00",
+            "extras": {
+            },
+            "index": 3,
+            "isInterval": false,
+            "label": "Marker_49",
+            "originalEndDatetime": "2025-12-22T16:39:23.719000+01:00",
+            "originalStartDatetime": "2025-12-22T16:37:49.669000+01:00",
+            "port": "Software",
+            "startDatetime": "2025-12-22T16:37:49.671738+01:00",
+            "type": "interval",
+            "uuid": "5126ca69-e007-47f2-aca5-bf6aad914a85",
+            "value": "49"
+        }
+    ],
+    "connectionType": "bluetooth",
+    "exportApp": "com.frads01.cortex-app-noraw",
+    "exportTime": "2025-12-22T16:39:40.418+01:00",
+    "headsetType": "MN8",
+    "mappings": null,
+    "montageType": "UNKNOWN",
+    "recordId": "ec135fa8-ccba-4880-bd1b-296161a26cf5",
+    "user": "frads01"
+}

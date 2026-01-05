@@ -64,7 +64,7 @@ app.layout = html.Div([
             {'label': ' T7 Power Bands', 'value': 'bpt7'},
             {'label': ' T8 Power Bands', 'value': 'bpt8'},
             {'label': ' Motion', 'value': 'mot'},
-            {'label': ' Performance Metrics (Normalized)', 'value': 'pms'},
+            {'label': ' Performance Indexes (Normalized)', 'value': 'pms'},
             {'label': ' EEG Quality', 'value': 'eq'},
         ],
         value='eeg',
@@ -133,7 +133,7 @@ def update_graph(selected_plot, record_contents, marker_contents, show_markers):
     elif selected_plot == 'pms':
         fig = px.line(record_data, x='time_sec', y=pm_scaled_heads,
                       labels={'time_sec': 'Time (s)', 'value': 'Att/CS (1)'},
-                      title='Performance Metrics (Normalized)',
+                      title='Performance Indexes (Normalized)',
                       range_y=[0, 1])
     elif selected_plot == 'eq':
         fig = px.line(record_data, x='time_sec', y=eq_heads,

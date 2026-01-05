@@ -13,3 +13,12 @@
 - Reference link: https://www.frontiersin.org/journals/human-neuroscience/articles/10.3389/fnhum.2025.1685087/full
 
 > [...] Ear-EEG signals were filtered with a sixth-order Butterworth bandpass filter with cutoff frequencies of 1 Hz and 40 Hz, and an additional 60 Hz notch filter was applied to reduce power-line noise. Finally, the filtered ear-EEG signals were down-sampled to 125 Hz for further analyses. For the paradigm-verification analysis, scalp-EEG was preprocessed using the same pipeline as ear-EEG. [...]
+
+---
+
+# Datasets Types
+
+- Merged: 60s recs (20s from each trial)
+- Mixed: same as Merged, but Stress folder contains 13-13-14 recs from stress tasks
+- TrialSplit
+- TaskSplit

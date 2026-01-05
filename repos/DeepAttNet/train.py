@@ -280,7 +280,7 @@ def grid_search(device):
         with open("best_config.json","w") as f:
             json.dump(best, f, indent=2)
 
-    print("\n=== BEST (by mean test_acc) ===")
+    print("\n=== BEST (by from_mean test_acc) ===")
     print(json.dumps(best, indent=2))
     return best
 

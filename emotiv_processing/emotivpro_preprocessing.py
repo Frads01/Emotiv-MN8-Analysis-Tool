@@ -71,8 +71,8 @@ class EmotivAnalyzer:
     def high_pass_filter(self, data):
         return lfilter(self.b, self.a, data, axis=0)
 
-    def rereference(self, data, method='mean'):
-        if method == 'mean':
+    def rereference(self, data, method='from_mean'):
+        if method == 'from_mean':
             ref = np.mean(data, axis=1, keepdims=True)
         elif method == 'median':
             ref = np.median(data, axis=1, keepdims=True)
@@ -314,7 +314,7 @@ if __name__ == "__main__":
     step2_data = analyzer.high_pass_filter(step1_data)
     # analyzer.plot_step(step2_data, "step2_high_pass", sample_rate=sample_rate, channel_labels=channel_labels)
 
-    # step3_data = analyzer.rereference(step2_data, method='mean')
+    # step3_data = analyzer.rereference(step2_data, method='from_mean')
     step3_data = analyzer.trim_edges(step2_data, sample_rate=sample_rate)
     # analyzer.plot_step(step3_data, "step3_trim", sample_rate=sample_rate, channel_labels=channel_labels)
 

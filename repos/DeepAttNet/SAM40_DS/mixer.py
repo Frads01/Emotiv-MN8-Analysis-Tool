@@ -130,10 +130,6 @@ def process_eeg_folders_with_report():
     print(f"Totale Relax : {len(report['Relax'])}")
     print(f"Totale Stress: {total_stress_copied}")
 
-    if len(report['Relax']) == total_stress_copied:
-        print("ESITO: Perfettamente bilanciato.")
-    else:
-        print("ESITO: Sbilanciato (controllare disponibilità file o collisioni nomi).")
     print("=" * 50)
 
 
