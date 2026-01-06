@@ -36,8 +36,9 @@ CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 BANDS = {
     'theta': (4, 8),
     'alpha': (8, 12),
-    'betaL': (12, 16),
-    'betaH': (16, 25),
+    # 'betaL': (12, 16),
+    # 'betaH': (16, 25),
+    'beta': (12, 25),
     'gamma': (25, 45),
 }
 

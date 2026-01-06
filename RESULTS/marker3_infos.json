@@ -2,7 +2,9 @@
     "label": "Marker_49",
     "value": 49,
     "marker_id": 3,
-    "tmin_init": 74.749421,
-    "tmin": 74.749421,
-    "tmax": 170.798246
+    "tmin": 76.749421,
+    "tmax": 170.798246,
+    "tmin_crop": 74.749421,
+    "tmax_crop": 170.798246,
+    "duration": 94.048825
 }

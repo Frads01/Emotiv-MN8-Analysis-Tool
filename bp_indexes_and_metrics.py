@@ -2,12 +2,11 @@
 EEG Indexes Calculation Module
 
 Computes bandpowers and ratios
-(Theta-Beta, Beta-Alpha, Task Load Index, Engangement Index) from EEG data.
+(Theta-Beta, Task Load Index, Engangement Index) from EEG data.
 
 References:
 - https://raphaelvallat.com/bandpower.html
 - https://yasa-sleep.org/generated/yasa.bandpower.html
-- https://emotiv.gitbook.io/emotivpro-v3
 """
 
 import json
@@ -50,19 +49,10 @@ class Indexes:
     def calculate_theta_beta_ratio(self, psds, freqs):
         """Calculate Theta/Beta Ratio (TBR) - associated with attention"""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
-        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
+        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
         return {
             'T7': t7_theta / t7_beta,
             'T8': t8_theta / t8_beta
-        }
-
-    def calculate_beta_alpha_ratio(self, psds, freqs):
-        """Calculate Beta/Alpha Ratio (BAR) - associated with arousal"""
-        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
-        t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        return {
-            'T7': t7_beta / t7_alpha,
-            'T8': t8_beta / t8_alpha
         }
 
     def calculate_task_load_index(self, psds, freqs):
@@ -78,7 +68,7 @@ class Indexes:
         """Calculate Engagement Index (EI = Beta/(Alpha+Theta)) - associated with focus."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
+        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
         return {
             'T7': t7_beta / (t7_alpha + t7_theta),
             'T8': t8_beta / (t8_alpha + t8_theta)
@@ -87,10 +77,46 @@ class Indexes:
 
 class Metrics:
     def __init__(self):
-        self.indexes = {
-
+        pass
+    
+    def calculate_bandpower_stats_on_epochs(self, epochs_bp_and_ratios):
+        """Calculate mean, std dev and median of bandpowers across epochs."""
+        bandpower_stats = {
+            'T7': {band: {'mean': 0.0, 'std': 0.0, 'median': 0.0} for band in cst.BANDS.keys()},
+            'T8': {band: {'mean': 0.0, 'std': 0.0, 'median': 0.0} for band in cst.BANDS.keys()},
         }
 
+        for ch in ['T7', 'T8']:
+            for band in cst.BANDS.keys():
+                bandpowers = [epoch['bandpowers'][ch][band] for epoch in epochs_bp_and_ratios]
+                bandpower_stats[ch][band]['mean'] = np.mean(bandpowers)
+                bandpower_stats[ch][band]['std'] = np.std(bandpowers)
+                bandpower_stats[ch][band]['median'] = np.median(bandpowers)
+
+        return bandpower_stats
+    
+    def calculate_ratio_stats_on_epochs(self, epochs_bp_and_ratios):
+        """Calculate mean, std dev and median of cognitive ratios across epochs."""
+        ratio_stats = {
+            'T7': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                   'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                   'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0}},
+            'T8': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                   'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                   'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0}},
+            'avg': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                    'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0},
+                    'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0}},
+        }
+
+        for ch in ['T7', 'T8', 'avg']:
+            for ratio in ['tbr', 'tli', 'ei']:
+                ratios = [epoch['ratios'][ch][ratio] for epoch in epochs_bp_and_ratios]
+                ratio_stats[ch][ratio]['mean'] = np.mean(ratios)
+                ratio_stats[ch][ratio]['std'] = np.std(ratios)
+                ratio_stats[ch][ratio]['median'] = np.median(ratios)
+
+        return ratio_stats
 
 indexes = Indexes()
 metrics = Metrics()
@@ -112,6 +138,7 @@ def calculate_multitaper_spectrum(epochs):
     return epochs.compute_psd(method='multitaper', verbose=True, picks="eeg")
 # endregion
 
+
 def calculate_raw_bp_and_ratios(raw_spect):
     """Calculate bandpowers and cognitive ratios for raw data."""
     raw_psd, raw_freqs = raw_spect.get_data(return_freqs=True)
@@ -125,13 +152,12 @@ def calculate_raw_bp_and_ratios(raw_spect):
 
     # Calculate ratios
     raw_tbr = indexes.calculate_theta_beta_ratio(raw_psd, raw_freqs)
-    raw_bar = indexes.calculate_beta_alpha_ratio(raw_psd, raw_freqs)
     raw_tli = indexes.calculate_task_load_index(raw_psd, raw_freqs)
     raw_ei = indexes.calculate_engagement_index(raw_psd, raw_freqs)
 
     raw_ratios = {
-        "T7": {"tbr": raw_tbr['T7'], "bar": raw_bar['T7'], "tli": raw_tli['T7'], "ei": raw_ei['T7']},
-        "T8": {"tbr": raw_tbr['T8'], "bar": raw_bar['T8'], "tli": raw_tli['T8'], "ei": raw_ei['T8']},
+        "T7": {"tbr": raw_tbr['T7'], "tli": raw_tli['T7'], "ei": raw_ei['T7']},
+        "T8": {"tbr": raw_tbr['T8'], "tli": raw_tli['T8'], "ei": raw_ei['T8']},
     }
 
     return raw_bandpowers, raw_ratios
@@ -139,12 +165,6 @@ def calculate_raw_bp_and_ratios(raw_spect):
 
 def calculate_epoch_bp_and_ratios(epochs):
     epochs_bp_and_ratios_list = []
-    channels = ['T7', 'T8', 'avg']
-    ratio_keys = ['tbr', 'bar', 'tli', 'ei']
-
-    # Track global min/max per channel and ratio type for scaling
-    global_min = {ch: {r: float('inf') for r in ratio_keys} for ch in channels}
-    global_max = {ch: {r: float('-inf') for r in ratio_keys} for ch in channels}
 
     for i, epoch in enumerate(epochs):
         print(f"Processing epoch {i}, shape: {epoch.shape}...")
@@ -161,15 +181,9 @@ def calculate_epoch_bp_and_ratios(epochs):
         }
         
         epoch_ratios = {
-            'T7': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0},
-            'T8': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0},
-            'avg': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0}
-        }
-   
-        epoch_ratios_norm = {
-            'T7': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0},
-            'T8': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0},
-            'avg': {'tbr': 0.0, 'bar': 0.0, 'tli': 0.0, 'ei': 0.0}
+            'T7': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
+            'T8': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
+            'avg': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0}
         }
 
         single_epoch = epochs[i]
@@ -186,100 +200,60 @@ def calculate_epoch_bp_and_ratios(epochs):
 
         # Calculate cognitive ratios
         tbrs = indexes.calculate_theta_beta_ratio(single_epoch_psd, single_epoch_freqs)
-        bars = indexes.calculate_beta_alpha_ratio(single_epoch_psd, single_epoch_freqs)
         tlis = indexes.calculate_task_load_index(single_epoch_psd, single_epoch_freqs)
         eis = indexes.calculate_engagement_index(single_epoch_psd, single_epoch_freqs)
 
         # Store per-channel ratios
         for ch in ['T7', 'T8']:
             epoch_ratios[ch]['tbr'] = tbrs[ch]
-            epoch_ratios[ch]['bar'] = bars[ch]
             epoch_ratios[ch]['tli'] = tlis[ch]
             epoch_ratios[ch]['ei'] = eis[ch]
 
         # Calculate channel average
         epoch_ratios['avg']['tbr'] = (tbrs['T7'] + tbrs['T8']) / 2.0
-        epoch_ratios['avg']['bar'] = (bars['T7'] + bars['T8']) / 2.0
         epoch_ratios['avg']['tli'] = (tlis['T7'] + tlis['T8']) / 2.0
         epoch_ratios['avg']['ei'] = (eis['T7'] + eis['T8']) / 2.0
-
-        # Update global min/max for normalization
-        for ch in channels:
-            for r in ratio_keys:
-                val = epoch_ratios[ch][r]
-                global_min[ch][r] = min(global_min[ch][r], val)
-                global_max[ch][r] = max(global_max[ch][r], val)
 
         epochs_bp_and_ratios_list.append({
             **epoch_info,
             'bandpowers': epoch_bandpowers,
-            'ratios': epoch_ratios,
-            'ratios_scaled': epoch_ratios_norm
+            'ratios': epoch_ratios
         })
 
-    normalization(channels,
-                  epochs_bp_and_ratios_list,
-                  global_max, global_min,
-                  ratio_keys)
-
     return epochs_bp_and_ratios_list
-
-
-def normalization(channels, epochs_stats_list, global_max, global_min, ratio_keys):
-    # Apply EmotivPro V3 scaling normalization
-    for epoch_stats in epochs_stats_list:
-        for ch in channels:
-            for r in ratio_keys:
-                original_val = epoch_stats['ratios'][ch][r]
-                min_val = global_min[ch][r]
-                max_val = global_max[ch][r]
-
-                # (SIMPLE 0-1 SCALING)
-                # if max_val - min_val > 0:
-                #     epoch_bp_and_ratios['ratios_scaled'][ch][r] = (original_val - min_val) / (max_val - min_val)
-
-                # (EMOTIVPRO V3 FORMULA)
-                """
-                Scaling formula (from EmotivPro V3 documentation):
-                    AVERAGE = (MAX + MIN) / 2.0
-                    RANGE = MAX - MIN
-                    scaled = 1.0 / (1 + exp(-5.0 * (raw - AVERAGE) / RANGE))
-                """
-                avg = (max_val + min_val) / 2.0
-                range_val = max_val - min_val
-                scaled = 1.0 / (1 + np.exp(-5.0 * (original_val - avg) / range_val))
-                epoch_stats['ratios_scaled'][ch][r] = scaled
 
 
 def calculate_baseline_bp_and_ratios(baseline_struct, from_mean=False):
     info = baseline_struct['info']
     raw = baseline_struct['raw']
     epochs = baseline_struct['epochs']
-
-    seg_id = info.get('marker_id', 'baseline')
-    if seg_id == 1:
-        seg_id = '_baseline_open'
-    elif seg_id == 2:
-        seg_id = '_baseline_closed'
-
+    
     if not from_mean:
         raw_spect = calculate_welch_spectrum(raw)
         raw_bandpowers, raw_ratios = calculate_raw_bp_and_ratios(raw_spect)
-        save_res_to_json(seg_id, info, raw_bandpowers=raw_bandpowers, raw_ratios=raw_ratios)
+        save_res_to_json(info, raw_bandpowers=raw_bandpowers, raw_ratios=raw_ratios)
         return raw_bandpowers, raw_ratios
     else:
         epochs_bp_and_ratios = calculate_epoch_bp_and_ratios(epochs)
-        save_res_to_json(seg_id, info, epoch_bp_and_ratios=epochs_bp_and_ratios)
+        save_res_to_json(info, epoch_bp_and_ratios=epochs_bp_and_ratios)
         return epochs_bp_and_ratios
 
 
-def save_res_to_json(seg_id, seg_infos, raw_bandpowers=None, raw_ratios=None, epoch_bp_and_ratios=None):
+def save_res_to_json(seg_infos, raw_bandpowers=None, raw_ratios=None, epoch_bp_and_ratios=None):
     """Export computed bandpowers, ratios and epoch statistics to JSON files."""
     output_dir = os.path.join(os.getcwd(), 'RESULTS')
     os.makedirs(output_dir, exist_ok=True)
+    
+    seg_id = seg_infos.get('marker_id', 'segment')
+    if seg_id == 1:
+        seg_id = 'baseline_open'
+    elif seg_id == 2:
+        seg_id = 'baseline_closed'
+    else:
+        seg_id = f'marker{seg_id}'
 
     # Segments infos
-    with open(os.path.join(output_dir, f'marker{seg_id}_infos.json'), 'w') as f:
+    with open(os.path.join(output_dir, f'{seg_id}_infos.json'), 'w') as f:
         json.dump(seg_infos, f, indent=4)
 
     if raw_bandpowers is not None and raw_ratios is not None:
@@ -289,12 +263,12 @@ def save_res_to_json(seg_id, seg_infos, raw_bandpowers=None, raw_ratios=None, ep
             'ratios': raw_ratios
         }
 
-        with open(os.path.join(output_dir, f'marker{seg_id}_raw.json'), 'w') as f:
+        with open(os.path.join(output_dir, f'{seg_id}_raw.json'), 'w') as f:
             json.dump(raw_data, f, indent=4)
 
     if epoch_bp_and_ratios is not None:
         # Epoch data
-        with open(os.path.join(output_dir, f'marker{seg_id}_epochs.json'), 'w') as f:
+        with open(os.path.join(output_dir, f'{seg_id}_epochs.json'), 'w') as f:
             json.dump(epoch_bp_and_ratios, f, indent=4)
 
 
