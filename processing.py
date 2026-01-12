@@ -6,6 +6,8 @@ from mne.baseline import rescale
 from matplotlib import pyplot as plt
 from asrpy import ASR
 import pandas
+from scipy.signal import butter, filtfilt
+from torchaudio.functional import lfilter
 
 import constants
 import constants as cst
@@ -32,7 +34,7 @@ def epoch_data(r):
 def process(raw):
     
     cleaned_raw = raw.copy()
-    
+
     # Filtering
     cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
     cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
@@ -79,8 +81,9 @@ def split_record(raw, markers):
         # Get timing from CSV columns (latency and duration are in seconds)
         tmin = float(marker['latency'])
         duration = float(marker['duration'])
+        start_timestamp = float(marker['timestamp'])
         tmax = tmin + duration
-        
+
         # Get marker info
         marker_type = marker.get('type', '')
         marker_value = marker.get('marker_value', '')
@@ -106,6 +109,7 @@ def split_record(raw, markers):
             'tmax': tmax,
             'tmin_crop': tmin_crop,
             'tmax_crop': tmax_crop,
+            'start_timestamp': start_timestamp,
             'duration': duration
         })
 

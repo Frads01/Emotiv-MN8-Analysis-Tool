@@ -10,7 +10,7 @@ import constants as C
 class EmotivPipeline:
     def __init__(self):
         self.fs = C.SAMPLING_FREQ_HZ
-        self.n_samples = C.N_SAMPLES
+        self.n_samples = C.EPOCH_SAMPLES
         self.window = np.hanning(self.n_samples)
 
     def load_data(self, file_path):

@@ -51,20 +51,55 @@ def main():
         'epochs': cleaned_epochs_list[1]
     }
 
-    baseline_open_bp_and_ratios = calculate_baseline_bp_and_ratios(
-        baseline_open_struct, 
-        from_mean=False)
-    baseline_closed_bp_and_ratios = calculate_baseline_bp_and_ratios(
-        baseline_closed_struct, 
-        from_mean=False)
+    print(f"\n---- Computing open-eyes baseline (id: {baseline_open_struct['info']['marker_id']}) bandpowers and ratios... ----")
+    bl_open_bp_ratios, bl_open_stats = calculate_baseline_bp_and_ratios(baseline_open_struct)
+
+    save_to_json(baseline_open_struct['info'],
+                 epoch_bp_and_ratios=bl_open_bp_ratios,
+                 bp_stats=bl_open_stats['bandpower'],
+                 ratio_stats=bl_open_stats['ratio'])
+
+    save_to_csv(baseline_open_struct['info'],
+                 epoch_bp_and_ratios=bl_open_bp_ratios,
+                 bp_stats=bl_open_stats['bandpower'],
+                 ratio_stats=bl_open_stats['ratio'])
+
+    print(f"\n---- Computing closed-eyes baseline (id: {baseline_closed_struct['info']['marker_id']}) bandpowers and ratios... ----")
+    bl_closed_bp_ratios, bl_closed_stats = calculate_baseline_bp_and_ratios(baseline_closed_struct)
+
+    save_to_json(baseline_closed_struct['info'],
+                 epoch_bp_and_ratios=bl_closed_bp_ratios,
+                 bp_stats=bl_closed_stats['bandpower'],
+                 ratio_stats=bl_closed_stats['ratio'])
+
+    save_to_csv(baseline_closed_struct['info'],
+                 epoch_bp_and_ratios=bl_closed_bp_ratios,
+                 bp_stats=bl_closed_stats['bandpower'],
+                 ratio_stats=bl_closed_stats['ratio'])
 
     for info, raw, epochs in zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:]):
-        raw_spect = calculate_welch_spectrum(raw)
+        print(f"\n---- Processing segment (id: {info['marker_id']}) ----")
+        print(f"Computing epoch bandpowers and ratios...")
+        epochs_bp_and_ratios, epochs_stats = calculate_epoch_bp_and_ratios(epochs, info)
 
-        raw_bandpowers, raw_ratios = calculate_raw_bp_and_ratios(raw_spect)
-        epochs_bp_and_ratios = calculate_epoch_bp_and_ratios(epochs)
+        print(f"Computing metrics...")
+        metrics_data = calculate_metrics(bl_open_stats, epochs_bp_and_ratios)
 
-        save_res_to_json(info, raw_bandpowers, raw_ratios, epochs_bp_and_ratios)
+        save_to_json(info,
+                     epoch_bp_and_ratios=epochs_bp_and_ratios,
+                     bp_stats=epochs_stats['bandpower'],
+                     ratio_stats=epochs_stats['ratio'],
+                     cognitive_load_data=metrics_data[0],
+                     stress_data=metrics_data[1],
+                     attention_data=metrics_data[2])
+
+        save_to_csv(info,
+                    epoch_bp_and_ratios=epochs_bp_and_ratios,
+                    bp_stats=epochs_stats['bandpower'],
+                    ratio_stats=epochs_stats['ratio'],
+                    cognitive_load_data=metrics_data[0],
+                    stress_data=metrics_data[1],
+                    attention_data=metrics_data[2])
 
 
 if __name__ == "__main__":
