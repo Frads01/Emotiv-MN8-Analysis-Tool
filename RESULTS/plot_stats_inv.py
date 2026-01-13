@@ -5,7 +5,7 @@ import plotly.express as px
 import dash
 from dash import dcc, html, Input, Output
 
-# Column definitions (organized by band/ratio across channels)
+# Column definitions
 ch_theta_cols = ['bandpowers_T7_theta', 'bandpowers_T8_theta', 'bandpowers_avg_theta']
 ch_alpha_cols = ['bandpowers_T7_alpha', 'bandpowers_T8_alpha', 'bandpowers_avg_alpha']
 ch_betaL_cols = ['bandpowers_T7_betaL', 'bandpowers_T8_betaL', 'bandpowers_avg_betaL']
@@ -16,9 +16,26 @@ ch_tbr_cols = ['ratios_T7_tbr', 'ratios_T8_tbr', 'ratios_avg_tbr']
 ch_tli_cols = ['ratios_T7_tli', 'ratios_T8_tli', 'ratios_avg_tli']
 ch_ei_cols = ['ratios_T7_ei', 'ratios_T8_ei', 'ratios_avg_ei']
 
-# All columns for interpolation
-all_bp_cols = ch_theta_cols + ch_alpha_cols + ch_betaL_cols + ch_betaH_cols + ch_beta_cols + ch_gamma_cols
-all_ratio_cols = ch_tbr_cols + ch_tli_cols + ch_ei_cols
+# --- Nuove liste mappate per il plotting (usate più avanti nel codice) ---
+bp_t7_cols = [
+    'bandpowers_T7_theta',
+    'bandpowers_T7_alpha',
+    'bandpowers_T7_betaL',
+    'bandpowers_T7_betaH',
+    'bandpowers_T7_beta',
+    'bandpowers_T7_gamma'
+]
+bp_t8_cols = [
+    'bandpowers_T8_theta',
+    'bandpowers_T8_alpha',
+    'bandpowers_T8_betaL',
+    'bandpowers_T8_betaH',
+    'bandpowers_T8_beta',
+    'bandpowers_T8_gamma'
+]
+ratio_t7_cols = ['ratios_T7_tbr', 'ratios_T7_tli', 'ratios_T7_ei']
+ratio_t8_cols = ['ratios_T8_tbr', 'ratios_T8_tli', 'ratios_T8_ei']
+ratio_avg_cols = ['ratios_avg_tbr', 'ratios_avg_tli', 'ratios_avg_ei']
 
 def parse_csv(contents, header_row=0):
     if contents is None:
@@ -59,17 +76,13 @@ app.layout = html.Div([
     dcc.RadioItems(
         id='plot-selector',
         options=[
-            {'label': ' Theta', 'value': 'theta'},
-            {'label': ' Alpha', 'value': 'alpha'},
-            {'label': ' Beta Low', 'value': 'betaL'},
-            {'label': ' Beta High', 'value': 'betaH'},
-            {'label': ' Beta', 'value': 'beta'},
-            {'label': ' Gamma', 'value': 'gamma'},
-            {'label': ' TBR', 'value': 'tbr'},
-            {'label': ' TLI', 'value': 'tli'},
-            {'label': ' EI', 'value': 'ei'},
+            {'label': ' T7 Bandpowers', 'value': 'bpt7'},
+            {'label': ' T8 Bandpowers', 'value': 'bpt8'},
+            {'label': ' T7 Ratios', 'value': 'rt7'},
+            {'label':  ' T8 Ratios', 'value': 'rt8'},
+            {'label': ' Average Ratios', 'value':  'ravg'},
         ],
-        value='theta',
+        value='bpt7',
         labelStyle={'display': 'inline-block', 'margin': '10px'}
     ),
 
@@ -95,64 +108,40 @@ def update_graph(selected_plot, info_contents, data_contents):
     data['time_sec'] = data['tmax'] + start_time
 
     # Interpolate missing values
-    all_cols = all_bp_cols + all_ratio_cols
+    all_cols = bp_t7_cols + bp_t8_cols + ratio_t7_cols + ratio_t8_cols + ratio_avg_cols
     for col in all_cols:
         if col in data.columns:
             data[col] = data[col].interpolate(method='linear')
 
     # Create the plot based on selection
     plot_configs = {
-        'theta': {
-            'y_cols': ch_theta_cols,
-            'title': 'Theta Band (T7, T8, Avg)',
+        'bpt7': {
+            'y_cols': bp_t7_cols,
+            'title': 'T7 Bandpowers',
             'y_label': 'Power (μV²/Hz)',
             'scale_factor': 1e12,
         },
-        'alpha': {
-            'y_cols': ch_alpha_cols,
-            'title': 'Alpha Band (T7, T8, Avg)',
+        'bpt8': {
+            'y_cols': bp_t8_cols,
+            'title': 'T8 Bandpowers',
             'y_label': 'Power (μV²/Hz)',
             'scale_factor': 1e12,
         },
-        'betaL': {
-            'y_cols': ch_betaL_cols,
-            'title': 'Beta Low Band (T7, T8, Avg)',
-            'y_label': 'Power (μV²/Hz)',
-            'scale_factor': 1e12,
-        },
-        'betaH': {
-            'y_cols': ch_betaH_cols,
-            'title': 'Beta High Band (T7, T8, Avg)',
-            'y_label': 'Power (μV²/Hz)',
-            'scale_factor': 1e12,
-        },
-        'beta': {
-            'y_cols': ch_beta_cols,
-            'title': 'Beta Band (T7, T8, Avg)',
-            'y_label': 'Power (μV²/Hz)',
-            'scale_factor': 1e12,
-        },
-        'gamma': {
-            'y_cols': ch_gamma_cols,
-            'title': 'Gamma Band (T7, T8, Avg)',
-            'y_label': 'Power (μV²/Hz)',
-            'scale_factor': 1e12,
-        },
-        'tbr': {
-            'y_cols': ch_tbr_cols,
-            'title': 'Theta/Beta Ratio (T7, T8, Avg)',
+        'rt7': {
+            'y_cols': ratio_t7_cols,
+            'title': 'T7 Ratios',
             'y_label': 'Ratio',
             'scale_factor': 1,
         },
-        'tli': {
-            'y_cols': ch_tli_cols,
-            'title': 'Task Load Index (T7, T8, Avg)',
+        'rt8': {
+            'y_cols': ratio_t8_cols,
+            'title': 'T8 Ratios',
             'y_label': 'Ratio',
             'scale_factor': 1,
         },
-        'ei': {
-            'y_cols': ch_ei_cols,
-            'title': 'Engagement Index (T7, T8, Avg)',
+        'ravg': {
+            'y_cols': ratio_avg_cols,
+            'title': 'Average Ratios',
             'y_label': 'Ratio',
             'scale_factor': 1,
         }
@@ -165,11 +154,16 @@ def update_graph(selected_plot, info_contents, data_contents):
         if col in data_plot.columns:
             data_plot[col] = data_plot[col] * config['scale_factor']
 
-    fig = px.line(data_plot, x='time_sec', y=config['y_cols'],
+    # Filtra le colonne y in modo da passare a px.line solo quelle presenti
+    y_cols_present = [c for c in config['y_cols'] if c in data_plot.columns]
+    if not y_cols_present:
+        return {'data': []}
+
+    fig = px.line(data_plot, x='time_sec', y=y_cols_present,
                   labels={'time_sec': 'Time (s)', 'value': config['y_label']},
                   title=config['title'])
 
-    fig.update_traces(line_shape='spline', line_smoothing=0)
+    fig.update_traces(line_shape='quadratic', line_smoothing=1)
 
     fig.update_xaxes(
         dtick=5,

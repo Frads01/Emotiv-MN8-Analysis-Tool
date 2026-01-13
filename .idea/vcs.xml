@@ -2,9 +2,11 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$/../.." vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../NextMind" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/BandRatios" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/Emotiv-Unity-Plugin" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../xr_project" vcs="Git" />
   </component>
 </project>
