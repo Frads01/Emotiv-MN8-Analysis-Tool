@@ -23,7 +23,9 @@ CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
 SMOOTH_WINDOW_LEN = 5               # N epoche su cui effettuare lo smoothing (DISPARI per MEDIANA)
 SMOOTH_MODE = "median"              # ("sma", "ema", "median", "sg")
-IS_SMOOTH_PLOT = True
+IS_SMOOTH_PLOT = False
+
+AVG_BY_CHAN = False                 # Bool per calcolare media delle ratios
 
 
 # --- BANDS ---

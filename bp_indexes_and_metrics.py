@@ -7,6 +7,7 @@ Computes bandpowers and ratios
 References:
 - https://raphaelvallat.com/bandpower.html
 - https://yasa-sleep.org/generated/yasa.bandpower.html
+- https://www.academia.edu/79480233/Electroencephalogram_EEG_stress_analysis_on_alpha_beta_ratio_and_theta_beta_ratio
 """
 
 import json
@@ -59,24 +60,40 @@ class Indexes:
         """Calculate Theta/Beta Ratio (TBR) - associated with attention"""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
-        avg_theta = (t7_theta + t8_theta)/2.0
-        avg_beta = (t7_beta + t8_beta)/2.0
+        tbr_t7 = t7_theta / t7_beta
+        tbr_t8 = t8_theta / t8_beta
+
+        if cst.AVG_BY_CHAN:
+            avg_theta = (t7_theta + t8_theta) / 2.0
+            avg_beta = (t7_beta + t8_beta) / 2.0
+            tbr_avg = (avg_theta + avg_beta) / 2.0
+        else:
+            tbr_avg = (tbr_t7 + tbr_t8) / 2
+
         return {
-            'T7': t7_theta / t7_beta,
-            'T8': t8_theta / t8_beta,
-            'avg': avg_theta / avg_beta
+            'T7': tbr_t7,
+            'T8': tbr_t8,
+            'avg': tbr_avg
         }
 
     def calculate_task_load_index(self, psds, freqs):
         """Calculate Task Load Index (TLI = Theta/Alpha) - associated with cognitive load"""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        avg_theta = (t7_theta + t8_theta)/2.0
-        avg_alpha = (t7_alpha + t8_alpha)/2.0
+        tli_t7 = t7_theta / t7_alpha
+        tli_t8 = t8_theta / t8_alpha
+
+        if cst.AVG_BY_CHAN:
+            avg_theta = (t7_theta + t8_theta) / 2.0
+            avg_alpha = (t7_alpha + t8_alpha) / 2.0
+            tli_avg = avg_theta / avg_alpha
+        else:
+            tli_avg = (tli_t7 + tli_t8) / 2
+
         return {
-            'T7': t7_theta / t7_alpha,
-            'T8': t8_theta / t8_alpha,
-            'avg': avg_theta / avg_alpha
+            'T7': tli_t7,
+            'T8': tli_t8,
+            'avg': tli_avg
         }
 
     def calculate_engagement_index(self, psds, freqs):
@@ -84,13 +101,21 @@ class Indexes:
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
         t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
-        avg_theta = (t7_theta + t8_theta)/2.0
-        avg_alpha = (t7_alpha + t8_alpha)/2.0
-        avg_beta = (t7_beta + t8_beta)/2.0
+        ei_t7 = t7_beta / (t7_alpha + t7_theta)
+        ei_t8 = t8_beta / (t8_alpha + t8_theta)
+
+        if cst.AVG_BY_CHAN:
+            avg_theta = (t7_theta + t8_theta) / 2.0
+            avg_alpha = (t7_alpha + t8_alpha) / 2.0
+            avg_beta = (t7_beta + t8_beta) / 2.0
+            ei_avg = avg_beta / (avg_alpha + avg_theta)
+        else:
+            ei_avg = (ei_t7 + ei_t8) / 2
+
         return {
-            'T7': t7_beta / (t7_alpha + t7_theta),
-            'T8': t8_beta / (t8_alpha + t8_theta),
-            'avg': avg_beta / (avg_alpha + avg_theta)
+            'T7': ei_t7,
+            'T8': ei_t8,
+            'avg': ei_avg
         }
 
 
@@ -142,85 +167,6 @@ class Metrics:
 
         return ratio_stats
 
-    def calculate_variation_from_baseline(self, baseline_open_stats, epochs_bp_and_ratios):
-        variations = []
-
-        bp_means = {
-            'T7_theta': baseline_open_stats['bandpower']['T7']['theta']['mean'],    #t7
-            'T7_alpha': baseline_open_stats['bandpower']['T7']['alpha']['mean'],
-            'T7_beta': baseline_open_stats['bandpower']['T7']['beta']['mean'],
-            'T7_gamma': baseline_open_stats['bandpower']['T7']['gamma']['mean'],
-            'T8_theta': baseline_open_stats['bandpower']['T8']['theta']['mean'],    #t8
-            'T8_alpha': baseline_open_stats['bandpower']['T8']['alpha']['mean'],
-            'T8_beta': baseline_open_stats['bandpower']['T8']['beta']['mean'],
-            'T8_gamma': baseline_open_stats['bandpower']['T8']['gamma']['mean'],
-        }
-        ratio_means = {
-            'T7_tbr': baseline_open_stats['ratio']['T7']['tbr']['mean'],            #t7
-            'T7_tli': baseline_open_stats['ratio']['T7']['tli']['mean'],
-            'T7_ei': baseline_open_stats['ratio']['T7']['ei']['mean'],
-            'T8_tbr': baseline_open_stats['ratio']['T8']['tbr']['mean'],            #t8
-            'T8_tli': baseline_open_stats['ratio']['T8']['tli']['mean'],
-            'T8_ei': baseline_open_stats['ratio']['T8']['ei']['mean'],
-            'avg_tbr': baseline_open_stats['ratio']['avg']['tbr']['mean'],          #avg
-            'avg_tli': baseline_open_stats['ratio']['avg']['tli']['mean'],
-            'avg_ei': baseline_open_stats['ratio']['avg']['ei']['mean'],
-        }
-
-        # Bandpower variation from baseline
-        for e in epochs_bp_and_ratios:
-
-            bp_vars = {
-                'T7': {band: 0.0 for band in cst.BANDS.keys()},
-                'T8': {band: 0.0 for band in cst.BANDS.keys()},
-            }
-
-            ratio_vars = {
-                'T7': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
-                'T8': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
-                'avg': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0}
-            }
-
-            for ch in ['T7', 'T8']:
-                for band in cst.BANDS.keys():
-                    var = (e['bandpowers'][ch][band] - bp_means[f'{ch}_{band}'])*100/bp_means[f'{ch}_{band}']
-                    bp_vars[ch][band] = var
-
-            for ch in ['T7', 'T8', 'avg']:
-                for ratio in ['tbr', 'tli', 'ei']:
-                    var = (e['ratios'][ch][ratio] - ratio_means[f'{ch}_{ratio}'])*100/ratio_means[f'{ch}_{ratio}']
-                    ratio_vars[ch][ratio] = var
-
-            variations.append({
-                'epoch_idx': e['epoch_idx'],
-                'start_timestamp': e['start_timestamp'],
-                'tmin': e['tmin'],
-                'tmax': e['tmax'],
-                'bandpower_vars': bp_vars,
-                'ratio_vars': ratio_vars,
-            })
-
-        # Smooth variations
-        variations_smoothed = copy.deepcopy(variations)
-
-        for ch in ['T7', 'T8']:
-            for band in cst.BANDS.keys():
-                values = [epoch['bandpower_vars'][ch][band] for epoch in variations_smoothed]
-                series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(variations_smoothed):
-                    epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-
-        for ch in ['T7', 'T8', 'avg']:
-            for ratio in ['tbr', 'tli', 'ei']:
-                values = [epoch['ratio_vars'][ch][ratio] for epoch in variations_smoothed]
-                series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(variations_smoothed):
-                    epoch['ratio_vars'][ch][ratio] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else values[i]
-
-        return variations, variations_smoothed
-
     def calculate_cognitive_load(self, baseline_open_stats, epochs_bp_and_ratios):
         # using Theta, Alpha and Task Load Index
 
@@ -265,26 +211,29 @@ class Metrics:
                 'bandpower_vars': bp_vars,
                 'tlis': tlis
             })
-            
-        cognitive_load_smoothed = copy.deepcopy(cognitive_load_data)
-        
-        # Smooth variations and ratios
-        for ch in ['T7', 'T8', 'avg']:
-            for band in ['theta', 'alpha']:
-                values = [epoch['bandpower_vars'][ch][band] for epoch in cognitive_load_smoothed]
+
+        if cst.IS_SMOOTH_PLOT:
+            cognitive_load_smoothed = copy.deepcopy(cognitive_load_data)
+
+            # Smooth variations and ratios
+            for ch in ['T7', 'T8', 'avg']:
+                for band in ['theta', 'alpha']:
+                    values = [epoch['bandpower_vars'][ch][band] for epoch in cognitive_load_smoothed]
+                    series = pd.Series(values)
+                    smoothed = self.smooth_series(series)
+                    for i, epoch in enumerate(cognitive_load_smoothed):
+                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+
+            for ch in ['T7', 'T8', 'avg']:
+                values = [epoch['tlis'][ch] for epoch in cognitive_load_smoothed]
                 series = pd.Series(values)
                 smoothed = self.smooth_series(series)
                 for i, epoch in enumerate(cognitive_load_smoothed):
-                    epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                    epoch['tlis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
-        for ch in ['T7', 'T8', 'avg']:
-            values = [epoch['tlis'][ch] for epoch in cognitive_load_smoothed]
-            series = pd.Series(values)
-            smoothed = self.smooth_series(series)
-            for i, epoch in enumerate(cognitive_load_smoothed):
-                epoch['tlis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+            return cognitive_load_smoothed
 
-        return cognitive_load_data, cognitive_load_smoothed
+        return cognitive_load_data
 
     def calculate_stress(self, baseline_open_stats, epochs_bp_and_ratios):
         # using Theta, Beta and Theta/Beta ratio
@@ -330,26 +279,27 @@ class Metrics:
                 'tbrs': tbrs
             })
 
-        stress_smoothed = copy.deepcopy(stress_data)
+        if cst.IS_SMOOTH_PLOT:
+            stress_smoothed = copy.deepcopy(stress_data)
 
-        for ch in ['T7', 'T8', 'avg']:
-            for band in ['beta', 'theta']:
-                values = [epoch['bandpower_vars'][ch][band] for epoch in stress_smoothed]
+            for ch in ['T7', 'T8', 'avg']:
+                for band in ['beta', 'theta']:
+                    values = [epoch['bandpower_vars'][ch][band] for epoch in stress_smoothed]
+                    series = pd.Series(values)
+                    smoothed = self.smooth_series(series)
+                    for i, epoch in enumerate(stress_smoothed):
+                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+
+            for ch in ['T7', 'T8', 'avg']:
+                values = [epoch['tbrs'][ch] for epoch in stress_smoothed]
                 series = pd.Series(values)
                 smoothed = self.smooth_series(series)
                 for i, epoch in enumerate(stress_smoothed):
-                    epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                    epoch['tbrs'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
-        for ch in ['T7', 'T8', 'avg']:
-            values = [epoch['tbrs'][ch] for epoch in stress_smoothed]
-            series = pd.Series(values)
-            smoothed = self.smooth_series(series)
-            for i, epoch in enumerate(stress_smoothed):
-                epoch['tbrs'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+            return stress_smoothed
 
-        return stress_data, stress_smoothed
-
-        pass
+        return stress_data
 
     def calculate_attention(self, baseline_open_stats, epochs_bp_and_ratios):
         # using Beta, Alpha and Engagement Index
@@ -396,24 +346,27 @@ class Metrics:
                 'eis': eis
             })
             
-        attention_smoothed = copy.deepcopy(attention_data)
-        # Smooth variations and ratios
-        for ch in ['T7', 'T8', 'avg']:
-            for band in ['beta', 'alpha']:
-                values = [epoch['bandpower_vars'][ch][band] for epoch in attention_smoothed]
+        if cst.IS_SMOOTH_PLOT:
+            attention_smoothed = copy.deepcopy(attention_data)
+            # Smooth variations and ratios
+            for ch in ['T7', 'T8', 'avg']:
+                for band in ['beta', 'alpha']:
+                    values = [epoch['bandpower_vars'][ch][band] for epoch in attention_smoothed]
+                    series = pd.Series(values)
+                    smoothed = self.smooth_series(series)
+                    for i, epoch in enumerate(attention_smoothed):
+                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+
+            for ch in ['T7', 'T8', 'avg']:
+                values = [epoch['eis'][ch] for epoch in attention_smoothed]
                 series = pd.Series(values)
                 smoothed = self.smooth_series(series)
                 for i, epoch in enumerate(attention_smoothed):
-                    epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-                    
-        for ch in ['T7', 'T8', 'avg']:
-            values = [epoch['eis'][ch] for epoch in attention_smoothed]
-            series = pd.Series(values)
-            smoothed = self.smooth_series(series)
-            for i, epoch in enumerate(attention_smoothed):
-                epoch['eis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-        return attention_data, attention_smoothed
+                    epoch['eis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
+            return attention_smoothed
+
+        return attention_data
 
     def smooth_series(self, data_series, window_size=cst.SMOOTH_WINDOW_LEN, smooth_mode=cst.SMOOTH_MODE):
         match smooth_mode:
@@ -527,12 +480,12 @@ def calculate_baseline_bp_and_ratios(baseline_struct):
 def calculate_metrics(baseline_open_stats, epochs_data):
     # baseline_variations = metrics.calculate_variation_from_baseline(baseline_open_stats, epochs_data)
 
-    cognitive_load_data, cognitive_load_smoothed = metrics.calculate_cognitive_load(baseline_open_stats, epochs_data)
-    attention_data, attention_smoothed = metrics.calculate_attention(baseline_open_stats, epochs_data)
-    stress_data, stress_smoothed = metrics.calculate_stress(baseline_open_stats, epochs_data)
+    cognitive_load_data = metrics.calculate_cognitive_load(baseline_open_stats, epochs_data)
+    attention_data = metrics.calculate_attention(baseline_open_stats, epochs_data)
+    stress_data = metrics.calculate_stress(baseline_open_stats, epochs_data)
 
-    return [cognitive_load_data, stress_data, attention_data] if not cst.IS_SMOOTH_PLOT \
-        else [cognitive_load_smoothed, stress_smoothed, attention_smoothed]
+    return [cognitive_load_data, stress_data, attention_data]
+
 
 
 def save_to_json(seg_infos, bp_stats, ratio_stats,
