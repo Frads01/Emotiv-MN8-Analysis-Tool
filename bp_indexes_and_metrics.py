@@ -23,8 +23,7 @@ from mne.io import RawArray
 from scipy.integrate import simpson
 from scipy.signal import medfilt, savgol_filter
 
-import constants as cst
-from processing import epoch_data
+import CONSTANTS as cst
 
 
 # -CLASSES-------------------------------------------------------------------
@@ -51,6 +50,23 @@ class Bandpower:
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
         return t7_abs_power, t8_abs_power
+
+
+class ERDS:
+    """Computes Event-Related Desynchronization/Synchronization"""
+
+    def calculate_erd_ers(self, baseline_bp, epoch_bp):
+
+        baseline = np.array(baseline_bp)
+        epoch = np.array(epoch_bp)
+
+        erd_ers_values = ((epoch - baseline) / baseline) * 100
+
+        return {
+            'T7': float(erd_ers_values[0]),
+            'T8': float(erd_ers_values[1]),
+            'avg': float(np.mean(erd_ers_values))
+        }
 
 
 class Indexes:
@@ -121,10 +137,21 @@ class Indexes:
 
 class Metrics:
     def __init__(self):
-        pass
+        self.erds = ERDS()
+        self.bandpower = Bandpower()
+        self.psd = PSD()
 
-    def calculate_bandpower_stats_on_epochs(self, epochs_bp_and_ratios):
+    def calculate_bandpower_stats_on_epochs(self, epochs, bp_and_ratios):
         """Calculate mean, std dev, median, min and max of bandpowers across epochs."""
+
+        psd, freqs = self.psd.calculate_welch_psd(epochs).get_data(return_freqs=True)
+
+        bandpower_global = {'T7': {}, 'T8': {}}
+        for band in cst.BANDS.keys():
+            t7_bp, t8_bp = self.bandpower.calculate_bandpowers(psd, freqs, cst.BANDS[band])
+            bandpower_global['T7'][band] = t7_bp
+            bandpower_global['T8'][band] = t8_bp
+
         bandpower_stats = {
             'T7': {band: {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0} for band in cst.BANDS.keys()},
             'T8': {band: {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0} for band in cst.BANDS.keys()},
@@ -133,17 +160,27 @@ class Metrics:
 
         for ch in ['T7', 'T8', 'avg']:
             for band in cst.BANDS.keys():
-                bandpowers = [epoch['bandpowers'][ch][band] for epoch in epochs_bp_and_ratios]
+                bandpowers = [epoch['bandpowers'][ch][band] for epoch in bp_and_ratios]
                 bandpower_stats[ch][band]['mean'] = np.mean(bandpowers)
                 bandpower_stats[ch][band]['std'] = np.std(bandpowers)
                 bandpower_stats[ch][band]['median'] = np.median(bandpowers)
                 bandpower_stats[ch][band]['min'] = np.min(bandpowers)
                 bandpower_stats[ch][band]['max'] = np.max(bandpowers)
 
-        return bandpower_stats
+        return {
+            'global': bandpower_global,
+            'stats': bandpower_stats
+        }
 
-    def calculate_ratio_stats_on_epochs(self, epochs_bp_and_ratios):
+    def calculate_ratio_stats_on_epochs(self, data, bp_and_ratios):
         """Calculate mean, std dev, median, min and max of cognitive ratios across epochs."""
+
+        ratio_global = {'T7': {}, 'T8': {}}
+        for ch in ['T7', 'T8']:
+            ratio_global[ch]['tli'] = data['global'][ch]['theta'] / data['global'][ch]['alpha']
+            ratio_global[ch]['tbr'] = data['global'][ch]['beta'] / data['global'][ch]['alpha']
+            ratio_global[ch]['ei'] = data['global'][ch]['beta'] / (data['global'][ch]['alpha'] + data['global'][ch]['theta'])
+
         ratio_stats = {
             'T7': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                    'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
@@ -158,57 +195,60 @@ class Metrics:
 
         for ch in ['T7', 'T8', 'avg']:
             for ratio in ['tbr', 'tli', 'ei']:
-                ratios = [epoch['ratios'][ch][ratio] for epoch in epochs_bp_and_ratios]
+                ratios = [epoch['ratios'][ch][ratio] for epoch in bp_and_ratios]
                 ratio_stats[ch][ratio]['mean'] = np.mean(ratios)
                 ratio_stats[ch][ratio]['std'] = np.std(ratios)
                 ratio_stats[ch][ratio]['median'] = np.median(ratios)
                 ratio_stats[ch][ratio]['min'] = np.min(ratios)
                 ratio_stats[ch][ratio]['max'] = np.max(ratios)
 
-        return ratio_stats
-
-    def calculate_cognitive_load(self, baseline_open_stats, epochs_bp_and_ratios):
-        # using Theta, Alpha and Task Load Index
-
-        cognitive_load_data = []
-
-        bp_means = {
-            'T7_theta': baseline_open_stats['bandpower']['T7']['theta']['mean'],    #t7
-            'T7_alpha': baseline_open_stats['bandpower']['T7']['alpha']['mean'],
-
-            'T8_theta': baseline_open_stats['bandpower']['T8']['theta']['mean'],    #t8
-            'T8_alpha': baseline_open_stats['bandpower']['T8']['alpha']['mean'],
-
-            'avg_theta': baseline_open_stats['bandpower']['avg']['theta']['mean'],  #cluster
-            'avg_alpha': baseline_open_stats['bandpower']['avg']['alpha']['mean'],
+        return {
+            'global': ratio_global,
+            'stats': ratio_stats
         }
 
-        for e in epochs_bp_and_ratios:
+    def calculate_cognitive_load(self, baseline_global, epochs_bp_and_ratios, task_epochs):
+        """
+        Calculate cognitive load using Theta/Alpha ERD/ERS and Task Load Index.
+        """
+        cognitive_load_data = []
 
-            bp_vars = {
-                'T7': {'theta': 0.0, 'alpha': 0.0},
-                'T8': {'theta': 0.0, 'alpha': 0.0},
-                'avg': {'theta': 0.0, 'alpha': 0.0}
-            }
+        baseline_theta = (baseline_global['T7']['theta'], baseline_global['T8']['theta'])
+        baseline_alpha = (baseline_global['T7']['alpha'], baseline_global['T8']['alpha'])
 
+        for i, e in enumerate(epochs_bp_and_ratios):
+            # Get single task epoch
+            task_epoch_single = task_epochs[i]
+
+            epoch_theta = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['theta'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['theta']
+            ]
+            epoch_alpha = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['alpha'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['alpha']
+            ]
+
+            # Calculate ERD/ERS for Theta and Alpha
+            erd_ers_theta = self.erds.calculate_erd_ers(baseline_theta, epoch_theta)
+            erd_ers_alpha = self.erds.calculate_erd_ers(baseline_alpha, epoch_alpha)
+
+            # Task Load Index from existing data
             tlis = {
                 'T7': e['ratios']['T7']['tli'],
                 'T8': e['ratios']['T8']['tli'],
                 'avg': e['ratios']['avg']['tli'],
             }
 
-            for ch in ['T7', 'T8', 'avg']:
-                for band in ['theta', 'alpha']:
-                    var = (e['bandpowers'][ch][band]-bp_means[f'{ch}_{band}'])*100/bp_means[f'{ch}_{band}']
-                    bp_vars[ch][band] = var
-
             cognitive_load_data.append({
                 'epoch_idx': e['epoch_idx'],
                 'start_timestamp': e['start_timestamp'],
                 'tmin': e['tmin'],
                 'tmax': e['tmax'],
-
-                'bandpower_vars': bp_vars,
+                'erd_ers': {
+                    'theta': erd_ers_theta,
+                    'alpha': erd_ers_alpha
+                },
                 'tlis': tlis
             })
 
@@ -218,11 +258,11 @@ class Metrics:
             # Smooth variations and ratios
             for ch in ['T7', 'T8', 'avg']:
                 for band in ['theta', 'alpha']:
-                    values = [epoch['bandpower_vars'][ch][band] for epoch in cognitive_load_smoothed]
+                    values = [epoch['erd_ers'][band][ch] for epoch in cognitive_load_smoothed]
                     series = pd.Series(values)
                     smoothed = self.smooth_series(series)
                     for i, epoch in enumerate(cognitive_load_smoothed):
-                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                        epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
             for ch in ['T7', 'T8', 'avg']:
                 values = [epoch['tlis'][ch] for epoch in cognitive_load_smoothed]
@@ -235,47 +275,48 @@ class Metrics:
 
         return cognitive_load_data
 
-    def calculate_stress(self, baseline_open_stats, epochs_bp_and_ratios):
+    def calculate_stress(self, baseline_global, epochs_bp_and_ratios, task_epochs):
         # using Theta, Beta and Theta/Beta ratio
 
         stress_data = []
 
-        bp_means = {
-            'T7_beta': baseline_open_stats['bandpower']['T7']['beta']['mean'],
-            'T7_theta': baseline_open_stats['bandpower']['T7']['theta']['mean'],
+        baseline_theta = (baseline_global['T7']['theta'], baseline_global['T8']['theta'])
+        baseline_beta = (baseline_global['T7']['beta'], baseline_global['T8']['beta'])
 
-            'T8_beta': baseline_open_stats['bandpower']['T8']['beta']['mean'],
-            'T8_theta': baseline_open_stats['bandpower']['T8']['theta']['mean'],
+        for i, e in enumerate(epochs_bp_and_ratios):
+            # Get single task epoch
+            task_epoch_single = task_epochs[i]
 
-            'avg_beta': baseline_open_stats['bandpower']['avg']['beta']['mean'],
-            'avg_theta': baseline_open_stats['bandpower']['avg']['theta']['mean'],
-        }
+            epoch_beta = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['beta'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['beta']
+            ]
 
-        for e in epochs_bp_and_ratios:
-            bp_vars = {
-                'T7': {'beta': 0.0, 'theta': 0.0},
-                'T8': {'beta': 0.0, 'theta': 0.0},
-                'avg': {'beta': 0.0, 'theta': 0.0}
-            }
+            epoch_theta = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['theta'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['theta']
+            ]
 
+            # Calculate ERD/ERS for Beta and Theta
+            erd_ers_beta = self.erds.calculate_erd_ers(baseline_beta, epoch_beta)
+            erd_ers_theta = self.erds.calculate_erd_ers(baseline_theta, epoch_theta)
+
+            # Theta/Beta Ratio from existing data
             tbrs = {
                 'T7': e['ratios']['T7']['tbr'],
                 'T8': e['ratios']['T8']['tbr'],
                 'avg': e['ratios']['avg']['tbr'],
             }
 
-            for ch in ['T7', 'T8', 'avg']:
-                for band in ['beta', 'theta']:
-                    var = (e['bandpowers'][ch][band]-bp_means[f'{ch}_{band}'])*100/bp_means[f'{ch}_{band}']
-                    bp_vars[ch][band] = var
-
             stress_data.append({
                 'epoch_idx': e['epoch_idx'],
                 'start_timestamp': e['start_timestamp'],
                 'tmin': e['tmin'],
                 'tmax': e['tmax'],
-
-                'bandpower_vars': bp_vars,
+                'erd_ers': {
+                    'beta': erd_ers_beta,
+                    'theta': erd_ers_theta
+                },
                 'tbrs': tbrs
             })
 
@@ -284,11 +325,11 @@ class Metrics:
 
             for ch in ['T7', 'T8', 'avg']:
                 for band in ['beta', 'theta']:
-                    values = [epoch['bandpower_vars'][ch][band] for epoch in stress_smoothed]
+                    values = [epoch['erd_ers'][band][ch] for epoch in stress_smoothed]
                     series = pd.Series(values)
                     smoothed = self.smooth_series(series)
                     for i, epoch in enumerate(stress_smoothed):
-                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                        epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
             for ch in ['T7', 'T8', 'avg']:
                 values = [epoch['tbrs'][ch] for epoch in stress_smoothed]
@@ -301,48 +342,48 @@ class Metrics:
 
         return stress_data
 
-    def calculate_attention(self, baseline_open_stats, epochs_bp_and_ratios):
+    def calculate_attention(self, baseline_global, epochs_bp_and_ratios, task_epochs):
         # using Beta, Alpha and Engagement Index
-        
+
         attention_data = []
-        
-        bp_means = {
-            'T7_beta': baseline_open_stats['bandpower']['T7']['beta']['mean'],    #t7
-            'T7_alpha': baseline_open_stats['bandpower']['T7']['alpha']['mean'],
-            
-            'T8_beta': baseline_open_stats['bandpower']['T8']['beta']['mean'],    #t8
-            'T8_alpha': baseline_open_stats['bandpower']['T8']['alpha']['mean'],
-            
-            'avg_beta': baseline_open_stats['bandpower']['avg']['beta']['mean'],  #cluster
-            'avg_alpha': baseline_open_stats['bandpower']['avg']['alpha']['mean'],
-        }
-        
-        for e in epochs_bp_and_ratios:
 
-            bp_vars = {
-                'T7': {'beta': 0.0, 'alpha': 0.0},
-                'T8': {'beta': 0.0, 'alpha': 0.0},
-                'avg': {'beta': 0.0, 'alpha': 0.0}
-            }
+        baseline_beta = (baseline_global['T7']['beta'], baseline_global['T8']['beta'])
+        baseline_alpha = (baseline_global['T7']['alpha'], baseline_global['T8']['alpha'])
 
+        for i, e in enumerate(epochs_bp_and_ratios):
+            # Get single task epoch
+            task_epoch_single = task_epochs[i]
+
+            epoch_beta = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['beta'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['beta']
+            ]
+
+            epoch_alpha = [
+                epochs_bp_and_ratios[i]['bandpowers']['T7']['alpha'],
+                epochs_bp_and_ratios[i]['bandpowers']['T8']['alpha']
+            ]
+
+            # Calculate ERD/ERS for Beta and Alpha
+            erd_ers_beta = self.erds.calculate_erd_ers(baseline_beta, epoch_beta)
+            erd_ers_alpha = self.erds.calculate_erd_ers(baseline_alpha, epoch_alpha)
+
+            # Engagement Index from existing data
             eis = {
                 'T7': e['ratios']['T7']['ei'],
                 'T8': e['ratios']['T8']['ei'],
                 'avg': e['ratios']['avg']['ei'],
             }
 
-            for ch in ['T7', 'T8', 'avg']:
-                for band in ['beta', 'alpha']:
-                    var = (e['bandpowers'][ch][band]-bp_means[f'{ch}_{band}'])*100/bp_means[f'{ch}_{band}']
-                    bp_vars[ch][band] = var
-
             attention_data.append({
                 'epoch_idx': e['epoch_idx'],
                 'start_timestamp': e['start_timestamp'],
                 'tmin': e['tmin'],
                 'tmax': e['tmax'],
-
-                'bandpower_vars': bp_vars,
+                'erd_ers': {
+                    'beta': erd_ers_beta,
+                    'alpha': erd_ers_alpha
+                },
                 'eis': eis
             })
             
@@ -351,11 +392,11 @@ class Metrics:
             # Smooth variations and ratios
             for ch in ['T7', 'T8', 'avg']:
                 for band in ['beta', 'alpha']:
-                    values = [epoch['bandpower_vars'][ch][band] for epoch in attention_smoothed]
+                    values = [epoch['erd_ers'][band][ch] for epoch in attention_smoothed]
                     series = pd.Series(values)
                     smoothed = self.smooth_series(series)
                     for i, epoch in enumerate(attention_smoothed):
-                        epoch['bandpower_vars'][ch][band] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                        epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
             for ch in ['T7', 'T8', 'avg']:
                 values = [epoch['eis'][ch] for epoch in attention_smoothed]
@@ -385,48 +426,46 @@ class Metrics:
             case _:
                 raise ValueError(f"Invalid smoothing mode: {smooth_mode}")
 
+
+class PSD:
+    def calculate_welch_psd(self, raw):
+        """Compute Power Spectral Density using Welch method."""
+        # print("\n---- Computing PSD with Welch's Method... ----")
+        return raw.compute_psd(method='welch', verbose=False, picks="eeg")
+
+    def calculate_multitaper_psd(self, epochs):
+        """Compute Power Spectral Density using Multitaper method."""
+        # print("\n---- Computing PSD with Multitaper Method... ----")
+        return epochs.compute_psd(method='multitaper', verbose=False, picks="eeg")
+
+
 # ---------------------------------------------------------------------------
 
 
 indexes = Indexes()
 metrics = Metrics()
-
-
-# region Spectrum
-def calculate_welch_psd(raw):
-    """Compute Power Spectral Density using Welch method."""
-    # print("\n---- Computing PSD with Welch's Method... ----")
-    return raw.compute_psd(method='welch', verbose=False, picks="eeg")
-
-
-def calculate_multitaper_psd(epochs):
-    """Compute Power Spectral Density using Multitaper method."""
-    # print("\n---- Computing PSD with Multitaper Method... ----")
-    return epochs.compute_psd(method='multitaper', verbose=False, picks="eeg")
-# endregion
+psd = PSD()
 
 
 def calculate_epoch_bp_and_ratios(epochs, info):
-    epochs_bps_and_ratios = []
-
-    seg_spectrum = calculate_multitaper_psd(epochs)
+    task_bps_and_ratios = []
 
     for i, epoch in enumerate(epochs):
         # print(f"Processing epoch {i}, shape: {epoch.shape}...")
-        
+
         epoch_info = {
             'epoch_idx': i,
             'start_timestamp': info['start_timestamp'] + i * cst.STEP_SEC,
             'tmin': cst.STEP_SEC * i - cst.EPOCH_SEC,
             'tmax': cst.STEP_SEC * i,
         }
-        
+
         epoch_bandpowers = {
             'T7': {band: 0.0 for band in cst.BANDS.keys()},
             'T8': {band: 0.0 for band in cst.BANDS.keys()},
             'avg': {band: 0.0 for band in cst.BANDS.keys()}
         }
-        
+
         epoch_ratios = {
             'T7': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
             'T8': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0},
@@ -434,7 +473,7 @@ def calculate_epoch_bp_and_ratios(epochs, info):
         }
 
         single_epoch = epochs[i]
-        spectrum = calculate_welch_psd(single_epoch)
+        spectrum = psd.calculate_welch_psd(single_epoch)
         single_epoch_psd, single_epoch_freqs = spectrum.get_data(return_freqs=True)
 
         # Calculate bandpowers for all frequency bands
@@ -457,17 +496,17 @@ def calculate_epoch_bp_and_ratios(epochs, info):
             epoch_ratios[ch]['tli'] = tlis[ch]
             epoch_ratios[ch]['ei'] = eis[ch]
 
-        epochs_bps_and_ratios.append({
+        task_bps_and_ratios.append({
             **epoch_info,
             'bandpowers': epoch_bandpowers,
             'ratios': epoch_ratios
         })
 
-    bandpower_stats = metrics.calculate_bandpower_stats_on_epochs(epochs_bps_and_ratios)
-    ratio_stats = metrics.calculate_ratio_stats_on_epochs(epochs_bps_and_ratios)
-    epoch_stats = {'bandpower': bandpower_stats, 'ratio': ratio_stats}
+    bandpower_stats = metrics.calculate_bandpower_stats_on_epochs(epochs, task_bps_and_ratios)
+    ratio_stats = metrics.calculate_ratio_stats_on_epochs(bandpower_stats, task_bps_and_ratios)
+    task_stats = {'bandpower': bandpower_stats, 'ratio': ratio_stats}
 
-    return epochs_bps_and_ratios, epoch_stats
+    return task_bps_and_ratios, task_stats
 
 
 def calculate_baseline_bp_and_ratios(baseline_struct):
@@ -477,18 +516,21 @@ def calculate_baseline_bp_and_ratios(baseline_struct):
     return bp_and_ratios, stats
 
 
-def calculate_metrics(baseline_open_stats, epochs_data):
-    # baseline_variations = metrics.calculate_variation_from_baseline(baseline_open_stats, epochs_data)
+def calculate_metrics(baseline_open_data, epochs_bp_and_ratios, epochs):
+    baseline_global = baseline_open_data['bandpower']['global']
 
-    cognitive_load_data = metrics.calculate_cognitive_load(baseline_open_stats, epochs_data)
-    attention_data = metrics.calculate_attention(baseline_open_stats, epochs_data)
-    stress_data = metrics.calculate_stress(baseline_open_stats, epochs_data)
+    print("- Cognitive Load... ", end="")
+    cognitive_load_data = metrics.calculate_cognitive_load(baseline_global, epochs_bp_and_ratios, epochs)
+    print("DONE\n- Attention... ", end="")
+    attention_data = metrics.calculate_attention(baseline_global, epochs_bp_and_ratios, epochs)
+    print("DONE\n- Stress... ", end="")
+    stress_data = metrics.calculate_stress(baseline_global, epochs_bp_and_ratios, epochs)
+    print("DONE\n", end="")
 
     return [cognitive_load_data, stress_data, attention_data]
 
 
-
-def save_to_json(seg_infos, bp_stats, ratio_stats,
+def save_to_json(fname, seg_infos, bp_stats, ratio_stats,
                  epoch_bp_and_ratios=None,
                  cognitive_load_data=None,
                  stress_data=None,
@@ -499,13 +541,13 @@ def save_to_json(seg_infos, bp_stats, ratio_stats,
     seg_id = seg_infos.get('marker_id', 'segment')
 
     if seg_id == 1 or seg_id == 2:
-        output_dir = os.path.join(os.getcwd(), 'RESULTS/json/baseline')
+        output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/json/baseline')
         seg_id = 'baseline_open' if seg_id == 1 else 'baseline_closed'
     elif seg_id == 3:
-        output_dir = os.path.join(os.getcwd(), 'RESULTS/json/stroop')
+        output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/json/stroop')
         seg_id = 'stroop'
     # elif seg_id == 4:
-    #     output_dir = os.path.join(os.getcwd(), 'RESULTS/csv/nextmind')
+    #     output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/json/nextmind')
     #     seg_id = 'nextmind'
 
     os.makedirs(output_dir, exist_ok=True)
@@ -515,8 +557,8 @@ def save_to_json(seg_infos, bp_stats, ratio_stats,
         with open(os.path.join(output_dir, f'{seg_id}_infos.json'), 'w') as f:
             json.dump({
                 'segment_info': seg_infos,
-                'bp_stats': bp_stats,
-                'ratio_stats': ratio_stats
+                'bp': bp_stats,
+                'ratio': ratio_stats
             }, f, indent=4)
 
         with open(os.path.join(output_dir, f'{seg_id}.json'), 'w') as f:
@@ -538,8 +580,7 @@ def save_to_json(seg_infos, bp_stats, ratio_stats,
         print(f"Error: {e}")
 
 
-def save_to_csv(seg_infos, bp_stats, ratio_stats,
-
+def save_to_csv(fname, seg_infos, bp_stats, ratio_stats,
                 epoch_bp_and_ratios=None,
                 cognitive_load_data = None,
                 stress_data = None,
@@ -570,13 +611,13 @@ def save_to_csv(seg_infos, bp_stats, ratio_stats,
     seg_id = seg_infos.get('marker_id', 'segment')
 
     if seg_id == 1 or seg_id == 2:
-        output_dir = os.path.join(os.getcwd(), 'RESULTS/csv/baseline')
+        output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/csv/baseline')
         seg_id = 'baseline_open' if seg_id == 1 else 'baseline_closed'
     elif seg_id == 3:
-        output_dir = os.path.join(os.getcwd(), 'RESULTS/csv/stroop')
+        output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/csv/stroop')
         seg_id = 'stroop'
     # elif seg_id == 4:
-    #     output_dir = os.path.join(os.getcwd(), 'RESULTS/csv/nextmind')
+    #     output_dir = os.path.join(os.getcwd(), f'RESULTS/{fname}/csv/nextmind')
     #     seg_id = 'nextmind'
 
     os.makedirs(output_dir, exist_ok=True)
@@ -608,9 +649,6 @@ def save_to_csv(seg_infos, bp_stats, ratio_stats,
 
     except Exception as e:
         print(f"Error: {e}")
-
-
-
 
 
 if __name__ == "__main__":

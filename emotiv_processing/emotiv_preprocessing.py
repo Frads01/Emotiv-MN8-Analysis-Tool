@@ -4,7 +4,7 @@ import scipy.signal as signal
 import pyedflib
 import json
 import matplotlib.pyplot as plt
-import constants as C
+import CONSTANTS as C
 
 
 class EmotivPipeline:

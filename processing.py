@@ -9,10 +9,12 @@ import pandas
 from scipy.signal import butter, filtfilt
 from torchaudio.functional import lfilter
 
-import constants
-import constants as cst
+import CONSTANTS
+import CONSTANTS as cst
 from tkinter import Tk, filedialog
 from datetime import datetime
+from bp_indexes_and_metrics import PSD
+
 
 # region Preprocessing
 
@@ -31,19 +33,21 @@ def epoch_data(r):
     return epochs
 
 
-def process(raw):
+def filter(raw):
     
     cleaned_raw = raw.copy()
 
     # Filtering
     cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
     cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
-    
-    # DC Offset Removal
-    data = cleaned_raw.get_data()
-    mean = data.mean(axis=1, keepdims=True)
-    cleaned_raw = mne.io.RawArray(data - mean, cleaned_raw.info)
  
+    return cleaned_raw
+
+def remove_dc(raw):
+    data = raw.get_data()
+    mean = data.mean(axis=1, keepdims=True)
+    cleaned_raw = mne.io.RawArray(data - mean, raw.info)
+
     return cleaned_raw
 
 # endregion
@@ -97,8 +101,9 @@ def split_record(raw, markers):
             print(f"Skipping marker {marker_type}: invalid time range")
             continue
         
-        # Crop the raw data for this segment
+        # Crop the raw data for this segment and remove DC offset
         raw_seg = raw.copy().crop(tmin=tmin_crop, tmax=tmax_crop)
+        raw_seg = remove_dc(raw_seg)
         raw_seg.info['description'] = marker_type
 
         infos.append({
@@ -118,33 +123,6 @@ def split_record(raw, markers):
         print(f"Extracted segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax-tmin:.2f}s duration)")
     
     return infos, segments
-
-
-# Signal and PSD plotting
-def plot(plot_title, r, psd_g=None, psd_e=None):
-    r.plot(
-        duration=10.0,
-        n_channels=2,
-        scalings={'eeg': 50e-6},
-        title=plot_title,
-        show=True,
-    )
-
-    if psd_g is not None:
-        psd_g.plot(
-            average=True,
-            picks="eeg",
-            exclude="bads",
-            amplitude=False,
-        )
-
-    if psd_e is not None:
-        psd_e.plot(
-            average=True,
-            picks="eeg",
-            exclude="bads",
-            amplitude=False,
-        )
 
 # endregion
 

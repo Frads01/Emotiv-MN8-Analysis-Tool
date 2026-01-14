@@ -12,7 +12,7 @@ import pandas as pd
 import pyedflib
 import json
 from scipy.signal import lfilter
-import constants
+import CONSTANTS
 import matplotlib.pyplot as plt
 
 

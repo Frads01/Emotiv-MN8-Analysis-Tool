@@ -17,7 +17,7 @@ import numpy as np
 from mne.io import RawArray
 from scipy.integrate import simpson
 
-import constants as cst
+import CONSTANTS as cst
 
 
 class Bandpower:

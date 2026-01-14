@@ -2,6 +2,13 @@ import numpy as np
 
 
 # --- GLOBAL PARAMS ---
+STEP = {
+    1: 'Open Eyes Baseline',
+    2: 'Closed Eyes Baseline',
+    3: 'Stroop Test',
+    4: 'NextMind'
+}
+
 SAMPLING_FREQ_HZ = 128.0            # Frequenza di campionamento MN8
 
 EPOCH_SEC = 2.0                                         # Lunghezza epoca in secondi
@@ -21,9 +28,9 @@ REJECT_VOLT_V = 100e-6              # Soglia di rejection epoche
 
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
-SMOOTH_WINDOW_LEN = 5               # N epoche su cui effettuare lo smoothing (DISPARI per MEDIANA)
-SMOOTH_MODE = "median"              # ("sma", "ema", "median", "sg")
-IS_SMOOTH_PLOT = False
+SMOOTH_WINDOW_LEN = 11               # N epoche su cui effettuare lo smoothing (DISPARI per MEDIANA)
+SMOOTH_MODE = "sg"                  # ("sma", "ema", "median", "sg")
+IS_SMOOTH_PLOT = True
 
 AVG_BY_CHAN = False                 # Bool per calcolare media delle ratios
 
@@ -37,7 +44,6 @@ BANDS = {
     'beta': (12, 25),
     'gamma': (25, 45),
 }
-
 
 # --- EMOTIV HP FILTER COEFFS ---
 FILTER_COEFFS = {

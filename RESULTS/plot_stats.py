@@ -134,7 +134,7 @@ def update_graph(selected_plot, info_contents, data_contents):
                   labels={'time_sec': 'Time (s)', 'value': config['y_label']},
                   title=config['title'])
 
-    fig.update_traces(line_shape='quadratic', line_smoothing=1)
+    fig.update_traces(line_shape='spline', line_smoothing=1)
 
     fig.update_xaxes(
         dtick=5,
