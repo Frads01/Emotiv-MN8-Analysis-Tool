@@ -19,6 +19,9 @@ EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
 STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
+BASELINE_START_OFFSET = 3
+BASELINE_END_OFFSET = 1
+
 BUTTER_ORDER = 2
 HIGHPASS_FREQ_HZ = 4.0              # Frequenza di taglio filtro passa-alto
 LOWPASS_FREQ_HZ = 40.0              # Frequenza di taglio filtro passa-basso
@@ -33,6 +36,17 @@ SMOOTH_MODE = "sg"                  # ("sma", "ema", "median", "sg")
 IS_SMOOTH_PLOT = True
 
 AVG_BY_CHAN = False                 # Bool per calcolare media delle ratios
+                                    # TRUE -> ratio = media delle ratio
+                                    # FALSE -> ratio = ratio delle medie (clustering)
+
+PRINT_PSD = False                  # Bools per stampare grafici
+PRINT_BANDPOWERS = False
+PRINT_RATIO = True
+PRINT_ERDS = False
+
+PRINT_COGNLOAD = False
+PRINT_ATTENTION = False
+PRINT_STRESS = False
 
 
 # --- BANDS ---
@@ -43,6 +57,14 @@ BANDS = {
     'betaH': (16, 25),
     'beta': (12, 25),
     'gamma': (25, 45),
+}
+
+# --- RATIOS ---
+RATIOS = {
+    'tli': ('theta', 'alpha'),
+    'tbr': ('theta', 'beta'),
+    'ei': ('alpha', 'beta', 'theta'),
+    'ei2': ('betaH', 'alpha'),
 }
 
 # --- EMOTIV HP FILTER COEFFS ---

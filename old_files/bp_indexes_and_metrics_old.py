@@ -1,7 +1,7 @@
 """
 EEG Indexes Calculation Module
 
-Computes bandpowers and ratios
+Computes results and ratios
 (Theta-Beta, Beta-Alpha, Task Load Index, Engangement Index) from EEG data.
 
 References:
@@ -37,7 +37,7 @@ class Bandpower:
 
 
     def calculate_bandpowers(self, psd, freqs, band):
-        """Calculate bandpowers for T7 and T8 channels."""
+        """Calculate results for T7 and T8 channels."""
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
         return t7_abs_power, t8_abs_power
@@ -113,10 +113,10 @@ def calculate_multitaper_spectrum(epochs):
 
 
 def calculate_raw_bp_and_ratios(raw_spect):
-    """Calculate bandpowers and cognitive ratios for raw data."""
+    """Calculate results and cognitive ratios for raw data."""
     raw_psd, raw_freqs = raw_spect.get_data(return_freqs=True)
 
-    # Calculate bandpowers for all frequency bands
+    # Calculate results for all frequency bands
     raw_bandpowers = {'T7': {}, 'T8': {}}
     for band in cst.BANDS.keys():
         t7_bp, t8_bp = Bandpower().calculate_bandpowers(raw_psd, raw_freqs, cst.BANDS[band])
@@ -176,7 +176,7 @@ def calculate_epoch_bp_and_ratios(epochs):
         spectrum = calculate_welch_spectrum(single_epoch)
         single_epoch_psd, single_epoch_freqs = spectrum.get_data(return_freqs=True)
 
-        # Calculate bandpowers for all frequency bands
+        # Calculate results for all frequency bands
         for band in cst.BANDS.keys():
             t7_bp, t8_bp = Bandpower().calculate_bandpowers(
                 single_epoch_psd, single_epoch_freqs, cst.BANDS[band]
@@ -212,7 +212,7 @@ def calculate_epoch_bp_and_ratios(epochs):
 
         epochs_bp_and_ratios_list.append({
             **epoch_info,
-            'bandpowers': epoch_bandpowers,
+            'results': epoch_bandpowers,
             'ratios': epoch_ratios,
             'ratios_scaled': epoch_ratios_norm
         })
@@ -274,7 +274,7 @@ def calculate_baseline_bp_and_ratios(baseline_struct, from_mean=False):
 
 
 def save_res_to_json(seg_id, seg_infos, raw_bandpowers=None, raw_ratios=None, epoch_bp_and_ratios=None):
-    """Export computed bandpowers, ratios and epoch statistics to JSON files."""
+    """Export computed results, ratios and epoch statistics to JSON files."""
     output_dir = os.path.join(os.getcwd(), 'RESULTS')
     os.makedirs(output_dir, exist_ok=True)
 
@@ -283,9 +283,9 @@ def save_res_to_json(seg_id, seg_infos, raw_bandpowers=None, raw_ratios=None, ep
         json.dump(seg_infos, f, indent=4)
 
     if raw_bandpowers is not None and raw_ratios is not None:
-        # Raw data (bandpowers + ratios)
+        # Raw data (results + ratios)
         raw_data = {
-            'bandpowers': raw_bandpowers,
+            'results': raw_bandpowers,
             'ratios': raw_ratios
         }
 

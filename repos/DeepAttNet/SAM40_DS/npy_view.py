@@ -41,7 +41,7 @@ def inspect_npy(file_path):
 
             # Controllo specifici per il tuo caso (2, 3200)
             if data.ndim == 2:
-                print(f"\nInfo per Canale (Prime 5 righe/canali):")
+                print(f"\nInfo per Canale:")
                 for i in range(data.shape[0]):
                     if data.shape[0] == 2 or i in [9, 24]:
                         row = data[i]
@@ -139,6 +139,13 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Mixed_Preprocessed_DAT_NPY_128\Relax\S01.npy"
+    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Stress\S001.npy"
+    winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Stroop_sub_1_trial1.npy"
+    winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Relax\S001.npy"
+    winpath4 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Relax_sub_1_trial1.npy"
 
     inspect_npy(Path(winpath).as_posix())
+    inspect_npy(Path(winpath2).as_posix())
+    print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
+    inspect_npy(Path(winpath3).as_posix())
+    inspect_npy(Path(winpath4).as_posix())
