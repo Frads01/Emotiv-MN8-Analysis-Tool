@@ -88,8 +88,8 @@ def split_record(raw, markers):
         else:
             baseline_start_offset = baseline_end_offset = 0
 
-        tmin = float(marker['latency'])
-        duration = float(marker['duration'])
+        tmin = float(marker['latency']) + baseline_start_offset
+        duration = float(marker['duration']) - (baseline_start_offset + baseline_end_offset)
         start_timestamp = float(marker['timestamp'])
         tmax = tmin + duration
 
@@ -99,8 +99,8 @@ def split_record(raw, markers):
         marker_id = marker.get('marker_id', '')
         
         # Ensure times are within recording bounds
-        tmin_crop = max(0, tmin-cst.EPOCH_SEC) + baseline_start_offset
-        tmax_crop = min(raw.times[-1], tmax) - baseline_end_offset
+        tmin_crop = max(0, tmin-cst.EPOCH_SEC)
+        tmax_crop = min(raw.times[-1], tmax)
         
         if tmin >= tmax:
             print(f"Skipping marker {marker_type}: invalid time range")

@@ -114,7 +114,7 @@ def preprocess_eeg(data, fs=SAMPLING_RATE):
         else:
             standardized_data[i, :] = filtered_data[i, :] - mean
 
-    return selected_data
+    return standardized_data
 
 
 def main():

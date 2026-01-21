@@ -139,13 +139,13 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Stress\S001.npy"
-    winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Stroop_sub_1_trial1.npy"
-    winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Relax\S001.npy"
-    winpath4 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Relax_sub_1_trial1.npy"
+    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\STEW_DS\STEW_Tri\HighWL\S01.npy"
+    # winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Stroop_sub_1_trial1.npy"
+    # winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Relax\S001.npy"
+    # winpath4 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Relax_sub_1_trial1.npy"
 
     inspect_npy(Path(winpath).as_posix())
-    inspect_npy(Path(winpath2).as_posix())
-    print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
-    inspect_npy(Path(winpath3).as_posix())
-    inspect_npy(Path(winpath4).as_posix())
+    # inspect_npy(Path(winpath2).as_posix())
+    # print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
+    # inspect_npy(Path(winpath3).as_posix())
+    # inspect_npy(Path(winpath4).as_posix())

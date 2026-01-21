@@ -64,6 +64,7 @@ app.layout = html.Div([
             {'label': ' T7 Power Bands', 'value': 'bpt7'},
             {'label': ' T8 Power Bands', 'value': 'bpt8'},
             {'label': ' Motion', 'value': 'mot'},
+            {'label': ' Performance Indexes (Raw)', 'value': 'pmr'},
             {'label': ' Performance Indexes (Normalized)', 'value': 'pms'},
             {'label': ' EEG Quality', 'value': 'eq'},
         ],
@@ -103,7 +104,7 @@ def update_graph(selected_plot, record_contents, marker_contents, show_markers):
         if quaternion in record_data.columns:
             record_data[quaternion] = record_data[quaternion].interpolate(method='linear')
 
-    for metric in pm_scaled_heads:
+    for metric in pm_scaled_heads + pm_raw_heads:
         if metric in record_data.columns:
             record_data[metric] = record_data[metric].interpolate(method='linear')
 
@@ -130,6 +131,10 @@ def update_graph(selected_plot, record_contents, marker_contents, show_markers):
                       labels={'time_sec': 'Time (s)', 'value': 'Quaternions (1)'},
                       title='Spatial Location',
                       range_y=[-1, 1])
+    elif selected_plot == 'pmr':
+        fig = px.line(record_data, x='time_sec', y=pm_raw_heads,
+                      labels={'time_sec': 'Time (s)', 'value': 'Att/CS (1)'},
+                      title='Performance Indexes (Raw)')
     elif selected_plot == 'pms':
         fig = px.line(record_data, x='time_sec', y=pm_scaled_heads,
                       labels={'time_sec': 'Time (s)', 'value': 'Att/CS (1)'},
@@ -177,7 +182,7 @@ def update_graph(selected_plot, record_contents, marker_contents, show_markers):
             yanchor='top'),
     )
 
-    units_dict = {"eeg": "μV", "bpt7": "μV²/Hz", "bpt8": "μV²/Hz", "mot": "","pms": "", "eq": ""}
+    units_dict = {"eeg": "μV", "bpt7": "μV²/Hz", "bpt8": "μV²/Hz", "mot": "", "pmr": "","pms": "", "eq": ""}
     unit_label = units_dict.get(selected_plot, "")
 
     for trace in fig.data:

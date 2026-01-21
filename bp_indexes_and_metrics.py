@@ -22,6 +22,8 @@ from matplotlib import pyplot as plt
 from mne.io import RawArray
 from scipy.integrate import simpson
 from scipy.signal import medfilt, savgol_filter
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from statsmodels.nonparametric.smoothers_lowess import lowess
 
 import CONSTANTS as cst
 from plotter import Plotter
@@ -62,6 +64,9 @@ class ERDS:
         epoch = np.array(epoch_bp)
 
         erd_ers_values = ((epoch - baseline) / baseline) * 100
+
+        if cst.ZERO_NEGATIVE_VALUES:
+            erd_ers_values = np.maximum(erd_ers_values, 0)
 
         return {
             'T7': float(erd_ers_values[0]),
@@ -115,10 +120,10 @@ class Indexes:
         }
 
     def calculate_engagement_index(self, psds, freqs):
-        """Calculate Engagement Index (EI = Beta/(Alpha+Theta)) - associated with focus."""
+        """Calculate Engagement Index (EI = BetaH/(Alpha+Theta)) - associated with focus."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
+        t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
         ei_t7 = t7_beta / (t7_alpha + t7_theta)
         ei_t8 = t8_beta / (t8_alpha + t8_theta)
 
@@ -135,24 +140,24 @@ class Indexes:
             'avg': ei_avg
         }
 
-    def calculate_engagement_index_v2(self, psds, freqs):
-        """Calculate Engagement Index v2 (EI2 = BetaH/Alpha) - associated with focus."""
+    def calculate_alpha_beta_ratio(self, psds, freqs):
+        """Calculate Alpha/Beta Ratio (ABR = Alpha/BetaH) - associated with relaxation."""
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
         t7_betaH, t8_betaH = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
-        ei2_t7 = t7_betaH / t7_alpha
-        ei2_t8 = t8_betaH / t8_alpha
+        abr_t7 = t7_alpha / t7_betaH
+        abr_t8 = t8_alpha / t8_betaH
 
         if cst.AVG_BY_CHAN:
-            ei2_avg = (ei2_t7 + ei2_t8) / 2
+            abr_avg = (abr_t7 + abr_t8) / 2
         else:
             betaH_avg = float(np.mean([t7_betaH, t8_betaH]))
             alpha_avg = float(np.mean([t7_alpha, t8_alpha]))
-            ei2_avg = betaH_avg / alpha_avg
+            abr_avg = alpha_avg / betaH_avg
 
         return {
-            'T7': ei2_t7,
-            'T8': ei2_t8,
-            'avg': ei2_avg
+            'T7': abr_t7,
+            'T8': abr_t8,
+            'avg': abr_avg
         }
 
 
@@ -162,7 +167,10 @@ class Metrics:
         self.bandpower = Bandpower()
         self.psd = PSD()
 
-    def calculate_bandpower_stats_on_epochs(self, epochs, bp_and_ratios, id):
+        self.normalizer_zo = lambda data : (data - np.min(data)) / (np.max(data) - np.min(data))
+        self.standardizer = lambda data : (data - np.mean(data)) / np.std(data)
+
+    def calculate_bandpower_stats(self, epochs, bp_and_ratios, id):
         """Calculate mean, std dev, median, min and max of results across epochs."""
 
         spect = self.psd.calculate_welch_psd(epochs)
@@ -197,7 +205,7 @@ class Metrics:
             'stats': bandpower_stats
         }
 
-    def calculate_ratio_stats_on_epochs(self, data, bp_and_ratios, id):
+    def calculate_ratio_stats(self, data, bp_and_ratios, id):
         """Calculate mean, std dev, median, min and max of cognitive ratios across epochs."""
 
         ratio_global = {'T7': {}, 'T8': {}}
@@ -205,25 +213,25 @@ class Metrics:
             ratio_global[ch]['tli'] = data['global'][ch]['theta'] / data['global'][ch]['alpha']
             ratio_global[ch]['tbr'] = data['global'][ch]['beta'] / data['global'][ch]['alpha']
             ratio_global[ch]['ei'] = data['global'][ch]['beta'] / (data['global'][ch]['alpha'] + data['global'][ch]['theta'])
-            ratio_global[ch]['ei2'] = data['global'][ch]['betaH'] / data['global'][ch]['alpha']
+            ratio_global[ch]['abr'] = data['global'][ch]['alpha'] / data['global'][ch]['betaH']
 
         ratio_stats = {
             'T7': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                    'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                    'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
-                   'ei2': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
+                   'abr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
             'T8': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                    'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                    'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
-                   'ei2': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
+                   'abr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
             'avg': {'tbr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                     'tli': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
                     'ei': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0},
-                    'ei2': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
+                    'abr': {'mean': 0.0, 'std': 0.0, 'median': 0.0, 'min': 0.0, 'max': 0.0}},
         }
 
         for ch in ['T7', 'T8', 'avg']:
-            for ratio in ['tbr', 'tli', 'ei', 'ei2']:
+            for ratio in ['tbr', 'tli', 'ei', 'abr']:
                 ratios = [epoch['ratios'][ch][ratio] for epoch in bp_and_ratios]
                 ratio_stats[ch][ratio]['mean'] = np.mean(ratios)
                 ratio_stats[ch][ratio]['std'] = np.std(ratios)
@@ -236,43 +244,37 @@ class Metrics:
             'stats': ratio_stats
         }
 
-    def get_combination(self, type, erds, ratio):
-        if type not in ["cognload", "att", "stress"]:
-            raise ValueError(f"Invalid metric type: {type}")
+    def smooth_data(self, data_series, window_size=cst.SMOOTH_WINDOW_LEN, smooth_mode=cst.SMOOTH_MODE):
+            match smooth_mode:
+                case "sma":  # Simple Moving Average
+                    smoothed = data_series.rolling(window=window_size, center=True).mean()
+                    return smoothed
 
-        match type:
-            # Theta, Alpha, TLI
-            # https://www.sciencedirect.com/science/article/abs/pii/S0149763412001704?via%3Dihub
-            # https://www.frontiersin.org/journals/neuroinformatics/articles/10.3389/fninf.2022.861967/full
-            case "cognload":
+                case "ema":  # Exponential Moving Average
+                    smoothed = data_series.ewm(span=window_size, adjust=False).mean()
+                    return smoothed
 
-                pass
+                case "median":  # Median
+                    smoothed = medfilt(data_series.values, window_size)
+                    return pd.Series(smoothed, index=data_series.index)
 
-            # Beta, Theta, TBR
-            # https://pubmed.ncbi.nlm.nih.gov/24379166/
-            # https://d1wqtxts1xzle7.cloudfront.net/86181083/13221-libre.pdf
-            case "stress":
+                case "sg":  # Savitzky-Golay
+                    smoothed = savgol_filter(data_series.values, window_size, 3)
+                    return pd.Series(smoothed, index=data_series.index)
 
-                pass
+                case "lowess":  # LOWESS
+                    smoothed = lowess(data_series.values, np.arange(len(data_series)),
+                                      frac=window_size / len(data_series), return_sorted=False)
+                    return pd.Series(smoothed, index=data_series.index)
 
-            # Beta, Alpha, EI (w/ and w/o Theta)
-            # https://www.sciencedirect.com/science/article/pii/S0278262611002399
-            # https://ieeexplore.ieee.org/abstract/document/7318658
-            case "att":
-
-                pass
-
-            case _:
-                raise ValueError(f"Invalid metric type: {type}")
+                case _:
+                    raise ValueError(f"Invalid smoothing mode: {smooth_mode}")
 
     def calculate_cognitive_load(self, baseline_global, task_bp_and_ratios, task_epochs):
-        """
-        Calculate cognitive load using Theta/Alpha ERD/ERS and Task Load Index.
-        """
         cognitive_load_data = []
 
-        baseline_theta = (baseline_global['T7']['theta'], baseline_global['T8']['theta'])
-        baseline_alpha = (baseline_global['T7']['alpha'], baseline_global['T8']['alpha'])
+        baseline_theta = (baseline_global['T7']['theta']['median'], baseline_global['T8']['theta']['median'])
+        baseline_alpha = (baseline_global['T7']['alpha']['median'], baseline_global['T8']['alpha']['median'])
 
         for i, e in enumerate(task_bp_and_ratios):
             task_epoch_single = task_epochs[i]
@@ -301,11 +303,10 @@ class Metrics:
                 'avg': e['ratios']['avg']['tli'],
             }
 
-            cognitive_load_values = self.get_combination("cognload", erds, tlis)
-
             cognitive_load_data.append({
                 'epoch_idx': e['epoch_idx'],
                 'start_timestamp': e['start_timestamp'],
+                'start_timestamp_rel': e['start_timestamp_rel'],
                 'tmin': e['tmin'],
                 'tmax': e['tmax'],
                 'erd_ers': erds,
@@ -318,117 +319,39 @@ class Metrics:
         )
 
         if cst.IS_SMOOTH_PLOT:
-            cognitive_load_smoothed = copy.deepcopy(cognitive_load_data)
-
             # Smooth variations and ratios
             for ch in ['T7', 'T8', 'avg']:
                 for band in ['theta', 'alpha']:
-                    values = [epoch['erd_ers'][band][ch] for epoch in cognitive_load_smoothed]
+                    values = [epoch['erd_ers'][band][ch] for epoch in cognitive_load_data]
                     series = pd.Series(values)
-                    smoothed = self.smooth_series(series)
-                    for i, epoch in enumerate(cognitive_load_smoothed):
+                    smoothed = self.smooth_data(series)
+                    for i, epoch in enumerate(cognitive_load_data):
                         epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
             for ch in ['T7', 'T8', 'avg']:
-                values = [epoch['tlis'][ch] for epoch in cognitive_load_smoothed]
+                values = [epoch['tlis'][ch] for epoch in cognitive_load_data]
                 series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(cognitive_load_smoothed):
+                smoothed = self.smooth_data(series)
+                for i, epoch in enumerate(cognitive_load_data):
                     epoch['tlis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
-            return cognitive_load_smoothed
+        cognitive_load_values = self.get_combination("cognload", cognitive_load_data)
 
         return cognitive_load_data
 
     def calculate_stress(self, baseline_global, epochs_bp_and_ratios, task_epochs):
-        # using Theta, Beta and Theta/Beta ratio
-
         stress_data = []
 
-        baseline_theta = (baseline_global['T7']['theta'], baseline_global['T8']['theta'])
-        baseline_beta = (baseline_global['T7']['beta'], baseline_global['T8']['beta'])
+        baseline_theta = (baseline_global['T7']['alpha']['median'], baseline_global['T8']['alpha']['median'])
+        baseline_beta = (baseline_global['T7']['betaH']['median'], baseline_global['T8']['betaH']['median'])
 
         for i, e in enumerate(epochs_bp_and_ratios):
             # Get single task epoch
             task_epoch_single = task_epochs[i]
 
             epoch_beta = [
-                epochs_bp_and_ratios[i]['bandpower']['T7']['beta'],
-                epochs_bp_and_ratios[i]['bandpower']['T8']['beta']
-            ]
-
-            epoch_theta = [
-                epochs_bp_and_ratios[i]['bandpower']['T7']['theta'],
-                epochs_bp_and_ratios[i]['bandpower']['T8']['theta']
-            ]
-
-            # Calculate ERD/ERS for Beta and Theta
-            erd_ers_beta = self.erds.calculate_erd_ers(baseline_beta, epoch_beta)
-            erd_ers_theta = self.erds.calculate_erd_ers(baseline_theta, epoch_theta)
-
-            erds = {
-                'beta': erd_ers_beta,
-                'theta': erd_ers_theta
-            }
-
-            # Theta/Beta Ratio from existing data
-            tbrs = {
-                'T7': e['ratios']['T7']['tbr'],
-                'T8': e['ratios']['T8']['tbr'],
-                'avg': e['ratios']['avg']['tbr'],
-            }
-
-            stress_values = self.get_combination("stress", erds, tbrs)
-
-            stress_data.append({
-                'epoch_idx': e['epoch_idx'],
-                'start_timestamp': e['start_timestamp'],
-                'tmin': e['tmin'],
-                'tmax': e['tmax'],
-                'erd_ers': {
-                    'beta': erd_ers_beta,
-                    'theta': erd_ers_theta
-                },
-                'tbrs': tbrs
-            })
-
-        if cst.IS_SMOOTH_PLOT:
-            stress_smoothed = copy.deepcopy(stress_data)
-
-            for ch in ['T7', 'T8', 'avg']:
-                for band in ['beta', 'theta']:
-                    values = [epoch['erd_ers'][band][ch] for epoch in stress_smoothed]
-                    series = pd.Series(values)
-                    smoothed = self.smooth_series(series)
-                    for i, epoch in enumerate(stress_smoothed):
-                        epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-
-            for ch in ['T7', 'T8', 'avg']:
-                values = [epoch['tbrs'][ch] for epoch in stress_smoothed]
-                series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(stress_smoothed):
-                    epoch['tbrs'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-
-            return stress_smoothed
-
-        return stress_data
-
-    def calculate_attention(self, baseline_global, epochs_bp_and_ratios, task_epochs):
-        # using Beta, Alpha and Engagement Index
-
-        attention_data = []
-
-        baseline_beta = (baseline_global['T7']['beta'], baseline_global['T8']['beta'])
-        baseline_alpha = (baseline_global['T7']['alpha'], baseline_global['T8']['alpha'])
-
-        for i, e in enumerate(epochs_bp_and_ratios):
-            # Get single task epoch
-            task_epoch_single = task_epochs[i]
-
-            epoch_beta = [
-                epochs_bp_and_ratios[i]['bandpower']['T7']['beta'],
-                epochs_bp_and_ratios[i]['bandpower']['T8']['beta']
+                epochs_bp_and_ratios[i]['bandpower']['T7']['betaH'],
+                epochs_bp_and_ratios[i]['bandpower']['T8']['betaH']
             ]
 
             epoch_alpha = [
@@ -436,87 +359,172 @@ class Metrics:
                 epochs_bp_and_ratios[i]['bandpower']['T8']['alpha']
             ]
 
-            # Calculate ERD/ERS for Beta and Alpha
-            erd_ers_beta = self.erds.calculate_erd_ers(baseline_beta, epoch_beta)
-            erd_ers_alpha = self.erds.calculate_erd_ers(baseline_alpha, epoch_alpha)
+            # Calculate ERD/ERS for Beta and Theta
+            erd_ers_betaH = self.erds.calculate_erd_ers(baseline_beta, epoch_beta)
+            erd_ers_alpha = self.erds.calculate_erd_ers(baseline_theta, epoch_alpha)
 
             erds = {
-                'beta': erd_ers_beta,
+                'betaH': erd_ers_betaH,
                 'alpha': erd_ers_alpha
             }
 
-            eis = {
-                'T7': e['ratios']['T7']['ei'],
-                'T8': e['ratios']['T8']['ei'],
-                'avg': e['ratios']['avg']['ei'],
+            # Theta/Beta Ratio from existing data
+            abrs = {
+                'T7': e['ratios']['T7']['abr'],
+                'T8': e['ratios']['T8']['abr'],
+                'avg': e['ratios']['avg']['abr'],
             }
 
-            eis2 = {
-                'T7': e['ratios']['T7']['ei2'],
-                'T8': e['ratios']['T8']['ei2'],
-                'avg': e['ratios']['avg']['ei2'],
+            stress_data.append({
+                'epoch_idx': e['epoch_idx'],
+                'start_timestamp': e['start_timestamp'],
+                'start_timestamp_rel': e['start_timestamp_rel'],
+                'tmin': e['tmin'],
+                'tmax': e['tmax'],
+                'erd_ers': erds,
+                'abrs': abrs
+            })
+
+        plotter.plot_erds(
+            [e['erd_ers'] for e in stress_data],
+            baseline_global, epochs_bp_and_ratios, ["betaH", "alpha"]
+        )
+
+        if cst.IS_SMOOTH_PLOT:
+            for ch in ['T7', 'T8', 'avg']:
+                for band in ['betaH', 'alpha']:
+                    values = [epoch['erd_ers'][band][ch] for epoch in stress_data]
+                    series = pd.Series(values)
+                    smoothed = self.smooth_data(series)
+                    for i, epoch in enumerate(stress_data):
+                        epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+
+            for ch in ['T7', 'T8', 'avg']:
+                values = [epoch['abrs'][ch] for epoch in stress_data]
+                series = pd.Series(values)
+                smoothed = self.smooth_data(series)
+                for i, epoch in enumerate(stress_data):
+                    epoch['abrs'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+
+        stress_values = self.get_combination("stress", stress_data)
+
+        return stress_data
+
+    def calculate_attention(self, baseline_global, epochs_bp_and_ratios, task_epochs):
+        attention_data = []
+
+        baseline_beta = (baseline_global['T7']['betaH']['median'], baseline_global['T8']['betaH']['median'])
+        baseline_theta = (baseline_global['T7']['theta']['median'], baseline_global['T8']['theta']['median'])
+
+        for i, e in enumerate(epochs_bp_and_ratios):
+            # Get single task epoch
+            task_epoch_single = task_epochs[i]
+
+            epoch_betaH = [
+                epochs_bp_and_ratios[i]['bandpower']['T7']['betaH'],
+                epochs_bp_and_ratios[i]['bandpower']['T8']['betaH']
+            ]
+
+            epoch_theta = [
+                epochs_bp_and_ratios[i]['bandpower']['T7']['theta'],
+                epochs_bp_and_ratios[i]['bandpower']['T8']['theta']
+            ]
+
+            # Calculate ERD/ERS for Beta and Alpha
+            erd_ers_betaH = self.erds.calculate_erd_ers(baseline_beta, epoch_betaH)
+            erd_ers_theta = self.erds.calculate_erd_ers(baseline_theta, epoch_theta)
+
+            erds = {
+                'betaH': erd_ers_betaH,
+                'theta': erd_ers_theta
             }
 
-            attention_values = self.get_combination("att", erds, eis)
+            tbrs = {
+                'T7': e['ratios']['T7']['tbr'],
+                'T8': e['ratios']['T8']['tbr'],
+                'avg': e['ratios']['avg']['tbr'],
+            }
+
 
             attention_data.append({
                 'epoch_idx': e['epoch_idx'],
                 'start_timestamp': e['start_timestamp'],
+                'start_timestamp_rel': e['start_timestamp_rel'],
                 'tmin': e['tmin'],
                 'tmax': e['tmax'],
-                'erd_ers': {
-                    'beta': erd_ers_beta,
-                    'alpha': erd_ers_alpha
-                },
-                'eis': eis,
-                'eis2': eis2,
+                'erd_ers': erds,
+                'tbrs': tbrs,
             })
+
+        plotter.plot_erds(
+            [e['erd_ers'] for e in attention_data],
+            baseline_global, epochs_bp_and_ratios, ["betaH", "theta"])
             
         if cst.IS_SMOOTH_PLOT:
-            attention_smoothed = copy.deepcopy(attention_data)
-            # Smooth variations and ratios
             for ch in ['T7', 'T8', 'avg']:
-                for band in ['beta', 'alpha']:
-                    values = [epoch['erd_ers'][band][ch] for epoch in attention_smoothed]
+                for band in ['betaH', 'theta']:
+                    values = [epoch['erd_ers'][band][ch] for epoch in attention_data]
                     series = pd.Series(values)
-                    smoothed = self.smooth_series(series)
-                    for i, epoch in enumerate(attention_smoothed):
+                    smoothed = self.smooth_data(series)
+                    for i, epoch in enumerate(attention_data):
                         epoch['erd_ers'][band][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
             for ch in ['T7', 'T8', 'avg']:
-                values = [epoch['eis'][ch] for epoch in attention_smoothed]
+                values = [epoch['tbrs'][ch] for epoch in attention_data]
                 series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(attention_smoothed):
-                    epoch['eis'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
+                smoothed = self.smooth_data(series)
+                for i, epoch in enumerate(attention_data):
+                    epoch['tbrs'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
 
-            for ch in ['T7', 'T8', 'avg']:
-                values = [epoch['eis2'][ch] for epoch in attention_smoothed]
-                series = pd.Series(values)
-                smoothed = self.smooth_series(series)
-                for i, epoch in enumerate(attention_smoothed):
-                    epoch['eis2'][ch] = float(smoothed.iloc[i]) if not pd.isna(smoothed.iloc[i]) else 0
-
-            return attention_smoothed
+        attention_values = self.get_combination("att", attention_data)
 
         return attention_data
+    
+    def get_combination(self, type, data):
+        times = [e['start_timestamp_rel'] for e in data]
 
-    def smooth_series(self, data_series, window_size=cst.SMOOTH_WINDOW_LEN, smooth_mode=cst.SMOOTH_MODE):
-        match smooth_mode:
-            case "sma":     # Simple Moving Average
-                smoothed = data_series.rolling(window=window_size, center=True).mean()
-                return smoothed
-            case "ema":     # Exponential Moving Average
-                smoothed = data_series.ewm(span=window_size, adjust=False).mean()
-                return smoothed
-            case "median":  # Median
-                smoothed = medfilt(data_series.values, window_size)
-                return pd.Series(smoothed, index=data_series.index)
-            case "sg":      # Savitzky-Golay
-                smoothed = savgol_filter(data_series.values, window_size, 3)
-                return pd.Series(smoothed, index=data_series. index)
+        match type:
+            # Theta, TLI
+            # https://www.sciencedirect.com/science/article/abs/pii/S0149763412001704?via%3Dihub
+            # https://www.frontiersin.org/journals/neuroinformatics/articles/10.3389/fninf.2022.861967/full
+            case "cognload":
+                theta_t7_ds = [e['erd_ers']['theta']['T7'] for e in data]
+                theta_t8_ds = [e['erd_ers']['theta']['T8'] for e in data]
+                tli_avg = [e['tlis']['avg'] for e in data]
+
+                tli_std = self.standardizer(tli_avg)
+
+                 #plotter.plot_cognitive_load(times, [theta_t7_ds, theta_t8_ds], tli_std, type)
+
+                pass
+
+            # BetaH, ABR
+            # https://pubmed.ncbi.nlm.nih.gov/24379166/
+            # https://d1wqtxts1xzle7.cloudfront.net/86181083/13221-libre.pdf
+            case "stress":
+                betaH_t7_ds = [e['erd_ers']['betaH']['T7'] for e in data]
+                betaH_t8_ds = [e['erd_ers']['betaH']['T8'] for e in data]
+                abr_avg = [e['abrs']['avg'] for e in data]
+
+                bar_avg = 1 / np.array(abr_avg)
+                bar_norm = self.normalizer_zo(bar_avg)
+
+                pass
+
+            # Beta, TBR
+            # https://www.sciencedirect.com/science/article/pii/S0278262611002399
+            # https://ieeexplore.ieee.org/abstract/document/7318658
+            case "att":
+                beta_t7_ds = [e['erd_ers']['betaH']['T7'] for e in data]
+                beta_t8_ds = [e['erd_ers']['betaH']['T8'] for e in data]
+                eis_avg = [e['tbrs']['avg'] for e in data]
+
+                pass
+
             case _:
-                raise ValueError(f"Invalid smoothing mode: {smooth_mode}")
+                raise ValueError(f"Invalid metric type: {type}")
+
+
 
 
 class PSD:
@@ -561,9 +569,9 @@ def calculate_epoch_bp_and_ratios(epochs, info):
         }
 
         epoch_ratios = {
-            'T7': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'ei2': 0.0},
-            'T8': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'ei2': 0.0},
-            'avg': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'ei2': 0.0}
+            'T7': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'abr': 0.0},
+            'T8': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'abr': 0.0},
+            'avg': {'tbr': 0.0, 'tli': 0.0, 'ei': 0.0, 'abr': 0.0}
         }
 
         single_epoch = epochs[i]
@@ -583,14 +591,14 @@ def calculate_epoch_bp_and_ratios(epochs, info):
         tbrs = indexes.calculate_theta_beta_ratio(single_epoch_psd, single_epoch_freqs)
         tlis = indexes.calculate_task_load_index(single_epoch_psd, single_epoch_freqs)
         eis = indexes.calculate_engagement_index(single_epoch_psd, single_epoch_freqs)
-        eis2 = indexes.calculate_engagement_index_v2(single_epoch_psd, single_epoch_freqs)
+        abrs = indexes.calculate_alpha_beta_ratio(single_epoch_psd, single_epoch_freqs)
 
         # Store per-channel ratios (T7, T8, cluster avg)
         for ch in ['T7', 'T8', 'avg']:
             epoch_ratios[ch]['tbr'] = tbrs[ch]
             epoch_ratios[ch]['tli'] = tlis[ch]
             epoch_ratios[ch]['ei'] = eis[ch]
-            epoch_ratios[ch]['ei2'] = eis2[ch]
+            epoch_ratios[ch]['abr'] = abrs[ch]
 
         task_bps_and_ratios.append({
             **epoch_info,
@@ -598,12 +606,12 @@ def calculate_epoch_bp_and_ratios(epochs, info):
             'ratios': epoch_ratios
         })
 
-    bandpower_stats = metrics.calculate_bandpower_stats_on_epochs(epochs, task_bps_and_ratios, info["marker_id"])
-    ratio_stats = metrics.calculate_ratio_stats_on_epochs(bandpower_stats, task_bps_and_ratios, info["marker_id"])
+    bandpower_stats = metrics.calculate_bandpower_stats(epochs, task_bps_and_ratios, info["marker_id"])
+    ratio_stats = metrics.calculate_ratio_stats(bandpower_stats, task_bps_and_ratios, info["marker_id"])
     task_stats = {'bandpower': bandpower_stats, 'ratio': ratio_stats}
 
-    plotter.plot_bandpowers(task_bps_and_ratios, info["marker_id"])
-    plotter.plot_ratios(task_bps_and_ratios, info["marker_id"])
+    plotter.plot_bandpowers(task_bps_and_ratios, info["marker_id"], info=info)
+    plotter.plot_ratios(task_bps_and_ratios, info["marker_id"], info=info)
 
     return task_bps_and_ratios, task_stats
 
@@ -616,7 +624,7 @@ def calculate_baseline_bp_and_ratios(baseline_struct):
 
 
 def calculate_metrics(baseline_open_data, epochs_bp_and_ratios, epochs):
-    baseline_global = baseline_open_data['bandpower']['global']
+    baseline_global = baseline_open_data['bandpower']['stats']
 
     print("- Cognitive Load... ", end="")
     cognitive_load_data = metrics.calculate_cognitive_load(baseline_global, epochs_bp_and_ratios, epochs)

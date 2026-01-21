@@ -1,0 +1,156 @@
+import os
+import numpy as np
+import pandas as pd
+import scipy
+
+# --- Configurazione ---
+SOURCE_DIR = './STEW Dataset'  # Cartella contenente i file .txt originali
+FS = 128  # Frequenza di campionamento
+DURATION = 60  # Durata finestra in secondi
+N_SAMPLES = FS * DURATION
+EXCLUDED_SUBS = [5, 24, 42]
+
+# Mappatura delle etichette
+LABELS_BI = {
+    'Relaxed': range(1, 4),  # 1-3
+    'NormalWL': range(4, 7),  # 4-6
+    'HighWL': range(7, 10)  # 7-9
+}
+
+LABELS_TRI = {
+    'Relaxed': range(1, 4),  # 1-3
+    'NormalWL': range(4, 6),  # 4-5
+    'ModerateWL': range(6, 8),  # 6-7
+    'HighWL': range(8, 10)  # 8-9
+}
+
+
+def create_directory_tree():
+    """Crea la struttura delle cartelle per output."""
+    base_dirs = ['STEW_Bi', 'STEW_Tri']
+
+    # Crea cartelle per STEW_Bi
+    for cat in LABELS_BI.keys():
+        os.makedirs(os.path.join('STEW_Bi', cat), exist_ok=True)
+
+    # Crea cartelle per STEW_Tri
+    for cat in LABELS_TRI.keys():
+        os.makedirs(os.path.join('STEW_Tri', cat), exist_ok=True)
+
+
+def process_signal(file_path):
+    """Legge, FILTRA, finestra e normalizza il segnale."""
+    try:
+        df = pd.read_csv(file_path, sep=r'\s+', header=None)
+
+        raw_signal = df.iloc[:, [4, 9]].values  # Shape: (Total_Samples, 2)
+
+        nyquist = 128 / 2
+
+        b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
+        b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
+
+        # 2. Bandpass Filter (1-45 Hz)
+        b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
+
+        filtered_signal = np.zeros_like(raw_signal)
+        for ch in range(raw_signal.shape[1]):
+            # Notch
+            temp = scipy.signal.filtfilt(b_notch50, a_notch50, raw_signal[:, ch])
+            temp = scipy.signal.filtfilt(b_notch60, a_notch60, temp)
+            # Bandpass
+            filtered_signal[:, ch] = scipy.signal.filtfilt(b_bp, a_bp, temp)
+
+        signal = filtered_signal
+
+        total_len = signal.shape[0]
+
+        # Controllo lunghezza sufficiente
+        if total_len < N_SAMPLES:
+            print(f"File {file_path} troppo corto ({total_len}). Saltato.")
+            return None
+
+        # Windowing centrale
+        start_idx = (total_len - N_SAMPLES) // 2
+        end_idx = start_idx + N_SAMPLES
+        window = signal[start_idx:end_idx, :]  # Shape: (N, 2)
+
+        # Trasposta per avere (canali, campioni) -> (2, N)
+        window = window.T
+
+        # Standardizzazione Z-score per canale
+        mean = np.mean(window, axis=1, keepdims=True)
+        std = np.std(window, axis=1, keepdims=True)
+
+        # Evita divisione per zero
+        std[std == 0] = 1e-8
+
+        processed_data = (window - mean) / std
+
+        return processed_data.astype(np.float32)
+
+    except Exception as e:
+        print(f"Errore processando {file_path}: {e}")
+        return None
+
+
+def save_data(data, sub_id, rating):
+    """Salva i dati nelle cartelle appropriate in base al rating."""
+    filename = f"S{sub_id:02d}.npy"
+
+    # 1. Salvataggio STEW_Bi
+    for label, rng in LABELS_BI.items():
+        if rating in rng:
+            out_path = os.path.join('STEW_Bi', label, filename)
+            np.save(out_path, data)
+            break
+
+    # 2. Salvataggio STEW_Tri
+    for label, rng in LABELS_TRI.items():
+        if rating in rng:
+            out_path = os.path.join('STEW_Tri', label, filename)
+            np.save(out_path, data)
+            break
+
+
+def main():
+    create_directory_tree()
+
+    ratings_path = os.path.join(SOURCE_DIR, 'ratings.txt')
+    if not os.path.exists(ratings_path):
+        print("ratings.txt non trovato.")
+        return
+
+    # Lettura ratings (no header, colonne: sub, lo, hi)
+    ratings_df = pd.read_csv(ratings_path, header=None, names=['sub', 'lo', 'hi'])
+
+    for _, row in ratings_df.iterrows():
+        sub_id = int(row['sub'])
+
+        # Gestione esclusioni
+        if sub_id in EXCLUDED_SUBS:
+            continue
+
+        # Processa condizioni 'lo' e 'hi'
+        conditions = [
+            ('lo', int(row['lo'])),
+            ('hi', int(row['hi']))
+        ]
+
+        for cond_name, rating in conditions:
+            # Costruzione nome file input
+            file_name = f"sub{sub_id:02d}_{cond_name}.txt"
+            file_path = os.path.join(SOURCE_DIR, file_name)
+
+            if os.path.exists(file_path):
+                data = process_signal(file_path)
+
+                if data is not None:
+                    # Salvataggio e classificazione
+                    save_data(data, sub_id, rating)
+            else:
+                print(f"File mancante: {file_name}")
+
+
+if __name__ == "__main__":
+    main()

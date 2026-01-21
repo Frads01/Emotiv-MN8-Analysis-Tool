@@ -12,7 +12,7 @@ STEP = {
 SAMPLING_FREQ_HZ = 128.0            # Frequenza di campionamento MN8
 
 EPOCH_SEC = 2.0                                         # Lunghezza epoca in secondi
-STEP_SEC = 0.5                                          # Slide epoca in secondi
+STEP_SEC = 0.25                                            # Slide epoca in secondi
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC                      # Overlap epoca in secondi
 
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
@@ -31,22 +31,27 @@ REJECT_VOLT_V = 100e-6              # Soglia di rejection epoche
 
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
-SMOOTH_WINDOW_LEN = 11               # N epoche su cui effettuare lo smoothing (DISPARI per MEDIANA)
-SMOOTH_MODE = "sg"                  # ("sma", "ema", "median", "sg")
+SMOOTH_WINDOW_LEN = 7               # N epoche su cui effettuare lo smoothing (pref numeri dispari)
+SMOOTH_MODE = "median"                  # ("sma", "ema", "median", "sg", "lowess")
 IS_SMOOTH_PLOT = True
 
-AVG_BY_CHAN = False                 # Bool per calcolare media delle ratios
-                                    # TRUE -> ratio = media delle ratio
-                                    # FALSE -> ratio = ratio delle medie (clustering)
+AVG_BY_CHAN = False                 # Bool per calcolare combinazione ratios
+                                    # TRUE -> ratio = media delle ratio per canale
+                                    # FALSE -> ratio = ratio delle medie delle bande per canale
 
-PRINT_PSD = False                  # Bools per stampare grafici
-PRINT_BANDPOWERS = False
+# Azzera valori negativi per ERDS
+ZERO_NEGATIVE_VALUES = True
+
+# Bools per stampare grafici
+INTERPOLATE_GRAPHS = True
+PRINT_PSD = True
+PRINT_BANDPOWERS = True
 PRINT_RATIO = True
-PRINT_ERDS = False
+PRINT_ERDS = True
 
-PRINT_COGNLOAD = False
-PRINT_ATTENTION = False
-PRINT_STRESS = False
+PRINT_COGNLOAD = True
+PRINT_ATTENTION = True
+PRINT_STRESS = True
 
 
 # --- BANDS ---
@@ -63,8 +68,8 @@ BANDS = {
 RATIOS = {
     'tli': ('theta', 'alpha'),
     'tbr': ('theta', 'beta'),
-    'ei': ('alpha', 'beta', 'theta'),
-    'ei2': ('betaH', 'alpha'),
+    'ei': ('alpha', 'betaH', 'theta'),
+    'abr': ('alpha', 'betaH'),
 }
 
 # --- EMOTIV HP FILTER COEFFS ---

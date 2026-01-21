@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import mne
 import pyedflib
 import numpy as np
@@ -45,8 +47,8 @@ def process(raw_data):
 
 
 # Esempio di utilizzo:
-edf_path = 'records/stroop_251106_155628/stroop_MN8_413186_2025.11.06T15.54.52+01.00.edf'
-data, ch_names, sfreq = edf_to_npy_pyedflib(edf_path)
+edf_path = r'C:\Users\franc\Desktop\Tesi\Codice\python\analysis\records\AIO-stroop2_260113_175653\rec_MN8_413186_2026.01.13T17.53.18+01.00.edf'
+data, ch_names, sfreq = edf_to_npy_pyedflib(Path(edf_path).as_posix())
 print(data, ch_names, sfreq)
 
 data = process(data)
