@@ -1,4 +1,6 @@
-# Grafici per `plotter.py`
+# TODOs
+
+## Grafici per `plotter.py`
 
 
     Beta, TBR
@@ -35,3 +37,10 @@
      - Stress → Theta, Beta, TBR
      - Attention → Alpha, Beta, EI
 
+---
+
+## Code refactoring
+- Importare registrazione Emotiv e isolare i valori di Attention e CognitiveStress, con split per intervallo.
+- Export dei dati all'interno di metrics.py, con metodi save_to_csv e save_to_json GENERALI, quindi che funzionano per ogni tipo di struttura/dizionario. I nomi dei file esportati (csv o json) devono corrispondere al nome della variabile della struttura da salvare.
+- Separare il metodo calculate_task_bp_and_ratios in 2 metodi distinti calculate_task_bp e calculate_task_ratios, che ritornano i valori calcolati per quell'intervallo/task + statistiche (media, mediana, std, min, max)
+- Definire la scelta delle bande/indici calcolati per ogni singola metrica all'interno di COSTANTS -> METRIC_NAMES, in modo da modificare solo quello in caso di cambiamenti delle combinazioni.

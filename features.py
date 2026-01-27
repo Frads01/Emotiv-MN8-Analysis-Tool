@@ -1,7 +1,5 @@
 import numpy as np
 from scipy.integrate import simpson
-
-
 import CONSTANTS as cst
 
 
@@ -11,10 +9,10 @@ class PSD:
         # print("\n---- Computing PSD with Welch's Method... ----")
         return raw.compute_psd(method='welch', verbose=False, picks="eeg")
 
-    def calculate_multitaper_psd(self, epochs):
+    def calculate_multitaper_psd(self, raw):
         """Compute Power Spectral Density using Multitaper method."""
         # print("\n---- Computing PSD with Multitaper Method... ----")
-        return epochs.compute_psd(method='multitaper', verbose=False, picks="eeg")
+        return raw.compute_psd(method='multitaper', verbose=False, picks="eeg")
 
 
 class Bandpower:
@@ -38,6 +36,15 @@ class Bandpower:
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
         return t7_abs_power, t8_abs_power
+
+
+    def calculate_task_bp(self, psd, freqs):
+        """Ritorna la potenza per tutte le bande in BANDS."""
+        res = {'T7': {}, 'T8': {}}
+        for b_name in cst.BANDS.keys():
+            t7, t8 = self.calculate_bandpowers(psd, freqs, cst.BANDS[b_name])
+            res['T7'][b_name], res['T8'][b_name] = t7, t8
+        return res
 
 
 class Indexes:
@@ -131,25 +138,120 @@ class Indexes:
         aa = np.log(t8_alpha) - np.log(t7_alpha)
         return aa
 
+    def calculate_task_ratios(self, psd, freqs):
+        """Calcola tutti i rapporti definiti nella costante RATIOS."""
+        mapping = {
+            'tbr': self.calculate_theta_beta_ratio,
+            'tli': self.calculate_task_load_index,
+            'ei': self.calculate_engagement_index,
+            'abr': self.calculate_alpha_beta_ratio
+        }
+        return {r: mapping[r](psd, freqs) for r in cst.RATIOS.keys() if r in mapping}
 
-class ERDS:
+
+class Variations:
     """Computes Event-Related Desynchronization/Synchronization"""
 
-    def calculate_erds(self, baseline_bp, epoch_bp):
+    def calculate_variation(self, baseline_bp, epoch_bp):
 
         baseline = np.array(baseline_bp)
         epoch = np.array(epoch_bp)
 
         if not cst.IS_LOG:
-            erd_ers_values = ((epoch - baseline) / baseline) * 100
+            values = ((epoch - baseline) / baseline) * 100
         else:
-            erd_ers_values = 10 * np.log10(epoch / baseline)
+            values = 10 * np.log10(epoch / baseline)
 
         if cst.ZERO_NEGATIVE_VALUES:
-            erd_ers_values = np.maximum(erd_ers_values, 0)
+            values = np.maximum(values, 0)
 
         return {
-            'T7': float(erd_ers_values[0]),
-            'T8': float(erd_ers_values[1]),
-            'avg': float(np.mean(erd_ers_values))
+            'T7': float(values[0]),
+            'T8': float(values[1]),
+            'avg': float(np.mean(values))
         }
+
+
+# ----
+
+
+def calculate_task_data(epochs, info):
+    """Ritorna task_bp, task_bp_stats, task_ratio, task_ratio_stats."""
+    bp, ratio = [], []
+
+    #region BP and Ratios
+    for i, epoch in enumerate(epochs):
+        # Epoch metadata
+        meta = {
+            'epoch_idx': i,
+            'start_timestamp': info['start_timestamp'] + i * cst.STEP_SEC,
+            'start_timestamp_rel': info['tmin'] + i * cst.STEP_SEC,
+            'tmin': cst.STEP_SEC * i - cst.EPOCH_SEC,
+            'tmax': cst.STEP_SEC * i,
+        }
+
+        spec = PSD().calculate_welch_psd(epochs[i])
+        data, freqs = spec.get_data(return_freqs=True)
+
+        bp.append({**meta, 'bandpower': Bandpower().calculate_task_bp(data, freqs)})
+        ratio.append({**meta, 'ratios': Indexes().calculate_task_ratios(data, freqs)})
+    #endregion
+
+    #region Stats
+    def get_stats(data):
+        return {
+            'mean': float(np.mean(data)), 'median': float(np.median(data)),
+            'std': float(np.std(data)), 'min': float(np.min(data)), 'max': float(np.max(data))
+        }
+
+    # BP Stats
+    bp_stats = {'T7': {}, 'T8': {}}
+    for ch in ['T7', 'T8']:
+        for b in cst.BANDS.keys():
+            bp_stats[ch][b] = get_stats([e['bandpower'][ch][b] for e in bp])
+
+    # Ratio Stats
+    ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+    for ch in ['T7', 'T8', 'avg']:
+        for r in cst.RATIOS.keys():
+            ratio_stats[ch][r] = get_stats([e['ratios'][r][ch] for e in ratio])
+    # endregion
+
+    return bp, bp_stats, ratio, ratio_stats
+
+
+def calculate_task_variations_from_baseline(baseline_stats, task_data, info):
+    """Calcola le variazioni percentuali tra baseline e task per le medie."""
+    task_variations = []
+
+    for epoch in task_data:
+        # Copia i metadati dell'epoca (indice, timestamp) escludendo 'bandpower'
+        epoch_var = {k: v for k, v in epoch.items() if k != 'bandpower'}
+        epoch_var['variations'] = {'T7': {}, 'T8': {}}
+
+        for ch in ['T7', 'T8']:
+            for band in cst.BANDS.keys():
+                current_val = epoch['bandpower'][ch][band]
+                baseline_val = baseline_stats[ch][band]['median']
+
+                epoch_var['variations'][ch][band] = Variations().calculate_variation(
+                    [baseline_val, baseline_val],
+                    [current_val, current_val]
+                )[ch]
+
+        task_variations.append(epoch_var)
+
+    def get_stats(data):
+        return {
+            'mean': float(np.mean(data)), 'median': float(np.median(data)),
+            'std': float(np.std(data)), 'min': float(np.min(data)), 'max': float(np.max(data))
+        }
+
+    task_variations_stats = {'T7': {}, 'T8': {}}
+
+    for ch in ['T7', 'T8']:
+        for band in cst.BANDS.keys():
+            vals = [e['variations'][ch][band] for e in task_variations]
+            task_variations_stats[ch][band] = get_stats(vals)
+
+    return task_variations, task_variations_stats

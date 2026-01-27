@@ -35,7 +35,7 @@ class Plotter:
             dB=False,
         )
 
-        fig.canvas.manager.set_window_title(f"{cst.STEP[id]} PSD")
+        fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} PSD")
         plt.show()
 
     def plot_bandpowers(self, results, id, bands=cst.BANDS.keys(), info=None):
@@ -106,7 +106,7 @@ class Plotter:
             sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
 
         plt.tight_layout()
-        fig.canvas.manager.set_window_title(f"{cst.STEP[id]} Bandpowers")
+        fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} Bandpowers")
 
         # Save figure
         filename = f"bandpowers_step{id}.png"
@@ -248,7 +248,7 @@ class Plotter:
                 sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
 
             fig.tight_layout()
-            fig.canvas.manager.set_window_title(f"{cst.STEP[id]} - {ratio.upper()}")
+            fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} - {ratio.upper()}")
 
             # Salva il plot
             save_path = os.path.join(self.save_dir, f'ratio_{ratio}_step{id}.png')
@@ -280,13 +280,13 @@ class Plotter:
                 xs = np.linspace(x.min(), x.max(), 300)
                 spline_erds_t7 = make_interp_spline(x, y_erds_t7, k=3)
                 ys_erds_t7 = spline_erds_t7(xs)
-                line_erds_t7, = ax_t7.plot(xs, ys_erds_t7, label=f'ERDS {band}', color='red', linewidth=2)
+                line_erds_t7, = ax_t7.plot(xs, ys_erds_t7, label=f'Variations {band}', color='red', linewidth=2)
 
                 spline_bp_t7 = make_interp_spline(x, y_bp_t7, k=3)
                 ys_bp_t7 = spline_bp_t7(xs)
                 line_bp_t7, = ax_t7_bands.plot(xs, ys_bp_t7, label=f'{band} power', alpha=0.3, linestyle='--')
             else:
-                line_erds_t7, = ax_t7.plot(x, y_erds_t7, label=f'ERDS {band}', color='red', linewidth=2)
+                line_erds_t7, = ax_t7.plot(x, y_erds_t7, label=f'Variations {band}', color='red', linewidth=2)
                 line_bp_t7, = ax_t7_bands.plot(x, y_bp_t7, label=f'{band} power', alpha=0.3, linestyle='--')
 
             lines_to_cursor.append(line_erds_t7)
@@ -294,9 +294,9 @@ class Plotter:
             ax_t7_bands.axhline(y=baseline_global['T7'][band]['median'], label=f'Baseline {band}', alpha=0.3, linestyle='--', color='green')
 
             ax_t7.set_xlabel('Time (s)')
-            ax_t7.set_ylabel('ERDS (%)')
+            ax_t7.set_ylabel('Variations (%)')
             ax_t7_bands.set_ylabel('Power (V^2/Hz)', alpha=0.5)
-            ax_t7.set_title(f'T7 - {band.upper()} ERDS')
+            ax_t7.set_title(f'T7 - {band.upper()} Variations')
             lines1, labels1 = ax_t7.get_legend_handles_labels()
             lines2, labels2 = ax_t7_bands.get_legend_handles_labels()
             ax_t7.legend(lines1 + lines2, labels1 + labels2)
@@ -337,13 +337,13 @@ class Plotter:
                 xs = np.linspace(x.min(), x.max(), 300)
                 spline_erds_t8 = make_interp_spline(x, y_erds_t8, k=3)
                 ys_erds_t8 = spline_erds_t8(xs)
-                line_erds_t8, = ax_t8.plot(xs, ys_erds_t8, label=f'ERDS {band}', color='red', linewidth=2)
+                line_erds_t8, = ax_t8.plot(xs, ys_erds_t8, label=f'Variations {band}', color='red', linewidth=2)
 
                 spline_bp_t8 = make_interp_spline(x, y_bp_t8, k=3)
                 ys_bp_t8 = spline_bp_t8(xs)
                 line_bp_t8, = ax_t8_bands.plot(xs, ys_bp_t8, label=f'{band} power', alpha=0.3, linestyle='--')
             else:
-                line_erds_t8, = ax_t8.plot(x, y_erds_t8, label=f'ERDS {band}', color='red', linewidth=2)
+                line_erds_t8, = ax_t8.plot(x, y_erds_t8, label=f'Variations {band}', color='red', linewidth=2)
                 line_bp_t8, = ax_t8_bands.plot(x, y_bp_t8, label=f'{band} power', alpha=0.3, linestyle='--')
 
             lines_to_cursor.append(line_erds_t8)
@@ -351,9 +351,9 @@ class Plotter:
             ax_t8_bands.axhline(y=baseline_global['T8'][band]['median'], label=f'Baseline {band}', alpha=0.3, linestyle='--', color='green')
 
             ax_t8.set_xlabel('Time (s)')
-            ax_t8.set_ylabel('ERDS (%)')
+            ax_t8.set_ylabel('Variations (%)')
             ax_t8_bands.set_ylabel('Power (V^2/Hz)', alpha=0.5)
-            ax_t8.set_title(f'T8 - {band.upper()} ERDS')
+            ax_t8.set_title(f'T8 - {band.upper()} Variations')
             lines1, labels1 = ax_t8.get_legend_handles_labels()
             lines2, labels2 = ax_t8_bands.get_legend_handles_labels()
             ax_t8.legend(lines1 + lines2, labels1 + labels2)
@@ -396,7 +396,7 @@ class Plotter:
                 sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
 
             fig.tight_layout()
-            fig.canvas.manager.set_window_title(f'ERDS - {band.upper()}')
+            fig.canvas.manager.set_window_title(f'Variations - {band.upper()}')
 
             # Save figure
             filename = f"erds_{band}.png"
@@ -439,9 +439,9 @@ class Plotter:
                 ax1.plot(times, band_data,
                          linestyle='--',
                          alpha=0.7,
-                         label=f'{cst.METRICS_NAMES[type][0][i]}')
+                         label=f'{cst.METRICS_CONFIG[type][0][i]}')
         except TypeError:
-            ax1.plot(times, bands, linestyle='--', color='gray', label=f'{cst.METRICS_NAMES[type][0]}')
+            ax1.plot(times, bands, linestyle='--', color='gray', label=f'{cst.METRICS_CONFIG[type][0]}')
 
         ax1.set_ylabel("Variation (%)")
         ax1.set_title("Bands (Reference)")
@@ -452,9 +452,9 @@ class Plotter:
             for i, index_data in enumerate(indexes):
                 ax2.plot(times, index_data,
                          linewidth=2,
-                         label=f'{cst.METRICS_NAMES[type][1][i]}')
+                         label=f'{cst.METRICS_CONFIG[type][1][i]}')
         except TypeError:
-            ax2.plot(times, indexes, linewidth=2, color='blue', label=f'{cst.METRICS_NAMES[type][1]}')
+            ax2.plot(times, indexes, linewidth=2, color='blue', label=f'{cst.METRICS_CONFIG[type][1]}')
 
         ax2.set_xlabel("Time (s)")
         ax2.set_ylabel("Value")

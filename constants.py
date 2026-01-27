@@ -2,11 +2,11 @@ import numpy as np
 
 
 # --- GLOBAL PARAMS ---
-STEP = {
-    1: 'Open Eyes Baseline',
-    2: 'Closed Eyes Baseline',
-    3: 'Stroop Test',
-    4: 'NextMind'
+TASKS = {
+    0: 'Open Eyes Baseline',
+    1: 'Closed Eyes Baseline',
+    2: 'Stroop',
+    3: 'NextMind'
 }
 
 SAMPLING_FREQ_HZ = 128.0            # Frequenza di campionamento MN8
@@ -31,7 +31,7 @@ REJECT_VOLT_V = 100e-6              # Soglia di rejection epoche
 
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
-SMOOTH_DATA = True
+SMOOTH_DATA = False
 SMOOTH_WINDOW_LEN = 5               # N epoche su cui effettuare lo smoothing (pref numeri dispari)
 SMOOTH_MODE = "median"                  # ("sma", "ema", "median", "sg", "lowess")
 
@@ -39,7 +39,7 @@ AVG_BY_CHAN = False                 # Bool per calcolare combinazione ratios
                                     # TRUE -> ratio = media delle ratio per canale
                                     # FALSE -> ratio = ratio delle medie delle bande per canale
 
-# Azzera valori negativi per ERDS
+# Azzera valori negativi per Variations
 ZERO_NEGATIVE_VALUES = True
 
 # Normalizzazione logaritmica
@@ -75,20 +75,28 @@ RATIOS = {
     'abr': ('alpha', 'betaH'),
 }
 
+
+# --- EMOTIV METRICS ---
+PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
+
+
 # --- METRICS NAMES ---
-METRICS_NAMES = {
-    "cognload": (
-        ("Theta_T7", "Theta_T8",),
-        ("Task Load Index",)
-    ),
-    "att": (
-        ("BetaH_T7", "BetaH_T8",),
-        ("Theta Beta Ratio","Beta Theta Ratio",)
-    ),
-    "stress": (
-        ("BetaH_T7", "BetaH_T8",),
-        ("Alpha Beta Ratio","Beta Alpha Ratio",)
-    ),
+METRICS_CONFIG = {
+    "cognload": {
+        "bands": ["theta", "alpha"],
+        "ratios": ["tli"],
+        "label": "Cognitive Load"
+    },
+    "att": {
+        "bands": ["betaH", "theta"],
+        "ratios": ["tbr"],
+        "label": "Attention"
+    },
+    "stress": {
+        "bands": ["betaH", "alpha"],
+        "ratios": ["abr"],
+        "label": "Stress"
+    }
 }
 
 # --- EMOTIV HP FILTER COEFFS ---

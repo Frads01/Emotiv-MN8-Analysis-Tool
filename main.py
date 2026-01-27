@@ -1,7 +1,7 @@
-from tensorflow.python.distribute.multi_worker_util import task_count
-
 from processing import *
 from metrics import *
+from features import *
+import slugify
 
 def load_files():
     root = Tk()
@@ -23,86 +23,75 @@ def load_files():
 
 
 def main():
+    # 1. Caricamento e Preprocessing iniziale
     raw_path, markers_path = load_files()
     task_raw = load_raw(raw_path)
     markers = load_markers(markers_path)
-
     fname = raw_path.split("/")[-1].split(".")[0]
-    
+
+    # Filtro e setup montaggio (include ora EEG + Performance Metrics)
     cleaned_raw = filter(task_raw)
-
     infos_list, cleaned_raws_list = split_record(cleaned_raw, markers)
+
     if len(cleaned_raws_list) <= 2:
-        raise ValueError("Not enough segments. Required format: "
-                         "OPEN-EYES Baseline, CLOSED-EYES Baseline, ..Tasks")
+        raise ValueError("Segmenti insufficienti. Richiesti: Open Baseline, Closed Baseline, Tasks.")
 
-    cleaned_epochs_list = []
+    # 2. Elaborazione Segmenti (Baselines e Tasks)
+    cleaned_epochs_list = [epoch_data(seg) for seg in cleaned_raws_list]
 
-    for task_raw in cleaned_raws_list:
-        task_epochs = epoch_data(task_raw)
-        cleaned_epochs_list.append(task_epochs)
-
-    baseline_open_data = {
+    # Elaborazione delle Baselines
+    baseline_open = {
         'info': infos_list[0],
-        'raw': cleaned_raws_list[0],
         'epochs': cleaned_epochs_list[0]
     }
 
-    baseline_closed_data = {
+    baseline_closed = {
         'info': infos_list[1],
-        'raw': cleaned_raws_list[1],
         'epochs': cleaned_epochs_list[1]
     }
 
-    print(f"\n---- Computing {cst.STEP[baseline_open_data['info']['marker_id']]} bandpowers and ratios... ----")
-    bl_open_bp_ratios, bl_open_stats = calculate_baseline_bp_and_ratios(baseline_open_data)
+    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
+    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
 
-    save_to_json(fname, baseline_open_data['info'],
-                 epoch_bp_and_ratios=bl_open_bp_ratios,
-                 bp_stats=bl_open_stats['bandpower'],
-                 ratio_stats=bl_open_stats['ratio'])
+    for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_bp_stats", blo_bp_s),
+                       ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s)]:
+        save_data_to_file(fname, "baseline_open", name, data, "json")
+        save_data_to_file(fname, "baseline_open", name, data, "csv")
 
-    save_to_csv(fname, baseline_open_data['info'],
-                 epoch_bp_and_ratios=bl_open_bp_ratios,
-                 bp_stats=bl_open_stats['bandpower'],
-                 ratio_stats=bl_open_stats['ratio'])
+    for name, data in [("baseline_closed_bp", blc_bp), ("baseline_closed_bp_stats", blc_bp_s),
+                       ("baseline_closed_ratio", blc_ratio), ("baseline_closed_ratio_stats", blc_ratio_s)]:
+        save_data_to_file(fname, "baseline_closed", name, data, "json")
+        save_data_to_file(fname, "baseline_closed", name, data, "csv")
 
-    print(f"\n---- Computing {cst.STEP[baseline_closed_data['info']['marker_id']]} bandpowers and ratios... ----")
-    bl_closed_bp_ratios, bl_closed_stats = calculate_baseline_bp_and_ratios(baseline_closed_data)
+    # 3. Ciclo sui Task
+    for idx, (info, epochs) in enumerate(zip(infos_list[2:], cleaned_epochs_list[2:])):
+        name_task = f"{slugify.slugify(cst.TASKS[idx + 2])}"
+        print(f"\n---- Processing {cst.TASKS[idx + 2]} ----")
 
-    save_to_json(fname, baseline_closed_data['info'],
-                 epoch_bp_and_ratios=bl_closed_bp_ratios,
-                 bp_stats=bl_closed_stats['bandpower'],
-                 ratio_stats=bl_closed_stats['ratio'])
+        t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
+        t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, t_bp, info)
+        t_metrics = calculate_metrics(blo_bp_s, t_bp, t_ratio, epochs)
 
-    save_to_csv(fname, baseline_closed_data['info'],
-                 epoch_bp_and_ratios=bl_closed_bp_ratios,
-                 bp_stats=bl_closed_stats['bandpower'],
-                 ratio_stats=bl_closed_stats['ratio'])
+        results_map = {
+            f"{name_task}_bp": t_bp,
+            f"{name_task}_bp_stats": t_bp_stats,
+            f"{name_task}_ratio": t_ratio,
+            f"{name_task}_ratio_stats": t_ratio_stats,
 
-    for task_info, task_raw, task_epochs in zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:]):
-        print(f"\n---- Processing {cst.STEP[task_info['marker_id']]} ----")
-        print(f"Computing epoch bandpowers and ratios...")
-        task_bp_and_ratios, task_stats = calculate_task_bp_and_ratios(task_epochs, task_info)
+            f"{name_task}_variations": t_vars,
+            f"{name_task}_variations_stats": t_vars_s,
 
-        print(f"Computing metrics...")
-        metrics_data = calculate_metrics(bl_open_stats, task_bp_and_ratios, task_epochs)
+            # f"{name_task}_cognitive_load": metrics_data[0],
+            # f"{name_task}_stress": metrics_data[1],
+            # f"{name_task}_attention": metrics_data[2]
+        }
 
-        save_to_json(fname, task_info,
-                     epoch_bp_and_ratios=task_bp_and_ratios,
-                     bp_stats=task_stats['bandpower'],
-                     ratio_stats=task_stats['ratio'],
-                     cognitive_load_data=metrics_data[0],
-                     stress_data=metrics_data[1],
-                     attention_data=metrics_data[2])
+        folder = info['label']
+        for name, data in results_map.items():
+            save_data_to_file(fname, name_task, name, data, "json")
+            save_data_to_file(fname, name_task, name, data, "csv")
 
-        save_to_csv(fname, task_info,
-                    epoch_bp_and_ratios=task_bp_and_ratios,
-                    bp_stats=task_stats['bandpower'],
-                    ratio_stats=task_stats['ratio'],
-                    cognitive_load_data=metrics_data[0],
-                    stress_data=metrics_data[1],
-                    attention_data=metrics_data[2])
+        print(f"Export completato per: {name_task}")
 
 
 if __name__ == "__main__":
