@@ -3,7 +3,7 @@ clear; clc;
 
 % 1. Input/Output
 SOURCE_FOLDER = 'Raw_SAM40_MAT'; 
-OUTPUT_ROOT = 'Merged_Preprocessed_DAT_MAT_128';
+OUTPUT_ROOT = 'BP+Notch+StdCh_SAM40_MAT';
 
 % 2. Mappatura Task (Lowercase -> Folder Output)
 keys = {'relax', 'arithmetic', 'stroop', 'mirror_image'};
@@ -19,7 +19,7 @@ TRIAL_DURATION_KEEP = 20; % Secondi da tenere per OGNI trial (centrale)
 SAMPLES_PER_SEGMENT = TARGET_FS * TRIAL_DURATION_KEEP; % 2500 campioni
 
 % Indici Canali (MATLAB 1-based)
-SELECTED_CHANNELS = [10, 25]; 
+SELECTED_CHANNELS = [10, 25]; % T7 e T8
 
 % Parametri Filtri
 BP_FREQ = [1.0, 45.0];    % Hz
@@ -30,14 +30,14 @@ fprintf('--- Configurazione Filtri ---\n');
 
 % 1. Filtro Notch (50-60Hz)
 d_notch_50 = designfilt('bandstopiir', ...
-    'FilterOrder', 2, ...
+    'FilterOrder', 4, ...
     'HalfPowerFrequency1', NOTCH_FREQ(1)-1, ...
     'HalfPowerFrequency2', NOTCH_FREQ(1)+1, ...
     'DesignMethod', 'butter', ...
     'SampleRate', ORIGINAL_FS);
 
 d_notch_60 = designfilt('bandstopiir', ...
-    'FilterOrder', 2, ...
+    'FilterOrder', 4, ...
     'HalfPowerFrequency1', NOTCH_FREQ(2)-1, ...
     'HalfPowerFrequency2', NOTCH_FREQ(2)+1, ...
     'DesignMethod', 'butter', ...
@@ -156,9 +156,9 @@ for t_idx = 1:length(unique_tasks)
                 sig = raw(SELECTED_CHANNELS, :);
                 
                 % 2. Filtri (Notch + BP) su TUTTO il segnale
-                sig = filtfilt(d_notch_60, sig')';
-                sig = filtfilt(d_notch_50, sig')'; 
                 sig = filtfilt(d_bp, sig')';
+                sig = filtfilt(d_notch_50, sig')';
+                sig = filtfilt(d_notch_60, sig')';
                 
                 % 3. Resample (128 -> 125 Hz)
                 [p, q] = rat(TARGET_FS / ORIGINAL_FS);

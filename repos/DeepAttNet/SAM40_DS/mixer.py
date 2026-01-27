@@ -5,8 +5,8 @@ import random
 
 def process_eeg_folders_with_report():
     # --- CONFIGURAZIONE PERCORSI ---
-    base_src_dir = "Merged_Preprocessed_DAT_NPY_128"
-    base_dst_dir = "Mixed_Preprocessed_DAT_NPY_128"
+    base_src_dir = "BP+Notch+StdCh_SAM40_NPY"
+    base_dst_dir = "BP+Notch+StdCh_Merged_SAM40_NPY"
 
     # Cartelle sorgenti
     src_relax = os.path.join(base_src_dir, "Relax")

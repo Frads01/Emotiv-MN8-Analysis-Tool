@@ -2,6 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/mixed_gen.py.iml" filepath="$PROJECT_DIR$/.idea/mixed_gen.py.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/sam40_ds.iml" filepath="$PROJECT_DIR$/.idea/sam40_ds.iml" />
     </modules>
   </component>

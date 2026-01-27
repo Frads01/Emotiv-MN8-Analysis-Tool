@@ -20,7 +20,7 @@ def inspect_npy(file_path):
         data = np.load(file_path)
 
         print("-" * 50)
-        print(f"FILE: {os.path.basename(file_path)}")
+        print(f"FILE: {file_path}")
         print("-" * 50)
 
         # 1. Metadati Strutturali
@@ -139,9 +139,9 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\STEW_DS\STEW_Tri\HighWL\S01.npy"
+    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Arithmetic_sub_1_trial1.npy"
     # winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Stroop_sub_1_trial1.npy"
-    # winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_25_128\Relax\S001.npy"
+    # winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_60_128\Relax\S001.npy"
     # winpath4 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Relax_sub_1_trial1.npy"
 
     inspect_npy(Path(winpath).as_posix())

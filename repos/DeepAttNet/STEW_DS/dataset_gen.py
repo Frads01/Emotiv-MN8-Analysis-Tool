@@ -47,11 +47,11 @@ def process_signal(file_path):
 
         nyquist = 128 / 2
 
+        # 2. Bandpass Filter (1-45 Hz)
+        b_bp, a_bp = scipy.signal.butter(3, [1 / nyquist, 45 / nyquist], btype='band')
+
         b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
         b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
-
-        # 2. Bandpass Filter (1-45 Hz)
-        b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
 
         filtered_signal = np.zeros_like(raw_signal)
         for ch in range(raw_signal.shape[1]):

@@ -1,0 +1,1 @@
+CMakeLists.txt not found in C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS Select CMakeLists.txt

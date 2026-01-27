@@ -13,7 +13,7 @@ import CONSTANTS
 import CONSTANTS as cst
 from tkinter import Tk, filedialog
 from datetime import datetime
-from bp_indexes_and_metrics import PSD
+from metrics import PSD
 
 
 # region Preprocessing

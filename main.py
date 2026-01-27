@@ -1,7 +1,7 @@
 from tensorflow.python.distribute.multi_worker_util import task_count
 
 from processing import *
-from bp_indexes_and_metrics import *
+from metrics import *
 
 def load_files():
     root = Tk()
@@ -83,7 +83,7 @@ def main():
     for task_info, task_raw, task_epochs in zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:]):
         print(f"\n---- Processing {cst.STEP[task_info['marker_id']]} ----")
         print(f"Computing epoch bandpowers and ratios...")
-        task_bp_and_ratios, task_stats = calculate_epoch_bp_and_ratios(task_epochs, task_info)
+        task_bp_and_ratios, task_stats = calculate_task_bp_and_ratios(task_epochs, task_info)
 
         print(f"Computing metrics...")
         metrics_data = calculate_metrics(bl_open_stats, task_bp_and_ratios, task_epochs)

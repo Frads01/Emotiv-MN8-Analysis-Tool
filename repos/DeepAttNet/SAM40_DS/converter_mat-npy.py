@@ -3,8 +3,8 @@ import numpy as np
 import scipy.io
 
 # --- CONFIGURAZIONE ---
-SOURCE_ROOT = "Merged_Preprocessed_DAT_MAT_128"
-DEST_ROOT = "Merged_Preprocessed_DAT_NPY_128"
+SOURCE_ROOT = "BP+Notch+StdCh_SAM40_MAT"
+DEST_ROOT = "BP+Notch+StdCh_SAM40_NPY"
 
 # Costanti di Default (usate se non si riesce a estrarre info dal nome cartella)
 DEFAULT_SAMPLING_RATE = 128

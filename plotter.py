@@ -1,8 +1,20 @@
-import matplotlib.pyplot as plt
+import base64
+import io
+from mailbox import FormatError
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 from scipy.interpolate import make_interp_spline
 import mplcursors
 import os
+import glob
+import tkinter as tk
+from tkinter import filedialog
+
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy import stats
 
 import CONSTANTS as cst
 
@@ -25,7 +37,6 @@ class Plotter:
 
         fig.canvas.manager.set_window_title(f"{cst.STEP[id]} PSD")
         plt.show()
-
 
     def plot_bandpowers(self, results, id, bands=cst.BANDS.keys(), info=None):
         if not cst.PRINT_BANDPOWERS:
@@ -396,25 +407,168 @@ class Plotter:
 
         return
 
+    def plot_distribution(self, data_array, id=None):
+        data = np.random.normal(loc=50, scale=15, size=1000)
+        print(f"Media: {np.mean(data):.2f}")
+        print(f"Deviazione Standard: {np.std(data):.2f}")
 
-    def plot_cognitive_load(self, bands, ratio):
-        if not cst.PRINT_COGNLOAD:
+        plt.figure(figsize=(10, 6))
+
+        sns.histplot(data, kde=True, stat="density", label='Dati Reali', color='skyblue')
+
+        mu, std = stats.norm.fit(data)
+        xmin, xmax = plt.xlim()
+        x = np.linspace(xmin, xmax, 100)
+        p = stats.norm.pdf(x, mu, std)
+
+        plt.plot(x, p, 'r--', linewidth=2, label=f'Fit Normale (mu={mu:.2f}, std={std:.2f})')
+        plt.title(f'{id}')
+        plt.legend()
+        plt.show()
+
+    def plot_combination(self, times, bands, indexes, type=None):
+        if (not cst.PRINT_COGNLOAD and type == 'cognload') or \
+            (not cst.PRINT_ATTENTION and type == 'att') or \
+            (not cst.PRINT_STRESS and type == 'stress'):
             return
 
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
+
+        try:
+            for i, band_data in enumerate(bands):
+                ax1.plot(times, band_data,
+                         linestyle='--',
+                         alpha=0.7,
+                         label=f'{cst.METRICS_NAMES[type][0][i]}')
+        except TypeError:
+            ax1.plot(times, bands, linestyle='--', color='gray', label=f'{cst.METRICS_NAMES[type][0]}')
+
+        ax1.set_ylabel("Variation (%)")
+        ax1.set_title("Bands (Reference)")
+        ax1.grid(True, which='both', linestyle=':', alpha=0.6)
+        ax1.legend(loc='upper right')
+
+        try:
+            for i, index_data in enumerate(indexes):
+                ax2.plot(times, index_data,
+                         linewidth=2,
+                         label=f'{cst.METRICS_NAMES[type][1][i]}')
+        except TypeError:
+            ax2.plot(times, indexes, linewidth=2, color='blue', label=f'{cst.METRICS_NAMES[type][1]}')
+
+        ax2.set_xlabel("Time (s)")
+        ax2.set_ylabel("Value")
+        ax2.set_title("Indexes")
+        ax2.grid(True, which='both', linestyle='-', alpha=0.3)
+        ax2.legend(loc='upper right')
+
+        title = ""
+        match type:
+            case "cognload":
+                title = "Cognitive Load"
+            case "att":
+                title = "Attention"
+            case "stress":
+                title = "Stress"
+
+        plt.suptitle(f"{title}")
+        plt.tight_layout()
+        plt.show()
 
 
-        return
+def parse_csv(contents, header_row=1):
+    def parse_csv_to_dict(filepath, header_row=1):
+        try:
+            return pd.read_csv(filepath, header=header_row).to_dict(orient='list')
+
+        except Exception as e:
+            raise e
+
+    if contents is None:
+        return None
+    try:
+        content_type, content_string = contents.split(',')
+        decoded = base64.b64decode(content_string)
+        s = io.StringIO(decoded.decode('utf-8', errors='ignore'))
+        return parse_csv_to_dict(s, header_row=header_row)
+    except Exception as e:
+        raise e
+
+def process_data(emo_csvs, res_csvs):
+
+    emo_data, res_data = {}, {}
+
+    for p in emo_csvs:
+        p = str(p)
+        if "intervalMarker" in os.path.basename(p):
+            key, h_row = 'markers', 0
+        else:
+            key, h_row = 'data', 1
+
+        emo_data[key] = pd.read_csv(p, header=h_row)
+
+    for p in res_csvs:
+        p = str(p)
+        fn = os.path.basename(p)
+        vn = os.path.splitext(fn)[0]
+        res_data[vn] = pd.read_csv(p, header=h_row)
+
+    return emo_data, res_data
+
+# -----------------
+
+def main():
+    root = tk.Tk()
+    root.withdraw()
+    plot = Plotter()
+
+    # emofolder = filedialog.askdirectory(title="Select Emotiv folder")
+    # resfolder = filedialog.askdirectory(title="Select Result folder")
+
+    emofolder = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\records\AIO-stroop_251222_163940"
+    resfolder = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\RESULTS\record_20251222_163633_MN8_413186_2025\csv"
+
+    if emofolder and resfolder:
+        emo_csvs = list(Path(emofolder).rglob('*.csv'))
+        res_csvs = list(Path(resfolder).rglob('*.csv'))
+
+        if emo_csvs and res_csvs:
+            print(f"Found {len(emo_csvs) + len(res_csvs)} .csv file:")
+            for file in emo_csvs + res_csvs:
+                print(f"- {file}")
+        else:
+            raise FileNotFoundError(".csv not found.")
+
+    else:
+        raise FileNotFoundError(emofolder, resfolder)
+
+    emo_data, res_data = process_data(emo_csvs, res_csvs)
+
+    # for k, v in res_data.items():
+    #     for h, c in v.items():
+    #         if isinstance(c, pd.Series):
+    #             plot.plot_distribution(c[1], id=h)
+    #         else:
+    #             plot.plot_distribution(c, id=h)
+
+    # Plot Cognitive Load
+    cl_res = {k: v for k, v in res_data.items() if k.endswith('cognitive_load')}
+    for k, v in cl_res.items():
+        print(f"{k}, {v}")
+
+    # Plot Attention
+    att_res = {k: v for k, v in res_data.items() if k.endswith('attention')}
+    for k, v in att_res.items():
+        print(f"{k}, {v}")
+
+    # Plot Stress
+    stress_res = {k: v for k, v in res_data.items() if k.endswith('stress')}
+    for k, v in stress_res.items():
+        print(f"{k}, {v}")
 
 
-    def plot_attention(self):
-        if not cst.PRINT_ATTENTION:
-            return
-
-        return
+    return
 
 
-    def plot_stress(self):
-        if not cst.PRINT_STRESS:
-            return
-
-        return
+if __name__ == "__main__":
+    main()

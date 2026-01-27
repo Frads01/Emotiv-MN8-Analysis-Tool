@@ -12,7 +12,7 @@ STEP = {
 SAMPLING_FREQ_HZ = 128.0            # Frequenza di campionamento MN8
 
 EPOCH_SEC = 2.0                                         # Lunghezza epoca in secondi
-STEP_SEC = 0.25                                            # Slide epoca in secondi
+STEP_SEC = 1.0                                            # Slide epoca in secondi
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC                      # Overlap epoca in secondi
 
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
@@ -31,9 +31,9 @@ REJECT_VOLT_V = 100e-6              # Soglia di rejection epoche
 
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
-SMOOTH_WINDOW_LEN = 7               # N epoche su cui effettuare lo smoothing (pref numeri dispari)
+SMOOTH_DATA = True
+SMOOTH_WINDOW_LEN = 5               # N epoche su cui effettuare lo smoothing (pref numeri dispari)
 SMOOTH_MODE = "median"                  # ("sma", "ema", "median", "sg", "lowess")
-IS_SMOOTH_PLOT = True
 
 AVG_BY_CHAN = False                 # Bool per calcolare combinazione ratios
                                     # TRUE -> ratio = media delle ratio per canale
@@ -42,12 +42,15 @@ AVG_BY_CHAN = False                 # Bool per calcolare combinazione ratios
 # Azzera valori negativi per ERDS
 ZERO_NEGATIVE_VALUES = True
 
+# Normalizzazione logaritmica
+IS_LOG = False
+
 # Bools per stampare grafici
 INTERPOLATE_GRAPHS = True
-PRINT_PSD = True
-PRINT_BANDPOWERS = True
-PRINT_RATIO = True
-PRINT_ERDS = True
+PRINT_PSD = False
+PRINT_BANDPOWERS = False
+PRINT_RATIO = False
+PRINT_ERDS = False
 
 PRINT_COGNLOAD = True
 PRINT_ATTENTION = True
@@ -70,6 +73,22 @@ RATIOS = {
     'tbr': ('theta', 'beta'),
     'ei': ('alpha', 'betaH', 'theta'),
     'abr': ('alpha', 'betaH'),
+}
+
+# --- METRICS NAMES ---
+METRICS_NAMES = {
+    "cognload": (
+        ("Theta_T7", "Theta_T8",),
+        ("Task Load Index",)
+    ),
+    "att": (
+        ("BetaH_T7", "BetaH_T8",),
+        ("Theta Beta Ratio","Beta Theta Ratio",)
+    ),
+    "stress": (
+        ("BetaH_T7", "BetaH_T8",),
+        ("Alpha Beta Ratio","Beta Alpha Ratio",)
+    ),
 }
 
 # --- EMOTIV HP FILTER COEFFS ---
