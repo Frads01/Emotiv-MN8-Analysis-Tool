@@ -9,37 +9,39 @@ def load_files():
     root.call('wm', 'attributes', '.', '-topmost', True)
 
     print("Select raw_full EDF file: ", end="")
-    raw_path = filedialog.askopenfilename(title="Select EDF", filetypes=[("EDF files", "*.edf")])
-    if not raw_path:
+    raw_path_edf = filedialog.askopenfilename(title="Select Raw EDF", filetypes=[("EDF files", "*.edf")])
+    if not raw_path_edf:
         raise ValueError("Raw file is required")
-    print(f"{raw_path}")
+    print(f"{raw_path_edf}")
 
     print("Select markers CSV file: ", end="")
-    markers_path = filedialog.askopenfilename(title="Select Markers", filetypes=[("CSV files", "*.csv")])
+    markers_path = filedialog.askopenfilename(title="Select Markers CSV", filetypes=[("CSV files", "*.csv")])
     if not markers_path:
         raise ValueError("Markers file is required")
     print(f"{markers_path}")
-    return raw_path, markers_path
+    return raw_path_edf, markers_path
 
 
 def main():
-    # 1. Caricamento e Preprocessing iniziale
-    raw_path, markers_path = load_files()
-    task_raw = load_raw(raw_path)
+    # 1. Loading and Initial Preprocessing
+    raw_path_edf, markers_path = load_files()
+    task_raw = load_raw(raw_path_edf)
     markers = load_markers(markers_path)
-    fname = raw_path.split("/")[-1].split(".")[0]
 
-    # Filtro e setup montaggio (include ora EEG + Performance Metrics)
+    fname = raw_path_edf.split("/")[-2]
+    save_path = "/".join(raw_path_edf.split("/")[:-1])
+
+    # Filter and montage setup (includes EEG + Performance Metrics)
     cleaned_raw = filter(task_raw)
     infos_list, cleaned_raws_list = split_record(cleaned_raw, markers)
 
     if len(cleaned_raws_list) <= 2:
-        raise ValueError("Segmenti insufficienti. Richiesti: Open Baseline, Closed Baseline, Tasks.")
+        raise ValueError("Insufficient segments. Required: Open Baseline, Closed Baseline, Tasks.")
 
-    # 2. Elaborazione Segmenti (Baselines e Tasks)
+    # 2. Segment Processing (Baselines and Tasks)
     cleaned_epochs_list = [epoch_data(seg) for seg in cleaned_raws_list]
 
-    # Elaborazione delle Baselines
+    # Baseline processing
     baseline_open = {
         'info': infos_list[0],
         'epochs': cleaned_epochs_list[0]
@@ -55,22 +57,22 @@ def main():
 
     for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_bp_stats", blo_bp_s),
                        ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s)]:
-        save_data_to_file(fname, "baseline_open", name, data, "json")
-        save_data_to_file(fname, "baseline_open", name, data, "csv")
+        save_data_to_file(save_path, "baseline_open", name, data, "json")
+        save_data_to_file(save_path, "baseline_open", name, data, "csv")
 
     for name, data in [("baseline_closed_bp", blc_bp), ("baseline_closed_bp_stats", blc_bp_s),
                        ("baseline_closed_ratio", blc_ratio), ("baseline_closed_ratio_stats", blc_ratio_s)]:
-        save_data_to_file(fname, "baseline_closed", name, data, "json")
-        save_data_to_file(fname, "baseline_closed", name, data, "csv")
+        save_data_to_file(save_path, "baseline_closed", name, data, "json")
+        save_data_to_file(save_path, "baseline_closed", name, data, "csv")
 
-    # 3. Ciclo sui Task
+    # 3. Task Loop
     for idx, (info, epochs) in enumerate(zip(infos_list[2:], cleaned_epochs_list[2:])):
         name_task = f"{slugify.slugify(cst.TASKS[idx + 2])}"
         print(f"\n---- Processing {cst.TASKS[idx + 2]} ----")
 
         t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
         t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, t_bp, info)
-        t_metrics = calculate_metrics(blo_bp_s, t_bp, t_ratio, epochs)
+        t_metrics = Metrics().calculate_metrics(blo_bp_s, t_bp, t_ratio)
 
         results_map = {
             f"{name_task}_bp": t_bp,
@@ -81,17 +83,16 @@ def main():
             f"{name_task}_variations": t_vars,
             f"{name_task}_variations_stats": t_vars_s,
 
-            # f"{name_task}_cognitive_load": metrics_data[0],
-            # f"{name_task}_stress": metrics_data[1],
-            # f"{name_task}_attention": metrics_data[2]
+            f"1_{name_task}_cognitive_load": t_metrics["cognload"],
+            f"2_{name_task}_stress": t_metrics["stress"],
+            f"3_{name_task}_attention": t_metrics["att"]
         }
 
-        folder = info['label']
         for name, data in results_map.items():
-            save_data_to_file(fname, name_task, name, data, "json")
-            save_data_to_file(fname, name_task, name, data, "csv")
+            save_data_to_file(save_path, name_task, name, data, "json")
+            save_data_to_file(save_path, name_task, name, data, "csv")
 
-        print(f"Export completato per: {name_task}")
+        print(f"Export completed for: {name_task}")
 
 
 if __name__ == "__main__":

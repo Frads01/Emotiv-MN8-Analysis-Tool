@@ -1,573 +1,344 @@
-import base64
-import io
-from mailbox import FormatError
-from pathlib import Path
-
-import numpy as np
+import os
 import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
 from scipy.interpolate import make_interp_spline
 import mplcursors
-import os
-import glob
 import tkinter as tk
 from tkinter import filedialog
-
-import matplotlib.pyplot as plt
-import seaborn as sns
-from scipy import stats
-
 import CONSTANTS as cst
+
+
+def _setup_ax(ax, title, ylabel, xlabel='Time (s)'):
+    ax.set_title(title)
+    ax.set_ylabel(ylabel)
+    ax.set_xlabel(xlabel)
+    ax.grid(True, alpha=0.3)
+    ax.legend()
+
+
+def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=False):
+    """Helper to plot lines with optional spline interpolation."""
+    if interp and len(x) > 3:
+        try:
+            xs = np.linspace(x.min(), x.max(), 300)
+            spline = make_interp_spline(x, y, k=2)
+            ys = spline(xs)
+            line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
+            return line
+        except Exception:
+            pass  # Fallback if spline fails
+
+    line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
+    return line
+
 
 class Plotter:
     def __init__(self, save_dir=None):
         self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
         os.makedirs(self.save_dir, exist_ok=True)
 
-    def plot_psd(self, psd, id):
-        if not cst.PRINT_PSD:
-            return
-
-        fig = psd.plot(
-            picks="eeg",
-            exclude="bads",
-            average=True,
-            amplitude=False,
-            dB=False,
-        )
-
-        fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} PSD")
+    def plot_psd(self, psd, task_name):
+        if not cst.PRINT_PSD: return
+        fig = psd.plot(picks="eeg", exclude="bads", average=True, amplitude=False, show=False)
+        fig.canvas.manager.set_window_title(f"{task_name} PSD")
         plt.show()
 
-    def plot_bandpowers(self, results, id, bands=cst.BANDS.keys(), info=None):
-        if not cst.PRINT_BANDPOWERS:
-            return
+    def plot_bandpowers(self, results, task_name):
+        if not cst.PRINT_BANDPOWERS: return
 
-        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14, 6))
-        lines_to_cursor = []
+        fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
+        times = np.array([e['start_timestamp_rel'] for e in results])
 
-        x = np.array([epoch['start_timestamp_rel'] for epoch in results])
-        x_min, x_max = x.min(), x.max()
+        for ax, ch in zip(axes, ['T7', 'T8']):
+            lines = []
+            for band in cst.BANDS.keys():
+                y = np.array([e['bandpower'][ch][band] for e in results]) * 1e12
+                l = _plot_line(ax, times, y, label=band, interp=cst.INTERPOLATE_GRAPHS)
+                lines.append(l)
 
-        # T7
-        for band in bands:
-            y = np.array([epoch['bandpower']['T7'][band] for epoch in results]) * 1e12
-            if cst.INTERPOLATE_GRAPHS:
-                xs = np.linspace(x.min(), x.max(), 300)
-                spline = make_interp_spline(x, y, k=3)
-                ys = spline(xs)
-                line, = ax1.plot(xs, ys, label=band)
-            else:
-                line, = ax1.plot(x, y, label=band)
-            lines_to_cursor.append(line)
+            _setup_ax(ax, f'{ch} Bandpowers', 'Power (uV^2/Hz)')
+            mplcursors.cursor(lines, hover=True).connect("add", lambda sel: sel.annotation.set_text(
+                f"{sel.artist.get_label()}: {sel.target[1]:.2e}"))
 
-        ax1.set_xlabel('Time (s)')
-        ax1.set_ylabel('Power (uV^2/Hz)')
-        ax1.set_title(f'T7 Bandpowers')
-        ax1.legend()
-        ax1.grid(True, alpha=0.3)
-
-        ax1.set_xlim(x_min, x_max)
-        xticks = np.linspace(x_min, x_max, 7)
-        ax1.set_xticks(xticks)
-        ax1.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-        # T8
-        for band in bands:
-            y = np.array([epoch['bandpower']['T8'][band] for epoch in results]) * 1e12
-            if cst.INTERPOLATE_GRAPHS:
-                xs = np.linspace(x.min(), x.max(), 300)
-                spline = make_interp_spline(x, y, k=3)
-                ys = spline(xs)
-                line, = ax2.plot(xs, ys, label=band)
-            else:
-                line, = ax2.plot(x, y, label=band)
-            lines_to_cursor.append(line)
-
-        ax2.set_xlabel('Time (s)')
-        ax2.set_ylabel('Power (uV^2/Hz)')
-        ax2.set_title(f'T8 Bandpowers')
-        ax2.legend()
-        ax2.grid(True, alpha=0.3)
-        ax2.set_xlim(x_min, x_max)
-        xticks = np.linspace(x_min, x_max, 7)
-        ax2.set_xticks(xticks)
-        ax2.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-        cursor = mplcursors.cursor(lines_to_cursor, hover=True)
-        
-        @cursor.connect("add")
-        def on_add(sel):
-            x_val = sel.target[0]
-            y_val = sel.target[1]
-            sel.annotation.set(
-                text=f"{sel.artist.get_label()}\nx: {x_val:.2f}s\ny: {y_val:.4e}",
-                fontsize=9
-            )
-            sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
-
+        fig.suptitle(f"{task_name} - Bandpowers")
         plt.tight_layout()
-        fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} Bandpowers")
-
-        # Save figure
-        filename = f"bandpowers_step{id}.png"
-        filepath = os.path.join(self.save_dir, filename)
-        fig.savefig(filepath, dpi=300, bbox_inches='tight')
-
+        fig.savefig(os.path.join(self.save_dir, f"bp_{task_name}.png"))
         plt.show()
 
-        return
+    def plot_ratios(self, results, task_name):
+        if not cst.PRINT_RATIO: return
 
-    def plot_ratios(self, results, id, ratios=cst.RATIOS.keys(), info=None):
-        if not cst.PRINT_RATIO:
-            return
+        times = np.array([e['start_timestamp_rel'] for e in results])
 
-        x = np.array([epoch['start_timestamp_rel'] for epoch in results])
-        x_min, x_max = x.min(), x.max()
+        for ratio in cst.RATIOS.keys():
+            fig, axes = plt.subplots(3, 1, figsize=(12, 10), sharex=True)
 
-        if cst.INTERPOLATE_GRAPHS:
-            xs = np.linspace(x.min(), x.max(), 300)
-        else:
-            xs = x
-
-        # Una figura per ogni ratio
-        for ratio in ratios:
-            fig, (ax_t7, ax_t8, ax_avg) = plt.subplots(3, 1, figsize=(14, 10))
-            lines_to_cursor = []
-
-            # T7
-            ax_t7_bands = ax_t7.twinx()
-
-            bands_t7 = {
-                band: np.array([epoch['bandpower']['T7'][band] for epoch in results])
-                for band in cst.RATIOS[ratio]
-            }
-
-            for band in cst.RATIOS[ratio]:
-                if cst.INTERPOLATE_GRAPHS:
-                    spline = make_interp_spline(x, bands_t7[band], k=3)
-                    ys = spline(xs)
-                else:
-                    ys = bands_t7[band]
-                ax_t7_bands.plot(xs, ys, label=band, alpha=0.3, linestyle='--')
-
-            y_ratio_t7 = np.array([epoch['ratios']['T7'][ratio] for epoch in results])
-            if cst.INTERPOLATE_GRAPHS:
-                spline = make_interp_spline(x, y_ratio_t7, k=3)
-                ys_ratio_t7 = spline(xs)
-            else:
-                ys_ratio_t7 = y_ratio_t7
-            line_ratio_t7, = ax_t7.plot(xs, ys_ratio_t7, label=f'{ratio.upper()} T7', color='blue', linewidth=2)
-            lines_to_cursor.append(line_ratio_t7)
-
-            ax_t7.set_xlabel('Time (s)')
-            ax_t7.set_ylabel('Ratio')
-            ax_t7_bands.set_ylabel('Power', alpha=0.5)
-            ax_t7.set_title(f'T7 - {ratio.upper()}')
-            lines1, labels1 = ax_t7.get_legend_handles_labels()
-            lines2, labels2 = ax_t7_bands.get_legend_handles_labels()
-            ax_t7.legend(lines1 + lines2, labels1 + labels2)
-            ax_t7.grid(True, alpha=0.3)
-            ax_t7.set_xlim(x_min, x_max)
-            xticks = np.linspace(x_min, x_max, 7)
-            ax_t7.set_xticks(xticks)
-            ax_t7.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-            # T8
-            ax_t8_bands = ax_t8.twinx()
-
-            bands_t8 = {
-                band: np.array([epoch['bandpower']['T8'][band] for epoch in results])
-                for band in cst.RATIOS[ratio]
-            }
-
-            for band in cst.RATIOS[ratio]:
-                if cst.INTERPOLATE_GRAPHS:
-                    spline = make_interp_spline(x, bands_t8[band], k=3)
-                    ys = spline(xs)
-                else:
-                    ys = bands_t8[band]
-                ax_t8_bands.plot(xs, ys, label=band, alpha=0.3, linestyle='--')
-
-            y_ratio_t8 = np.array([epoch['ratios']['T8'][ratio] for epoch in results])
-            if cst.INTERPOLATE_GRAPHS:
-                spline = make_interp_spline(x, y_ratio_t8, k=3)
-                ys_ratio_t8 = spline(xs)
-            else:
-                ys_ratio_t8 = y_ratio_t8
-            line_ratio_t8, = ax_t8.plot(xs, ys_ratio_t8, label=f'{ratio.upper()} T8', color='orange', linewidth=2)
-            lines_to_cursor.append(line_ratio_t8)
-
-            ax_t8.set_xlabel('Time (s)')
-            ax_t8.set_ylabel('Ratio')
-            ax_t8_bands.set_ylabel('Power (V^2/Hz)', alpha=0.5)
-            ax_t8.set_title(f'T8 - {ratio.upper()}')
-            lines1, labels1 = ax_t8.get_legend_handles_labels()
-            lines2, labels2 = ax_t8_bands.get_legend_handles_labels()
-            ax_t8.legend(lines1 + lines2, labels1 + labels2)
-            ax_t8.grid(True, alpha=0.3)
-            ax_t8.set_xlim(x_min, x_max)
-            xticks = np.linspace(x_min, x_max, 7)
-            ax_t8.set_xticks(xticks)
-            ax_t8.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
+            # T7 and T8
+            for i, ch in enumerate(['T7', 'T8']):
+                y = np.array([e['ratios'][ch][ratio] for e in results])
+                _plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
+                                color='tab:blue' if i == 0 else 'tab:orange', interp=cst.INTERPOLATE_GRAPHS)
+                _setup_ax(axes[i], f'{ch} - {ratio.upper()}', 'Ratio')
 
             # AVG
-            # Curve T7 e T8 tratteggiate con alpha=0.3
-            ax_avg.plot(xs, ys_ratio_t7, label=f'{ratio.upper()} T7', color='blue', linewidth=1, linestyle='--', alpha=0.3)
-            ax_avg.plot(xs, ys_ratio_t8, label=f'{ratio.upper()} T8', color='orange', linewidth=1, linestyle='--', alpha=0.3)
+            y_avg = np.array([e['ratios']['avg'][ratio] for e in results])
+            _plot_line(axes[2], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red',
+                            interp=cst.INTERPOLATE_GRAPHS)
+            _setup_ax(axes[2], f'Average - {ratio.upper()}', 'Ratio')
 
-            # Curva AVG in rosso
-            y_ratio_avg = np.array([epoch['ratios']['avg'][ratio] for epoch in results])
-            if cst.INTERPOLATE_GRAPHS:
-                spline = make_interp_spline(x, y_ratio_avg, k=3)
-                ys_ratio_avg = spline(xs)
-            else:
-                ys_ratio_avg = y_ratio_avg
-            line_ratio_avg, = ax_avg.plot(xs, ys_ratio_avg, label=f'{ratio.upper()} AVG', color='red', linewidth=2)
-            lines_to_cursor.append(line_ratio_avg)
-
-            ax_avg.set_xlabel('Time (s)')
-            ax_avg.set_ylabel('Ratio')
-            ax_avg.set_title(f'AVG - {ratio.upper()}')
-            ax_avg.legend()
-            ax_avg.grid(True, alpha=0.3)
-            ax_avg.set_xlim(x_min, x_max)
-            xticks = np.linspace(x_min, x_max, 7)
-            ax_avg.set_xticks(xticks)
-            ax_avg.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-            cursor = mplcursors.cursor(lines_to_cursor, hover=True)
-
-            @cursor.connect("add")
-            def on_add(sel):
-                x_val = sel.target[0]
-                y_val = sel.target[1]
-                sel.annotation.set(
-                    text=f"{sel.artist.get_label()}\nx: {x_val:.2f}s\ny: {y_val:.4e}",
-                    fontsize=9
-                )
-                sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
-
-            fig.tight_layout()
-            fig.canvas.manager.set_window_title(f"{cst.TASKS[id]} - {ratio.upper()}")
-
-            # Salva il plot
-            save_path = os.path.join(self.save_dir, f'ratio_{ratio}_step{id}.png')
-            fig.savefig(save_path, dpi=300, bbox_inches='tight')
-
+            fig.suptitle(f"{task_name} - {ratio.upper()}")
+            plt.tight_layout()
+            fig.savefig(os.path.join(self.save_dir, f"ratio_{ratio}_{task_name}.png"))
             plt.show()
 
-        return
+    def plot_variations(self, results, task_name, bl_stats=None):
+        if not cst.PRINT_ERDS and __name__ != "__main__": return
 
-    def plot_erds(self, erds, baseline_global, epoch_bp, bands=cst.BANDS.keys()):
-        if not cst.PRINT_ERDS:
-            return
+        fig, axes = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
+        times = np.array([e['start_timestamp_rel'] for e in results])
 
-        x = np.array([epoch['start_timestamp_rel'] for epoch in epoch_bp])
-        x_min, x_max = x.min(), x.max()
+        for ax, ch in zip(axes, ['T7', 'T8']):
+            lines = []
+            for band in cst.BANDS.keys():
+                y = np.array([e['variations'][ch][band] for e in results]) * 1e12
+                l = _plot_line(ax, times, y, label=band, interp=cst.INTERPOLATE_GRAPHS)
+                lines.append(l)
 
-            
-        for idx, band in enumerate(bands):
-            fig, (ax_t7, ax_t8) = plt.subplots(2, 1, figsize=(14, 6))
-            lines_to_cursor = []
+                # Optional: Plot Baseline Reference line (usually 0 for variations)
+                if bl_stats:
+                    ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
 
-            # T7
-            ax_t7_bands = ax_t7.twinx()
+            _setup_ax(ax, f'{ch} - Variations (%)', 'Variation (%)')
 
-            y_erds_t7 = np.array([epoch[band]['T7'] for epoch in erds])
-            y_bp_t7 = np.array([epoch['bandpower']['T7'][band] for epoch in epoch_bp])
+            cursor = mplcursors.cursor(lines, hover=True)
+            cursor.connect("add", lambda sel: sel.annotation.set_text(
+                f"{sel.artist.get_label()}\nx: {sel.target[0]:.1f}s\ny: {sel.target[1]:.1f}%"))
 
-            if cst.INTERPOLATE_GRAPHS:
-                xs = np.linspace(x.min(), x.max(), 300)
-                spline_erds_t7 = make_interp_spline(x, y_erds_t7, k=3)
-                ys_erds_t7 = spline_erds_t7(xs)
-                line_erds_t7, = ax_t7.plot(xs, ys_erds_t7, label=f'Variations {band}', color='red', linewidth=2)
-
-                spline_bp_t7 = make_interp_spline(x, y_bp_t7, k=3)
-                ys_bp_t7 = spline_bp_t7(xs)
-                line_bp_t7, = ax_t7_bands.plot(xs, ys_bp_t7, label=f'{band} power', alpha=0.3, linestyle='--')
-            else:
-                line_erds_t7, = ax_t7.plot(x, y_erds_t7, label=f'Variations {band}', color='red', linewidth=2)
-                line_bp_t7, = ax_t7_bands.plot(x, y_bp_t7, label=f'{band} power', alpha=0.3, linestyle='--')
-
-            lines_to_cursor.append(line_erds_t7)
-            lines_to_cursor.append(line_bp_t7)
-            ax_t7_bands.axhline(y=baseline_global['T7'][band]['median'], label=f'Baseline {band}', alpha=0.3, linestyle='--', color='green')
-
-            ax_t7.set_xlabel('Time (s)')
-            ax_t7.set_ylabel('Variations (%)')
-            ax_t7_bands.set_ylabel('Power (V^2/Hz)', alpha=0.5)
-            ax_t7.set_title(f'T7 - {band.upper()} Variations')
-            lines1, labels1 = ax_t7.get_legend_handles_labels()
-            lines2, labels2 = ax_t7_bands.get_legend_handles_labels()
-            ax_t7.legend(lines1 + lines2, labels1 + labels2)
-            ax_t7.grid(True, alpha=0.3)
-
-            ax_t7.set_xlim(x_min, x_max)
-            xticks = np.linspace(x_min, x_max, 7)
-            ax_t7.set_xticks(xticks)
-            ax_t7.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-            baseline_val_t7 = baseline_global['T7'][band]['median']
-            ax_t7_bands.axhline(y=0, alpha=0)
-            fig.canvas.draw()
-            current_yticks_t7 = [t for t in ax_t7_bands.get_yticks()]
-            min_dist = (max(current_yticks_t7) - min(current_yticks_t7)) * 0.1 if current_yticks_t7 else 0
-            if all(abs(t - baseline_val_t7) > min_dist for t in current_yticks_t7):
-                new_yticks_t7 = sorted(current_yticks_t7 + [baseline_val_t7])
-                ax_t7_bands.set_yticks(new_yticks_t7)
-            
-            ax_t7_bands.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.2e}'))
-            fig.canvas.draw()
-            for label in ax_t7_bands.get_yticklabels():
-                try:
-                    val = float(label.get_text().replace('−', '-').replace('×10', 'e').replace('^', ''))
-                    if abs(val - baseline_val_t7) / max(abs(baseline_val_t7), 1e-15) < 0.01:
-                        label.set_fontweight('bold')
-                        label.set_color('green')
-                except:
-                    pass
-
-            # T8
-            ax_t8_bands = ax_t8.twinx()
-
-            y_erds_t8 = np.array([epoch[band]['T8'] for epoch in erds])
-            y_bp_t8 = np.array([epoch['bandpower']['T8'][band] for epoch in epoch_bp])
-
-            if cst.INTERPOLATE_GRAPHS:
-                xs = np.linspace(x.min(), x.max(), 300)
-                spline_erds_t8 = make_interp_spline(x, y_erds_t8, k=3)
-                ys_erds_t8 = spline_erds_t8(xs)
-                line_erds_t8, = ax_t8.plot(xs, ys_erds_t8, label=f'Variations {band}', color='red', linewidth=2)
-
-                spline_bp_t8 = make_interp_spline(x, y_bp_t8, k=3)
-                ys_bp_t8 = spline_bp_t8(xs)
-                line_bp_t8, = ax_t8_bands.plot(xs, ys_bp_t8, label=f'{band} power', alpha=0.3, linestyle='--')
-            else:
-                line_erds_t8, = ax_t8.plot(x, y_erds_t8, label=f'Variations {band}', color='red', linewidth=2)
-                line_bp_t8, = ax_t8_bands.plot(x, y_bp_t8, label=f'{band} power', alpha=0.3, linestyle='--')
-
-            lines_to_cursor.append(line_erds_t8)
-            lines_to_cursor.append(line_bp_t8)
-            ax_t8_bands.axhline(y=baseline_global['T8'][band]['median'], label=f'Baseline {band}', alpha=0.3, linestyle='--', color='green')
-
-            ax_t8.set_xlabel('Time (s)')
-            ax_t8.set_ylabel('Variations (%)')
-            ax_t8_bands.set_ylabel('Power (V^2/Hz)', alpha=0.5)
-            ax_t8.set_title(f'T8 - {band.upper()} Variations')
-            lines1, labels1 = ax_t8.get_legend_handles_labels()
-            lines2, labels2 = ax_t8_bands.get_legend_handles_labels()
-            ax_t8.legend(lines1 + lines2, labels1 + labels2)
-            ax_t8.grid(True, alpha=0.3)
-
-            ax_t8.set_xlim(x_min, x_max)
-            xticks = np.linspace(x_min, x_max, 7)
-            ax_t8.set_xticks(xticks)
-            ax_t8.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.1f}'))
-
-            baseline_val_t8 = baseline_global['T8'][band]['median']
-            fig.canvas.draw()
-            current_yticks_t8 = [t for t in ax_t8_bands.get_yticks()]
-            min_dist = (max(current_yticks_t8) - min(current_yticks_t8)) * 0.1 if current_yticks_t8 else 0
-            if all(abs(t - baseline_val_t8) > min_dist for t in current_yticks_t8):
-                new_yticks_t8 = sorted(current_yticks_t8 + [baseline_val_t8])
-                ax_t8_bands.set_yticks(new_yticks_t8)
-            
-            ax_t8_bands.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, p: f'{v:.2e}'))
-            fig.canvas.draw()
-            for label in ax_t8_bands.get_yticklabels():
-                try:
-                    val = float(label.get_text().replace('−', '-').replace('×10', 'e').replace('^', ''))
-                    if abs(val - baseline_val_t8) / max(abs(baseline_val_t8), 1e-15) < 0.01:
-                        label.set_fontweight('bold')
-                        label.set_color('green')
-                except:
-                    pass
-            
-            cursor = mplcursors.cursor(lines_to_cursor, hover=True)
-            
-            @cursor.connect("add")
-            def on_add(sel):
-                x_val = sel.target[0]
-                y_val = sel.target[1]
-                sel.annotation.set(
-                    text=f"{sel.artist.get_label()}\nx: {x_val:.2f}s\ny: {y_val:.4e}",
-                    fontsize=9
-                )
-                sel.annotation.get_bbox_patch().set(fc="white", alpha=0.9)
-
-            fig.tight_layout()
-            fig.canvas.manager.set_window_title(f'Variations - {band.upper()}')
-
-            # Save figure
-            filename = f"erds_{band}.png"
-            filepath = os.path.join(self.save_dir, filename)
-            fig.savefig(filepath, dpi=300, bbox_inches='tight')
-
-            plt.show()
-
-        return
-
-    def plot_distribution(self, data_array, id=None):
-        data = np.random.normal(loc=50, scale=15, size=1000)
-        print(f"Media: {np.mean(data):.2f}")
-        print(f"Deviazione Standard: {np.std(data):.2f}")
-
-        plt.figure(figsize=(10, 6))
-
-        sns.histplot(data, kde=True, stat="density", label='Dati Reali', color='skyblue')
-
-        mu, std = stats.norm.fit(data)
-        xmin, xmax = plt.xlim()
-        x = np.linspace(xmin, xmax, 100)
-        p = stats.norm.pdf(x, mu, std)
-
-        plt.plot(x, p, 'r--', linewidth=2, label=f'Fit Normale (mu={mu:.2f}, std={std:.2f})')
-        plt.title(f'{id}')
-        plt.legend()
-        plt.show()
-
-    def plot_combination(self, times, bands, indexes, type=None):
-        if (not cst.PRINT_COGNLOAD and type == 'cognload') or \
-            (not cst.PRINT_ATTENTION and type == 'att') or \
-            (not cst.PRINT_STRESS and type == 'stress'):
-            return
-
-        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8), sharex=True)
-
-        try:
-            for i, band_data in enumerate(bands):
-                ax1.plot(times, band_data,
-                         linestyle='--',
-                         alpha=0.7,
-                         label=f'{cst.METRICS_CONFIG[type][0][i]}')
-        except TypeError:
-            ax1.plot(times, bands, linestyle='--', color='gray', label=f'{cst.METRICS_CONFIG[type][0]}')
-
-        ax1.set_ylabel("Variation (%)")
-        ax1.set_title("Bands (Reference)")
-        ax1.grid(True, which='both', linestyle=':', alpha=0.6)
-        ax1.legend(loc='upper right')
-
-        try:
-            for i, index_data in enumerate(indexes):
-                ax2.plot(times, index_data,
-                         linewidth=2,
-                         label=f'{cst.METRICS_CONFIG[type][1][i]}')
-        except TypeError:
-            ax2.plot(times, indexes, linewidth=2, color='blue', label=f'{cst.METRICS_CONFIG[type][1]}')
-
-        ax2.set_xlabel("Time (s)")
-        ax2.set_ylabel("Value")
-        ax2.set_title("Indexes")
-        ax2.grid(True, which='both', linestyle='-', alpha=0.3)
-        ax2.legend(loc='upper right')
-
-        title = ""
-        match type:
-            case "cognload":
-                title = "Cognitive Load"
-            case "att":
-                title = "Attention"
-            case "stress":
-                title = "Stress"
-
-        plt.suptitle(f"{title}")
+        fig.suptitle(f"{task_name} - Variations")
         plt.tight_layout()
         plt.show()
 
+    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=False):
+        # Configuration for column mapping and titles
+        config = {
+            'att': {
+                'col_calc': 'ATTENTION',
+                'col_emo': 'PM.Attention.Scaled',
+                'title': 'Attention',
+                'bands': cst.METRICS_CONFIG['att']['bands'],
+                'ratios': cst.METRICS_CONFIG['att']['ratios'],
+            },
+            'stress': {
+                'col_calc': 'STRESS',
+                'col_emo': 'PM.CognitiveStress.Scaled',
+                'title': 'Stress',
+                'bands': cst.METRICS_CONFIG['stress']['bands'],
+                'ratios': cst.METRICS_CONFIG['stress']['ratios'],
+            },
+            'load': {
+                'col_calc': 'COGNITIVE_LOAD',
+                'col_emo': None,
+                'title': 'Cognitive Load',
+                'bands': cst.METRICS_CONFIG['cognload']['bands'],
+                'ratios': cst.METRICS_CONFIG['cognload']['ratios'],
+            }
+        }
 
-def parse_csv(contents, header_row=1):
-    def parse_csv_to_dict(filepath, header_row=1):
-        try:
-            return pd.read_csv(filepath, header=header_row).to_dict(orient='list')
+        cfg = config.get(metric_type)
+        if not cfg: return
 
-        except Exception as e:
-            raise e
+        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
 
-    if contents is None:
-        return None
-    try:
-        content_type, content_string = contents.split(',')
-        decoded = base64.b64decode(content_string)
-        s = io.StringIO(decoded.decode('utf-8', errors='ignore'))
-        return parse_csv_to_dict(s, header_row=header_row)
-    except Exception as e:
-        raise e
+        # 1. Background/Main Plot for ax1
+        x_calc = comp_df['start_timestamp_rel']
+        
+        # Style for bands based on show_comb
+        band_style = '--' if show_comb else '-'
+        band_alpha = 0.4 if show_comb else 1.0
+        
+        # Determine which axis to use for bands
+        # If show_comb is False, bands are the main plot, so use ax1 directly
+        ax_bands = ax1.twinx() if show_comb else ax1
 
-def process_data(emo_csvs, res_csvs):
+        for band in cfg.get('bands', []):
+            for ch in ['T7', 'T8']:
+                col = f"variations.{band}.{ch}"
+                if col in comp_df.columns:
+                    y_band = comp_df[col]
+                    _plot_line(ax_bands, x_calc, y_band, label=f"{ch} {band}", color=None, style=band_style, alpha=band_alpha, interp=True)
 
-    emo_data, res_data = {}, {}
+        if show_comb:
+            ax_bands.set_ylabel("Variation (%)", color='gray', alpha=0.6)
+            ax_bands.tick_params(axis='y', labelcolor='gray')
+            ax_bands.grid(False)
+            
+            # Plot main metric
+            y_calc = comp_df[cfg['col_calc']]
+            _plot_line(ax1, x_calc, y_calc, label=f"Computed {cfg['col_calc']}", color='tab:blue', interp=True)
 
-    for p in emo_csvs:
-        p = str(p)
-        if "intervalMarker" in os.path.basename(p):
-            key, h_row = 'markers', 0
+            ax1.set_ylabel("Standardized Index", color='tab:blue')
+            ax1.grid(True, alpha=0.3)
+            ax1.set_zorder(ax_bands.get_zorder() + 1)
+            ax1.patch.set_visible(False)
+            
+            # Combined legend for ax1 and ax_bands
+            lines, labels = ax1.get_legend_handles_labels()
+            lines2, labels2 = ax_bands.get_legend_handles_labels()
+            ax1.legend(lines + lines2, labels + labels2, loc='upper right')
         else:
-            key, h_row = 'data', 1
+            # Only bands plotted
+            ax1.set_ylabel("Variation (%)")
+            ax1.legend(loc='upper right')
+            ax1.grid(True, alpha=0.3)
 
-        emo_data[key] = pd.read_csv(p, header=h_row)
+        # 2. Plot Emotiv PM (if available)
+        if cfg['col_emo'] and cfg['col_emo'] in raw_df.columns:
+            t_min = comp_df['start_timestamp'].min()
+            t_max = comp_df['start_timestamp'].max()
+            t_offset = comp_df['start_timestamp'].iloc[0] - comp_df['start_timestamp_rel'].iloc[0]
 
-    for p in res_csvs:
-        p = str(p)
-        fn = os.path.basename(p)
-        vn = os.path.splitext(fn)[0]
-        res_data[vn] = pd.read_csv(p, header=h_row)
+            last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
+            first_after = raw_df[raw_df['Timestamp'] > t_max].head(1)
 
-    return emo_data, res_data
+            mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
+            raw_crop = raw_df.loc[mask].copy()
 
-# -----------------
+            if not last_before.empty and pd.isna(raw_crop[cfg['col_emo']].iloc[0]):
+                raw_crop.loc[raw_crop.index[0], cfg['col_emo']] = last_before[cfg['col_emo']].values[0]
 
-def main():
+            if not first_after.empty and pd.isna(raw_crop[cfg['col_emo']].iloc[-1]):
+                raw_crop.loc[raw_crop.index[-1], cfg['col_emo']] = first_after[cfg['col_emo']].values[0]
+
+            raw_crop[cfg['col_emo']] = raw_crop[cfg['col_emo']].interpolate(method='linear')
+
+            x_emo = raw_crop['Timestamp'] - t_offset
+            y_emo = raw_crop[cfg['col_emo']]
+
+            ax2.plot(x_emo, y_emo, label=f"Emotiv {cfg['col_emo']}", color='tab:orange', alpha=0.7)
+            ax2.set_ylabel("Scaled Metric (0-1)")
+            # ax2.set_ylim(0, 1)
+            ax2.legend(loc='upper right')
+        else:
+            ax2.text(0.5, 0.5, "No Emotiv Reference Data Available", ha='center', transform=ax2.transAxes)
+
+        ax2.grid(True, alpha=0.3)
+
+        # 3. Plot Ratios
+        for r_key in cfg.get('ratios', []):
+            col_avg = f"ratios.{r_key}.avg"
+            if col_avg in comp_df.columns:
+                y_ratio = comp_df[col_avg]
+                _plot_line(ax3, x_calc, y_ratio, label=f"Ratio {r_key.upper()}", interp=True)
+
+        ax3.set_ylabel("Ratios")
+        ax3.set_xlabel("Time (s) from recording start")
+        ax3.legend(loc='upper right')
+        ax3.grid(True, alpha=0.3)
+
+        plt.suptitle(cfg['title'])
+        plt.tight_layout()
+        plt.show()
+
+    def plot_deepattnet_results(self, states_sequence, level_order, step_seconds=5, title="Cognitive State Timeline"):
+        n_levels = len(level_order)
+        level_map = {label: i for i, label in enumerate(level_order)}
+
+        duration = len(states_sequence) * step_seconds
+        time_points = np.arange(0, duration, step_seconds)
+
+        df = pd.DataFrame({
+            'Time_Min': time_points,
+            'State_Label': states_sequence
+        })
+        df['State_Num'] = df['State_Label'].map(level_map)
+
+        cmap = plt.get_cmap('RdYlBu_r', n_levels)
+        colors = {level_order[i]: cmap(i) for i in range(n_levels)}
+
+        fig, ax = plt.subplots(figsize=(15, 6))
+
+        ax.step(df['Time_Min'], df['State_Num'], where='post', color='black', linewidth=1, alpha=0.6)
+
+        for i in range(len(df) - 1):
+            t_start = df['Time_Min'].iloc[i]
+            t_end = df['Time_Min'].iloc[i + 1]
+            label = df['State_Label'].iloc[i]
+
+            if pd.notna(label):
+                ax.axvspan(t_start, t_end, color=colors[label], alpha=0.4, lw=0)
+
+        ax.set_yticks(range(n_levels))
+        ax.set_yticklabels(level_order, fontsize=11, fontweight='bold')
+
+        y_ticks = ax.get_yticklabels()
+        for i, tick in enumerate(y_ticks):
+            tick.set_color(colors[level_order[i]])
+
+        ax.set_xlabel('Time (seconds)')
+        ax.set_title(title)
+        ax.set_ylim(-0.5, n_levels - 0.5)  # Margine sopra e sotto
+        ax.grid(True, axis='x', linestyle=':', alpha=0.5)
+
+        plt.show()
+
+# --- MAIN ---
+
+def load_csv_dialog(title, header=0):
     root = tk.Tk()
     root.withdraw()
-    plot = Plotter()
-
-    # emofolder = filedialog.askdirectory(title="Select Emotiv folder")
-    # resfolder = filedialog.askdirectory(title="Select Result folder")
-
-    emofolder = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\records\AIO-stroop_251222_163940"
-    resfolder = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\RESULTS\record_20251222_163633_MN8_413186_2025\csv"
-
-    if emofolder and resfolder:
-        emo_csvs = list(Path(emofolder).rglob('*.csv'))
-        res_csvs = list(Path(resfolder).rglob('*.csv'))
-
-        if emo_csvs and res_csvs:
-            print(f"Found {len(emo_csvs) + len(res_csvs)} .csv file:")
-            for file in emo_csvs + res_csvs:
-                print(f"- {file}")
-        else:
-            raise FileNotFoundError(".csv not found.")
-
-    else:
-        raise FileNotFoundError(emofolder, resfolder)
-
-    emo_data, res_data = process_data(emo_csvs, res_csvs)
-
-    # for k, v in res_data.items():
-    #     for h, c in v.items():
-    #         if isinstance(c, pd.Series):
-    #             plot.plot_distribution(c[1], id=h)
-    #         else:
-    #             plot.plot_distribution(c, id=h)
-
-    # Plot Cognitive Load
-    cl_res = {k: v for k, v in res_data.items() if k.endswith('cognitive_load')}
-    for k, v in cl_res.items():
-        print(f"{k}, {v}")
-
-    # Plot Attention
-    att_res = {k: v for k, v in res_data.items() if k.endswith('attention')}
-    for k, v in att_res.items():
-        print(f"{k}, {v}")
-
-    # Plot Stress
-    stress_res = {k: v for k, v in res_data.items() if k.endswith('stress')}
-    for k, v in stress_res.items():
-        print(f"{k}, {v}")
+    root.call('wm', 'attributes', '.', '-topmost', True)
+    path = filedialog.askopenfilename(title=title, filetypes=[("CSV files", "*.csv")])
+    if not path: raise ValueError(f"File {title} not selected")
+    return pd.read_csv(path, header=header)
 
 
-    return
+def main():
+    print("--- DATA LOADING ---")
+    try:
+        # 1. Load Raw (Emotiv PM)
+        df_raw = load_csv_dialog("Select RAW EMOTIV file", header=1)
+
+        # Isolate specific columns defined by user
+        cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8', 'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled']
+        available_cols = [str(c) for c in cols_to_keep if c in df_raw.columns]
+        df_raw = df_raw[available_cols].copy()
+
+        # 2. Load Computed Metrics
+        print("Select Computed Metrics files (Cancel to skip specific metric)...")
+        metrics_map = {}
+        try:
+            df_att = load_csv_dialog("Select CALCULATED ATTENTION file")
+            metrics_map['att'] = df_att
+        except Exception:
+            print("Skipping Attention")
+
+        try:
+            df_stress = load_csv_dialog("Select CALCULATED COGNITIVE STRESS file")
+            metrics_map['stress'] = df_stress
+        except Exception:
+            print("Skipping Stress")
+
+        try:
+            df_load = load_csv_dialog("Select CALCULATED COGNITIVE LOAD file")
+            metrics_map['load'] = df_load
+        except Exception:
+            print("Skipping Load")
+
+        if not metrics_map:
+            print("No metrics loaded. Exiting.")
+            return
+
+    except Exception as e:
+        print(f"Error loading files: {e}")
+        return
+
+    # --- PLOTTING ---
+    plotter = Plotter()
+
+    for key, df in metrics_map.items():
+        print(f"Plotting {key.upper()}...")
+        plotter.plot_metrics(df, df_raw, metric_type=key)
 
 
 if __name__ == "__main__":

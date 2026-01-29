@@ -32,14 +32,14 @@ class Bandpower:
 
 
     def calculate_bandpowers(self, psd, freqs, band):
-        """Calculate results for T7 and T8 channels."""
+        """Calculate bandpower for T7 and T8 channels."""
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
         return t7_abs_power, t8_abs_power
 
 
     def calculate_task_bp(self, psd, freqs):
-        """Ritorna la potenza per tutte le bande in BANDS."""
+        """Returns power for all bands defined in BANDS constant."""
         res = {'T7': {}, 'T8': {}}
         for b_name in cst.BANDS.keys():
             t7, t8 = self.calculate_bandpowers(psd, freqs, cst.BANDS[b_name])
@@ -51,7 +51,7 @@ class Indexes:
     """Computes cognitive indexes from EEG power spectral density."""
 
     def calculate_theta_beta_ratio(self, psds, freqs):
-        """Calculate Theta/Beta Ratio (TBR) - associated with attention"""
+        """Calculate Theta/Beta Ratio (TBR) - associated with attention."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
         tbr_t7 = t7_theta / t7_beta
@@ -71,7 +71,7 @@ class Indexes:
         }
 
     def calculate_task_load_index(self, psds, freqs):
-        """Calculate Task Load Index (TLI = Theta/Alpha) - associated with cognitive load"""
+        """Calculate Task Load Index (TLI = Theta/Alpha) - associated with cognitive load."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
         tli_t7 = t7_theta / t7_alpha
@@ -83,7 +83,6 @@ class Indexes:
             theta_avg = float(np.mean([t7_theta, t8_theta]))
             alpha_avg = float(np.mean([t7_alpha, t8_alpha]))
             tli_avg = theta_avg / alpha_avg
-            # tli_avg = (t7_theta + t8_theta) / (t7_alpha + t8_alpha)
 
         return {
             'T7': tli_t7,
@@ -133,24 +132,29 @@ class Indexes:
         }
 
     def calculate_alpha_asymmetry(self, psds, freqs):
-        """Calculate Alpha Asymmetry (AA = log(AlphaT8) - log(AlphaT7)) - associated with emotional state."""
+        """Calculate Alpha Asymmetry (AA = log(AlphaT8) - log(AlphaT7))"""
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
         aa = np.log(t8_alpha) - np.log(t7_alpha)
-        return aa
+        return {
+            'T7': None,
+            'T8': None,
+            'avg': float(aa)
+        }
 
     def calculate_task_ratios(self, psd, freqs):
-        """Calcola tutti i rapporti definiti nella costante RATIOS."""
+        """Calculates all ratios defined in the RATIOS constant."""
         mapping = {
             'tbr': self.calculate_theta_beta_ratio,
             'tli': self.calculate_task_load_index,
             'ei': self.calculate_engagement_index,
-            'abr': self.calculate_alpha_beta_ratio
+            'abr': self.calculate_alpha_beta_ratio,
+            'aa': self.calculate_alpha_asymmetry
         }
         return {r: mapping[r](psd, freqs) for r in cst.RATIOS.keys() if r in mapping}
 
 
 class Variations:
-    """Computes Event-Related Desynchronization/Synchronization"""
+    """Computes Event-Related Desynchronization/Synchronization."""
 
     def calculate_variation(self, baseline_bp, epoch_bp):
 
@@ -176,10 +180,10 @@ class Variations:
 
 
 def calculate_task_data(epochs, info):
-    """Ritorna task_bp, task_bp_stats, task_ratio, task_ratio_stats."""
+    """Returns task_bp, task_bp_stats, task_ratio, task_ratio_stats."""
     bp, ratio = [], []
 
-    #region BP and Ratios
+    # region BP and Ratios
     for i, epoch in enumerate(epochs):
         # Epoch metadata
         meta = {
@@ -195,9 +199,9 @@ def calculate_task_data(epochs, info):
 
         bp.append({**meta, 'bandpower': Bandpower().calculate_task_bp(data, freqs)})
         ratio.append({**meta, 'ratios': Indexes().calculate_task_ratios(data, freqs)})
-    #endregion
+    # endregion
 
-    #region Stats
+    # region Stats
     def get_stats(data):
         return {
             'mean': float(np.mean(data)), 'median': float(np.median(data)),
@@ -214,18 +218,22 @@ def calculate_task_data(epochs, info):
     ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
     for ch in ['T7', 'T8', 'avg']:
         for r in cst.RATIOS.keys():
-            ratio_stats[ch][r] = get_stats([e['ratios'][r][ch] for e in ratio])
+            vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
+            if vals:
+                ratio_stats[ch][r] = get_stats(vals)
+            else:
+                ratio_stats[ch][r] = None
     # endregion
 
     return bp, bp_stats, ratio, ratio_stats
 
 
 def calculate_task_variations_from_baseline(baseline_stats, task_data, info):
-    """Calcola le variazioni percentuali tra baseline e task per le medie."""
+    """Calculates percentage variations between baseline and task means."""
     task_variations = []
 
     for epoch in task_data:
-        # Copia i metadati dell'epoca (indice, timestamp) escludendo 'bandpower'
+        # Copy epoch metadata (index, timestamp) excluding 'bandpower'
         epoch_var = {k: v for k, v in epoch.items() if k != 'bandpower'}
         epoch_var['variations'] = {'T7': {}, 'T8': {}}
 

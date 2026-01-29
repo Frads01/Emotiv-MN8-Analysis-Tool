@@ -9,11 +9,11 @@ TASKS = {
     3: 'NextMind'
 }
 
-SAMPLING_FREQ_HZ = 128.0            # Frequenza di campionamento MN8
+SAMPLING_FREQ_HZ = 128.0            # MN8 Sampling frequency
 
-EPOCH_SEC = 2.0                                         # Lunghezza epoca in secondi
-STEP_SEC = 1.0                                            # Slide epoca in secondi
-OVERLAP_SEC = EPOCH_SEC - STEP_SEC                      # Overlap epoca in secondi
+EPOCH_SEC = 2.0                                         # Epoch length in seconds
+STEP_SEC = 1.0                                            # Epoch slide in seconds
+OVERLAP_SEC = EPOCH_SEC - STEP_SEC                      # Epoch overlap in seconds
 
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
 STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
@@ -23,29 +23,29 @@ BASELINE_START_OFFSET = 3
 BASELINE_END_OFFSET = 1
 
 BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 4.0              # Frequenza di taglio filtro passa-alto
-LOWPASS_FREQ_HZ = 40.0              # Frequenza di taglio filtro passa-basso
-NOTCH_FREQ_HZ = 50.0                # Frequenza di taglio filtro notch
+HIGHPASS_FREQ_HZ = 4.0              # High-pass filter cutoff frequency
+LOWPASS_FREQ_HZ = 40.0              # Low-pass filter cutoff frequency
+NOTCH_FREQ_HZ = 50.0                # Notch filter cutoff frequency
 
-REJECT_VOLT_V = 100e-6              # Soglia di rejection epoche
+REJECT_VOLT_V = 100e-6              # Epoch rejection threshold
 
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
-SMOOTH_DATA = False
-SMOOTH_WINDOW_LEN = 5               # N epoche su cui effettuare lo smoothing (pref numeri dispari)
+SMOOTH_DATA = True
+SMOOTH_WINDOW_LEN = 7               # Number of epochs for smoothing (preferably odd)
 SMOOTH_MODE = "median"                  # ("sma", "ema", "median", "sg", "lowess")
 
-AVG_BY_CHAN = False                 # Bool per calcolare combinazione ratios
-                                    # TRUE -> ratio = media delle ratio per canale
-                                    # FALSE -> ratio = ratio delle medie delle bande per canale
+AVG_BY_CHAN = False                 # Whether to calculate ratios combination
+                                    # TRUE -> ratio = mean of ratios per channel
+                                    # FALSE -> ratio = ratio of band means per channel
 
-# Azzera valori negativi per Variations
+# Set negative values to zero for Variations
 ZERO_NEGATIVE_VALUES = True
 
-# Normalizzazione logaritmica
+# Logarithmic normalization
 IS_LOG = False
 
-# Bools per stampare grafici
+# Booleans for plotting
 INTERPOLATE_GRAPHS = True
 PRINT_PSD = False
 PRINT_BANDPOWERS = False
@@ -73,6 +73,7 @@ RATIOS = {
     'tbr': ('theta', 'beta'),
     'ei': ('alpha', 'betaH', 'theta'),
     'abr': ('alpha', 'betaH'),
+    'aa': ('alpha')
 }
 
 
@@ -83,18 +84,18 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 # --- METRICS NAMES ---
 METRICS_CONFIG = {
     "cognload": {
-        "bands": ["theta", "alpha"],
+        "bands": ["theta"],
         "ratios": ["tli"],
         "label": "Cognitive Load"
     },
     "att": {
         "bands": ["betaH", "theta"],
-        "ratios": ["tbr"],
+        "ratios": ["tbr", "ei"],
         "label": "Attention"
     },
     "stress": {
         "bands": ["betaH", "alpha"],
-        "ratios": ["abr"],
+        "ratios": ["abr", "aa"],
         "label": "Stress"
     }
 }

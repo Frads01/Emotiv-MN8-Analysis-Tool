@@ -29,7 +29,6 @@ def epoch_data(r):
         baseline=None,
         preload=True
     )
-    # epochs.drop_bad(reject=dict(eeg=cst.REJECT_VOLT_V))
     return epochs
 
 
@@ -57,8 +56,10 @@ def remove_dc(raw):
 # Raw file loading
 def load_raw(filepath):
     raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1")
-    raw = setup_montage(raw)
-    print(raw.info)
+    raw.pick(['T7', 'T8'])
+    raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
+    raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
+    # print(raw.info)
     return raw
 
 
@@ -68,19 +69,11 @@ def load_markers(filepath):
     return markers
 
 
-# Setup (electrodes and montage)
-def setup_montage(raw):
-    raw.pick(['T7', 'T8'])
-    raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
-    raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
-    return raw
-
-
 # Split Records based on Markers (Open/Closed-eye Baseline + Tasks)
 def split_record(raw, markers):
     infos = []
     segments = []
-    
+
     for idx, marker in enumerate(markers):
         if idx == 0 or idx == 1:
             baseline_start_offset = cst.BASELINE_START_OFFSET
@@ -97,15 +90,15 @@ def split_record(raw, markers):
         marker_type = marker.get('type', '')
         marker_value = marker.get('marker_value', '')
         marker_id = marker.get('marker_id', '')
-        
+
         # Ensure times are within recording bounds
         tmin_crop = max(0, tmin-cst.EPOCH_SEC)
         tmax_crop = min(raw.times[-1], tmax)
-        
+
         if tmin >= tmax:
             print(f"Skipping marker {marker_type}: invalid time range")
             continue
-        
+
         # Crop the raw data for this segment and remove DC offset
         raw_seg = raw.copy().crop(tmin=tmin_crop, tmax=tmax_crop)
         raw_seg = remove_dc(raw_seg)
@@ -124,9 +117,9 @@ def split_record(raw, markers):
         })
 
         segments.append(raw_seg)
-        
+
         print(f"Extracted segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax-tmin:.2f}s duration)")
-    
+
     return infos, segments
 
 # endregion
