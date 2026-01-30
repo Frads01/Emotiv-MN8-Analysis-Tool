@@ -2,12 +2,12 @@
 EEG Indexes Calculation Module
 
 Computes results and ratios
-(Theta-Beta, Task Load Index, Engangement Index) from EEG data.
+(Beta-Theta, Task Load Index, Engangement Index) from EEG data.
 
 References:
 - https://raphaelvallat.com/bandpower.html
 - https://yasa-sleep.org/generated/yasa.bandpower.html
-- https://www.academia.edu/79480233/Electroencephalogram_EEG_stress_analysis_on_alpha_beta_ratio_and_theta_beta_ratio
+- https://www.academia.edu/79480233/Electroencephalogram_EEG_stress_analysis_on_beta_alpha_ratio_and_beta_theta_ratio
 """
 
 import numpy as np
@@ -29,7 +29,7 @@ class Metrics:
         self.normalizer_zo = lambda data: (data - np.min(data)) / (np.max(data) - np.min(data))
         self.standardizer = lambda data: (data - np.mean(data)) / np.std(data)
 
-    def smooth_data(self, data_series, window_size=cst.SMOOTH_WINDOW_LEN, smooth_mode=cst.SMOOTH_MODE):
+    def smooth_data(self, data_series, window_size=cst.SMOOTH_WIN_LEN, smooth_mode=cst.SMOOTH_MODE):
         """Apply smoothing to the data series."""
         if len(data_series) < window_size:
             return data_series # Not enough data to smooth
@@ -53,7 +53,7 @@ class Metrics:
             case _:
                 return data_series
 
-    def calculate_metrics(self, baseline_stats, task_bp, task_ratios):
+    def calculate_metrics(self, bl_bp_stats, bl_rat_stats, task_bp, task_ratios):
         results = {}
 
         for metric_key, config in cst.METRICS_CONFIG.items():
@@ -72,8 +72,8 @@ class Metrics:
                 epoch_variations = {}
                 for band in bands_involved:
                     baseline_vals = [
-                        baseline_stats['T7'][band]['median'],
-                        baseline_stats['T8'][band]['median']
+                        bl_bp_stats['T7'][band]['median'],
+                        bl_bp_stats['T8'][band]['median']
                     ]
                     current_vals = [
                         epoch_bp['bandpower']['T7'][band],
@@ -111,13 +111,40 @@ class Metrics:
                     'ratios': epoch_sel_ratios
                 })
 
+            # --- 2. Final Metric Calculation (Standardize -> Clip -> Smooth) ---
+            primary_ratio_key = ratios_involved[0]
+            raw_ratios_values = [e['ratios'][primary_ratio_key]['avg'] for e in metric_epoch_data]
+
+            # Standardize
+            if len(raw_ratios_values) > 1 and np.std(raw_ratios_values) != 0:
+                mean_bl = bl_rat_stats["avg"][primary_ratio_key]["mean"]
+                std_bl = bl_rat_stats["avg"][primary_ratio_key]["std"]
+                standardized_values = (np.array(raw_ratios_values) - mean_bl) / std_bl
+            else:
+                standardized_values = np.zeros(len(raw_ratios_values))
+
+            # Clip (0, 2)
+            clipped_values = np.clip(standardized_values, 0, 2)
+
+            # Smooth Metric
+            if cst.SMOOTH_DATA and len(clipped_values) > 0:
+                smoothed_metric = self.smooth_data(pd.Series(clipped_values))
+                final_metric_values = []
+                for idx, val in enumerate(smoothed_metric):
+                     final_val = float(val) if not pd.isna(val) else clipped_values[idx]
+                     final_metric_values.append(final_val)
+                final_metric_values = np.array(final_metric_values)
+            else:
+                final_metric_values = clipped_values
+
+            # --- 3. Smooth Variations and Ratios (Detailed Data) ---
             if cst.SMOOTH_DATA and len(metric_epoch_data) > 0:
                 # A. Smooth Variations (Bands)
                 for band in bands_involved:
                     for ch in ['T7', 'T8']:
                         # Extract series
                         raw_vals = [e['variations'][band][ch] for e in metric_epoch_data]
-                        smoothed_vals = metrics.smooth_data(pd.Series(raw_vals))
+                        smoothed_vals = self.smooth_data(pd.Series(raw_vals))
 
                         # Reinsert smoothed values
                         for idx, val in enumerate(smoothed_vals):
@@ -134,29 +161,18 @@ class Metrics:
                         if all(v is None for v in raw_vals):
                             continue
                             
-                        smoothed_vals = metrics.smooth_data(pd.Series(raw_vals))
+                        smoothed_vals = self.smooth_data(pd.Series(raw_vals))
 
                         for idx, val in enumerate(smoothed_vals):
                             final_val = float(val) if not pd.isna(val) else raw_vals[idx]
                             metric_epoch_data[idx]['ratios'][r_key][ch] = final_val
-
-            # --- 3. Final Metric Calculation (Standardization) ---
-            primary_ratio_key = ratios_involved[0]
-            final_ratios_values = [e['ratios'][primary_ratio_key]['avg'] for e in metric_epoch_data]
-
-            if len(final_ratios_values) > 1 and np.std(final_ratios_values) != 0:
-                mean_val = np.mean(final_ratios_values)
-                std_val = np.std(final_ratios_values)
-                standardized_values = (np.array(final_ratios_values) - mean_val) / std_val
-            else:
-                standardized_values = np.zeros(len(final_ratios_values))
 
             # --- 4. Final Output Construction ---
             final_metric_list = []
             for i, data in enumerate(metric_epoch_data):
                 entry = {
                     **data['info'],
-                    metric_label_upper: float(standardized_values[i]),
+                    metric_label_upper: float(final_metric_values[i]),
                     'variations': data['variations'],
                     'ratios': data['ratios']
                 }

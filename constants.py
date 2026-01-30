@@ -11,7 +11,7 @@ TASKS = {
 
 SAMPLING_FREQ_HZ = 128.0            # MN8 Sampling frequency
 
-EPOCH_SEC = 2.0                                         # Epoch length in seconds
+EPOCH_SEC = 1.0                                         # Epoch length in seconds
 STEP_SEC = 1.0                                            # Epoch slide in seconds
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC                      # Epoch overlap in seconds
 
@@ -32,7 +32,8 @@ REJECT_VOLT_V = 100e-6              # Epoch rejection threshold
 CHANS_ENUM = { 'T7': 0, 'T8': 1 }
 
 SMOOTH_DATA = True
-SMOOTH_WINDOW_LEN = 7               # Number of epochs for smoothing (preferably odd)
+SMOOTH_WIN_SECS = 5
+SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC)             # Number of epochs for smoothing (preferably odd)
 SMOOTH_MODE = "median"                  # ("sma", "ema", "median", "sg", "lowess")
 
 AVG_BY_CHAN = False                 # Whether to calculate ratios combination
@@ -41,6 +42,10 @@ AVG_BY_CHAN = False                 # Whether to calculate ratios combination
 
 # Set negative values to zero for Variations
 ZERO_NEGATIVE_VALUES = True
+
+# Std input data
+ZSCORE_EPOCHS = False
+DB_OUT = True
 
 # Logarithmic normalization
 IS_LOG = False
@@ -52,9 +57,7 @@ PRINT_BANDPOWERS = False
 PRINT_RATIO = False
 PRINT_ERDS = False
 
-PRINT_COGNLOAD = True
-PRINT_ATTENTION = True
-PRINT_STRESS = True
+SHOW_FINAL_COMB = True
 
 
 # --- BANDS ---
@@ -70,9 +73,9 @@ BANDS = {
 # --- RATIOS ---
 RATIOS = {
     'tli': ('theta', 'alpha'),
-    'tbr': ('theta', 'beta'),
-    'ei': ('alpha', 'betaH', 'theta'),
-    'abr': ('alpha', 'betaH'),
+    'btr': ('beta', 'theta'),
+    'ei': ('alpha', 'beta', 'theta'),
+    'bar': ('betaH', 'alpha'),
     'aa': ('alpha')
 }
 
@@ -89,13 +92,13 @@ METRICS_CONFIG = {
         "label": "Cognitive Load"
     },
     "att": {
-        "bands": ["betaH", "theta"],
-        "ratios": ["tbr", "ei"],
+        "bands": ["betaH"],
+        "ratios": ["btr", "ei"],
         "label": "Attention"
     },
     "stress": {
-        "bands": ["betaH", "alpha"],
-        "ratios": ["abr", "aa"],
+        "bands": ["betaH"],
+        "ratios": ["bar", "aa"],
         "label": "Stress"
     }
 }

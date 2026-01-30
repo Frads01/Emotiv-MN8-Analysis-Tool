@@ -1,26 +1,25 @@
 # https://emotiv.gitbook.io/emotivpro-v3/notes-on-the-data/dc-offset
 
-import json
 import mne
-from mne.baseline import rescale
-from matplotlib import pyplot as plt
-from asrpy import ASR
 import pandas
-from scipy.signal import butter, filtfilt
-from torchaudio.functional import lfilter
+from scipy.stats import zscore
+from repos.waveletdenoise.wavelet_denoise_py import wavelet_denoise
 
-import CONSTANTS
 import CONSTANTS as cst
-from tkinter import Tk, filedialog
-from datetime import datetime
-from metrics import PSD
 
 
 # region Preprocessing
 
+def z_score_epochs(epochs):
+    data = epochs.get_data()
+    data_z = zscore(data, axis=-1)
+    return mne.EpochsArray(data_z, epochs.info, events=epochs.events, tmin=epochs.tmin, verbose=False)
+
+
 def epoch_data(r):
     event_len = cst.EPOCH_SEC
     event_overlap = cst.OVERLAP_SEC
+
     events = mne.make_fixed_length_events(r, duration=event_len, overlap=event_overlap)
     
     epochs = mne.Epochs(
@@ -34,11 +33,13 @@ def epoch_data(r):
 
 def filter(raw):
     
-    cleaned_raw = raw.copy()
+    data = raw.get_data()
+    denoised_raw = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, soft_thresh=True, method="adjusted")
+    cleaned_raw = mne.io.RawArray(denoised_raw, raw.info)
 
     # Filtering
-    cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
-    cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
+    #cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
+    #cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
  
     return cleaned_raw
 

@@ -35,6 +35,7 @@ class Bandpower:
         """Calculate bandpower for T7 and T8 channels."""
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
+
         return t7_abs_power, t8_abs_power
 
 
@@ -50,24 +51,28 @@ class Bandpower:
 class Indexes:
     """Computes cognitive indexes from EEG power spectral density."""
 
-    def calculate_theta_beta_ratio(self, psds, freqs):
-        """Calculate Theta/Beta Ratio (TBR) - associated with attention."""
+    def _to_db(self, val):
+        """Helper per conversione sicura in dB"""
+        return 10 * np.log10(max(float(val), 1e-12)) if cst.DB_OUT else val
+
+    def calculate_beta_theta_ratio(self, psds, freqs):
+        """Calculate Beta/Theta Ratio (BTR) - associated with attention."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
         t7_beta, t8_beta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['beta'])
-        tbr_t7 = t7_theta / t7_beta
-        tbr_t8 = t8_theta / t8_beta
+        btr_t7 = t7_beta / t7_theta
+        btr_t8 = t8_beta / t8_theta
 
         if cst.AVG_BY_CHAN:
             avg_theta = float(np.mean([t7_theta, t8_theta]))
             avg_beta = float(np.mean([t7_beta, t8_beta]))
-            tbr_avg = avg_theta / avg_beta
+            btr_avg = avg_beta / avg_theta
         else:
-            tbr_avg = (tbr_t7 + tbr_t8) / 2
+            btr_avg = (btr_t7 + btr_t8) / 2
 
         return {
-            'T7': tbr_t7,
-            'T8': tbr_t8,
-            'avg': tbr_avg
+            'T7': self._to_db(btr_t7),
+            'T8': self._to_db(btr_t8),
+            'avg': self._to_db(btr_avg)
         }
 
     def calculate_task_load_index(self, psds, freqs):
@@ -85,9 +90,9 @@ class Indexes:
             tli_avg = theta_avg / alpha_avg
 
         return {
-            'T7': tli_t7,
-            'T8': tli_t8,
-            'avg': tli_avg
+            'T7': self._to_db(tli_t7),
+            'T8': self._to_db(tli_t8),
+            'avg': self._to_db(tli_avg)
         }
 
     def calculate_engagement_index(self, psds, freqs):
@@ -106,35 +111,36 @@ class Indexes:
             theta_avg = float(np.mean([t7_theta, t8_theta]))
             ei_avg = beta_avg / (alpha_avg + theta_avg)
         return {
-            'T7': ei_t7,
-            'T8': ei_t8,
-            'avg': ei_avg
+            'T7': self._to_db(ei_t7),
+            'T8': self._to_db(ei_t8),
+            'avg': self._to_db(ei_avg)
         }
 
-    def calculate_alpha_beta_ratio(self, psds, freqs):
-        """Calculate Alpha/Beta Ratio (ABR = Alpha/BetaH) - associated with relaxation."""
+    def calculate_beta_alpha_ratio(self, psds, freqs):
+        """Calculate Beta/Alpha Ratio (BAR = BetaH/Alpha) - associated with relaxation."""
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
         t7_betaH, t8_betaH = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['betaH'])
-        abr_t7 = t7_alpha / t7_betaH
-        abr_t8 = t8_alpha / t8_betaH
+        bar_t7 = t7_betaH / t7_alpha
+        bar_t8 = t8_betaH / t8_alpha
 
         if cst.AVG_BY_CHAN:
-            abr_avg = (abr_t7 + abr_t8) / 2
+            bar_avg = (bar_t7 + bar_t8) / 2
         else:
             betaH_avg = float(np.mean([t7_betaH, t8_betaH]))
             alpha_avg = float(np.mean([t7_alpha, t8_alpha]))
-            abr_avg = alpha_avg / betaH_avg
+            bar_avg = betaH_avg / alpha_avg
 
         return {
-            'T7': abr_t7,
-            'T8': abr_t8,
-            'avg': abr_avg
+            'T7': self._to_db(bar_t7),
+            'T8': self._to_db(bar_t8),
+            'avg': self._to_db(bar_avg)
         }
 
     def calculate_alpha_asymmetry(self, psds, freqs):
         """Calculate Alpha Asymmetry (AA = log(AlphaT8) - log(AlphaT7))"""
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        aa = np.log(t8_alpha) - np.log(t7_alpha)
+        aa = np.log(t7_alpha) - np.log(t8_alpha)
+
         return {
             'T7': None,
             'T8': None,
@@ -144,10 +150,10 @@ class Indexes:
     def calculate_task_ratios(self, psd, freqs):
         """Calculates all ratios defined in the RATIOS constant."""
         mapping = {
-            'tbr': self.calculate_theta_beta_ratio,
+            'btr': self.calculate_beta_theta_ratio,
             'tli': self.calculate_task_load_index,
             'ei': self.calculate_engagement_index,
-            'abr': self.calculate_alpha_beta_ratio,
+            'bar': self.calculate_beta_alpha_ratio,
             'aa': self.calculate_alpha_asymmetry
         }
         return {r: mapping[r](psd, freqs) for r in cst.RATIOS.keys() if r in mapping}

@@ -22,7 +22,7 @@ def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=False):
     if interp and len(x) > 3:
         try:
             xs = np.linspace(x.min(), x.max(), 300)
-            spline = make_interp_spline(x, y, k=2)
+            spline = make_interp_spline(x, y, k=1)
             ys = spline(xs)
             line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
             return line
@@ -119,7 +119,7 @@ class Plotter:
         plt.tight_layout()
         plt.show()
 
-    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=False):
+    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=cst.SHOW_FINAL_COMB, deepattnet_df=None, prob_map=None):
         # Configuration for column mapping and titles
         config = {
             'att': {
@@ -148,7 +148,16 @@ class Plotter:
         cfg = config.get(metric_type)
         if not cfg: return
 
-        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
+        fig = plt.figure(figsize=(16, 12))
+        ax1 = plt.subplot(2, 2, 1)
+        ax3 = plt.subplot(2, 2, 2, sharex=ax1)
+        ax2 = plt.subplot(2, 2, 3, sharex=ax1)
+        ax4 = plt.subplot(2, 2, 4, sharex=ax1)
+
+        # Common time limits
+        t_min = comp_df['start_timestamp'].min()
+        t_max = comp_df['start_timestamp'].max()
+        t_offset = comp_df['start_timestamp'].iloc[0] - comp_df['start_timestamp_rel'].iloc[0]
 
         # 1. Background/Main Plot for ax1
         x_calc = comp_df['start_timestamp_rel']
@@ -194,10 +203,6 @@ class Plotter:
 
         # 2. Plot Emotiv PM (if available)
         if cfg['col_emo'] and cfg['col_emo'] in raw_df.columns:
-            t_min = comp_df['start_timestamp'].min()
-            t_max = comp_df['start_timestamp'].max()
-            t_offset = comp_df['start_timestamp'].iloc[0] - comp_df['start_timestamp_rel'].iloc[0]
-
             last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
             first_after = raw_df[raw_df['Timestamp'] > t_max].head(1)
 
@@ -232,54 +237,159 @@ class Plotter:
                 _plot_line(ax3, x_calc, y_ratio, label=f"Ratio {r_key.upper()}", interp=True)
 
         ax3.set_ylabel("Ratios")
-        ax3.set_xlabel("Time (s) from recording start")
         ax3.legend(loc='upper right')
         ax3.grid(True, alpha=0.3)
+
+        # 4. Plot DeepAttNet results (if available)
+        if deepattnet_df is not None and prob_map is not None:
+            time_col = 'start_t'
+            end_col = 'end_t'
+            level_order = list(prob_map.keys())
+            rel_min = comp_df['start_timestamp_rel'].min()
+            rel_max = comp_df['start_timestamp_rel'].max()
+
+            mask = (deepattnet_df[end_col] >= rel_min) & (deepattnet_df[time_col] <= rel_max)
+            df_crop = deepattnet_df.loc[mask].copy()
+
+            if not df_crop.empty:
+                df_crop['start_idx'] = (df_crop[time_col]).round().astype(int)
+                df_crop['end_idx'] = (df_crop[end_col]).round().astype(int)
+
+                max_plot_idx = int(np.ceil(rel_max)) + 10  # +10 buffer
+                max_data_idx = int(np.ceil(df_crop['end_idx'].max()))
+                array_len = max(max_plot_idx, max_data_idx) + 1
+
+                timeline_probs = np.zeros((array_len, len(level_order)))
+                counts = np.zeros((array_len))
+
+                for _, row in df_crop.iterrows():
+                    s = int(row['start_idx'])
+                    e = int(row['end_idx'])
+
+                    if s >= array_len: continue
+                    e = min(e, array_len)
+
+                    if s >= e: continue
+
+                    for i, col_name in enumerate(prob_map.values()):
+                        val = row[col_name] if col_name in row else 0
+                        timeline_probs[s:e, i] += val
+                    counts[s:e] += 1
+
+                counts[counts == 0] = 1
+                avg_probs = timeline_probs / counts[:, np.newaxis]
+                winning_class_idx = np.argmax(avg_probs, axis=1)
+
+                ax4_probs = ax4.twinx()
+                colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
+                t_axis = np.arange(array_len)
+
+                plot_mask = (t_axis >= rel_min) & (t_axis <= rel_max)
+
+                if not np.any(plot_mask):
+                    plot_mask = slice(None)
+
+                for i, level in enumerate(level_order):
+                    ax4_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i], label=f'{level}',
+                                   color=colors[i % len(colors)], linewidth=1.5, alpha=0.4, linestyle='--')
+
+                ax4.step(t_axis[plot_mask], winning_class_idx[plot_mask], where='post',
+                         color='black', label='Decision', zorder=10)
+
+                ax4.set_yticks(range(len(level_order)))
+                ax4.set_yticklabels(level_order, fontsize=9, fontweight='bold')
+                ax4.set_ylabel('DeepAttNet')
+                ax4.set_ylim(-0.5, len(level_order) - 0.5)
+
+                ax4_probs.set_ylabel('Prob', color='gray')
+                ax4_probs.tick_params(axis='y', labelcolor='gray')
+                ax4_probs.set_ylim(0, 1.05)
+
+                # Legenda Combinata
+                h1, l1 = ax4.get_legend_handles_labels()
+                h2, l2 = ax4_probs.get_legend_handles_labels()
+                ax4.legend(h1 + h2, l1 + l2, loc='upper left', fontsize='x-small', ncol=2, framealpha=0.8)
+
+            else:
+                ax4.text(0.5, 0.5, f"No Overlap Data\n(Req: {rel_min:.1f}-{rel_max:.1f}s)",
+                         ha='center', va='center', transform=ax4.transAxes, color='red')
+        else:
+            ax4.text(0.5, 0.5, "DeepAttNet Results Not Provided", ha='center', transform=ax4.transAxes)
+
+        ax4.grid(True, alpha=0.3)
+
+        # Bottom label for ax2 and ax4 since they are in the second row
+        ax2.set_xlabel("Time (s) from recording start")
+        ax4.set_xlabel("Time (s) from recording start")
+        # Ensure ax3 doesn't have xlabel if it's in the top row (it currently does in the code I'm replacing)
+        ax3.set_xlabel("") 
 
         plt.suptitle(cfg['title'])
         plt.tight_layout()
         plt.show()
 
-    def plot_deepattnet_results(self, states_sequence, level_order, step_seconds=5, title="Cognitive State Timeline"):
-        n_levels = len(level_order)
-        level_map = {label: i for i, label in enumerate(level_order)}
+    def plot_deepattnet_results(self, df, prob_map, time_col='start_t', end_col='end_t', title='Classification Timeline'):
+        level_order = list(prob_map.keys())
+        max_time = int(np.ceil(df[end_col].max()))
 
-        duration = len(states_sequence) * step_seconds
-        time_points = np.arange(0, duration, step_seconds)
+        # 1. Data Aggregation
+        timeline_probs = np.zeros((max_time + 1, len(level_order)))
+        counts = np.zeros((max_time + 1))
 
-        df = pd.DataFrame({
-            'Time_Min': time_points,
-            'State_Label': states_sequence
-        })
-        df['State_Num'] = df['State_Label'].map(level_map)
+        for _, row in df.iterrows():
+            start = int(row[time_col])
+            end = int(row[end_col])
+            end = min(end, max_time)
 
-        cmap = plt.get_cmap('RdYlBu_r', n_levels)
-        colors = {level_order[i]: cmap(i) for i in range(n_levels)}
+            if start >= end: continue
 
-        fig, ax = plt.subplots(figsize=(15, 6))
+            for i, col_name in enumerate(prob_map.values()):
+                timeline_probs[start:end, i] += row[col_name]
+            counts[start:end] += 1
 
-        ax.step(df['Time_Min'], df['State_Num'], where='post', color='black', linewidth=1, alpha=0.6)
+        counts[counts == 0] = 1
+        avg_probs = timeline_probs / counts[:, np.newaxis]
+        winning_class_idx = np.argmax(avg_probs, axis=1)
 
-        for i in range(len(df) - 1):
-            t_start = df['Time_Min'].iloc[i]
-            t_end = df['Time_Min'].iloc[i + 1]
-            label = df['State_Label'].iloc[i]
+        # 2. Plotting
+        fig, ax1 = plt.subplots(figsize=(16, 6))
 
-            if pd.notna(label):
-                ax.axvspan(t_start, t_end, color=colors[label], alpha=0.4, lw=0)
+        # Create a secondary y-axis for probabilities
+        ax2 = ax1.twinx()
 
-        ax.set_yticks(range(n_levels))
-        ax.set_yticklabels(level_order, fontsize=11, fontweight='bold')
+        colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
 
-        y_ticks = ax.get_yticklabels()
-        for i, tick in enumerate(y_ticks):
-            tick.set_color(colors[level_order[i]])
+        # A. Background: Probability Lines (ax2)
+        t_axis = np.arange(max_time + 1)
+        for i, level in enumerate(level_order):
+            ax2.plot(t_axis, avg_probs[:, i], label=f'{level} (prob)',
+                     color=colors[i], linewidth=2, alpha=0.4, linestyle='--')
 
-        ax.set_xlabel('Time (seconds)')
-        ax.set_title(title)
-        ax.set_ylim(-0.5, n_levels - 0.5)  # Margine sopra e sotto
-        ax.grid(True, axis='x', linestyle=':', alpha=0.5)
+        # B. Foreground: Discrete Step Classification (ax1)
+        ax1.step(t_axis, winning_class_idx, where='post',
+                 color='black', label='Final Decision', zorder=10)
 
+        # Formatting Left Axis (Classes)
+        ax1.set_yticks(range(len(level_order)))
+        ax1.set_yticklabels(level_order, fontsize=11, fontweight='bold')
+        ax1.set_ylabel('Classification', fontsize=12)
+        ax1.set_ylim(-0.5, len(level_order) - 0.5)
+        ax1.grid(True, axis='x', linestyle=':', alpha=0.5)
+
+        # Formatting Right Axis (Probabilities)
+        ax2.set_ylabel('Probability', fontsize=12)
+        ax2.set_ylim(0, 1.05)
+
+        ax1.set_xlabel('Time (s)', fontsize=12)
+        ax1.set_xlim(0, max_time)
+        plt.title(title, fontsize=14)
+
+        # Combine legends
+        lines, labels = ax1.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+        ax1.legend(lines + lines2, labels + labels2, loc='upper left', framealpha=0.9)
+
+        plt.tight_layout()
         plt.show()
 
 # --- MAIN ---
@@ -303,6 +413,28 @@ def main():
         cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8', 'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled']
         available_cols = [str(c) for c in cols_to_keep if c in df_raw.columns]
         df_raw = df_raw[available_cols].copy()
+
+        plotter = Plotter()
+
+        # 2. Load ML Results
+        print("Select DeepAttNet Results file (Cancel to skip)...")
+        try:
+            df_mwl = load_csv_dialog("Select DEEPATTNET MWL RESULTS file")
+            prob_map_mwl = {
+                'Relaxed': 'prob_relax',
+                'NormalWL': 'prob_normal',
+                'HighWL': 'prob_high'
+            }
+            df_str = load_csv_dialog("Select DEEPATTNET STRESS RESULTS file")
+            prob_map_str = {
+                'Relax': 'relax',
+                'Stress': 'stress',
+            }
+
+            # plotter.plot_deepattnet_results(df_mwl, prob_map=prob_map_mwl, title='Cognitive Load Pred')
+            # plotter.plot_deepattnet_results(df_str, prob_map=prob_map_str, title='Stress Pred')
+        except Exception as e:
+            print(f"Skipping DeepAttNet Results: {e}")
 
         # 2. Load Computed Metrics
         print("Select Computed Metrics files (Cancel to skip specific metric)...")
@@ -334,11 +466,22 @@ def main():
         return
 
     # --- PLOTTING ---
-    plotter = Plotter()
 
     for key, df in metrics_map.items():
         print(f"Plotting {key.upper()}...")
-        plotter.plot_metrics(df, df_raw, metric_type=key)
+        
+        # Determine which DeepAttNet results to pass based on metric type
+        dan_df = None
+        dan_prob_map = None
+        
+        if key == 'load' and 'df_mwl' in locals():
+            dan_df = df_mwl
+            dan_prob_map = prob_map_mwl
+        elif key == 'stress' and 'df_str' in locals():
+            dan_df = df_str
+            dan_prob_map = prob_map_str
+            
+        plotter.plot_metrics(df, df_raw, metric_type=key, deepattnet_df=dan_df, prob_map=dan_prob_map)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
+from tkinter import Tk, filedialog
 from processing import *
 from metrics import *
 from features import *
 import slugify
+
 
 def load_files():
     root = Tk()
@@ -41,6 +43,9 @@ def main():
     # 2. Segment Processing (Baselines and Tasks)
     cleaned_epochs_list = [epoch_data(seg) for seg in cleaned_raws_list]
 
+    if cst.ZSCORE_EPOCHS:
+        cleaned_epochs_list = [z_score_epochs(eps) for eps in cleaned_epochs_list]
+
     # Baseline processing
     baseline_open = {
         'info': infos_list[0],
@@ -55,13 +60,28 @@ def main():
     blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
     blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
 
-    for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_bp_stats", blo_bp_s),
-                       ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s)]:
+    # Calculate metrics for baselines (using open eyes baseline as reference for variations, as in tasks)
+    blo_vars, blo_vars_s = calculate_task_variations_from_baseline(blo_bp_s, blo_bp, baseline_open['info'])
+    blo_metrics = Metrics().calculate_metrics(blo_bp_s, blo_ratio_s, blo_bp, blo_ratio)
+
+    blc_vars, blc_vars_s = calculate_task_variations_from_baseline(blc_bp_s, blc_bp, baseline_closed['info'])
+    blc_metrics = Metrics().calculate_metrics(blc_bp_s, blc_ratio_s, blc_bp, blc_ratio)
+
+    for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_stats", blo_bp_s),
+                       ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s),
+                       ("baseline_open_variations", blo_vars), ("baseline_open_variations_stats", blo_vars_s),
+                       ("1_baseline_open_cognitive_load", blo_metrics["cognload"]),
+                       ("2_baseline_open_stress", blo_metrics["stress"]),
+                       ("3_baseline_open_attention", blo_metrics["att"])]:
         save_data_to_file(save_path, "baseline_open", name, data, "json")
         save_data_to_file(save_path, "baseline_open", name, data, "csv")
 
     for name, data in [("baseline_closed_bp", blc_bp), ("baseline_closed_bp_stats", blc_bp_s),
-                       ("baseline_closed_ratio", blc_ratio), ("baseline_closed_ratio_stats", blc_ratio_s)]:
+                       ("baseline_closed_ratio", blc_ratio), ("baseline_closed_ratio_stats", blc_ratio_s),
+                       ("baseline_closed_variations", blc_vars), ("baseline_closed_variations_stats", blc_vars_s),
+                       ("1_baseline_closed_cognitive_load", blc_metrics["cognload"]),
+                       ("2_baseline_closed_stress", blc_metrics["stress"]),
+                       ("3_baseline_closed_attention", blc_metrics["att"])]:
         save_data_to_file(save_path, "baseline_closed", name, data, "json")
         save_data_to_file(save_path, "baseline_closed", name, data, "csv")
 
@@ -72,7 +92,7 @@ def main():
 
         t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
         t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, t_bp, info)
-        t_metrics = Metrics().calculate_metrics(blo_bp_s, t_bp, t_ratio)
+        t_metrics = Metrics().calculate_metrics(blo_bp_s, blo_ratio_s, t_bp, t_ratio)
 
         results_map = {
             f"{name_task}_bp": t_bp,

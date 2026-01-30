@@ -3,11 +3,11 @@
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$/../.." vcs="Git" />
     <mapping directory="$PROJECT_DIR$/repos/BandRatios" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/repos/waveletdenoise" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/Emotiv-Unity-Plugin" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../unity6000/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../xr-project" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../xr-project/submodules/NextMind" vcs="Git" />
-    <mapping directory="$PROJECT_DIR$/../../xr-project/submodules/stroop" vcs="Git" />
   </component>
 </project>
