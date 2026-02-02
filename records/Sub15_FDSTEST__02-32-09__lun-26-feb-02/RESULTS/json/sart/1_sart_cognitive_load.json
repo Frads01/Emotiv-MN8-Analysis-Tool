@@ -1,0 +1,863 @@
+[
+    {
+        "epoch_idx": 0,
+        "start_timestamp": 1770039032.324183,
+        "start_timestamp_rel": 118.390064,
+        "tmin": -1.0,
+        "tmax": 0.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 0.0,
+                "T8": 0.0,
+                "avg": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 1,
+        "start_timestamp": 1770039033.324183,
+        "start_timestamp_rel": 119.390064,
+        "tmin": 0.0,
+        "tmax": 1.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 0.0,
+                "T8": 2.794710785750629,
+                "avg": 0.3866441439168549
+            }
+        }
+    },
+    {
+        "epoch_idx": 2,
+        "start_timestamp": 1770039034.324183,
+        "start_timestamp_rel": 120.390064,
+        "tmin": 1.0,
+        "tmax": 2.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 1.2194376276097498,
+                "T8": 2.794710785750629,
+                "avg": 0.3866441439168549
+            }
+        }
+    },
+    {
+        "epoch_idx": 3,
+        "start_timestamp": 1770039035.324183,
+        "start_timestamp_rel": 121.390064,
+        "tmin": 2.0,
+        "tmax": 3.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 1.6433884838489654,
+                "T8": -0.4430436852082467,
+                "avg": -0.06923668593679155
+            }
+        }
+    },
+    {
+        "epoch_idx": 4,
+        "start_timestamp": 1770039036.324183,
+        "start_timestamp_rel": 122.390064,
+        "tmin": 3.0,
+        "tmax": 4.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 1.2194376276097498,
+                "T8": -0.4430436852082467,
+                "avg": -0.06923668593679155
+            }
+        }
+    },
+    {
+        "epoch_idx": 5,
+        "start_timestamp": 1770039037.324183,
+        "start_timestamp_rel": 123.390064,
+        "tmin": 4.0,
+        "tmax": 5.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 1.2194376276097498,
+                "T8": 2.4492105299783353,
+                "avg": 2.1560258857046395
+            }
+        }
+    },
+    {
+        "epoch_idx": 6,
+        "start_timestamp": 1770039038.324183,
+        "start_timestamp_rel": 124.390064,
+        "tmin": 5.0,
+        "tmax": 6.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 0.19915912565654093,
+                "T8": -0.4430436852082467,
+                "avg": -0.06923668593679155
+            }
+        }
+    },
+    {
+        "epoch_idx": 7,
+        "start_timestamp": 1770039039.324183,
+        "start_timestamp_rel": 125.390064,
+        "tmin": 6.0,
+        "tmax": 7.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 26.84771068363595
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -1.5203894089815175,
+                "T8": 2.4492105299783353,
+                "avg": 2.1560258857046395
+            }
+        }
+    },
+    {
+        "epoch_idx": 8,
+        "start_timestamp": 1770039040.324183,
+        "start_timestamp_rel": 126.390064,
+        "tmin": 7.0,
+        "tmax": 8.0,
+        "COGNITIVE_LOAD": 0.285552458762143,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 63.550854345696195
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -1.5203894089815175,
+                "T8": 3.99612513268534,
+                "avg": 3.259775425367926
+            }
+        }
+    },
+    {
+        "epoch_idx": 9,
+        "start_timestamp": 1770039041.324183,
+        "start_timestamp_rel": 127.390064,
+        "tmin": 8.0,
+        "tmax": 9.0,
+        "COGNITIVE_LOAD": 0.285552458762143,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 70.31800709569292
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -1.5203894089815175,
+                "T8": 3.99612513268534,
+                "avg": 3.259775425367926
+            }
+        }
+    },
+    {
+        "epoch_idx": 10,
+        "start_timestamp": 1770039042.324183,
+        "start_timestamp_rel": 128.390064,
+        "tmin": 9.0,
+        "tmax": 10.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 70.31800709569292
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.4581833925073332,
+                "T8": 0.029325606953419348,
+                "avg": 0.342702621511215
+            }
+        }
+    },
+    {
+        "epoch_idx": 11,
+        "start_timestamp": 1770039043.324183,
+        "start_timestamp_rel": 129.390064,
+        "tmin": 10.0,
+        "tmax": 11.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 70.31800709569292
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.4581833925073332,
+                "T8": 0.825705545369751,
+                "avg": 0.7921546507229003
+            }
+        }
+    },
+    {
+        "epoch_idx": 12,
+        "start_timestamp": 1770039044.324183,
+        "start_timestamp_rel": 130.390064,
+        "tmin": 11.0,
+        "tmax": 12.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.4581833925073332,
+                "T8": 0.029325606953419348,
+                "avg": 0.342702621511215
+            }
+        }
+    },
+    {
+        "epoch_idx": 13,
+        "start_timestamp": 1770039045.324183,
+        "start_timestamp_rel": 131.390064,
+        "tmin": 12.0,
+        "tmax": 13.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.4581833925073332,
+                "T8": 0.029325606953419348,
+                "avg": 0.342702621511215
+            }
+        }
+    },
+    {
+        "epoch_idx": 14,
+        "start_timestamp": 1770039046.324183,
+        "start_timestamp_rel": 132.390064,
+        "tmin": 13.0,
+        "tmax": 14.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.4581833925073332,
+                "T8": 0.825705545369751,
+                "avg": 0.7921546507229003
+            }
+        }
+    },
+    {
+        "epoch_idx": 15,
+        "start_timestamp": 1770039047.324183,
+        "start_timestamp_rel": 133.390064,
+        "tmin": 14.0,
+        "tmax": 15.0,
+        "COGNITIVE_LOAD": 0.12195507318542594,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 22.137615974785223
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -2.026784624166234,
+                "T8": 2.8340628996775985,
+                "avg": 2.661271690233076
+            }
+        }
+    },
+    {
+        "epoch_idx": 16,
+        "start_timestamp": 1770039048.324183,
+        "start_timestamp_rel": 134.390064,
+        "tmin": 15.0,
+        "tmax": 16.0,
+        "COGNITIVE_LOAD": 0.3869189194028498,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 50.43936749151313
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 6.73809122588362,
+                "T8": 3.312355301483023,
+                "avg": 3.630613902382665
+            }
+        }
+    },
+    {
+        "epoch_idx": 17,
+        "start_timestamp": 1770039049.324183,
+        "start_timestamp_rel": 135.390064,
+        "tmin": 16.0,
+        "tmax": 17.0,
+        "COGNITIVE_LOAD": 0.3869189194028498,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 50.43936749151313
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 6.73809122588362,
+                "T8": 3.312355301483023,
+                "avg": 3.630613902382665
+            }
+        }
+    },
+    {
+        "epoch_idx": 18,
+        "start_timestamp": 1770039050.324183,
+        "start_timestamp_rel": 136.390064,
+        "tmin": 17.0,
+        "tmax": 18.0,
+        "COGNITIVE_LOAD": 0.3034933926170037,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 50.43936749151313
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 6.73809122588362,
+                "T8": 3.312355301483023,
+                "avg": 3.3254104346688913
+            }
+        }
+    },
+    {
+        "epoch_idx": 19,
+        "start_timestamp": 1770039051.324183,
+        "start_timestamp_rel": 137.390064,
+        "tmin": 18.0,
+        "tmax": 19.0,
+        "COGNITIVE_LOAD": 0.12195507318542594,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.8324418261334892,
+                "T8": 3.2418651072164684,
+                "avg": 2.661271690233076
+            }
+        }
+    },
+    {
+        "epoch_idx": 20,
+        "start_timestamp": 1770039052.324183,
+        "start_timestamp_rel": 138.390064,
+        "tmin": 19.0,
+        "tmax": 20.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.8324418261334892,
+                "T8": 1.9866020539621012,
+                "avg": 1.901580526418816
+            }
+        }
+    },
+    {
+        "epoch_idx": 21,
+        "start_timestamp": 1770039053.324183,
+        "start_timestamp_rel": 139.390064,
+        "tmin": 20.0,
+        "tmax": 21.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -4.101644823807882,
+                "T8": 1.6099549682425798,
+                "avg": 0.9616350251710755
+            }
+        }
+    },
+    {
+        "epoch_idx": 22,
+        "start_timestamp": 1770039054.324183,
+        "start_timestamp_rel": 140.390064,
+        "tmin": 21.0,
+        "tmax": 22.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.8324418261334892,
+                "T8": 1.9866020539621012,
+                "avg": 1.901580526418816
+            }
+        }
+    },
+    {
+        "epoch_idx": 23,
+        "start_timestamp": 1770039055.324183,
+        "start_timestamp_rel": 141.390064,
+        "tmin": 22.0,
+        "tmax": 23.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -2.676932204589349,
+                "T8": 1.6099549682425798,
+                "avg": 1.1473930372803627
+            }
+        }
+    },
+    {
+        "epoch_idx": 24,
+        "start_timestamp": 1770039056.324183,
+        "start_timestamp_rel": 142.390064,
+        "tmin": 23.0,
+        "tmax": 24.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -2.676932204589349,
+                "T8": 1.502476774653063,
+                "avg": 0.9616350251710755
+            }
+        }
+    },
+    {
+        "epoch_idx": 25,
+        "start_timestamp": 1770039057.324183,
+        "start_timestamp_rel": 143.390064,
+        "tmin": 24.0,
+        "tmax": 25.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.9266171067016145,
+                "T8": 1.6099549682425798,
+                "avg": 1.1473930372803627
+            }
+        }
+    },
+    {
+        "epoch_idx": 26,
+        "start_timestamp": 1770039058.324183,
+        "start_timestamp_rel": 144.390064,
+        "tmin": 25.0,
+        "tmax": 26.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.9266171067016145,
+                "T8": 1.502476774653063,
+                "avg": 1.1473930372803627
+            }
+        }
+    },
+    {
+        "epoch_idx": 27,
+        "start_timestamp": 1770039059.324183,
+        "start_timestamp_rel": 145.390064,
+        "tmin": 26.0,
+        "tmax": 27.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -0.9266171067016145,
+                "T8": 1.502476774653063,
+                "avg": 1.1473930372803627
+            }
+        }
+    },
+    {
+        "epoch_idx": 28,
+        "start_timestamp": 1770039060.324183,
+        "start_timestamp_rel": 146.390064,
+        "tmin": 27.0,
+        "tmax": 28.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 5.1613665423956725,
+                "T8": 1.471087222634203,
+                "avg": 1.558528567549398
+            }
+        }
+    },
+    {
+        "epoch_idx": 29,
+        "start_timestamp": 1770039061.324183,
+        "start_timestamp_rel": 147.390064,
+        "tmin": 28.0,
+        "tmax": 29.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 5.1613665423956725,
+                "T8": 1.471087222634203,
+                "avg": 1.558528567549398
+            }
+        }
+    },
+    {
+        "epoch_idx": 30,
+        "start_timestamp": 1770039062.324183,
+        "start_timestamp_rel": 148.390064,
+        "tmin": 29.0,
+        "tmax": 30.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 3.0626673651875347,
+                "T8": 1.471087222634203,
+                "avg": 1.558528567549398
+            }
+        }
+    },
+    {
+        "epoch_idx": 31,
+        "start_timestamp": 1770039063.324183,
+        "start_timestamp_rel": 149.390064,
+        "tmin": 30.0,
+        "tmax": 31.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 5.1613665423956725,
+                "T8": 2.065638254769407,
+                "avg": 2.2078470358727067
+            }
+        }
+    },
+    {
+        "epoch_idx": 32,
+        "start_timestamp": 1770039064.324183,
+        "start_timestamp_rel": 150.390064,
+        "tmin": 31.0,
+        "tmax": 32.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 3.0626673651875347,
+                "T8": 1.471087222634203,
+                "avg": 1.558528567549398
+            }
+        }
+    },
+    {
+        "epoch_idx": 33,
+        "start_timestamp": 1770039065.324183,
+        "start_timestamp_rel": 151.390064,
+        "tmin": 32.0,
+        "tmax": 33.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 3.0626673651875347,
+                "T8": 0.024350040971302972,
+                "avg": 0.19274273316726706
+            }
+        }
+    },
+    {
+        "epoch_idx": 34,
+        "start_timestamp": 1770039066.324183,
+        "start_timestamp_rel": 152.390064,
+        "tmin": 33.0,
+        "tmax": 34.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 3.0626673651875347,
+                "T8": 2.065638254769407,
+                "avg": 2.2078470358727067
+            }
+        }
+    },
+    {
+        "epoch_idx": 35,
+        "start_timestamp": 1770039067.324183,
+        "start_timestamp_rel": 153.390064,
+        "tmin": 34.0,
+        "tmax": 35.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 2.1057923813005974,
+                "T8": 0.24371192343720485,
+                "avg": 0.19274273316726706
+            }
+        }
+    },
+    {
+        "epoch_idx": 36,
+        "start_timestamp": 1770039068.324183,
+        "start_timestamp_rel": 154.390064,
+        "tmin": 35.0,
+        "tmax": 36.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 2.1057923813005974,
+                "T8": 0.24371192343720485,
+                "avg": 0.19274273316726706
+            }
+        }
+    },
+    {
+        "epoch_idx": 37,
+        "start_timestamp": 1770039069.324183,
+        "start_timestamp_rel": 155.390064,
+        "tmin": 36.0,
+        "tmax": 37.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -5.361412163626676,
+                "T8": 2.142481758685923,
+                "avg": 1.5236331574249495
+            }
+        }
+    },
+    {
+        "epoch_idx": 38,
+        "start_timestamp": 1770039070.324183,
+        "start_timestamp_rel": 156.390064,
+        "tmin": 37.0,
+        "tmax": 38.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.8139021660830611
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -5.361412163626676,
+                "T8": 2.142481758685923,
+                "avg": 1.5236331574249495
+            }
+        }
+    },
+    {
+        "epoch_idx": 39,
+        "start_timestamp": 1770039071.324183,
+        "start_timestamp_rel": 157.390064,
+        "tmin": 38.0,
+        "tmax": 39.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": -4.553844747754525,
+                "T8": 1.7863144454668511,
+                "avg": 1.2286255797048233
+            }
+        }
+    },
+    {
+        "epoch_idx": 40,
+        "start_timestamp": 1770039072.324183,
+        "start_timestamp_rel": 158.390064,
+        "tmin": 39.0,
+        "tmax": 40.0,
+        "COGNITIVE_LOAD": 0.0,
+        "variations": {
+            "theta": {
+                "T7": 0.0,
+                "T8": 0.0
+            }
+        },
+        "ratios": {
+            "tli": {
+                "T7": 0.0,
+                "T8": 1.7863144454668511,
+                "avg": 1.2286255797048233
+            }
+        }
+    }
+]

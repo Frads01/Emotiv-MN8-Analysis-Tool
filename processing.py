@@ -32,14 +32,16 @@ def epoch_data(r):
 
 
 def filter(raw):
-    
-    data = raw.get_data()
-    denoised_raw = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, soft_thresh=True, method="adjusted")
-    cleaned_raw = mne.io.RawArray(denoised_raw, raw.info)
+
+    cleaned_raw = raw.copy()
 
     # Filtering
-    #cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
-    #cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
+    cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
+    cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
+
+    data = cleaned_raw.get_data()
+    cleaned_raw = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, soft_thresh=True, method="adjusted")
+    cleaned_raw = mne.io.RawArray(cleaned_raw, raw.info)
  
     return cleaned_raw
 

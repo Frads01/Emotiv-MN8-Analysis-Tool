@@ -119,7 +119,7 @@ class Plotter:
         plt.tight_layout()
         plt.show()
 
-    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=cst.SHOW_FINAL_COMB, deepattnet_df=None, prob_map=None):
+    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=cst.SHOW_FINAL_COMB, deepattnet_df=None, prob_map=None, test_res=None):
         # Configuration for column mapping and titles
         config = {
             'att': {
@@ -419,7 +419,7 @@ def main():
         # 2. Load ML Results
         print("Select DeepAttNet Results file (Cancel to skip)...")
         try:
-            df_mwl = load_csv_dialog("Select DEEPATTNET MWL RESULTS file")
+            df_mwl = load_csv_dialog("Select DEEPATTNET LOAD RESULTS file")
             prob_map_mwl = {
                 'Relaxed': 'prob_relax',
                 'NormalWL': 'prob_normal',
@@ -431,8 +431,6 @@ def main():
                 'Stress': 'stress',
             }
 
-            # plotter.plot_deepattnet_results(df_mwl, prob_map=prob_map_mwl, title='Cognitive Load Pred')
-            # plotter.plot_deepattnet_results(df_str, prob_map=prob_map_str, title='Stress Pred')
         except Exception as e:
             print(f"Skipping DeepAttNet Results: {e}")
 
@@ -461,6 +459,12 @@ def main():
             print("No metrics loaded. Exiting.")
             return
 
+        try:
+            df_test_res = load_csv_dialog("Select TEST RESULT file")
+        except Exception:
+            print("No test result loaded. Exiting")
+            return
+
     except Exception as e:
         print(f"Error loading files: {e}")
         return
@@ -481,7 +485,12 @@ def main():
             dan_df = df_str
             dan_prob_map = prob_map_str
             
-        plotter.plot_metrics(df, df_raw, metric_type=key, deepattnet_df=dan_df, prob_map=dan_prob_map)
+        plotter.plot_metrics(df,
+                             df_raw,
+                             metric_type=key,
+                             deepattnet_df=dan_df,
+                             prob_map=dan_prob_map,
+                             test_res=df_test_res)
 
 
 if __name__ == "__main__":

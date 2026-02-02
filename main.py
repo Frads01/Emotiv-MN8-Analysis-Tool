@@ -87,12 +87,12 @@ def main():
 
     # 3. Task Loop
     for idx, (info, epochs) in enumerate(zip(infos_list[2:], cleaned_epochs_list[2:])):
-        name_task = f"{slugify.slugify(cst.TASKS[idx + 2])}"
-        print(f"\n---- Processing {cst.TASKS[idx + 2]} ----")
+        name_task = f"{slugify.slugify(info['label'])}"
+        print(f"\n---- Processing {info['label']} ----")
 
         t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
-        t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, t_bp, info)
-        t_metrics = Metrics().calculate_metrics(blo_bp_s, blo_ratio_s, t_bp, t_ratio)
+        t_vars, t_vars_s = calculate_task_variations_from_baseline(blc_bp_s, t_bp, info)
+        t_metrics = Metrics().calculate_metrics(blc_bp_s, blc_ratio_s, t_bp, t_ratio)
 
         results_map = {
             f"{name_task}_bp": t_bp,

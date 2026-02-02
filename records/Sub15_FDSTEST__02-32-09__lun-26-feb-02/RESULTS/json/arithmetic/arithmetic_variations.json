@@ -1,0 +1,1152 @@
+[
+    {
+        "epoch_idx": 0,
+        "start_timestamp": 1770039079.921995,
+        "start_timestamp_rel": 165.987876,
+        "tmin": -1.0,
+        "tmax": 0.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 182.54563757889645,
+                "betaL": 0.0,
+                "betaH": 63.35697501871401,
+                "beta": 0.0,
+                "gamma": 127.75857237542829
+            },
+            "T8": {
+                "theta": 111.34877484293646,
+                "alpha": 124.60555288898192,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 1,
+        "start_timestamp": 1770039080.921995,
+        "start_timestamp_rel": 166.987876,
+        "tmin": 0.0,
+        "tmax": 1.0,
+        "variations": {
+            "T7": {
+                "theta": 10.618040342235197,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 2.6384103732752373,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 46.62018493892266,
+                "beta": 24.40473293182273,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 2,
+        "start_timestamp": 1770039081.921995,
+        "start_timestamp_rel": 167.987876,
+        "tmin": 1.0,
+        "tmax": 2.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 23.876635463009674,
+                "betaH": 55.84874906737839,
+                "beta": 18.238609968575762,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 3,
+        "start_timestamp": 1770039082.921995,
+        "start_timestamp_rel": 168.987876,
+        "tmin": 2.0,
+        "tmax": 3.0,
+        "variations": {
+            "T7": {
+                "theta": 2.211280408851335,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 28.67904968062528,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 4,
+        "start_timestamp": 1770039083.921995,
+        "start_timestamp_rel": 169.987876,
+        "tmin": 3.0,
+        "tmax": 4.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 5,
+        "start_timestamp": 1770039084.921995,
+        "start_timestamp_rel": 170.987876,
+        "tmin": 4.0,
+        "tmax": 5.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 14.77908916134113,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 6,
+        "start_timestamp": 1770039085.921995,
+        "start_timestamp_rel": 171.987876,
+        "tmin": 5.0,
+        "tmax": 6.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 42.306368063727206,
+                "betaH": 0.0,
+                "beta": 3.4957641915529183,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 7,
+        "start_timestamp": 1770039086.921995,
+        "start_timestamp_rel": 172.987876,
+        "tmin": 6.0,
+        "tmax": 7.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 8,
+        "start_timestamp": 1770039087.921995,
+        "start_timestamp_rel": 173.987876,
+        "tmin": 7.0,
+        "tmax": 8.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 22.79331317813687,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 9,
+        "start_timestamp": 1770039088.921995,
+        "start_timestamp_rel": 174.987876,
+        "tmin": 8.0,
+        "tmax": 9.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 76.73113026950477,
+                "alpha": 0.0,
+                "betaL": 21.982986357820582,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 10,
+        "start_timestamp": 1770039089.921995,
+        "start_timestamp_rel": 175.987876,
+        "tmin": 9.0,
+        "tmax": 10.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 11,
+        "start_timestamp": 1770039090.921995,
+        "start_timestamp_rel": 176.987876,
+        "tmin": 10.0,
+        "tmax": 11.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 5.098738929083703,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 3.6130932842191177,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 12,
+        "start_timestamp": 1770039091.921995,
+        "start_timestamp_rel": 177.987876,
+        "tmin": 11.0,
+        "tmax": 12.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 33.84792944012195,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 46.02809183810149
+            }
+        }
+    },
+    {
+        "epoch_idx": 13,
+        "start_timestamp": 1770039092.921995,
+        "start_timestamp_rel": 178.987876,
+        "tmin": 12.0,
+        "tmax": 13.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 62.64075802064352,
+                "betaL": 0.0,
+                "betaH": 31.193272699535502,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 14,
+        "start_timestamp": 1770039093.921995,
+        "start_timestamp_rel": 179.987876,
+        "tmin": 13.0,
+        "tmax": 14.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 4.115240230070972,
+                "alpha": 0.0,
+                "betaL": 60.28627047670092,
+                "betaH": 0.0,
+                "beta": 21.57230380119122,
+                "gamma": 2.581839518751566
+            }
+        }
+    },
+    {
+        "epoch_idx": 15,
+        "start_timestamp": 1770039094.921995,
+        "start_timestamp_rel": 180.987876,
+        "tmin": 14.0,
+        "tmax": 15.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 16,
+        "start_timestamp": 1770039095.921995,
+        "start_timestamp_rel": 181.987876,
+        "tmin": 15.0,
+        "tmax": 16.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 18.24327784979855,
+                "betaH": 70.15500074400111,
+                "beta": 18.89467081002187,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 17,
+        "start_timestamp": 1770039096.921995,
+        "start_timestamp_rel": 182.987876,
+        "tmin": 16.0,
+        "tmax": 17.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 205.73574745207787
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 18,
+        "start_timestamp": 1770039097.921995,
+        "start_timestamp_rel": 183.987876,
+        "tmin": 17.0,
+        "tmax": 18.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 6.594261620344673,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 10.858550422798727,
+                "gamma": 41.80318831024788
+            },
+            "T8": {
+                "theta": 14.75479032093297,
+                "alpha": 169.39278357346302,
+                "betaL": 0.0,
+                "betaH": 24.56493945930632,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 19,
+        "start_timestamp": 1770039098.921995,
+        "start_timestamp_rel": 184.987876,
+        "tmin": 18.0,
+        "tmax": 19.0,
+        "variations": {
+            "T7": {
+                "theta": 17.56951370745126,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 113.53558505326191,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 21.034331764708206
+            }
+        }
+    },
+    {
+        "epoch_idx": 20,
+        "start_timestamp": 1770039099.921995,
+        "start_timestamp_rel": 185.987876,
+        "tmin": 19.0,
+        "tmax": 20.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 208.8846541269674,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 21,
+        "start_timestamp": 1770039100.921995,
+        "start_timestamp_rel": 186.987876,
+        "tmin": 20.0,
+        "tmax": 21.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.6296030480941814,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 4.236080522600981
+            }
+        }
+    },
+    {
+        "epoch_idx": 22,
+        "start_timestamp": 1770039101.921995,
+        "start_timestamp_rel": 187.987876,
+        "tmin": 21.0,
+        "tmax": 22.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 12.953011350538743,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 23,
+        "start_timestamp": 1770039102.921995,
+        "start_timestamp_rel": 188.987876,
+        "tmin": 22.0,
+        "tmax": 23.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 197.59127020078034,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 15.287541764605464,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 24,
+        "start_timestamp": 1770039103.921995,
+        "start_timestamp_rel": 189.987876,
+        "tmin": 23.0,
+        "tmax": 24.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 11.323177679741987,
+                "betaL": 70.33861424823165,
+                "betaH": 0.0,
+                "beta": 11.27017229622512,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 25,
+        "start_timestamp": 1770039104.921995,
+        "start_timestamp_rel": 190.987876,
+        "tmin": 24.0,
+        "tmax": 25.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 66.93421606573949,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 1.3724827692843837,
+                "beta": 0.0,
+                "gamma": 12.782709580247753
+            }
+        }
+    },
+    {
+        "epoch_idx": 26,
+        "start_timestamp": 1770039105.921995,
+        "start_timestamp_rel": 191.987876,
+        "tmin": 25.0,
+        "tmax": 26.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 23.388187616751576,
+                "betaL": 0.0,
+                "betaH": 81.88246710724859,
+                "beta": 10.109370027684623,
+                "gamma": 10.735340056247912
+            }
+        }
+    },
+    {
+        "epoch_idx": 27,
+        "start_timestamp": 1770039106.921995,
+        "start_timestamp_rel": 192.987876,
+        "tmin": 26.0,
+        "tmax": 27.0,
+        "variations": {
+            "T7": {
+                "theta": 27.208459724924015,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 86.39009893438103,
+                "alpha": 0.0,
+                "betaL": 8.425792664411189,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.8253908683798722
+            }
+        }
+    },
+    {
+        "epoch_idx": 28,
+        "start_timestamp": 1770039107.921995,
+        "start_timestamp_rel": 193.987876,
+        "tmin": 27.0,
+        "tmax": 28.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 29,
+        "start_timestamp": 1770039108.921995,
+        "start_timestamp_rel": 194.987876,
+        "tmin": 28.0,
+        "tmax": 29.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 41.521438188922396,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 19.750660708279245
+            }
+        }
+    },
+    {
+        "epoch_idx": 30,
+        "start_timestamp": 1770039109.921995,
+        "start_timestamp_rel": 195.987876,
+        "tmin": 29.0,
+        "tmax": 30.0,
+        "variations": {
+            "T7": {
+                "theta": 4.828324250554239,
+                "alpha": 35.60696233982194,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 36.755490960958284
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 31,
+        "start_timestamp": 1770039110.921995,
+        "start_timestamp_rel": 196.987876,
+        "tmin": 30.0,
+        "tmax": 31.0,
+        "variations": {
+            "T7": {
+                "theta": 165.19393668947896,
+                "alpha": 320.0459507080902,
+                "betaL": 233.13759625932562,
+                "betaH": 729.7451482728915,
+                "beta": 421.2835997940302,
+                "gamma": 9127.50477080751
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 19.917132772990698,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 32,
+        "start_timestamp": 1770039111.921995,
+        "start_timestamp_rel": 197.987876,
+        "tmin": 31.0,
+        "tmax": 32.0,
+        "variations": {
+            "T7": {
+                "theta": 1350.9713056306948,
+                "alpha": 101.62882647123273,
+                "betaL": 46.86320351747799,
+                "betaH": 51.89090419564416,
+                "beta": 53.00230301441401,
+                "gamma": 191.57710980827528
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 34.101017381145546,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 33,
+        "start_timestamp": 1770039112.921995,
+        "start_timestamp_rel": 198.987876,
+        "tmin": 32.0,
+        "tmax": 33.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 34,
+        "start_timestamp": 1770039113.921995,
+        "start_timestamp_rel": 199.987876,
+        "tmin": 33.0,
+        "tmax": 34.0,
+        "variations": {
+            "T7": {
+                "theta": 2552.7030123195022,
+                "alpha": 801.4313568568607,
+                "betaL": 1071.5027699159027,
+                "betaH": 1212.907675807472,
+                "beta": 1219.9489265825584,
+                "gamma": 1098.5092594624712
+            },
+            "T8": {
+                "theta": 8.410181400736153,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 58.0175698839682,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 35,
+        "start_timestamp": 1770039114.921995,
+        "start_timestamp_rel": 200.987876,
+        "tmin": 34.0,
+        "tmax": 35.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 159.98182947635914
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 26.30239654008059,
+                "betaH": 54.034410116194685,
+                "beta": 16.75911305450334,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 36,
+        "start_timestamp": 1770039115.921995,
+        "start_timestamp_rel": 201.987876,
+        "tmin": 35.0,
+        "tmax": 36.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 82.37291424232495,
+                "betaL": 106.15846958424275,
+                "betaH": 111.2762652974717,
+                "beta": 114.41110657543867,
+                "gamma": 478.8776056149344
+            },
+            "T8": {
+                "theta": 8.588691966447835,
+                "alpha": 143.88174644668214,
+                "betaL": 34.906380766719366,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 37,
+        "start_timestamp": 1770039116.921995,
+        "start_timestamp_rel": 202.987876,
+        "tmin": 36.0,
+        "tmax": 37.0,
+        "variations": {
+            "T7": {
+                "theta": 723.7247157398582,
+                "alpha": 190.55153641691786,
+                "betaL": 0.0,
+                "betaH": 12.55671634328559,
+                "beta": 0.0,
+                "gamma": 1266.6918576026726
+            },
+            "T8": {
+                "theta": 22.517213274386535,
+                "alpha": 59.69427937917907,
+                "betaL": 11.649354634075586,
+                "betaH": 206.4998060286591,
+                "beta": 111.66764098967718,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 38,
+        "start_timestamp": 1770039117.921995,
+        "start_timestamp_rel": 203.987876,
+        "tmin": 37.0,
+        "tmax": 38.0,
+        "variations": {
+            "T7": {
+                "theta": 220.51563595161193,
+                "alpha": 18.644498932447185,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 164.8898640710077
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 13.496745169949925,
+                "betaL": 20.49205642526157,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 25.91117067195497
+            }
+        }
+    },
+    {
+        "epoch_idx": 39,
+        "start_timestamp": 1770039118.921995,
+        "start_timestamp_rel": 204.987876,
+        "tmin": 38.0,
+        "tmax": 39.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 45.257718502412395,
+                "beta": 0.0,
+                "gamma": 1461.8988511198888
+            },
+            "T8": {
+                "theta": 152.98194910934058,
+                "alpha": 128.9943571858934,
+                "betaL": 0.0,
+                "betaH": 58.2605866835211,
+                "beta": 32.70939783199456,
+                "gamma": 52.40809002238964
+            }
+        }
+    },
+    {
+        "epoch_idx": 40,
+        "start_timestamp": 1770039119.921995,
+        "start_timestamp_rel": 205.987876,
+        "tmin": 39.0,
+        "tmax": 40.0,
+        "variations": {
+            "T7": {
+                "theta": 722.695402752858,
+                "alpha": 274.0594498906977,
+                "betaL": 893.323451211105,
+                "betaH": 703.8973333089654,
+                "beta": 872.1532773185339,
+                "gamma": 1298.76897891118
+            },
+            "T8": {
+                "theta": 73.58135742475257,
+                "alpha": 58.033870534558474,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 41,
+        "start_timestamp": 1770039120.921995,
+        "start_timestamp_rel": 206.987876,
+        "tmin": 40.0,
+        "tmax": 41.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 113.09377750175243
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 37.590034153069844,
+                "betaL": 79.57089523786351,
+                "betaH": 50.47540267953671,
+                "beta": 31.14462147005103,
+                "gamma": 10.00081853158187
+            }
+        }
+    },
+    {
+        "epoch_idx": 42,
+        "start_timestamp": 1770039121.921995,
+        "start_timestamp_rel": 207.987876,
+        "tmin": 41.0,
+        "tmax": 42.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 169.8389605954272,
+                "betaH": 53.062008070278935,
+                "beta": 65.24617288112238,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 43,
+        "start_timestamp": 1770039122.921995,
+        "start_timestamp_rel": 208.987876,
+        "tmin": 42.0,
+        "tmax": 43.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 208.45689508465557,
+                "betaL": 0.0,
+                "betaH": 103.89970505453354,
+                "beta": 25.83524338978849,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 44,
+        "start_timestamp": 1770039123.921995,
+        "start_timestamp_rel": 209.987876,
+        "tmin": 43.0,
+        "tmax": 44.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            }
+        }
+    },
+    {
+        "epoch_idx": 45,
+        "start_timestamp": 1770039124.921995,
+        "start_timestamp_rel": 210.987876,
+        "tmin": 44.0,
+        "tmax": 45.0,
+        "variations": {
+            "T7": {
+                "theta": 0.0,
+                "alpha": 0.0,
+                "betaL": 0.0,
+                "betaH": 0.0,
+                "beta": 0.0,
+                "gamma": 0.0
+            },
+            "T8": {
+                "theta": 0.0,
+                "alpha": 3.6561326402582597,
+                "betaL": 35.703365701257695,
+                "betaH": 68.89641959145195,
+                "beta": 38.65867224195431,
+                "gamma": 0.0
+            }
+        }
+    }
+]
