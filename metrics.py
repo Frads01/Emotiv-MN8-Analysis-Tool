@@ -10,18 +10,56 @@ References:
 - https://www.academia.edu/79480233/Electroencephalogram_EEG_stress_analysis_on_beta_alpha_ratio_and_beta_theta_ratio
 """
 
+import json
+import math
+import os
+
 import numpy as np
 import pandas as pd
-import json
-import os
 from scipy.signal import medfilt, savgol_filter
 from statsmodels.nonparametric.smoothers_lowess import lowess
 
 import CONSTANTS as cst
-from features import PSD, Variations
+from features import PSD
 
 
 # -CLASSES-------------------------------------------------------------------
+
+
+class EmotivScaler:
+    def __init__(self):
+        self.count = 0
+        self.mean = 0.0
+        self.M2 = 0.0
+        self.min_std = 1.0
+
+    def update_and_scale(self, raw_value):
+        """
+        Accetta un nuovo valore raw, aggiorna le statistiche interne
+        e restituisce il valore scalato (0-1).
+        """
+        self.count += 1
+
+        # Welford's Algorithm - Dynamic mean and variance
+        delta = raw_value - self.mean
+        self.mean += delta / self.count
+        delta2 = raw_value - self.mean
+        self.M2 += delta * delta2
+
+        if self.count < 2:
+            std_dev = self.min_std
+        else:
+            variance = self.M2 / (self.count - 1)
+            std_dev = math.sqrt(variance)
+            if std_dev < 1e-6: std_dev = self.min_std
+
+        # 2. Standardization - Z-Score
+        z_score = (raw_value - self.mean) / std_dev
+
+        # 3. Scaling Logistico (Sigmoide)
+        scaled_value = 1 / (1 + math.exp(-z_score))
+
+        return scaled_value
 
 
 class Metrics:
@@ -32,7 +70,7 @@ class Metrics:
     def smooth_data(self, data_series, window_size=cst.SMOOTH_WIN_LEN, smooth_mode=cst.SMOOTH_MODE):
         """Apply smoothing to the data series."""
         if len(data_series) < window_size:
-            return data_series # Not enough data to smooth
+            return data_series  # Not enough data to smooth
 
         match smooth_mode:
             case "sma":  # Simple Moving Average
@@ -40,10 +78,11 @@ class Metrics:
             case "ema":  # Exponential Moving Average
                 return data_series.ewm(span=window_size, adjust=False).mean()
             case "median":  # Median Filter
+                if window_size % 2 == 0: window_size += 1  # median richiede finestra dispari
                 smoothed = medfilt(data_series.values, window_size)
                 return pd.Series(smoothed, index=data_series.index)
             case "sg":  # Savitzky-Golay
-                if window_size % 2 == 0: window_size += 1 # SG richiede finestra dispari
+                if window_size % 2 == 0: window_size += 1  # SG richiede finestra dispari
                 smoothed = savgol_filter(data_series.values, window_size, 3)
                 return pd.Series(smoothed, index=data_series.index)
             case "lowess":  # LOWESS
@@ -53,7 +92,11 @@ class Metrics:
             case _:
                 return data_series
 
-    def calculate_metrics(self, bl_bp_stats, bl_rat_stats, task_bp, task_ratios):
+    def calculate_metrics(self, task_vars, task_ratios, baseline_ratio_stats):
+        """
+        Calcola le metriche finali, includendo le variazioni per bande e ratio.
+        Richiede baseline_ratio_stats per la standardizzazione.
+        """
         results = {}
 
         for metric_key, config in cst.METRICS_CONFIG.items():
@@ -61,111 +104,120 @@ class Metrics:
             bands_involved = config['bands']
             ratios_involved = config['ratios']
 
+            primary_ratio_key = ratios_involved[0]
+
             metric_epoch_data = []
 
-            # --- 1. Raw Data Collection ---
-            for i in range(len(task_bp)):
-                epoch_bp = task_bp[i]
-                epoch_ratios = task_ratios[i]
+            # --- 1. Raw Data & Variations Collection ---
+            for epoch_vars, epoch_raw_ratios in zip(task_vars, task_ratios):
 
-                # Variations
-                epoch_variations = {}
+                # A. Extract BP Variations
+                bp_vars_extracted = {}
                 for band in bands_involved:
-                    baseline_vals = [
-                        bl_bp_stats['T7'][band]['median'],
-                        bl_bp_stats['T8'][band]['median']
-                    ]
-                    current_vals = [
-                        epoch_bp['bandpower']['T7'][band],
-                        epoch_bp['bandpower']['T8'][band]
-                    ]
-
-                    # Calculate variation using function in features.py
-                    vars_res = Variations().calculate_variation(baseline_vals, current_vals)
-
-                    # Assign results per channel
-                    epoch_variations[band] = {
-                        'T7': vars_res['T7'],
-                        'T8': vars_res['T8']
+                    bp_vars_extracted[band] = {
+                        'T7': epoch_vars['bp']['T7'].get(band),
+                        'T8': epoch_vars['bp']['T8'].get(band)
                     }
 
-                # B. Ratios
-                epoch_sel_ratios = {}
+                # B. Extract Ratio Variations (Novità)
+                ratio_vars_extracted = {}
                 for r_key in ratios_involved:
-                    # Check if the ratio exists in epoch_ratios
-                    if r_key in epoch_ratios['ratios']:
-                        epoch_sel_ratios[r_key] = epoch_ratios['ratios'][r_key].copy()
+                    ratio_vars_extracted[r_key] = {
+                        'T7': epoch_vars['ratio']['T7'].get(r_key),
+                        'T8': epoch_vars['ratio']['T8'].get(r_key),
+                        'avg': epoch_vars['ratio']['avg'].get(r_key)
+                    }
+
+                # C. Extract Raw Ratios (per riferimento o debug)
+                # Questo serve anche per popolare eventuali grafici di valori assoluti
+                raw_ratios_extracted = {}
+                for r_key in ratios_involved:
+                    if r_key in epoch_raw_ratios['ratios']:
+                        # Copia sicura dei dati grezzi
+                        raw_ratios_extracted[r_key] = epoch_raw_ratios['ratios'][r_key].copy()
                     else:
-                        # Fallback or empty if missing
-                        epoch_sel_ratios[r_key] = {'T7': None, 'T8': None, 'avg': None}
+                        raw_ratios_extracted[r_key] = {'T7': None, 'T8': None, 'avg': None}
 
                 metric_epoch_data.append({
                     'info': {
-                        'epoch_idx': epoch_bp['epoch_idx'],
-                        'start_timestamp': epoch_bp['start_timestamp'],
-                        'start_timestamp_rel': epoch_bp['start_timestamp_rel'],
-                        'tmin': epoch_bp['tmin'],
-                        'tmax': epoch_bp['tmax'],
+                        'epoch_idx': epoch_vars['epoch_idx'],  # Prendo info da epoch_vars
+                        'start_timestamp': epoch_vars['start_timestamp'],
+                        'start_timestamp_rel': epoch_vars['start_timestamp_rel'],
+                        'tmin': epoch_vars['tmin'],
+                        'tmax': epoch_vars['tmax'],
                     },
-                    'variations': epoch_variations,
-                    'ratios': epoch_sel_ratios
+                    'variations': {
+                        'bp': bp_vars_extracted,
+                        'ratio': ratio_vars_extracted
+                    },
+                    'ratios': raw_ratios_extracted  # Valori grezzi
                 })
 
-            # --- 2. Final Metric Calculation (Standardize -> Clip -> Smooth) ---
-            primary_ratio_key = ratios_involved[0]
-            raw_ratios_values = [e['ratios'][primary_ratio_key]['avg'] for e in metric_epoch_data]
+            # --- 2. Metric Calculation From 1st Ratio in CONSTANTS (Standardize -> Clip -> Smooth) ---
+            raw_primary_values = [e['ratios'][primary_ratio_key]['avg'] for e in metric_epoch_data]
 
-            # Standardize
-            if len(raw_ratios_values) > 1 and np.std(raw_ratios_values) != 0:
-                mean_bl = bl_rat_stats["avg"][primary_ratio_key]["mean"]
-                std_bl = bl_rat_stats["avg"][primary_ratio_key]["std"]
-                standardized_values = (np.array(raw_ratios_values) - mean_bl) / std_bl
-            else:
-                standardized_values = np.zeros(len(raw_ratios_values))
-
-            # Clip (0, 2)
-            clipped_values = np.clip(standardized_values, 0, 2)
-
-            # Smooth Metric
-            if cst.SMOOTH_DATA and len(clipped_values) > 0:
-                smoothed_metric = self.smooth_data(pd.Series(clipped_values))
-                final_metric_values = []
+            # A. Smoothing del segnale grezzo (opzionale)
+            if cst.SMOOTH_DATA and len(raw_primary_values) > 0:
+                smoothed_metric = self.smooth_data(pd.Series(raw_primary_values))
+                smoothed_values = []
                 for idx, val in enumerate(smoothed_metric):
-                     final_val = float(val) if not pd.isna(val) else clipped_values[idx]
-                     final_metric_values.append(final_val)
-                final_metric_values = np.array(final_metric_values)
+                    final_val = float(val) if not pd.isna(val) else raw_primary_values[idx]
+                    smoothed_values.append(final_val)
+                smoothed_values = np.array(smoothed_values)
             else:
-                final_metric_values = clipped_values
+                smoothed_values = np.array(raw_primary_values)
 
-            # --- 3. Smooth Variations and Ratios (Detailed Data) ---
+            # B. Standardizzazione
+            if cst.EMOTIV_SCALING:
+                escale = EmotivScaler()
+                final_metric_values = [escale.update_and_scale(val) for val in smoothed_values]
+            else:
+                # Calcolo Z-Score usando le statistiche della Baseline
+                if len(smoothed_values) > 0 and baseline_ratio_stats is not None:
+                    mean_bl = baseline_ratio_stats['avg'][primary_ratio_key]['mean']
+                    std_bl = baseline_ratio_stats['avg'][primary_ratio_key]['std']
+
+                    if std_bl != 0:
+                        standardized_values = (smoothed_values - mean_bl) / std_bl
+                    else:
+                        standardized_values = np.zeros(len(smoothed_values))
+                else:
+                    standardized_values = np.zeros(len(smoothed_values))
+
+                # Clipping (es. tra 0 e 2 o logica custom)
+                final_metric_values = np.clip(standardized_values, 0, 2)
+
+            # --- 3. Smooth Variations (Opzionale: lisciare i dati da plottare) ---
             if cst.SMOOTH_DATA and len(metric_epoch_data) > 0:
-                # A. Smooth Variations (Bands)
-                for band in bands_involved:
-                    for ch in ['T7', 'T8']:
-                        # Extract series
-                        raw_vals = [e['variations'][band][ch] for e in metric_epoch_data]
-                        smoothed_vals = self.smooth_data(pd.Series(raw_vals))
 
-                        # Reinsert smoothed values
-                        for idx, val in enumerate(smoothed_vals):
-                            # Handle post-smoothing NaN (e.g., SMA edges)
-                            final_val = float(val) if not pd.isna(val) else raw_vals[idx]
-                            metric_epoch_data[idx]['variations'][band][ch] = final_val
+                # Helper interno per lisciare dizionari annidati
+                def apply_smoothing(extract_path_func, assign_path_func, keys, channels):
+                    for key in keys:
+                        for ch in channels:
+                            raw_vals = [extract_path_func(e, key, ch) for e in metric_epoch_data]
 
-                # B. Smooth Ratios
-                for r_key in ratios_involved:
-                    for ch in ['T7', 'T8', 'avg']:
-                        raw_vals = [e['ratios'][r_key][ch] for e in metric_epoch_data]
-                        
-                        # Skip smoothing if all values are None or if we don't have enough data
-                        if all(v is None for v in raw_vals):
-                            continue
-                            
-                        smoothed_vals = self.smooth_data(pd.Series(raw_vals))
+                            # Se tutti None (es. AA su T7), salta
+                            if all(v is None for v in raw_vals): continue
 
-                        for idx, val in enumerate(smoothed_vals):
-                            final_val = float(val) if not pd.isna(val) else raw_vals[idx]
-                            metric_epoch_data[idx]['ratios'][r_key][ch] = final_val
+                            smoothed = self.smooth_data(pd.Series(raw_vals))
+
+                            for idx, val in enumerate(smoothed):
+                                final = float(val) if not pd.isna(val) else raw_vals[idx]
+                                assign_path_func(metric_epoch_data[idx], key, ch, final)
+
+                # 3.1 Smooth BP Variations
+                apply_smoothing(
+                    lambda e, k, c: e['variations']['bp'][k][c],
+                    lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
+                    bands_involved, ['T7', 'T8']
+                )
+
+                # 3.2 Smooth Ratio Variations
+                apply_smoothing(
+                    lambda e, k, c: e['variations']['ratio'][k][c],
+                    lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
+                    ratios_involved, ['T7', 'T8', 'avg']
+                )
 
             # --- 4. Final Output Construction ---
             final_metric_list = []
@@ -173,8 +225,8 @@ class Metrics:
                 entry = {
                     **data['info'],
                     metric_label_upper: float(final_metric_values[i]),
-                    'variations': data['variations'],
-                    'ratios': data['ratios']
+                    'variations': data['variations'],  # Include bp e ratio variations
+                    'ratios': data['ratios']  # Dati grezzi se servono
                 }
                 final_metric_list.append(entry)
 
@@ -192,7 +244,7 @@ psd = PSD()
 
 def save_data_to_file(fname, folder, var_name, data, ext='csv'):
     """General save: filename corresponds to variable name."""
-    path = os.path.join(os.getcwd(), f'{fname}/RESULTS/{ext}/{folder}')
+    path = os.path.join(os.getcwd(), f'{fname}/ANALYSIS_RES/{folder}')
     os.makedirs(path, exist_ok=True)
     full_path = os.path.join(path, f"{var_name}.{ext}")
 

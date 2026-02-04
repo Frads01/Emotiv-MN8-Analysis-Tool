@@ -3,9 +3,9 @@
 import mne
 import pandas
 from scipy.stats import zscore
-from repos.waveletdenoise.wavelet_denoise_py import wavelet_denoise
 
 import CONSTANTS as cst
+from repos.waveletdenoise.wavelet_denoise_py import wavelet_denoise
 
 
 # region Preprocessing
@@ -13,7 +13,12 @@ import CONSTANTS as cst
 def z_score_epochs(epochs):
     data = epochs.get_data()
     data_z = zscore(data, axis=-1)
-    return mne.EpochsArray(data_z, epochs.info, events=epochs.events, tmin=epochs.tmin, verbose=False)
+    return mne.EpochsArray(
+        data_z,
+        epochs.info,
+        events=epochs.events,
+        tmin=epochs.tmin,
+        verbose=False)
 
 
 def epoch_data(r):
@@ -21,18 +26,19 @@ def epoch_data(r):
     event_overlap = cst.OVERLAP_SEC
 
     events = mne.make_fixed_length_events(r, duration=event_len, overlap=event_overlap)
-    
+
     epochs = mne.Epochs(
         r, tmin=0, tmax=event_len,
         events=events,
         baseline=None,
-        preload=True
+        preload=True,
+        reject=dict(eeg=cst.REJECT_VOLT_V)
     )
+
     return epochs
 
 
 def filter(raw):
-
     cleaned_raw = raw.copy()
 
     # Filtering
@@ -40,10 +46,11 @@ def filter(raw):
     cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
 
     data = cleaned_raw.get_data()
-    cleaned_raw = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, soft_thresh=True, method="adjusted")
+    cleaned_raw = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, method="original", wavelet_type="db4")
     cleaned_raw = mne.io.RawArray(cleaned_raw, raw.info)
- 
+
     return cleaned_raw
+
 
 def remove_dc(raw):
     data = raw.get_data()
@@ -51,6 +58,7 @@ def remove_dc(raw):
     cleaned_raw = mne.io.RawArray(data - mean, raw.info)
 
     return cleaned_raw
+
 
 # endregion
 
@@ -68,7 +76,7 @@ def load_raw(filepath):
 
 # Markers file loading
 def load_markers(filepath):
-    markers = pandas.read_csv(filepath,header=0).to_dict(orient='records')
+    markers = pandas.read_csv(filepath, header=0).to_dict(orient='records')
     return markers
 
 
@@ -95,7 +103,7 @@ def split_record(raw, markers):
         marker_id = marker.get('marker_id', '')
 
         # Ensure times are within recording bounds
-        tmin_crop = max(0, tmin-cst.EPOCH_SEC)
+        tmin_crop = max(0, tmin - cst.EPOCH_SEC)
         tmax_crop = min(raw.times[-1], tmax)
 
         if tmin >= tmax:
@@ -121,9 +129,11 @@ def split_record(raw, markers):
 
         segments.append(raw_seg)
 
-        print(f"Extracted segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax-tmin:.2f}s duration)")
+        print(
+            f"Extracted segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax - tmin:.2f}s duration)")
 
     return infos, segments
+
 
 # endregion
 

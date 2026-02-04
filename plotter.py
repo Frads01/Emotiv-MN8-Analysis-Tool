@@ -1,12 +1,17 @@
 import os
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-from scipy.interpolate import make_interp_spline
-import mplcursors
 import tkinter as tk
 from tkinter import filedialog
+
+import matplotlib.pyplot as plt
+import mplcursors
+import numpy as np
+import pandas as pd
+from matplotlib import ticker
+from scipy.interpolate import make_interp_spline
+
 import CONSTANTS as cst
+
+root = tk.Tk()
 
 
 def _setup_ax(ax, title, ylabel, xlabel='Time (s)'):
@@ -17,11 +22,11 @@ def _setup_ax(ax, title, ylabel, xlabel='Time (s)'):
     ax.legend()
 
 
-def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=False):
+def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
     """Helper to plot lines with optional spline interpolation."""
     if interp and len(x) > 3:
         try:
-            xs = np.linspace(x.min(), x.max(), 300)
+            xs = np.linspace(x.min(), x.max(), 256)
             spline = make_interp_spline(x, y, k=1)
             ys = spline(xs)
             line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
@@ -33,7 +38,7 @@ def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=False):
     return line
 
 
-class Plotter:
+class BasePlotter:
     def __init__(self, save_dir=None):
         self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
         os.makedirs(self.save_dir, exist_ok=True)
@@ -47,6 +52,7 @@ class Plotter:
     def plot_bandpowers(self, results, task_name):
         if not cst.PRINT_BANDPOWERS: return
 
+        print("Plotting Bandpowers...")
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
         times = np.array([e['start_timestamp_rel'] for e in results])
 
@@ -54,7 +60,7 @@ class Plotter:
             lines = []
             for band in cst.BANDS.keys():
                 y = np.array([e['bandpower'][ch][band] for e in results]) * 1e12
-                l = _plot_line(ax, times, y, label=band, interp=cst.INTERPOLATE_GRAPHS)
+                l = _plot_line(ax, times, y, label=band)
                 lines.append(l)
 
             _setup_ax(ax, f'{ch} Bandpowers', 'Power (uV^2/Hz)')
@@ -69,6 +75,7 @@ class Plotter:
     def plot_ratios(self, results, task_name):
         if not cst.PRINT_RATIO: return
 
+        print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
 
         for ratio in cst.RATIOS.keys():
@@ -76,15 +83,14 @@ class Plotter:
 
             # T7 and T8
             for i, ch in enumerate(['T7', 'T8']):
-                y = np.array([e['ratios'][ch][ratio] for e in results])
+                y = np.array([e['ratios'][ratio][ch] for e in results])
                 _plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
-                                color='tab:blue' if i == 0 else 'tab:orange', interp=cst.INTERPOLATE_GRAPHS)
+                           color='tab:blue' if i == 0 else 'tab:orange')
                 _setup_ax(axes[i], f'{ch} - {ratio.upper()}', 'Ratio')
 
             # AVG
-            y_avg = np.array([e['ratios']['avg'][ratio] for e in results])
-            _plot_line(axes[2], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red',
-                            interp=cst.INTERPOLATE_GRAPHS)
+            y_avg = np.array([e['ratios'][ratio]['avg'] for e in results])
+            _plot_line(axes[2], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red')
             _setup_ax(axes[2], f'Average - {ratio.upper()}', 'Ratio')
 
             fig.suptitle(f"{task_name} - {ratio.upper()}")
@@ -93,8 +99,9 @@ class Plotter:
             plt.show()
 
     def plot_variations(self, results, task_name, bl_stats=None):
-        if not cst.PRINT_ERDS and __name__ != "__main__": return
+        if not cst.PRINT_VARIATIONS: return
 
+        print("Plotting Variations...")
         fig, axes = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
         times = np.array([e['start_timestamp_rel'] for e in results])
 
@@ -102,7 +109,7 @@ class Plotter:
             lines = []
             for band in cst.BANDS.keys():
                 y = np.array([e['variations'][ch][band] for e in results]) * 1e12
-                l = _plot_line(ax, times, y, label=band, interp=cst.INTERPOLATE_GRAPHS)
+                l = _plot_line(ax, times, y, label=band)
                 lines.append(l)
 
                 # Optional: Plot Baseline Reference line (usually 0 for variations)
@@ -119,283 +126,327 @@ class Plotter:
         plt.tight_layout()
         plt.show()
 
-    def plot_metrics(self, comp_df, raw_df, metric_type, show_comb=cst.SHOW_FINAL_COMB, deepattnet_df=None, prob_map=None, test_res=None):
-        # Configuration for column mapping and titles
-        config = {
-            'att': {
-                'col_calc': 'ATTENTION',
-                'col_emo': 'PM.Attention.Scaled',
-                'title': 'Attention',
-                'bands': cst.METRICS_CONFIG['att']['bands'],
-                'ratios': cst.METRICS_CONFIG['att']['ratios'],
-            },
-            'stress': {
-                'col_calc': 'STRESS',
-                'col_emo': 'PM.CognitiveStress.Scaled',
-                'title': 'Stress',
-                'bands': cst.METRICS_CONFIG['stress']['bands'],
-                'ratios': cst.METRICS_CONFIG['stress']['ratios'],
-            },
-            'load': {
-                'col_calc': 'COGNITIVE_LOAD',
-                'col_emo': None,
-                'title': 'Cognitive Load',
-                'bands': cst.METRICS_CONFIG['cognload']['bands'],
-                'ratios': cst.METRICS_CONFIG['cognload']['ratios'],
-            }
-        }
 
-        cfg = config.get(metric_type)
-        if not cfg: return
+class MetricPlotter:
+    def __init__(self, save_dir=None):
+        self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
+        os.makedirs(self.save_dir, exist_ok=True)
 
-        fig = plt.figure(figsize=(16, 12))
-        ax1 = plt.subplot(2, 2, 1)
-        ax3 = plt.subplot(2, 2, 2, sharex=ax1)
-        ax2 = plt.subplot(2, 2, 3, sharex=ax1)
-        ax4 = plt.subplot(2, 2, 4, sharex=ax1)
+    def plot_metrics(self, comp_df, raw_df, metric_type,
+                     deepattnet_df=None,
+                     prob_map=None,
+                     test_res=None):
 
-        # Common time limits
+        cfg = self._get_metric_config(metric_type)
+        if not cfg:
+            print(f"Config not found for metric: {metric_type}")
+            return
+
+        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(16, 12), sharex=True)
+
+        if comp_df.empty:
+            print("Computed DataFrame is empty.")
+            return
+
         t_min = comp_df['start_timestamp'].min()
         t_max = comp_df['start_timestamp'].max()
         t_offset = comp_df['start_timestamp'].iloc[0] - comp_df['start_timestamp_rel'].iloc[0]
-
-        # 1. Background/Main Plot for ax1
         x_calc = comp_df['start_timestamp_rel']
-        
-        # Style for bands based on show_comb
-        band_style = '--' if show_comb else '-'
-        band_alpha = 0.4 if show_comb else 1.0
-        
-        # Determine which axis to use for bands
-        # If show_comb is False, bands are the main plot, so use ax1 directly
-        ax_bands = ax1.twinx() if show_comb else ax1
 
-        for band in cfg.get('bands', []):
-            for ch in ['T7', 'T8']:
-                col = f"variations.{band}.{ch}"
-                if col in comp_df.columns:
-                    y_band = comp_df[col]
-                    _plot_line(ax_bands, x_calc, y_band, label=f"{ch} {band}", color=None, style=band_style, alpha=band_alpha, interp=True)
+        # --- AX1: Band Variations ---
+        self._plot_band_variations(ax1, comp_df, x_calc, cfg)
 
-        if show_comb:
-            ax_bands.set_ylabel("Variation (%)", color='gray', alpha=0.6)
-            ax_bands.tick_params(axis='y', labelcolor='gray')
-            ax_bands.grid(False)
-            
-            # Plot main metric
-            y_calc = comp_df[cfg['col_calc']]
-            _plot_line(ax1, x_calc, y_calc, label=f"Computed {cfg['col_calc']}", color='tab:blue', interp=True)
+        # --- AX2: Ratio Variations ---
+        self._plot_ratio_variations(ax2, comp_df, x_calc, cfg)
 
-            ax1.set_ylabel("Standardized Index", color='tab:blue')
-            ax1.grid(True, alpha=0.3)
-            ax1.set_zorder(ax_bands.get_zorder() + 1)
-            ax1.patch.set_visible(False)
-            
-            # Combined legend for ax1 and ax_bands
-            lines, labels = ax1.get_legend_handles_labels()
-            lines2, labels2 = ax_bands.get_legend_handles_labels()
-            ax1.legend(lines + lines2, labels + labels2, loc='upper right')
+        # --- AX3: Validation (DeepAttNet + Emotiv) ---
+        has_deep = deepattnet_df is not None and not deepattnet_df.empty
+        col_emo = cfg.get('col_emo')
+        has_emo = col_emo and col_emo in raw_df.columns
+
+        if not has_deep and not has_emo:
+            self._plot_text_center(ax3, "No data loaded.")
+            ax3.grid(True, alpha=0.3)
         else:
-            # Only bands plotted
-            ax1.set_ylabel("Variation (%)")
-            ax1.legend(loc='upper right')
-            ax1.grid(True, alpha=0.3)
+            ax3_twin = None
 
-        # 2. Plot Emotiv PM (if available)
-        if cfg['col_emo'] and cfg['col_emo'] in raw_df.columns:
-            last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
-            first_after = raw_df[raw_df['Timestamp'] > t_max].head(1)
+            # Plot DeepAttNet if available
+            if has_deep:
+                ax3_twin = self._plot_deepattnet(ax3, deepattnet_df, prob_map, x_calc)
 
-            mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
-            raw_crop = raw_df.loc[mask].copy()
+            # Plot Emotiv if available
+            if has_emo:
+                target_ax = ax3_twin if ax3_twin else ax3
+                self._plot_emotiv_ref(target_ax, raw_df, col_emo, t_min, t_max, t_offset)
 
-            if not last_before.empty and pd.isna(raw_crop[cfg['col_emo']].iloc[0]):
-                raw_crop.loc[raw_crop.index[0], cfg['col_emo']] = last_before[cfg['col_emo']].values[0]
+            # Merge Legends if we used twin axis
+            if ax3_twin is not None:
+                h1, l1 = ax3.get_legend_handles_labels()
+                h2, l2 = ax3_twin.get_legend_handles_labels()
+                ax3_twin.legend(h1 + h2, l1 + l2, loc='upper left', fontsize='small', ncol=2)
+            else:
+                ax3.legend(loc='upper left', fontsize='small')
 
-            if not first_after.empty and pd.isna(raw_crop[cfg['col_emo']].iloc[-1]):
-                raw_crop.loc[raw_crop.index[-1], cfg['col_emo']] = first_after[cfg['col_emo']].values[0]
+        # 5. Plot test results (intervals) on all axes
+        if test_res is not None:
+            for ax in [ax1, ax2, ax3]:
+                self._plot_test_results(ax, test_res, t_offset)
 
-            raw_crop[cfg['col_emo']] = raw_crop[cfg['col_emo']].interpolate(method='linear')
+        # 6. Formatting & Layout
+        # Formattazione Asse X: MM:SS ogni 5 secondi
+        self._format_xaxis(ax3)
 
-            x_emo = raw_crop['Timestamp'] - t_offset
-            y_emo = raw_crop[cfg['col_emo']]
-
-            ax2.plot(x_emo, y_emo, label=f"Emotiv {cfg['col_emo']}", color='tab:orange', alpha=0.7)
-            ax2.set_ylabel("Scaled Metric (0-1)")
-            # ax2.set_ylim(0, 1)
-            ax2.legend(loc='upper right')
-        else:
-            ax2.text(0.5, 0.5, "No Emotiv Reference Data Available", ha='center', transform=ax2.transAxes)
-
+        ax1.grid(True, alpha=0.3)
         ax2.grid(True, alpha=0.3)
 
-        # 3. Plot Ratios
-        for r_key in cfg.get('ratios', []):
-            col_avg = f"ratios.{r_key}.avg"
-            if col_avg in comp_df.columns:
-                y_ratio = comp_df[col_avg]
-                _plot_line(ax3, x_calc, y_ratio, label=f"Ratio {r_key.upper()}", interp=True)
-
-        ax3.set_ylabel("Ratios")
-        ax3.legend(loc='upper right')
-        ax3.grid(True, alpha=0.3)
-
-        # 4. Plot DeepAttNet results (if available)
-        if deepattnet_df is not None and prob_map is not None:
-            time_col = 'start_t'
-            end_col = 'end_t'
-            level_order = list(prob_map.keys())
-            rel_min = comp_df['start_timestamp_rel'].min()
-            rel_max = comp_df['start_timestamp_rel'].max()
-
-            mask = (deepattnet_df[end_col] >= rel_min) & (deepattnet_df[time_col] <= rel_max)
-            df_crop = deepattnet_df.loc[mask].copy()
-
-            if not df_crop.empty:
-                df_crop['start_idx'] = (df_crop[time_col]).round().astype(int)
-                df_crop['end_idx'] = (df_crop[end_col]).round().astype(int)
-
-                max_plot_idx = int(np.ceil(rel_max)) + 10  # +10 buffer
-                max_data_idx = int(np.ceil(df_crop['end_idx'].max()))
-                array_len = max(max_plot_idx, max_data_idx) + 1
-
-                timeline_probs = np.zeros((array_len, len(level_order)))
-                counts = np.zeros((array_len))
-
-                for _, row in df_crop.iterrows():
-                    s = int(row['start_idx'])
-                    e = int(row['end_idx'])
-
-                    if s >= array_len: continue
-                    e = min(e, array_len)
-
-                    if s >= e: continue
-
-                    for i, col_name in enumerate(prob_map.values()):
-                        val = row[col_name] if col_name in row else 0
-                        timeline_probs[s:e, i] += val
-                    counts[s:e] += 1
-
-                counts[counts == 0] = 1
-                avg_probs = timeline_probs / counts[:, np.newaxis]
-                winning_class_idx = np.argmax(avg_probs, axis=1)
-
-                ax4_probs = ax4.twinx()
-                colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
-                t_axis = np.arange(array_len)
-
-                plot_mask = (t_axis >= rel_min) & (t_axis <= rel_max)
-
-                if not np.any(plot_mask):
-                    plot_mask = slice(None)
-
-                for i, level in enumerate(level_order):
-                    ax4_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i], label=f'{level}',
-                                   color=colors[i % len(colors)], linewidth=1.5, alpha=0.4, linestyle='--')
-
-                ax4.step(t_axis[plot_mask], winning_class_idx[plot_mask], where='post',
-                         color='black', label='Decision', zorder=10)
-
-                ax4.set_yticks(range(len(level_order)))
-                ax4.set_yticklabels(level_order, fontsize=9, fontweight='bold')
-                ax4.set_ylabel('DeepAttNet')
-                ax4.set_ylim(-0.5, len(level_order) - 0.5)
-
-                ax4_probs.set_ylabel('Prob', color='gray')
-                ax4_probs.tick_params(axis='y', labelcolor='gray')
-                ax4_probs.set_ylim(0, 1.05)
-
-                # Legenda Combinata
-                h1, l1 = ax4.get_legend_handles_labels()
-                h2, l2 = ax4_probs.get_legend_handles_labels()
-                ax4.legend(h1 + h2, l1 + l2, loc='upper left', fontsize='x-small', ncol=2, framealpha=0.8)
-
-            else:
-                ax4.text(0.5, 0.5, f"No Overlap Data\n(Req: {rel_min:.1f}-{rel_max:.1f}s)",
-                         ha='center', va='center', transform=ax4.transAxes, color='red')
-        else:
-            ax4.text(0.5, 0.5, "DeepAttNet Results Not Provided", ha='center', transform=ax4.transAxes)
-
-        ax4.grid(True, alpha=0.3)
-
-        # Bottom label for ax2 and ax4 since they are in the second row
-        ax2.set_xlabel("Time (s) from recording start")
-        ax4.set_xlabel("Time (s) from recording start")
-        # Ensure ax3 doesn't have xlabel if it's in the top row (it currently does in the code I'm replacing)
-        ax3.set_xlabel("") 
-
-        plt.suptitle(cfg['title'])
+        plt.suptitle(f"{cfg['title']} Analysis", fontsize=16)
         plt.tight_layout()
+        plt.subplots_adjust(hspace=0.1)
+
+        # Save or Show
+        # plt.savefig(os.path.join(self.save_dir, f"{metric_type}_analysis.png"))
         plt.show()
 
-    def plot_deepattnet_results(self, df, prob_map, time_col='start_t', end_col='end_t', title='Classification Timeline'):
+    # -------------------------------------------------------------------------
+    # Plotting Methods
+    # -------------------------------------------------------------------------
+
+    def _plot_band_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
+        bands = cfg.get('bands', [])
+        type = cfg.get('title', [])
+        colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
+        level_labels = ['Baseline', 'Low', 'Moderate', 'High']
+
+        for i, band in enumerate(bands):
+            channels = ['T7', 'T8']
+
+            for ch in channels:
+                col_name = f"variations.bp.{band}.{ch}"
+                c = colors[i if ch == 'T7' else i+2]
+
+                if col_name in df.columns:
+                    data_series = df[col_name]
+
+                    p5 = np.percentile(data_series, 5)
+                    p95 = np.percentile(data_series, 95)
+
+                    if show_levels:
+                        data_clipped = np.clip(data_series, p5, p95)
+                        data_to_plot = (data_clipped - p5) / (p95 - p5) * 3
+                    else:
+                        data_to_plot = data_series
+
+                    _plot_line(ax, x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
+
+        if show_levels:
+            ax.set_yticks([0, 1, 2, 3])
+            ax.set_yticklabels(level_labels)
+            ax.set_ylim(-0.2, 3.2)
+            ax.set_ylabel(f"{type} Level")
+        else:
+            ax.set_ylabel("Variation (%)")
+
+        ax.legend(loc='upper right', ncol=2, fontsize='small')
+        ax.set_title("Band Power Variations", fontsize=10, loc='left')
+        ax.grid(True, alpha=0.3, linestyle='--')
+
+
+    def _plot_ratio_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
+        """Plotta le variazioni delle ratio dal campo 'variations.ratio'."""
+        ratios = cfg.get('ratios', [])
+        type = cfg.get('title', [])
+        colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
+        level_labels = ['Baseline', 'Low', 'Moderate', 'High']
+
+        for i, ratio in enumerate(ratios):
+            c = colors[i]
+            channels = ['avg']
+
+            for ch in channels:
+                col_name = f"variations.ratio.{ratio}.{ch}"
+
+                if col_name in df.columns:
+                    data_series = df[col_name]
+
+                    p5 = np.percentile(data_series, 5)
+                    p95 = np.percentile(data_series, 95)
+
+                    if show_levels:
+                        data_clipped = np.clip(data_series, p5, p95)
+                        data_to_plot = (data_clipped - p5) / (p95 - p5) * 3
+                    else:
+                        data_to_plot = data_series
+
+                    _plot_line(ax, x, data_to_plot, label=f"{ratio} {ch}".upper(), color=c, alpha=0.8)
+
+        if show_levels:
+            ax.set_yticks([0, 1, 2, 3])
+            ax.set_yticklabels(level_labels)
+            ax.set_ylim(-0.2, 3.2)
+            ax.set_ylabel(f"{type} Level")
+        else:
+            ax.set_ylabel("Variation (%)")
+
+        ax.legend(loc='upper right', ncol=3, fontsize='small')
+        ax.set_title("Ratio Variations", fontsize=10, loc='left')
+        ax.grid(True, alpha=0.3, linestyle='--')
+
+    def _plot_deepattnet(self, ax, deep_df, prob_map, x_reference):
+        """Gestisce il plot di DeepAttNet su ax (o crea un twinx per le probabilità)."""
+        rel_min = x_reference.min()
+        rel_max = x_reference.max()
+
+        # Crop data
+        mask = (deep_df['end_t'] >= rel_min) & (deep_df['start_t'] <= rel_max)
+        df_crop = deep_df.loc[mask].copy()
+
+        if df_crop.empty:
+            return None
+
+        # Prepare timeline for plotting
+        max_plot_idx = int(np.ceil(rel_max)) + 5
+        max_data_idx = int(np.ceil(df_crop['end_t'].max()))
+        array_len = max(max_plot_idx, max_data_idx) + 1
+
         level_order = list(prob_map.keys())
-        max_time = int(np.ceil(df[end_col].max()))
+        timeline_probs = np.zeros((array_len, len(level_order)))
+        counts = np.zeros((array_len))
 
-        # 1. Data Aggregation
-        timeline_probs = np.zeros((max_time + 1, len(level_order)))
-        counts = np.zeros((max_time + 1))
-
-        for _, row in df.iterrows():
-            start = int(row[time_col])
-            end = int(row[end_col])
-            end = min(end, max_time)
-
-            if start >= end: continue
+        for _, row in df_crop.iterrows():
+            s, e = int(round(row['start_t'])), int(round(row['end_t']))
+            if s >= array_len: continue
+            e = min(e, array_len)
 
             for i, col_name in enumerate(prob_map.values()):
-                timeline_probs[start:end, i] += row[col_name]
-            counts[start:end] += 1
+                val = row.get(col_name, 0)
+                timeline_probs[s:e, i] += val
+            counts[s:e] += 1
 
         counts[counts == 0] = 1
         avg_probs = timeline_probs / counts[:, np.newaxis]
         winning_class_idx = np.argmax(avg_probs, axis=1)
 
-        # 2. Plotting
-        fig, ax1 = plt.subplots(figsize=(16, 6))
-
-        # Create a secondary y-axis for probabilities
-        ax2 = ax1.twinx()
-
+        # Plot Probability Lines (Twin Axis)
+        ax_probs = ax.twinx()
         colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
+        t_axis = np.arange(array_len)
 
-        # A. Background: Probability Lines (ax2)
-        t_axis = np.arange(max_time + 1)
+        # Plot only relevant time range
+        plot_mask = (t_axis >= rel_min) & (t_axis <= rel_max)
+
         for i, level in enumerate(level_order):
-            ax2.plot(t_axis, avg_probs[:, i], label=f'{level} (prob)',
-                     color=colors[i], linewidth=2, alpha=0.4, linestyle='--')
+            ax_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i], label=f'DA-{level}',
+                          color=colors[i % len(colors)], linewidth=1, alpha=0.3, linestyle='--')
 
-        # B. Foreground: Discrete Step Classification (ax1)
-        ax1.step(t_axis, winning_class_idx, where='post',
-                 color='black', label='Final Decision', zorder=10)
+        # Plot Winning Class (Main Axis) as steps
+        ax.step(t_axis[plot_mask], winning_class_idx[plot_mask], where='post',
+                color='gray', label='DA-Class', zorder=1, alpha=0.5)
 
-        # Formatting Left Axis (Classes)
-        ax1.set_yticks(range(len(level_order)))
-        ax1.set_yticklabels(level_order, fontsize=11, fontweight='bold')
-        ax1.set_ylabel('Classification', fontsize=12)
-        ax1.set_ylim(-0.5, len(level_order) - 0.5)
-        ax1.grid(True, axis='x', linestyle=':', alpha=0.5)
+        # Styling
+        ax.set_yticks(range(len(level_order)))
+        ax.set_yticklabels(level_order, fontsize=8)
+        ax.set_ylabel('DeepAttNet Class')
+        ax.set_ylim(-0.5, len(level_order) - 0.5)
 
-        # Formatting Right Axis (Probabilities)
-        ax2.set_ylabel('Probability', fontsize=12)
-        ax2.set_ylim(0, 1.05)
+        ax_probs.set_ylabel('DA Prob', color='gray')
+        ax_probs.set_ylim(0, 1.05)
 
-        ax1.set_xlabel('Time (s)', fontsize=12)
-        ax1.set_xlim(0, max_time)
-        plt.title(title, fontsize=14)
+        return ax_probs
 
-        # Combine legends
-        lines, labels = ax1.get_legend_handles_labels()
-        lines2, labels2 = ax2.get_legend_handles_labels()
-        ax1.legend(lines + lines2, labels + labels2, loc='upper left', framealpha=0.9)
+    def _plot_emotiv_ref(self, ax, raw_df, col_emo, t_min, t_max, t_offset):
+        """Plotta la linea di riferimento Emotiv (sull'asse passato)."""
+        mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
+        raw_crop = raw_df.loc[mask].copy()
 
-        plt.tight_layout()
-        plt.show()
+        # Interpolazione bordi (precedente e successivo) per evitare gap nel grafico
+        last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
+        first_after = raw_df[raw_df['Timestamp'] > t_max].head(1)
+
+        if not raw_crop.empty:
+            if not last_before.empty and pd.isna(raw_crop[col_emo].iloc[0]):
+                raw_crop.iloc[0, raw_crop.columns.get_loc(col_emo)] = last_before[col_emo].values[0]
+            if not first_after.empty and pd.isna(raw_crop[col_emo].iloc[-1]):
+                raw_crop.iloc[-1, raw_crop.columns.get_loc(col_emo)] = first_after[col_emo].values[0]
+
+            raw_crop[col_emo] = raw_crop[col_emo].interpolate(method='linear')
+
+            x_emo = raw_crop['Timestamp'] - t_offset
+            y_emo = raw_crop[col_emo]
+
+            ax.plot(x_emo, y_emo, label=f"Emotiv: {col_emo}", color='black', linewidth=1.5)
+
+            # Se l'asse non ha label o è generico, lo nominiamo
+            if not ax.get_ylabel():
+                ax.set_ylabel("Emotiv Scaled")
+
+        ax.set_ylim(0, 1)
+        ax.grid(True, alpha=0.3, linestyle='--')
+
+    # -------------------------------------------------------------------------
+    # Helpers: Formatting & Config
+    # -------------------------------------------------------------------------
+
+    def _format_xaxis(self, ax):
+        """Formatta l'asse X in Minuti:Secondi con tick ogni 5 secondi."""
+
+        def time_formatter(x, pos):
+            m = int(x // 60)
+            s = int(x % 60)
+            return f"{m:02d}:{s:02d}"
+
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(time_formatter))
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(5))  # Tick ogni 5 secondi
+        ax.set_xlabel("Time (MM:SS)")
+
+    def _plot_test_results(self, ax, df, t_offset):
+        """Evidenzia le aree di test (colori per corretto/errato/timeout)."""
+        if df.empty: return
+
+        # Calcolo approssimativo y-limits per riempire verticalmente
+        yl = ax.get_ylim()
+
+        for _, row in df.iterrows():
+            if row.get('isTimeout', False):
+                color = 'yellow'
+            elif row.get('isCorrect', False):
+                color = 'green'
+            else:
+                color = 'red'
+
+            start = row['onsetTime'] - df['onsetTime'].iloc[0]
+            s_rel = row['onsetTime'] - t_offset
+            e_rel = row['responseTime'] - t_offset
+
+            ax.axvspan(s_rel, e_rel, color=color, alpha=0.1)
+
+    def _plot_text_center(self, ax, text, color='black'):
+        ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes, color=color, fontsize=12)
+
+    def _get_metric_config(self, metric_type):
+        try:
+            base_cfg = cst.METRICS_CONFIG.get(metric_type, {})
+        except:
+            base_cfg = {}
+
+        # Mapping specifico per le colonne Emotiv (hardcoded o da config)
+        emo_cols = {
+            'att': 'PM.Attention.Scaled',
+            'stress': 'PM.CognitiveStress.Scaled',
+            'load': None
+        }
+
+        config = {
+            'title': base_cfg.get('label', metric_type.capitalize()),
+            'bands': base_cfg.get('bands', []),
+            'ratios': base_cfg.get('ratios', []),
+            'col_emo': emo_cols.get(metric_type)
+        }
+        return config
+
 
 # --- MAIN ---
 
 def load_csv_dialog(title, header=0):
-    root = tk.Tk()
     root.withdraw()
     root.call('wm', 'attributes', '.', '-topmost', True)
     path = filedialog.askopenfilename(title=title, filetypes=[("CSV files", "*.csv")])
@@ -406,33 +457,18 @@ def load_csv_dialog(title, header=0):
 def main():
     print("--- DATA LOADING ---")
     try:
-        # 1. Load Raw (Emotiv PM)
-        df_raw = load_csv_dialog("Select RAW EMOTIV file", header=1)
+        try:
+            # 1. Load Raw (Emotiv PM)
+            df_raw = load_csv_dialog("Select RAW EMOTIV file", header=1)
+        except Exception:
+            print("No Emotiv RAW file selected. Exiting...")
 
         # Isolate specific columns defined by user
         cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8', 'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled']
         available_cols = [str(c) for c in cols_to_keep if c in df_raw.columns]
         df_raw = df_raw[available_cols].copy()
 
-        plotter = Plotter()
-
-        # 2. Load ML Results
-        print("Select DeepAttNet Results file (Cancel to skip)...")
-        try:
-            df_mwl = load_csv_dialog("Select DEEPATTNET LOAD RESULTS file")
-            prob_map_mwl = {
-                'Relaxed': 'prob_relax',
-                'NormalWL': 'prob_normal',
-                'HighWL': 'prob_high'
-            }
-            df_str = load_csv_dialog("Select DEEPATTNET STRESS RESULTS file")
-            prob_map_str = {
-                'Relax': 'relax',
-                'Stress': 'stress',
-            }
-
-        except Exception as e:
-            print(f"Skipping DeepAttNet Results: {e}")
+        metric_plotter = MetricPlotter()
 
         # 2. Load Computed Metrics
         print("Select Computed Metrics files (Cancel to skip specific metric)...")
@@ -456,41 +492,60 @@ def main():
             print("Skipping Load")
 
         if not metrics_map:
-            print("No metrics loaded. Exiting.")
-            return
-
-        try:
-            df_test_res = load_csv_dialog("Select TEST RESULT file")
-        except Exception:
-            print("No test result loaded. Exiting")
+            print("No metrics loaded. Exiting...")
             return
 
     except Exception as e:
         print(f"Error loading files: {e}")
         return
 
+    df_test_res = None
+
+    try:
+        df_test_res = load_csv_dialog("Select TEST RESULT file")
+    except Exception:
+        print("No test result loaded.")
+
+    # 2. Load ML Results
+    print("Select DeepAttNet Results file (Cancel to skip)...")
+    try:
+        df_mwl = load_csv_dialog("Select DEEPATTNET LOAD RESULTS file")
+        prob_map_mwl = {
+            'Relaxed': 'prob_relax',
+            'NormalWL': 'prob_normal',
+            'HighWL': 'prob_high'
+        }
+        df_str = load_csv_dialog("Select DEEPATTNET STRESS RESULTS file")
+        prob_map_str = {
+            'Relax': 'relax',
+            'Stress': 'stress',
+        }
+
+    except Exception as e:
+        print(f"Skipping DeepAttNet Results: {e}")
+
     # --- PLOTTING ---
 
     for key, df in metrics_map.items():
         print(f"Plotting {key.upper()}...")
-        
+
         # Determine which DeepAttNet results to pass based on metric type
         dan_df = None
         dan_prob_map = None
-        
+
         if key == 'load' and 'df_mwl' in locals():
             dan_df = df_mwl
             dan_prob_map = prob_map_mwl
         elif key == 'stress' and 'df_str' in locals():
             dan_df = df_str
             dan_prob_map = prob_map_str
-            
-        plotter.plot_metrics(df,
-                             df_raw,
-                             metric_type=key,
-                             deepattnet_df=dan_df,
-                             prob_map=dan_prob_map,
-                             test_res=df_test_res)
+
+        metric_plotter.plot_metrics(df,
+                                    df_raw,
+                                    metric_type=key,
+                                    deepattnet_df=dan_df,
+                                    prob_map=dan_prob_map,
+                                    test_res=df_test_res)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import numpy as np
 from scipy.integrate import simpson
+
 import CONSTANTS as cst
 
 
@@ -30,14 +31,12 @@ class Bandpower:
             return simpson(psd[:, chan_idx, idx].mean(axis=0), dx=freq_res)
         return None
 
-
     def calculate_bandpowers(self, psd, freqs, band):
         """Calculate bandpower for T7 and T8 channels."""
         t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
         t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
 
         return t7_abs_power, t8_abs_power
-
 
     def calculate_task_bp(self, psd, freqs):
         """Returns power for all bands defined in BANDS constant."""
@@ -139,7 +138,7 @@ class Indexes:
     def calculate_alpha_asymmetry(self, psds, freqs):
         """Calculate Alpha Asymmetry (AA = log(AlphaT8) - log(AlphaT7))"""
         t7_alpha, t8_alpha = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['alpha'])
-        aa = np.log(t7_alpha) - np.log(t8_alpha)
+        aa = np.log(t8_alpha) - np.log(t7_alpha)
 
         return {
             'T7': None,
@@ -167,10 +166,11 @@ class Variations:
         baseline = np.array(baseline_bp)
         epoch = np.array(epoch_bp)
 
-        if not cst.IS_LOG:
-            values = ((epoch - baseline) / baseline) * 100
-        else:
+        if cst.IS_LOG:
             values = 10 * np.log10(epoch / baseline)
+        else:
+            values = ((epoch - baseline) / baseline) * 100
+
 
         if cst.ZERO_NEGATIVE_VALUES:
             values = np.maximum(values, 0)
@@ -183,6 +183,12 @@ class Variations:
 
 
 # ----
+
+def _get_stats(data):
+    return {
+        'mean': float(np.mean(data)), 'median': float(np.median(data)),
+        'std': float(np.std(data)), 'min': float(np.min(data)), 'max': float(np.max(data))
+    }
 
 
 def calculate_task_data(epochs, info):
@@ -207,18 +213,11 @@ def calculate_task_data(epochs, info):
         ratio.append({**meta, 'ratios': Indexes().calculate_task_ratios(data, freqs)})
     # endregion
 
-    # region Stats
-    def get_stats(data):
-        return {
-            'mean': float(np.mean(data)), 'median': float(np.median(data)),
-            'std': float(np.std(data)), 'min': float(np.min(data)), 'max': float(np.max(data))
-        }
-
     # BP Stats
     bp_stats = {'T7': {}, 'T8': {}}
     for ch in ['T7', 'T8']:
         for b in cst.BANDS.keys():
-            bp_stats[ch][b] = get_stats([e['bandpower'][ch][b] for e in bp])
+            bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
 
     # Ratio Stats
     ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
@@ -226,46 +225,69 @@ def calculate_task_data(epochs, info):
         for r in cst.RATIOS.keys():
             vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
             if vals:
-                ratio_stats[ch][r] = get_stats(vals)
+                ratio_stats[ch][r] = _get_stats(vals)
             else:
                 ratio_stats[ch][r] = None
-    # endregion
 
     return bp, bp_stats, ratio, ratio_stats
 
 
-def calculate_task_variations_from_baseline(baseline_stats, task_data, info):
-    """Calculates percentage variations between baseline and task means."""
+def calculate_task_variations_from_baseline(baseline_bp_stats, baseline_ratio_stats, task_bp, task_ratio, info):
     task_variations = []
 
-    for epoch in task_data:
-        # Copy epoch metadata (index, timestamp) excluding 'bandpower'
-        epoch_var = {k: v for k, v in epoch.items() if k != 'bandpower'}
-        epoch_var['variations'] = {'T7': {}, 'T8': {}}
+    # Iterate over both lists simultaneously
+    for epoch_bp, epoch_ratio in zip(task_bp, task_ratio):
+        # Initialize epoch metadata from bp epoch
+        epoch_var = {k: v for k, v in epoch_bp.items() if k != 'bandpower'}
 
+        epoch_var['bp'] = {'T7': {}, 'T8': {}}
+        epoch_var['ratio'] = {'T7': {}, 'T8': {}, 'avg': {}}
+
+        # Calculate BP variations
         for ch in ['T7', 'T8']:
             for band in cst.BANDS.keys():
-                current_val = epoch['bandpower'][ch][band]
-                baseline_val = baseline_stats[ch][band]['median']
+                current_val = epoch_bp['bandpower'][ch][band]
+                baseline_val = baseline_bp_stats[ch][band]['median']
 
-                epoch_var['variations'][ch][band] = Variations().calculate_variation(
+                epoch_var['bp'][ch][band] = Variations().calculate_variation(
                     [baseline_val, baseline_val],
                     [current_val, current_val]
                 )[ch]
 
+        # Calculate Ratio variations
+        for ch in ['T7', 'T8', 'avg']:
+            for r in cst.RATIOS.keys():
+                if not (r == 'aa' and (ch == 'T7' or ch == 'T8')):
+                    current_val = epoch_ratio['ratios'][r][ch]
+                    baseline_val = baseline_ratio_stats[ch][r]['mean']
+
+                    epoch_var['ratio'][ch][r] = Variations().calculate_variation(
+                        [baseline_val, baseline_val],
+                        [current_val, current_val]
+                    )[ch]
+
         task_variations.append(epoch_var)
 
-    def get_stats(data):
-        return {
-            'mean': float(np.mean(data)), 'median': float(np.median(data)),
-            'std': float(np.std(data)), 'min': float(np.min(data)), 'max': float(np.max(data))
-        }
+    task_variations_stats = {
+        'bp': {'T7': {}, 'T8': {}},
+        'ratio': {'T7': {}, 'T8': {}, 'avg': {}}
+    }
 
-    task_variations_stats = {'T7': {}, 'T8': {}}
-
+    # BP Stats
     for ch in ['T7', 'T8']:
         for band in cst.BANDS.keys():
-            vals = [e['variations'][ch][band] for e in task_variations]
-            task_variations_stats[ch][band] = get_stats(vals)
+            # Safety check: ensure band exists
+            if band in task_variations[0]['bp'][ch]:
+                vals = [e['bp'][ch][band] for e in task_variations]
+                task_variations_stats['bp'][ch][band] = _get_stats(vals)
+
+    # Ratio Stats
+    for ch in ['T7', 'T8', 'avg']:
+        for r in cst.RATIOS.keys():
+            # Check if the ratio 'r' exists for channel 'ch' in the first epoch
+            # This prevents looking for Alpha Asymmetry in T7/T8 if it's only in 'avg'
+            if r in task_variations[0]['ratio'][ch]:
+                vals = [e['ratio'][ch][r] for e in task_variations]
+                task_variations_stats['ratio'][ch][r] = _get_stats(vals)
 
     return task_variations, task_variations_stats
