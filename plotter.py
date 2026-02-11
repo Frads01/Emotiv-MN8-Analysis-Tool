@@ -7,11 +7,10 @@ import mplcursors
 import numpy as np
 import pandas as pd
 from matplotlib import ticker
+from matplotlib.figure import Figure
 from scipy.interpolate import make_interp_spline
 
 import CONSTANTS as cst
-
-root = tk.Tk()
 
 
 def _setup_ax(ax, title, ylabel, xlabel='Time (s)'):
@@ -42,6 +41,12 @@ class BasePlotter:
     def __init__(self, save_dir=None):
         self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
         os.makedirs(self.save_dir, exist_ok=True)
+
+    def plot_raw(self, raw, task_name):
+        if not cst.PRINT_RAW: return
+        fig = raw.plot(picks="eeg", exclude="bads", show=False)
+        fig.canvas.manager.set_window_title(f"{task_name} Raw EEG")
+        plt.show()
 
     def plot_psd(self, psd, task_name):
         if not cst.PRINT_PSD: return
@@ -129,7 +134,7 @@ class BasePlotter:
 
 class MetricPlotter:
     def __init__(self, save_dir=None):
-        self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
+        self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'metric_plots')
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_metrics(self, comp_df, raw_df, metric_type,
@@ -172,12 +177,12 @@ class MetricPlotter:
 
             # Plot DeepAttNet if available
             if has_deep:
-                ax3_twin = self._plot_deepattnet(ax3, deepattnet_df, prob_map, x_calc)
+                ax3_twin = self._plot_network_pred(ax3, deepattnet_df, prob_map, x_calc)
 
             # Plot Emotiv if available
             if has_emo:
                 target_ax = ax3_twin if ax3_twin else ax3
-                self._plot_emotiv_ref(target_ax, raw_df, col_emo, t_min, t_max, t_offset)
+                self._plot_emotiv_pred(target_ax, raw_df, col_emo, t_min, t_max, t_offset)
 
             # Merge Legends if we used twin axis
             if ax3_twin is not None:
@@ -203,8 +208,12 @@ class MetricPlotter:
         plt.tight_layout()
         plt.subplots_adjust(hspace=0.1)
 
-        # Save or Show
-        # plt.savefig(os.path.join(self.save_dir, f"{metric_type}_analysis.png"))
+        # --- SAVE OPTION 1: All-in-One ---
+        self._export_aio_plot_as_image(metric_type)
+
+        # --- SAVE OPTION 2: Individual Subplots ---
+        self._export_single_plots_as_image(ax1, ax2, ax3, fig, metric_type)
+
         plt.show()
 
     # -------------------------------------------------------------------------
@@ -214,7 +223,8 @@ class MetricPlotter:
     def _plot_band_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
         bands = cfg.get('bands', [])
         type = cfg.get('title', [])
-        colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
+        colors = ['seagreen', 'deepskyblue', 'lime', 'dodgerblue']
+
         level_labels = ['Baseline', 'Low', 'Moderate', 'High']
 
         for i, band in enumerate(bands):
@@ -227,12 +237,12 @@ class MetricPlotter:
                 if col_name in df.columns:
                     data_series = df[col_name]
 
-                    p5 = np.percentile(data_series, 5)
-                    p95 = np.percentile(data_series, 95)
+                    pmin = np.percentile(data_series, 2.5)
+                    pmax = np.percentile(data_series, 97.5)
 
                     if show_levels:
-                        data_clipped = np.clip(data_series, p5, p95)
-                        data_to_plot = (data_clipped - p5) / (p95 - p5) * 3
+                        data_clipped = np.clip(data_series, pmin, pmax)
+                        data_to_plot = (data_clipped - pmin) / (pmax - pmin) * 3
                     else:
                         data_to_plot = data_series
 
@@ -249,7 +259,6 @@ class MetricPlotter:
         ax.legend(loc='upper right', ncol=2, fontsize='small')
         ax.set_title("Band Power Variations", fontsize=10, loc='left')
         ax.grid(True, alpha=0.3, linestyle='--')
-
 
     def _plot_ratio_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
         """Plotta le variazioni delle ratio dal campo 'variations.ratio'."""
@@ -268,12 +277,12 @@ class MetricPlotter:
                 if col_name in df.columns:
                     data_series = df[col_name]
 
-                    p5 = np.percentile(data_series, 5)
-                    p95 = np.percentile(data_series, 95)
+                    pmin = np.percentile(data_series, 2.5)
+                    pmax = np.percentile(data_series, 97.5)
 
                     if show_levels:
-                        data_clipped = np.clip(data_series, p5, p95)
-                        data_to_plot = (data_clipped - p5) / (p95 - p5) * 3
+                        data_clipped = np.clip(data_series, pmin, pmax)
+                        data_to_plot = (data_clipped - pmin) / (pmax - pmin) * 3
                     else:
                         data_to_plot = data_series
 
@@ -291,19 +300,18 @@ class MetricPlotter:
         ax.set_title("Ratio Variations", fontsize=10, loc='left')
         ax.grid(True, alpha=0.3, linestyle='--')
 
-    def _plot_deepattnet(self, ax, deep_df, prob_map, x_reference):
-        """Gestisce il plot di DeepAttNet su ax (o crea un twinx per le probabilità)."""
+    def _plot_network_pred(self, ax, deep_df, prob_map, x_reference):
         rel_min = x_reference.min()
         rel_max = x_reference.max()
 
-        # Crop data
-        mask = (deep_df['end_t'] >= rel_min) & (deep_df['start_t'] <= rel_max)
+        # Calculate interval midpoints for masking
+        midpoints = (deep_df['start_t'] + deep_df['end_t']) / 2
+        mask = (midpoints >= rel_min) & (midpoints <= rel_max)
         df_crop = deep_df.loc[mask].copy()
 
         if df_crop.empty:
             return None
 
-        # Prepare timeline for plotting
         max_plot_idx = int(np.ceil(rel_max)) + 5
         max_data_idx = int(np.ceil(df_crop['end_t'].max()))
         array_len = max(max_plot_idx, max_data_idx) + 1
@@ -326,34 +334,29 @@ class MetricPlotter:
         avg_probs = timeline_probs / counts[:, np.newaxis]
         winning_class_idx = np.argmax(avg_probs, axis=1)
 
-        # Plot Probability Lines (Twin Axis)
         ax_probs = ax.twinx()
         colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
         t_axis = np.arange(array_len)
-
-        # Plot only relevant time range
         plot_mask = (t_axis >= rel_min) & (t_axis <= rel_max)
 
         for i, level in enumerate(level_order):
             ax_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i], label=f'DA-{level}',
                           color=colors[i % len(colors)], linewidth=1, alpha=0.3, linestyle='--')
 
-        # Plot Winning Class (Main Axis) as steps
         ax.step(t_axis[plot_mask], winning_class_idx[plot_mask], where='post',
-                color='gray', label='DA-Class', zorder=1, alpha=0.5)
+                color='gray', label='DA-Class', zorder=1, alpha=1)
 
-        # Styling
         ax.set_yticks(range(len(level_order)))
         ax.set_yticklabels(level_order, fontsize=8)
         ax.set_ylabel('DeepAttNet Class')
         ax.set_ylim(-0.5, len(level_order) - 0.5)
 
         ax_probs.set_ylabel('DA Prob', color='gray')
-        ax_probs.set_ylim(0, 1.05)
+        # ax_probs.set_ylim(0, 1.05)
 
         return ax_probs
 
-    def _plot_emotiv_ref(self, ax, raw_df, col_emo, t_min, t_max, t_offset):
+    def _plot_emotiv_pred(self, ax, raw_df, col_emo, t_min, t_max, t_offset):
         """Plotta la linea di riferimento Emotiv (sull'asse passato)."""
         mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
         raw_crop = raw_df.loc[mask].copy()
@@ -379,7 +382,7 @@ class MetricPlotter:
             if not ax.get_ylabel():
                 ax.set_ylabel("Emotiv Scaled")
 
-        ax.set_ylim(0, 1)
+        # ax.set_ylim(0, 1)
         ax.grid(True, alpha=0.3, linestyle='--')
 
     # -------------------------------------------------------------------------
@@ -395,15 +398,12 @@ class MetricPlotter:
             return f"{m:02d}:{s:02d}"
 
         ax.xaxis.set_major_formatter(ticker.FuncFormatter(time_formatter))
-        ax.xaxis.set_major_locator(ticker.MultipleLocator(5))  # Tick ogni 5 secondi
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(20))  # Tick ogni 5 secondi
         ax.set_xlabel("Time (MM:SS)")
 
     def _plot_test_results(self, ax, df, t_offset):
         """Evidenzia le aree di test (colori per corretto/errato/timeout)."""
         if df.empty: return
-
-        # Calcolo approssimativo y-limits per riempire verticalmente
-        yl = ax.get_ylim()
 
         for _, row in df.iterrows():
             if row.get('isTimeout', False):
@@ -414,10 +414,11 @@ class MetricPlotter:
                 color = 'red'
 
             start = row['onsetTime'] - df['onsetTime'].iloc[0]
-            s_rel = row['onsetTime'] - t_offset
+            # s_rel = row['onsetTime'] - t_offset
             e_rel = row['responseTime'] - t_offset
 
-            ax.axvspan(s_rel, e_rel, color=color, alpha=0.1)
+            # ax.axvspan(s_rel, e_rel, color=color, alpha=0.1)
+            ax.axvline(x=e_rel, color=color, linestyle='--', alpha=0.2)
 
     def _plot_text_center(self, ax, text, color='black'):
         ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes, color=color, fontsize=12)
@@ -443,10 +444,45 @@ class MetricPlotter:
         }
         return config
 
+    def _export_single_plots_as_image(self, ax1, ax2, ax3, fig: Figure, metric_type):
+        # We need the renderer to calculate the specific bbox of each axis
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+
+        axes_config = [
+            ("bands", ax1),
+            ("ratios", ax2),
+            ("validation", ax3)
+        ]
+
+        for suffix, ax in axes_config:
+            # Check if x-labels are hidden (due to sharex) and temporarily enable them
+            # so the saved image has a time axis
+            x_labels_hidden = not ax.xaxis.get_tick_params()['labelbottom']
+            if x_labels_hidden:
+                ax.tick_params(axis='x', labelbottom=True)
+
+            # Get the bounding box of the specific axis + labels
+            # expanded slightly (1.02) to avoid cropping text
+            bbox = ax.get_tightbbox(renderer).expanded(1.02, 1.02).transformed(fig.dpi_scale_trans.inverted())
+
+            part_path = os.path.join(self.save_dir, f"{metric_type}_{suffix}.png")
+            plt.savefig(part_path, bbox_inches=bbox, dpi=300)
+
+            # Restore original state (optional, only matters if plt.show() is called after)
+            if x_labels_hidden:
+                ax.tick_params(axis='x', labelbottom=False)
+
+    def _export_aio_plot_as_image(self, metric_type):
+        full_path = os.path.join(self.save_dir, f"{metric_type}_full.png")
+        plt.savefig(full_path, dpi=300)
+        print(f"Saved full plot to: {full_path}")
+
 
 # --- MAIN ---
 
 def load_csv_dialog(title, header=0):
+    root = tk.Tk()
     root.withdraw()
     root.call('wm', 'attributes', '.', '-topmost', True)
     path = filedialog.askopenfilename(title=title, filetypes=[("CSV files", "*.csv")])

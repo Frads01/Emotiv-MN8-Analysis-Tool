@@ -61,7 +61,10 @@ def process_signal(file_path):
             # Bandpass
             filtered_signal[:, ch] = scipy.signal.filtfilt(b_bp, a_bp, temp)
 
-        signal = filtered_signal
+        #############################
+        # signal = filtered_signal
+        #############################
+        signal = raw_signal
 
         total_len = signal.shape[0]
 
@@ -85,7 +88,10 @@ def process_signal(file_path):
         # Evita divisione per zero
         std[std == 0] = 1e-8
 
-        processed_data = (window - mean) / std
+        ###########################################
+        # processed_data = (window - mean) / std
+        ###########################################
+        processed_data = window
 
         return processed_data.astype(np.float32)
 

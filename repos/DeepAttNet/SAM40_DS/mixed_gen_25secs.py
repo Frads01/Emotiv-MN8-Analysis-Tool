@@ -20,7 +20,7 @@ import mne
 
 # Configurazione
 INPUT_DIR = Path(__file__).parent / "Raw_SAM40_NPY"
-OUTPUT_DIR = Path(__file__).parent / "Preprocessed_DAT_NPY_25_128"
+OUTPUT_DIR = Path(__file__).parent / "RAW_25_128NPY"
 LOG_FILE = OUTPUT_DIR / "mapping_log.txt"
 
 # Task disponibili
@@ -34,7 +34,7 @@ NUM_TRIALS = 3
 # Parametri preprocessing
 SAMPLING_RATE = 128  # Hz (verificare che sia corretto per il dataset)
 CHANNELS_TO_KEEP = [9, 24]  # Indici Python (0-based), corrispondono a 10 e 25 in MATLAB (1-based)
-BANDPASS_LOW = 4  # Hz
+BANDPASS_LOW = 1  # Hz
 BANDPASS_HIGH = 45  # Hz
 NOTCH_FREQS = [50, 60]  # Hz (frequenze di rete da rimuovere)
 
@@ -114,8 +114,11 @@ def preprocess_eeg(data, fs=SAMPLING_RATE):
         else:
             standardized_data[i, :] = filtered_data[i, :] - mean
 
-    return standardized_data
+    ############################
+    # return standardized_data
+    ############################
 
+    return selected_data
 
 def main():
     # Imposta seed per riproducibilità (opzionale, commenta per vera randomicità)

@@ -30,7 +30,7 @@ EMOTIV_SCALING = False
 SMOOTH_DATA = True
 SMOOTH_WIN_SECS = 5
 # SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC)
-SMOOTH_WIN_LEN = 5  # Number of epochs for smoothing
+SMOOTH_WIN_LEN = 7  # Number of epochs for smoothing
 SMOOTH_MODE = "median"  # ("sma", "ema", "median", "sg", "lowess")
 
 AVG_BY_CHAN = False  # Whether to calculate ratios combination
@@ -40,16 +40,10 @@ AVG_BY_CHAN = False  # Whether to calculate ratios combination
 # Set negative values to zero for Variations
 ZERO_NEGATIVE_VALUES = True
 
-# Std input data
-ZSCORE_EPOCHS = False
-DB_OUT = False
-
-# Logarithmic normalization
-IS_LOG = False
-
 # Booleans for plotting
 INTERPOLATE_GRAPHS = False
 
+PRINT_RAW = False
 PRINT_PSD = False
 PRINT_BANDPOWERS = False
 PRINT_RATIO = False
@@ -109,4 +103,4 @@ FILTER_COEFFS = {
 BUTTER_ORDER = 2
 HIGHPASS_FREQ_HZ = 4.0  # High-pass filter cutoff frequency
 LOWPASS_FREQ_HZ = 40.0  # Low-pass filter cutoff frequency
-NOTCH_FREQ_HZ = 50.0  # Notch filter cutoff frequency
+NOTCH_FREQ_HZ = 50.0, 60.0  # Notch filter cutoff frequency

@@ -5,12 +5,14 @@ import CONSTANTS as cst
 
 
 class PSD:
-    def calculate_welch_psd(self, raw):
+    @staticmethod
+    def calculate_welch_psd(raw):
         """Compute Power Spectral Density using Welch method."""
         # print("\n---- Computing PSD with Welch's Method... ----")
         return raw.compute_psd(method='welch', verbose=False, picks="eeg")
 
-    def calculate_multitaper_psd(self, raw):
+    @staticmethod
+    def calculate_multitaper_psd(raw):
         """Compute Power Spectral Density using Multitaper method."""
         # print("\n---- Computing PSD with Multitaper Method... ----")
         return raw.compute_psd(method='multitaper', verbose=False, picks="eeg")
@@ -19,7 +21,8 @@ class PSD:
 class Bandpower:
     """Computes absolute bandpower for specific frequency bands and channels."""
 
-    def calculate_chan_bandpower(self, psd, freqs, band, channel):
+    @staticmethod
+    def calculate_chan_bandpower(psd, freqs, band, channel):
         """Calculate absolute bandpower for a single channel using Simpson's rule."""
         idx = np.where((freqs >= band[0]) & (freqs <= band[1]))[0]
         chan_idx = cst.CHANS_ENUM[channel]
@@ -50,10 +53,6 @@ class Bandpower:
 class Indexes:
     """Computes cognitive indexes from EEG power spectral density."""
 
-    def _to_db(self, val):
-        """Helper per conversione sicura in dB"""
-        return 10 * np.log10(max(float(val), 1e-12)) if cst.DB_OUT else val
-
     def calculate_beta_theta_ratio(self, psds, freqs):
         """Calculate Beta/Theta Ratio (BTR) - associated with attention."""
         t7_theta, t8_theta = Bandpower().calculate_bandpowers(psds, freqs, cst.BANDS['theta'])
@@ -69,9 +68,9 @@ class Indexes:
             btr_avg = (btr_t7 + btr_t8) / 2
 
         return {
-            'T7': self._to_db(btr_t7),
-            'T8': self._to_db(btr_t8),
-            'avg': self._to_db(btr_avg)
+            'T7': btr_t7,
+            'T8': btr_t8,
+            'avg': btr_avg
         }
 
     def calculate_task_load_index(self, psds, freqs):
@@ -89,9 +88,9 @@ class Indexes:
             tli_avg = theta_avg / alpha_avg
 
         return {
-            'T7': self._to_db(tli_t7),
-            'T8': self._to_db(tli_t8),
-            'avg': self._to_db(tli_avg)
+            'T7': tli_t7,
+            'T8': tli_t8,
+            'avg': tli_avg
         }
 
     def calculate_engagement_index(self, psds, freqs):
@@ -110,9 +109,9 @@ class Indexes:
             theta_avg = float(np.mean([t7_theta, t8_theta]))
             ei_avg = beta_avg / (alpha_avg + theta_avg)
         return {
-            'T7': self._to_db(ei_t7),
-            'T8': self._to_db(ei_t8),
-            'avg': self._to_db(ei_avg)
+            'T7': ei_t7,
+            'T8': ei_t8,
+            'avg': ei_avg
         }
 
     def calculate_beta_alpha_ratio(self, psds, freqs):
@@ -130,9 +129,9 @@ class Indexes:
             bar_avg = betaH_avg / alpha_avg
 
         return {
-            'T7': self._to_db(bar_t7),
-            'T8': self._to_db(bar_t8),
-            'avg': self._to_db(bar_avg)
+            'T7': bar_t7,
+            'T8': bar_t8,
+            'avg': bar_avg
         }
 
     def calculate_alpha_asymmetry(self, psds, freqs):
@@ -161,19 +160,15 @@ class Indexes:
 class Variations:
     """Computes Event-Related Desynchronization/Synchronization."""
 
-    def calculate_variation(self, baseline_bp, epoch_bp):
-
-        baseline = np.array(baseline_bp)
+    def calculate_variation(self, baseline_m_bp, epoch_bp, baseline_s_bp=None, is_std=False):
+        baseline_m = np.array(baseline_m_bp)
+        baseline_s = np.array(baseline_s_bp) if baseline_s_bp else None
         epoch = np.array(epoch_bp)
 
-        if cst.IS_LOG:
-            values = 10 * np.log10(epoch / baseline)
+        if baseline_s is not None and is_std:
+            values = (epoch - baseline_m) / baseline_s
         else:
-            values = ((epoch - baseline) / baseline) * 100
-
-
-        if cst.ZERO_NEGATIVE_VALUES:
-            values = np.maximum(values, 0)
+            values = ((epoch - baseline_m) / baseline_m) * 100
 
         return {
             'T7': float(values[0]),
@@ -232,7 +227,7 @@ def calculate_task_data(epochs, info):
     return bp, bp_stats, ratio, ratio_stats
 
 
-def calculate_task_variations_from_baseline(baseline_bp_stats, baseline_ratio_stats, task_bp, task_ratio, info):
+def calculate_task_variations_from_baseline(baseline_bp_stats, baseline_ratio_stats, task_bp, task_ratio):
     task_variations = []
 
     # Iterate over both lists simultaneously
@@ -248,10 +243,11 @@ def calculate_task_variations_from_baseline(baseline_bp_stats, baseline_ratio_st
             for band in cst.BANDS.keys():
                 current_val = epoch_bp['bandpower'][ch][band]
                 baseline_val = baseline_bp_stats[ch][band]['median']
+                baseline_std = baseline_bp_stats[ch][band]['std']
 
                 epoch_var['bp'][ch][band] = Variations().calculate_variation(
                     [baseline_val, baseline_val],
-                    [current_val, current_val]
+                    [current_val, current_val],
                 )[ch]
 
         # Calculate Ratio variations
@@ -260,10 +256,11 @@ def calculate_task_variations_from_baseline(baseline_bp_stats, baseline_ratio_st
                 if not (r == 'aa' and (ch == 'T7' or ch == 'T8')):
                     current_val = epoch_ratio['ratios'][r][ch]
                     baseline_val = baseline_ratio_stats[ch][r]['mean']
+                    baseline_std = baseline_ratio_stats[ch][r]['std']
 
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
                         [baseline_val, baseline_val],
-                        [current_val, current_val]
+                        [current_val, current_val],
                     )[ch]
 
         task_variations.append(epoch_var)
