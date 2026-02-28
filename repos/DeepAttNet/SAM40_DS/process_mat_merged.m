@@ -22,7 +22,7 @@ SAMPLES_PER_SEGMENT = TARGET_FS * TRIAL_DURATION_KEEP; % 2500 campioni
 SELECTED_CHANNELS = [10, 25]; % T7 e T8
 
 % Parametri Filtri
-BP_FREQ = [1.0, 45.0];    % Hz
+BP_FREQ = [4.0, 45.0];    % Hz
 NOTCH_FREQ = [50.0, 60.0];        % Hz
 
 % ================= PROGETTAZIONE FILTRI (R2025b compliant) =================

@@ -8,7 +8,7 @@ SOURCE_DIR = './STEW Dataset'  # Cartella contenente i file .txt originali
 FS = 128  # Frequenza di campionamento
 DURATION = 60  # Durata finestra in secondi
 N_SAMPLES = FS * DURATION
-EXCLUDED_SUBS = [5, 24, 42]
+EXCLUDED_SUBS = []
 
 # Mappatura delle etichette
 LABELS_BI = {
@@ -48,7 +48,7 @@ def process_signal(file_path):
         nyquist = 128 / 2
 
         # 2. Bandpass Filter (1-45 Hz)
-        b_bp, a_bp = scipy.signal.butter(3, [1 / nyquist, 45 / nyquist], btype='band')
+        b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
 
         b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
         b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
@@ -62,9 +62,9 @@ def process_signal(file_path):
             filtered_signal[:, ch] = scipy.signal.filtfilt(b_bp, a_bp, temp)
 
         #############################
-        # signal = filtered_signal
+        signal = filtered_signal
         #############################
-        signal = raw_signal
+        # signal = raw_signal
 
         total_len = signal.shape[0]
 
@@ -89,9 +89,9 @@ def process_signal(file_path):
         std[std == 0] = 1e-8
 
         ###########################################
-        # processed_data = (window - mean) / std
+        processed_data = (window - mean) / std
         ###########################################
-        processed_data = window
+        # processed_data = window
 
         return processed_data.astype(np.float32)
 
