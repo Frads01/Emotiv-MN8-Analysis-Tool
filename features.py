@@ -1,5 +1,6 @@
 import numpy as np
 from scipy.integrate import simpson
+import mne_features
 
 import CONSTANTS as cst
 
@@ -19,12 +20,55 @@ class PSD:
 
 
 class Bandpower:
-    """Computes absolute bandpower for specific frequency bands and channels."""
+    """Computes absolute and relative bandpower for specific frequency bands and channels."""
 
     @staticmethod
-    def calculate_chan_bandpower(psd, freqs, band, channel):
-        """Calculate absolute bandpower for a single channel using Simpson's rule."""
+    def calculate_chan_bandpower(psd, freqs, band, channel, relative=cst.USE_RELATIVE_POWER, total_power=cst.TOTAL_POWER_RANGE):
+        """Calculate absolute or relative bandpower for a single channel using Simpson's rule.
+
+        Args:
+            psd: Power spectral density array
+            freqs: Frequency array
+            band: Tuple (fmin, fmax) defining the frequency band
+            channel: Channel name ('T7' or 'T8')
+            relative: If True, returns relative power (percentage of total power)
+            total_power: Pre-calculated total power (used when relative=True)
+
+        Returns:
+            Absolute or relative bandpower for the specified channel and band
+        """
         idx = np.where((freqs >= band[0]) & (freqs <= band[1]))[0]
+        chan_idx = cst.CHANS_ENUM[channel]
+        freq_res = freqs[1] - freqs[0]
+
+        if psd.ndim == 2:
+            abs_power = simpson(psd[chan_idx, idx], dx=freq_res)
+        elif psd.ndim == 3:
+            abs_power = simpson(psd[:, chan_idx, idx].mean(axis=0), dx=freq_res)
+        else:
+            return None
+
+        if relative:
+            if total_power is None:
+                raise ValueError("total_power must be provided when calculating relative power")
+            return (abs_power / total_power) * 100
+
+        return abs_power
+
+    @staticmethod
+    def calculate_total_power(psd, freqs, channel, freq_range=(0.5, 40)):
+        """Calculate total power across a frequency range for normalization.
+
+        Args:
+            psd: Power spectral density array
+            freqs: Frequency array
+            channel: Channel name ('T7' or 'T8')
+            freq_range: Tuple (fmin, fmax) for total power calculation (default: 0.5-40 Hz)
+
+        Returns:
+            Total power for the specified channel
+        """
+        idx = np.where((freqs >= freq_range[0]) & (freqs <= freq_range[1]))[0]
         chan_idx = cst.CHANS_ENUM[channel]
         freq_res = freqs[1] - freqs[0]
 
@@ -34,18 +78,45 @@ class Bandpower:
             return simpson(psd[:, chan_idx, idx].mean(axis=0), dx=freq_res)
         return None
 
-    def calculate_bandpowers(self, psd, freqs, band):
-        """Calculate bandpower for T7 and T8 channels."""
-        t7_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
-        t8_abs_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
+    def calculate_bandpowers(self, psd, freqs, band, relative=cst.USE_RELATIVE_POWER):
+        """Calculate bandpower for T7 and T8 channels.
 
-        return t7_abs_power, t8_abs_power
+        Args:
+            psd: Power spectral density array
+            freqs: Frequency array
+            band: Tuple (fmin, fmax) defining the frequency band
+            relative: If True, returns relative power (percentage of total power)
 
-    def calculate_task_bp(self, psd, freqs):
-        """Returns power for all bands defined in BANDS constant."""
+        Returns:
+            Tuple (t7_power, t8_power) - absolute or relative power for both channels
+        """
+        if relative:
+            # Calculate total power for each channel
+            t7_total = self.calculate_total_power(psd, freqs, 'T7')
+            t8_total = self.calculate_total_power(psd, freqs, 'T8')
+
+            t7_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7', relative=True, total_power=t7_total)
+            t8_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8', relative=True, total_power=t8_total)
+        else:
+            t7_power = self.calculate_chan_bandpower(psd, freqs, band, 'T7')
+            t8_power = self.calculate_chan_bandpower(psd, freqs, band, 'T8')
+
+        return t7_power, t8_power
+
+    def calculate_task_bp(self, psd, freqs, relative=cst.USE_RELATIVE_POWER):
+        """Returns power for all bands defined in BANDS constant.
+
+        Args:
+            psd: Power spectral density array
+            freqs: Frequency array
+            relative: If True, returns relative power (percentage of total power)
+
+        Returns:
+            Dictionary with power values for T7 and T8 channels across all bands
+        """
         res = {'T7': {}, 'T8': {}}
         for b_name in cst.BANDS.keys():
-            t7, t8 = self.calculate_bandpowers(psd, freqs, cst.BANDS[b_name])
+            t7, t8 = self.calculate_bandpowers(psd, freqs, cst.BANDS[b_name], relative=relative)
             res['T7'][b_name], res['T8'][b_name] = t7, t8
         return res
 
@@ -179,6 +250,7 @@ class Variations:
 
 # ----
 
+
 def _get_stats(data):
     return {
         'mean': float(np.mean(data)), 'median': float(np.median(data)),
@@ -190,21 +262,26 @@ def calculate_task_data(epochs, info):
     """Returns task_bp, task_bp_stats, task_ratio, task_ratio_stats."""
     bp, ratio = [], []
 
+    events = epochs.events
+    sfreq = epochs.info['sfreq']
+
     # region BP and Ratios
     for i, epoch in enumerate(epochs):
+        event_time_sec = events[i, 0] / sfreq
+
         # Epoch metadata
         meta = {
-            'epoch_idx': i,
-            'start_timestamp': info['start_timestamp'] + i * cst.STEP_SEC,
-            'start_timestamp_rel': info['tmin'] + i * cst.STEP_SEC,
-            'tmin': cst.STEP_SEC * i - cst.EPOCH_SEC,
-            'tmax': cst.STEP_SEC * i,
+            'epoch_idx': int(epochs.selection[i]),
+            'start_timestamp': info['start_timestamp'] + event_time_sec,
+            'start_timestamp_rel': info['tmin'] + event_time_sec,
+            'tmin': event_time_sec - cst.EPOCH_SEC,
+            'tmax': event_time_sec,
         }
 
         spec = PSD().calculate_welch_psd(epochs[i])
         data, freqs = spec.get_data(return_freqs=True)
 
-        bp.append({**meta, 'bandpower': Bandpower().calculate_task_bp(data, freqs)})
+        bp.append({**meta, 'bandpower': Bandpower().calculate_task_bp(data, freqs, relative=cst.USE_RELATIVE_POWER)})
         ratio.append({**meta, 'ratios': Indexes().calculate_task_ratios(data, freqs)})
     # endregion
 

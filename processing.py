@@ -100,6 +100,7 @@ class EmotivProcessing:
 
 # region Preprocessing
 
+
 def epoch_data(r):
     event_len = cst.EPOCH_SEC
     event_overlap = cst.OVERLAP_SEC
@@ -140,7 +141,6 @@ def remove_dc(raw):
     cleaned_raw = mne.io.RawArray(data - mean, raw.info)
 
     return cleaned_raw
-
 
 # endregion
 

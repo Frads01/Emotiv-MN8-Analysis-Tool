@@ -1,17 +1,10 @@
 import numpy as np
 
 # --- GLOBAL PARAMS ---
-TASKS = {
-    0: 'Open Eyes Baseline',
-    1: 'Closed Eyes Baseline',
-    2: 'Stroop',
-    3: 'NextMind'
-}
-
 SAMPLING_FREQ_HZ = 128.0  # MN8 Sampling frequency
 
 EPOCH_SEC = 1.0  # Epoch length in seconds
-STEP_SEC = 0.25  # Epoch slide in seconds
+STEP_SEC = 0.5  # Epoch slide in seconds
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Epoch overlap in seconds
 
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
@@ -23,35 +16,47 @@ BASELINE_END_OFFSET = 1
 
 REJECT_VOLT_V = 100e-6  # Epoch rejection threshold
 
-CHANS_ENUM = {'T7': 0, 'T8': 1}
+CHANS_ENUM = {
+    'T7': 0,
+    'T8': 1
+}
 
-EMOTIV_SCALING = False
+NORMALIZE_DATA = True
+USE_EMOTIV_NORM = True
+BASELINE_TYPE = "closed"
 
 SMOOTH_DATA = True
 SMOOTH_WIN_SECS = 5
-# SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC)
-SMOOTH_WIN_LEN = 7  # Number of epochs for smoothing
+SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC)
+# SMOOTH_WIN_LEN = 7  # Number of epochs for smoothing
 SMOOTH_MODE = "median"  # ("sma", "ema", "median", "sg", "lowess")
 
-AVG_BY_CHAN = False  # Whether to calculate ratios combination
-# TRUE -> ratio = mean of ratios per channel
-# FALSE -> ratio = ratio of band means per channel
+AVG_BY_CHAN = False     # Whether to calculate ratios combination
+                        # TRUE -> ratio = mean of ratios per channel
+                        # FALSE -> ratio = ratio of band means per channel
 
-# Set negative values to zero for Variations
-ZERO_NEGATIVE_VALUES = True
+# Bandpower calculation
+USE_RELATIVE_POWER = True  # If True, calculate relative power (% of total); if False, absolute power
+TOTAL_POWER_RANGE = (4, 45)  # Frequency range for total power calculation (Hz)
+
+# Clip Data Series
+CLIP_DATA = False
+CLIP_MIN_TO_ZERO = False
 
 # Booleans for plotting
 INTERPOLATE_GRAPHS = False
+SHOW_LEVELS = False
 
-PRINT_RAW = False
-PRINT_PSD = False
-PRINT_BANDPOWERS = False
-PRINT_RATIO = False
-PRINT_VARIATIONS = False
+PLOT_RAW = False
+PLOT_PSD = False
+PLOT_BANDPOWERS = False
+PLOT_RATIO = False
+PLOT_VARIATIONS = False
+PLOT_CORRELATION = False
 
-SHOW_FINAL_COMB = False
-
-SHOW_LEVELS = True
+PLOT_TFR = False
+PLOT_ASYM = False
+PLOT_TEMP = False
 
 # --- BANDS ---
 BANDS = {
@@ -60,8 +65,10 @@ BANDS = {
     'betaL': (12, 16),
     'betaH': (16, 25),
     'beta': (12, 25),
-    'gamma': (25, 45),
+    #'gamma': (25, 45),
 }
+
+FREQ_RANGE = (4.0, 45.0)
 
 # --- RATIOS ---
 RATIOS = {

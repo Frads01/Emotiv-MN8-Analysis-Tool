@@ -1,8 +1,7 @@
+# USING OPEN-EYES BL: https://www.sciencedirect.com/science/article/pii/S1388245707004002
+
 from tkinter import Tk, filedialog
-
 import slugify
-
-import plotter
 from features import *
 from metrics import *
 from processing import *
@@ -27,14 +26,22 @@ def load_files():
     if not markers_path:
         raise ValueError("Markers file is required")
     print(f"{markers_path}")
-    return raw_path_edf, markers_path
+
+    print("Select Emotiv Raw CSV file: ", end="")
+    emotiv_path = filedialog.askopenfilename(title="Select Emotiv Raw CSV", filetypes=[("CSV files", "*.csv")])
+    if not emotiv_path:
+        raise ValueError("Emotiv file is required")
+    print(f"{emotiv_path}")
+
+    return raw_path_edf, markers_path, emotiv_path
 
 
 def main():
     # 1. Loading and Initial Preprocessing
-    raw_path_edf, markers_path = load_files()
+    raw_path_edf, markers_path, emotiv_path = load_files()
     task_raw = load_raw(raw_path_edf)
     markers = load_markers(markers_path)
+    emotiv_pm = load_emotiv_pm(emotiv_path)
 
     fname = raw_path_edf.split("/")[-2]
     save_path = "/".join(raw_path_edf.split("/")[:-1])
@@ -52,11 +59,13 @@ def main():
     # Baseline processing
     baseline_open = {
         'info': infos_list[0],
+        'raw': cleaned_raws_list[0],
         'epochs': cleaned_epochs_list[0]
     }
 
     baseline_closed = {
         'info': infos_list[1],
+        'raw': cleaned_raws_list[1],
         'epochs': cleaned_epochs_list[1]
     }
 
@@ -73,19 +82,23 @@ def main():
         save_data_to_file(save_path, "baseline_closed", name, data, "json")
         save_data_to_file(save_path, "baseline_closed", name, data, "csv")
 
+    match cst.BASELINE_TYPE:
+        case "open":
+            BL_BP_STATS, BL_RATIO_STATS = blo_bp_s, blo_ratio_s
+        case "closed" | _:
+            BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
+
+    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS)
+
     # 3. Task Loop
-    for idx, (info, epochs) in enumerate(zip(infos_list[2:], cleaned_epochs_list[2:])):
+    for idx, (info, raw, epochs) in enumerate(zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:])):
         name_task = f"{slugify.slugify(info['label'])}"
         print(f"\n---- Processing {info['label']} ----")
 
-        # USING OPEN-EYES BL: https://www.sciencedirect.com/science/article/pii/S1388245707004002
         t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
         t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, blo_ratio_s, t_bp, t_ratio)
-        t_metrics = Metrics().calculate_metrics(t_vars, t_ratio, t_ratio_stats)
 
-        # baseplotter.plot_bandpowers(t_bp, f"{name_task} Bandpowers")
-        # baseplotter.plot_ratios(t_ratio, f"{name_task} Ratios")
-        # baseplotter.plot_variations()
+        t_metrics = metrics.calculate_metrics(t_vars, t_ratio, emotiv_pm)
 
         results_map = {
             f"{name_task}_bp": t_bp,
