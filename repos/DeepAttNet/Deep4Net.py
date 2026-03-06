@@ -11,8 +11,8 @@ from torch import nn
 # ------------------------------
 HP_DEFAULT2 = types.SimpleNamespace(
     in_chans=2,
-    epoch_time=25,      # Initially 60s
-    sampling_rate=128,  # Initially 125Hz
+    epoch_time=60,
+    sampling_rate=125,
     n_signal=1,
     n_classes=2,
     n_filters_time=40,

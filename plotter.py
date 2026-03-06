@@ -9,17 +9,30 @@ import pandas as pd
 from matplotlib import ticker
 from matplotlib.figure import Figure
 from scipy.interpolate import make_interp_spline
+from sklearn.cluster import KMeans
 import seaborn as sns
 
 import CONSTANTS as cst
 
 
-def _setup_ax(ax, title, ylabel, xlabel='Time (s)'):
+def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
     ax.set_title(title)
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
     ax.grid(True, alpha=0.3)
     ax.legend()
+
+    if y_data is not None:
+        y_min, y_max = np.nanmin(y_data), np.nanmax(y_data)
+        y_range = y_max - y_min
+        margin = y_range * 0.2
+        ax.set_ylim(y_min - margin, y_max + margin)
+
+    if x_data is not None:
+        x_min, x_max = np.nanmin(x_data), np.nanmax(x_data)
+        x_range = x_max - x_min
+        margin = x_range * 0.2
+        ax.set_xlim(x_min - margin, x_max + margin)
 
 
 def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
@@ -112,7 +125,7 @@ class DataLoader:
 
 class BasePlotter:
     def __init__(self, save_dir=None):
-        self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'plots')
+        self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'base_plots')
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_raw(self, raw, task_name):
@@ -127,19 +140,24 @@ class BasePlotter:
         fig.canvas.manager.set_window_title(f"{task_name} PSD")
         plt.show()
 
-    def plot_bandpowers(self, results, task_name):
+    def plot_bandpowers(self, results, task_name, bands_filter=None):
         if not cst.PLOT_BANDPOWERS: return
 
         print("Plotting Bandpowers...")
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
         times = np.array([e['start_timestamp_rel'] for e in results])
 
+        # Usa tutte le bande disponibili nel primo epoch se non specificato
+        if bands_filter is None:
+            bands_filter = list(results[0]['bandpower']['T7'].keys())
+
         for ax, ch in zip(axes, ['T7', 'T8']):
             lines = []
-            for band in cst.BANDS.keys():
-                y = np.array([e['bandpower'][ch][band] for e in results]) * 1e12
-                l = _plot_line(ax, times, y, label=band)
-                lines.append(l)
+            for band in bands_filter:
+                if band in results[0]['bandpower'][ch]:
+                    y = np.array([e['bandpower'][ch][band] for e in results])
+                    l = _plot_line(ax, times, y, label=band)
+                    lines.append(l)
 
             _setup_ax(ax, f'{ch} Bandpowers', 'Power (uV^2/Hz)')
             mplcursors.cursor(lines, hover=True).connect("add", lambda sel: sel.annotation.set_text(
@@ -150,13 +168,20 @@ class BasePlotter:
         fig.savefig(os.path.join(self.save_dir, f"bp_{task_name}.png"))
         plt.show()
 
-    def plot_ratios(self, results, task_name):
+    def plot_ratios(self, results, task_name, ratios_filter=None):
         if not cst.PLOT_RATIO: return
 
         print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
 
-        for ratio in cst.RATIOS.keys():
+        # Usa i ratio disponibili nel primo epoch se non specificato
+        if ratios_filter is None:
+            ratios_filter = list(results[0]['ratios'].keys())
+
+        for ratio in ratios_filter:
+            if ratio not in results[0]['ratios']:
+                continue
+
             fig, axes = plt.subplots(3, 1, figsize=(12, 10), sharex=True)
 
             for i, ch in enumerate(['T7', 'T8']):
@@ -174,32 +199,161 @@ class BasePlotter:
             fig.savefig(os.path.join(self.save_dir, f"ratio_{ratio}_{task_name}.png"))
             plt.show()
 
-    def plot_variations(self, results, task_name, bl_stats=None):
+    def plot_entropy(self, task_entropy, task_name):
+        """Plot spectral entropy for T7 and T8 channels."""
+        if not cst.PLOT_ENTROPY:
+            return
+
+        times = np.array([e['start_timestamp_rel'] for e in task_entropy])
+
+        fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
+
+        for ax, ch in zip(axes, ['T7', 'T8']):
+            y = np.array([e['spectral_entropy'][ch] for e in task_entropy])
+            _plot_line(ax, times, y, label=f'{ch} Entropy', color='purple')
+            _setup_ax(ax, f'{ch} Spectral Entropy', 'Entropy')
+
+        fig.suptitle(f"{task_name} - Spectral Entropy")
+        plt.tight_layout()
+        fig.savefig(os.path.join(self.save_dir, f"entropy_{task_name}.png"))
+        plt.show()
+
+    def plot_variations(self, bp_results=None, ratio_results=None, entropy_results=None,
+                        task_name="", bl_stats=None, bands_filter=None, ratios_filter=None):
         if not cst.PLOT_VARIATIONS: return
 
         print("Plotting Variations...")
-        fig, axes = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
-        times = np.array([e['start_timestamp_rel'] for e in results])
 
-        for ax, ch in zip(axes, ['T7', 'T8']):
-            lines = []
-            for band in cst.BANDS.keys():
-                y = np.array([e['variations'][ch][band] for e in results]) * 1e12
-                l = _plot_line(ax, times, y, label=band)
-                lines.append(l)
+        # Definisci palette di colori per ogni tipo di variazione
+        bp_colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71', '#9b59b6',
+                     '#f39c12']  # rosso, blu, arancione, verde, viola, giallo
+        ratio_colors = ['#16a085', '#8e44ad', '#27ae60', '#2980b9', '#c0392b',
+                        '#d35400']  # teal, viola scuro, verde scuro, blu scuro, rosso scuro, arancione scuro
+        entropy_colors = ['#9b59b6', '#8e44ad']  # viola, viola scuro
+
+        num_plots = sum([bp_results is not None, ratio_results is not None, entropy_results is not None])
+        if num_plots == 0:
+            return
+
+        fig, axes = plt.subplots(num_plots, 2, figsize=(16, 5 * num_plots), sharex=True)
+        if num_plots == 1:
+            axes = axes.reshape(1, -1)
+
+        times = None
+        if bp_results:
+            times = np.array([e['start_timestamp_rel'] for e in bp_results])
+        elif ratio_results:
+            times = np.array([e['start_timestamp_rel'] for e in ratio_results])
+        elif entropy_results:
+            times = np.array([e['start_timestamp_rel'] for e in entropy_results])
+
+        plot_idx = 0
+
+        # 1. Plot Bandpower Variations
+        if bp_results:
+            if bands_filter is None:
+                bands_filter = list(cst.BANDS.keys())
+
+            for ax, ch in zip(axes[plot_idx], ['T7', 'T8']):
+                lines = []
+                for i, band in enumerate(bands_filter):
+                    if band in bp_results[0]['bandpower'][ch]:
+                        y = np.array([e['bandpower'][ch][band] for e in bp_results])
+                        color = bp_colors[i % len(bp_colors)]
+                        l = _plot_line(ax, times, y, label=band, color=color)
+                        lines.append(l)
 
                 if bl_stats:
                     ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
 
-            _setup_ax(ax, f'{ch} - Variations (%)', 'Variation (%)')
+                _setup_ax(ax, f'{ch} - BP Variations (%)', 'Variation (%)')
 
-            cursor = mplcursors.cursor(lines, hover=True)
-            cursor.connect("add", lambda sel: sel.annotation.set_text(
-                f"{sel.artist.get_label()}\nx: {sel.target[0]:.1f}s\ny: {sel.target[1]:.1f}%"))
+                if lines:
+                    cursor = mplcursors.cursor(lines, hover=True)
+                    cursor.connect("add", lambda sel: sel.annotation.set_text(
+                        f"{sel.artist.get_label()}\nx: {sel.target[0]:.1f}s\ny: {sel.target[1]:.1f}%"))
 
-        fig.suptitle(f"{task_name} - Variations")
+            plot_idx += 1
+
+        # 2. Plot Ratio Variations
+        if ratio_results:
+            if ratios_filter is None:
+                ratios_filter = list(ratio_results[0]['ratios'].keys())
+
+            for ax, ch in zip(axes[plot_idx], ['T7', 'T8']):
+                lines = []
+                for i, ratio in enumerate(ratios_filter):
+                    if ratio in ratio_results[0]['ratios'] and ch in ratio_results[0]['ratios'][ratio]:
+                        y = np.array([e['ratios'][ratio][ch] for e in ratio_results])
+                        color = ratio_colors[i % len(ratio_colors)]
+                        l = _plot_line(ax, times, y, label=ratio.upper(), color=color)
+                        lines.append(l)
+
+                if bl_stats:
+                    ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
+
+                _setup_ax(ax, f'{ch} - Ratio Variations (%)', 'Variation (%)')
+
+                if lines:
+                    cursor = mplcursors.cursor(lines, hover=True)
+                    cursor.connect("add", lambda sel: sel.annotation.set_text(
+                        f"{sel.artist.get_label()}\nx: {sel.target[0]:.1f}s\ny: {sel.target[1]:.1f}%"))
+
+            plot_idx += 1
+
+        # 3. Plot Entropy Variations
+        if entropy_results:
+            for i, (ax, ch) in enumerate(zip(axes[plot_idx], ['T7', 'T8'])):
+                y = np.array([e['spectral_entropy'][ch] for e in entropy_results])
+                color = entropy_colors[i % len(entropy_colors)]
+                l = _plot_line(ax, times, y, label='Spectral Entropy', color=color)
+
+                if bl_stats:
+                    ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
+
+                _setup_ax(ax, f'{ch} - Entropy Variations (%)', 'Variation (%)')
+
+                cursor = mplcursors.cursor([l], hover=True)
+                cursor.connect("add", lambda sel: sel.annotation.set_text(
+                    f"{sel.artist.get_label()}\nx: {sel.target[0]:.1f}s\ny: {sel.target[1]:.1f}%"))
+
+        fig.suptitle(f"{task_name} - All Variations")
         plt.tight_layout()
+        fig.savefig(os.path.join(self.save_dir, f"variations_{task_name}.png"))
         plt.show()
+
+    ### Helper methods ###
+
+    def _add_band_annotations(self, ax, times, freqs):
+        bands = cst.BANDS_TFR if hasattr(cst, 'BANDS_TFR') else cst.BANDS
+
+        for band_name, (fmin, fmax) in bands.items():
+            if band_name in ['beta', 'gamma']:
+                continue
+
+            ax.axhline(fmin, color='white', linestyle='--', alpha=0.5, linewidth=0.8)
+            ax.axhline(fmax, color='white', linestyle='--', alpha=0.5, linewidth=0.8)
+
+            ax.text(times[-1] * 0.98, (fmin + fmax) / 2,
+                    band_name.upper(), color='white',
+                    va='center', ha='right', fontsize=9, fontweight='bold',
+                    bbox=dict(boxstyle='round,pad=0.3', facecolor='black', alpha=0.7))
+
+    def _format_time_axis(self, ax):
+        from matplotlib.ticker import FuncFormatter
+
+        def time_formatter(x, pos):
+            mins = int(x // 60)
+            secs = int(x % 60)
+            return f"{mins:02d}:{secs:02d}"
+
+        ax.xaxis.set_major_formatter(FuncFormatter(time_formatter))
+
+
+class StatisticPlotter:
+    def __init__(self, save_dir=None):
+        self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'statistic_plots')
+        os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_correlation(self, clean_s1, clean_s2, df, label1, label2, pearson_p,
                          pearson_r, spearman_p, spearman_r, was_resampled):
@@ -235,41 +389,54 @@ class BasePlotter:
         plt.tight_layout()
         plt.show()
 
-    def _add_band_annotations(self, ax, times, freqs):
-        bands = cst.BANDS_TFR if hasattr(cst, 'BANDS_TFR') else cst.BANDS
-
-        for band_name, (fmin, fmax) in bands.items():
-            if band_name in ['beta', 'gamma']:
-                continue
-
-            ax.axhline(fmin, color='white', linestyle='--', alpha=0.5, linewidth=0.8)
-            ax.axhline(fmax, color='white', linestyle='--', alpha=0.5, linewidth=0.8)
-
-            ax.text(times[-1] * 0.98, (fmin + fmax) / 2,
-                    band_name.upper(), color='white',
-                    va='center', ha='right', fontsize=9, fontweight='bold',
-                    bbox=dict(boxstyle='round,pad=0.3', facecolor='black', alpha=0.7))
-
-    def _format_time_axis(self, ax):
-        from matplotlib.ticker import FuncFormatter
-
-        def time_formatter(x, pos):
-            mins = int(x // 60)
-            secs = int(x % 60)
-            return f"{mins:02d}:{secs:02d}"
-
-        ax.xaxis.set_major_formatter(FuncFormatter(time_formatter))
-
 
 class MetricPlotter:
     def __init__(self, save_dir=None):
-        self.save_dir = save_dir if save_dir else os.path.join('RESULTS', 'metric_plots')
+        self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'metric_plots')
         os.makedirs(self.save_dir, exist_ok=True)
+
+    def plot_multilevel_metric(self, time_array, custom_metric, method='percentile', n_clusters=3):
+        """
+        Metodo originale mantenuto per retrocompatibilità. La logica è ora
+        integrata anche in _plot_ratio_variations.
+        """
+        plt.figure(figsize=(12, 5))
+        plt.plot(time_array, custom_metric, color='black', linewidth=1.5, label='Custom Metric')
+
+        if method == 'percentile':
+            t_low = np.percentile(custom_metric, 33)
+            t_high = np.percentile(custom_metric, 66)
+
+            plt.axhspan(0, t_low, facecolor='green', alpha=0.2, label='Low Workload')
+            plt.axhspan(t_low, t_high, facecolor='yellow', alpha=0.2, label='Moderate Workload')
+            plt.axhspan(t_high, 1.0, facecolor='red', alpha=0.2, label='High Workload')
+
+        elif method == 'kmeans':
+            kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
+            kmeans.fit(custom_metric.reshape(-1, 1))
+            centers = np.sort(kmeans.cluster_centers_.flatten())
+
+            thresholds = [(centers[i] + centers[i + 1]) / 2 for i in range(len(centers) - 1)]
+
+            plt.axhspan(0, thresholds[0], facecolor='green', alpha=0.2, label='Level 1')
+            plt.axhspan(thresholds[0], thresholds[1], facecolor='yellow', alpha=0.2, label='Level 2')
+            plt.axhspan(thresholds[1], 1.0, facecolor='red', alpha=0.2, label='Level 3')
+
+        plt.ylim(0, 1)
+        plt.xlim(time_array[0], time_array[-1])
+        plt.xlabel('Time (s)')
+        plt.ylabel('Normalized Metric Level')
+        plt.legend(loc='upper right')
+        plt.tight_layout()
+        plt.savefig(os.path.join(self.save_dir, 'multilevel_visualization.png'))
+        plt.close()
 
     def plot_metrics(self, algo_df, emo_df, metric_type,
                      deepattnet_df=None,
                      prob_map=None,
-                     test_res=None):
+                     test_res=None,
+                     discretize_method=None,
+                     n_clusters=3):
 
         cfg = self._get_metric_config(metric_type)
         if not cfg:
@@ -280,22 +447,29 @@ class MetricPlotter:
             print("Computed DataFrame is empty.")
             return
 
-        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(16, 12), sharex=True)
+        # Modifica per supportare 4 grafici
+        fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, figsize=(16, 15), sharex=True)
 
         t_min = algo_df['start_timestamp'].min()
         t_max = algo_df['start_timestamp'].max()
         t_offset = algo_df['start_timestamp'].iloc[0] - algo_df['start_timestamp_rel'].iloc[0]
         x_calc = algo_df['start_timestamp_rel']
 
-        self._apply_overlays([ax1, ax2, ax3], emo_df, test_res, t_min, t_max, t_offset)
+        # Applica gli overlay su tutti e 4 gli assi
+        self._apply_overlays([ax1, ax2, ax3, ax4], emo_df, test_res, t_min, t_max, t_offset)
 
         self._plot_band_variations(ax1, algo_df, x_calc, cfg)
-        self._plot_ratio_variations(ax2, algo_df, x_calc, cfg)
 
-        self._populate_validation_axis(ax3, deepattnet_df, emo_df, prob_map, cfg.get('col_emo'), x_calc, t_min, t_max,
+        # Passaggio dei parametri di discretizzazione
+        self._plot_ratio_variations(ax2, algo_df, x_calc, cfg, discretize_method=discretize_method,
+                                    n_clusters=n_clusters)
+
+        self._plot_entropy_variations(ax3, algo_df, x_calc)
+
+        self._populate_validation_axis(ax4, deepattnet_df, emo_df, prob_map, cfg.get('col_emo'), x_calc, t_min, t_max,
                                        t_offset)
 
-        self._finalize_and_save(fig, ax1, ax2, ax3, cfg['title'], metric_type)
+        self._finalize_and_save(fig, ax1, ax2, ax3, ax4, cfg['title'], metric_type)
 
     def _apply_overlays(self, axes, emo_df, test_res, t_min, t_max, t_offset):
         for ax in axes:
@@ -326,24 +500,26 @@ class MetricPlotter:
         else:
             ax.legend(loc='upper left', fontsize='small')
 
-    def _finalize_and_save(self, fig, ax1, ax2, ax3, title, metric_type):
-        self._format_xaxis(ax3)
+    def _finalize_and_save(self, fig, ax1, ax2, ax3, ax4, title, metric_type):
+        self._format_xaxis(ax4)
         ax1.grid(True, alpha=0.3)
         ax2.grid(True, alpha=0.3)
         ax3.grid(True, alpha=0.3)
+        ax4.grid(True, alpha=0.3)
 
         plt.suptitle(f"{title} Analysis", fontsize=16)
         plt.tight_layout()
         plt.subplots_adjust(hspace=0.1)
 
         self._export_aio_plot_as_image(metric_type)
-        self._export_single_plots_as_image(ax1, ax2, ax3, fig, metric_type)
+        self._export_single_plots_as_image(ax1, ax2, ax3, ax4, fig, metric_type)
 
         plt.show()
 
-    def _plot_band_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
+    def _plot_band_variations(self, ax, df, x, cfg,
+                              show_levels=True):  # Modificato per evitare errore di lint su cst.SHOW_LEVELS mancante
         bands = cfg.get('bands', [])
-        type = cfg.get('title', [])
+        type_str = cfg.get('title', '')
         colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
         level_labels = ['Baseline', 'Low', 'Moderate', 'High']
 
@@ -355,33 +531,35 @@ class MetricPlotter:
                 else:
                     col_name = f"variations.bp.{band}.{ch}"
 
-                data_to_plot = df[col_name]
-                c = colors[i if ch == 'T7' else i + 2]
-
                 if col_name in df.columns:
-                    _plot_line(ax, x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
+                    data_to_plot = df[col_name]
+                    c = colors[i if ch == 'T7' else i + 2]
+                    # Ipotizzando che _plot_line sia gestita esternamente o via import
+                    # _plot_line(ax, x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
+                    ax.plot(x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
 
         if show_levels:
             ax.set_yticks([0, 1, 2, 3])
             ax.set_yticklabels(level_labels)
             ax.set_ylim(-0.2, 3.2)
-            ax.set_ylabel(f"{type} Level")
+            ax.set_ylabel(f"{type_str} Level")
         else:
             ax.set_ylim(0, 1)
             ax.set_ylabel("Value (0-1)")
 
         ax.legend(loc='upper right', ncol=2, fontsize='small')
         ax.set_title("Band Power Variations", fontsize=10, loc='left')
-        ax.grid(True, alpha=0.3, linestyle='--')
 
-    def _plot_ratio_variations(self, ax, df, x, cfg, show_levels=cst.SHOW_LEVELS):
+    def _plot_ratio_variations(self, ax, df, x, cfg, show_levels=True, discretize_method=None, n_clusters=3):
         ratios = cfg.get('ratios', [])
-        type = cfg.get('title', [])
+        type_str = cfg.get('title', '')
         colors = ['seagreen', 'deepskyblue', 'lime', 'dodgerblue']
         level_labels = ['Baseline', 'Low', 'Moderate', 'High']
 
+        ref_data = None
+
         for i, ratio in enumerate(ratios):
-            c = colors[i]
+            c = colors[i % len(colors)]
             channels = ['avg']
 
             for ch in channels:
@@ -390,23 +568,63 @@ class MetricPlotter:
                 else:
                     col_name = f"variations.ratio.{ratio}.{ch}"
 
-                data_to_plot = df[col_name]
-
                 if col_name in df.columns:
-                    _plot_line(ax, x, data_to_plot, label=f"{ratio} {ch}".upper(), color=c, alpha=0.8)
+                    data_to_plot = df[col_name]
+                    ax.plot(x, data_to_plot, label=f"{ratio} {ch}".upper(), color=c, alpha=0.8)
 
-        if show_levels:
+                    # Estrae il primo rapporto utile come riferimento per la discretizzazione
+                    if ref_data is None:
+                        ref_data = data_to_plot.dropna().values
+
+        # Applicazione background discretizzato
+        if discretize_method and ref_data is not None and len(ref_data) > 0:
+            if discretize_method == 'percentile':
+                t_low = np.percentile(ref_data, 33)
+                t_high = np.percentile(ref_data, 66)
+                ax.axhspan(0, t_low, facecolor='green', alpha=0.2, label='Low Level')
+                ax.axhspan(t_low, t_high, facecolor='yellow', alpha=0.2, label='Moderate Level')
+                ax.axhspan(t_high, 1.0, facecolor='red', alpha=0.2, label='High Level')
+
+            elif discretize_method == 'kmeans':
+                kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
+                kmeans.fit(ref_data.reshape(-1, 1))
+                centers = np.sort(kmeans.cluster_centers_.flatten())
+                thresholds = [(centers[i] + centers[i + 1]) / 2 for i in range(len(centers) - 1)]
+
+                ax.axhspan(0, thresholds[0], facecolor='green', alpha=0.2, label='Level 1')
+                if len(thresholds) > 1:
+                    ax.axhspan(thresholds[0], thresholds[1], facecolor='yellow', alpha=0.2, label='Level 2')
+                    ax.axhspan(thresholds[1], 1.0, facecolor='red', alpha=0.2, label='Level 3')
+
+        if show_levels and discretize_method is None:
             ax.set_yticks([0, 1, 2, 3])
             ax.set_yticklabels(level_labels)
             ax.set_ylim(-0.2, 3.2)
-            ax.set_ylabel(f"{type} Level")
+            ax.set_ylabel(f"{type_str} Level")
         else:
             ax.set_ylim(0, 1)
             ax.set_ylabel("Value (0-1)")
 
         ax.legend(loc='upper right', ncol=3, fontsize='small')
         ax.set_title("Ratio Variations", fontsize=10, loc='left')
-        ax.grid(True, alpha=0.3, linestyle='--')
+
+    def _plot_entropy_variations(self, ax, df, x):
+        """
+        Grafica l'entropia di Shannon per i canali disponibili.
+        """
+        channels = ['T7', 'T8']
+        colors = ['purple', 'magenta']
+
+        for i, ch in enumerate(channels):
+            col_name = f"variations.entropy.{ch}"
+            if col_name in df.columns:
+                data_to_plot = df[col_name]
+                ax.plot(x, data_to_plot, label=f"ENTROPY {ch}", color=colors[i], alpha=0.8, linewidth=1.5)
+
+        ax.set_ylim(0, 1)
+        ax.set_ylabel("Entropy Value")
+        ax.legend(loc='upper right', ncol=2, fontsize='small')
+        ax.set_title("Shannon Entropy Variations", fontsize=10, loc='left')
 
     def _plot_network_pred(self, ax, deep_df, prob_map, x_reference):
         rel_min = x_reference.min()
@@ -486,7 +704,6 @@ class MetricPlotter:
                 ax.set_ylabel("Emotiv Scaled")
 
         ax.set_ylim(0, 1)
-        ax.grid(True, alpha=0.3, linestyle='--')
 
     def _plot_eeg_quality_overlay(self, ax, raw_df, t_min, t_max, t_offset):
         col_eq = 'EQ.OVERALL'
@@ -567,6 +784,7 @@ class MetricPlotter:
         ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes, color=color, fontsize=12)
 
     def _get_metric_config(self, metric_type):
+        # Assumendo l'esistenza del dizionario cst.METRICS_CONFIG
         try:
             base_cfg = cst.METRICS_CONFIG.get(metric_type, {})
         except:
@@ -586,14 +804,15 @@ class MetricPlotter:
         }
         return config
 
-    def _export_single_plots_as_image(self, ax1, ax2, ax3, fig: Figure, metric_type):
+    def _export_single_plots_as_image(self, ax1, ax2, ax3, ax4, fig: Figure, metric_type):
         fig.canvas.draw()
         renderer = fig.canvas.get_renderer()
 
         axes_config = [
             ("bands", ax1),
             ("ratios", ax2),
-            ("validation", ax3)
+            ("entropy", ax3),
+            ("validation", ax4)
         ]
 
         for suffix, ax in axes_config:

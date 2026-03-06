@@ -13,7 +13,7 @@ References:
 import json
 import math
 import os
-from typing import Optional, Union
+from typing import Optional, Union, Any
 import numpy as np
 import pandas
 import pandas as pd
@@ -97,13 +97,14 @@ class EmotivScaler:
 
     def __repr__(self):
         return (f"EmotivScaler(min={self.min_value}, max={self.max_value}, "
-                f"average={self.average}, range={self.range})")
+                f"average={self.mean}, range={self.max_value - self.min_value if self.max_value else 0})")
 
 
 class Metrics:
-    def __init__(self, bl_bp_stats, bl_ratio_stats):
+    def __init__(self, bl_bp_stats, bl_ratio_stats, bl_entropy_stats):
         self.baseline_bandpower_data = bl_bp_stats
         self.baseline_ratio_data = bl_ratio_stats
+        self.baseline_entropy_data = bl_entropy_stats
 
         self.normalizer = Normalizer()
         self.standardizer = StandardScaler()
@@ -111,7 +112,7 @@ class Metrics:
         self.robustScaler = RobustScaler()
         self.emotivScaler = EmotivScaler()
 
-    def calculate_metrics(self, task_vars, task_ratios, emotiv_pm):
+    def calculate_metrics(self, task_vars, task_bp, task_ratios, task_entropy, emotiv_pm=None):
         """
         Calcola le metriche finali, includendo le variazioni per bande e ratio.
         Richiede baseline_ratio_stats per la standardizzazione.
@@ -121,42 +122,36 @@ class Metrics:
         for metric_key, config in cst.METRICS_CONFIG.items():
             bands_involved = config['bands']
             ratios_involved = config['ratios']
-            metric_epoch_data = []
+            metric_data = []
 
             # --- 1. Raw Data & Variations Collection ---
             self.extract_variations(
+                metric_data,
                 bands_involved,
-                metric_epoch_data,  # Extracted
                 ratios_involved,
-                task_ratios,
                 task_vars)
-
-            # --- 1.5. Interpolazione Dati Mancanti ---
-            self._fill_and_interpolate_missing_epochs(
-                bands_involved,
-                metric_epoch_data,
-                ratios_involved)
 
             # --- 2. Smooth Variations ---
             self.smooth_variations(
+                metric_data,
                 bands_involved,
-                metric_epoch_data,
                 ratios_involved)
 
             # --- 3. Global Normalize ---
             self.normalize_variations(
+                metric_data,
                 bands_involved,
-                metric_epoch_data,
                 ratios_involved)
 
-            # --- 4. Final Output Construction ---
+            # --- 4. Plot Intermediate Results ---
+            self.plot_single_data(metric_data, metric_key, bands_involved, ratios_involved)
+
+            # --- 5. Final Output Construction ---
             final_metric_list = []
-            for i, data in enumerate(metric_epoch_data):
+            for i, data in enumerate(metric_data):
                 entry = {
                     **data['info'],
                     'variations': data['variations'],
-                    'variations_normalized': data.get('variations_normalized', {}),
-                    'ratios': data['ratios']
                 }
                 final_metric_list.append(entry)
 
@@ -164,12 +159,73 @@ class Metrics:
 
         return results
 
+    def plot_single_data(self, metric_data: list[Any], metric_key: str,
+                         bands_involved: list[str] | str, ratios_involved: list[str] | str,
+                         fill_rejected: bool = True):
+        from plotter import BasePlotter
+        plotter = BasePlotter()
+
+        # Ricostruisci i dati nel formato atteso dal plotter
+        processed_bp = []
+        processed_ratios = []
+        processed_entropy = []
+
+        for epoch in metric_data:
+            # 1. Variazioni Bandpower
+            bp_entry = {
+                **epoch['info'],
+                'bandpower': {
+                    'T7': {},
+                    'T8': {}
+                }
+            }
+
+            for band in bands_involved:
+                if band in epoch['variations']['bp']:
+                    bp_entry['bandpower']['T7'][band] = epoch['variations']['bp'][band]['T7']
+                    bp_entry['bandpower']['T8'][band] = epoch['variations']['bp'][band]['T8']
+
+            processed_bp.append(bp_entry)
+
+            # 2. Variazioni Ratio
+            ratio_entry = {
+                **epoch['info'],
+                'ratios': {}
+            }
+
+            for ratio in ratios_involved:
+                if ratio in epoch['variations']['ratio']:
+                    ratio_entry['ratios'][ratio] = epoch['variations']['ratio'][ratio]
+
+            processed_ratios.append(ratio_entry)
+
+            # 3. Variazioni Entropia
+            entropy_entry = {
+                **epoch['info'],
+                'spectral_entropy': {
+                    'T7': epoch['variations']['entropy']['T7'],
+                    'T8': epoch['variations']['entropy']['T8']
+                }
+            }
+
+            processed_entropy.append(entropy_entry)
+
+        # Plot delle variazioni usando un unico metodo
+        plotter.plot_variations(
+            bp_results=processed_bp if processed_bp else None,
+            ratio_results=processed_ratios if processed_ratios else None,
+            entropy_results=processed_entropy if processed_entropy else None,
+            task_name=f"{metric_key}_processed",
+            bands_filter=bands_involved,
+            ratios_filter=ratios_involved
+        )
+
     ### Main Methods ###
 
-    def extract_variations(self, bands_involved, metric_epoch_data,
-                           ratios_involved, task_ratios, task_vars):
+    def extract_variations(self, metric_data, bands_involved,
+                           ratios_involved, task_vars):
 
-        for epoch_vars, epoch_raw_ratios in zip(task_vars, task_ratios):
+        for epoch_vars in task_vars:
 
             # A. Extract BP Variations
             bp_vars_extracted = {}
@@ -188,14 +244,13 @@ class Metrics:
                     'avg': self._clip_data(epoch_vars['ratio']['avg'].get(ratio))
                 }
 
-            raw_ratios_extracted = {}
-            for ratio in ratios_involved:
-                if ratio in epoch_raw_ratios['ratios']:
-                    raw_ratios_extracted[ratio] = epoch_raw_ratios['ratios'][ratio].copy()
-                else:
-                    raw_ratios_extracted[ratio] = {'T7': None, 'T8': None, 'avg': None}
+            # C. Extract Entropy Variations
+            entropy_vars_extracted = {
+                'T7': self._clip_data(epoch_vars['entropy'].get('T7')),
+                'T8': self._clip_data(epoch_vars['entropy'].get('T8'))
+            }
 
-            metric_epoch_data.append({
+            metric_data.append({
                 'info': {
                     'epoch_idx': epoch_vars['epoch_idx'],
                     'start_timestamp': epoch_vars['start_timestamp'],
@@ -205,105 +260,26 @@ class Metrics:
                 },
                 'variations': {
                     'bp': bp_vars_extracted,
-                    'ratio': ratio_vars_extracted
-                },
-                'ratios': raw_ratios_extracted
+                    'ratio': ratio_vars_extracted,
+                    'entropy': entropy_vars_extracted
+                }
             })
 
-    def _fill_and_interpolate_missing_epochs(self, bands_involved, metric_epoch_data, ratios_involved):
-        if not metric_epoch_data:
-            return
-
-        indices = [e['info']['epoch_idx'] for e in metric_epoch_data]
-        min_idx, max_idx = min(indices), max(indices)
-
-        # Nessun gap presente
-        if len(indices) == max_idx - min_idx + 1:
-            return
-
-        data_dict = {e['info']['epoch_idx']: e for e in metric_epoch_data}
-        complete_data = []
-
-        # Inserimento NaN per epoche mancanti
-        for current_idx in range(min_idx, max_idx + 1):
-            if current_idx in data_dict:
-                complete_data.append(data_dict[current_idx])
-            else:
-                complete_data.append({
-                    'info': {
-                        'epoch_idx': current_idx,
-                        'start_timestamp': np.nan,
-                        'start_timestamp_rel': np.nan,
-                        'tmin': np.nan,
-                        'tmax': np.nan,
-                    },
-                    'variations': {
-                        'bp': {b: {'T7': np.nan, 'T8': np.nan} for b in bands_involved},
-                        'ratio': {r: {'T7': np.nan, 'T8': np.nan, 'avg': np.nan} for r in ratios_involved}
-                    },
-                    'ratios': {r: {'T7': np.nan, 'T8': np.nan, 'avg': np.nan} for r in ratios_involved}
-                })
-
-        # Aggiornamento lista inplace
-        metric_epoch_data.clear()
-        metric_epoch_data.extend(complete_data)
-
-        # Interpolazione lineare dei metadati temporali (senza limite)
-        info_df = pd.DataFrame([e['info'] for e in metric_epoch_data])
-        info_df = info_df.interpolate(method='linear')
-        for i, row in info_df.iterrows():
-            metric_epoch_data[i]['info'].update({
-                'start_timestamp': row['start_timestamp'],
-                'start_timestamp_rel': row['start_timestamp_rel'],
-                'tmin': row['tmin'],
-                'tmax': row['tmax']
-            })
-
-        # Interpolazione delle metriche EEG
-        def apply_interpolation(extract_path_func, assign_path_func, keys, channels):
-            for key in keys:
-                for ch in channels:
-                    raw_vals = [extract_path_func(e, key, ch) for e in metric_epoch_data]
-                    if all(pd.isna(v) for v in raw_vals): continue
-
-                    series = pd.Series(raw_vals)
-                    interpolated = series.interpolate(method='linear', limit=2)
-
-                    for idx, val in enumerate(interpolated):
-                        assign_path_func(metric_epoch_data[idx], key, ch, float(val) if not pd.isna(val) else np.nan)
-
-        apply_interpolation(
-            lambda e, k, c: e['variations']['bp'][k][c],
-            lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
-            bands_involved, ['T7', 'T8']
-        )
-
-        apply_interpolation(
-            lambda e, k, c: e['variations']['ratio'][k][c],
-            lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
-            ratios_involved, ['T7', 'T8', 'avg']
-        )
-
-        apply_interpolation(
-            lambda e, k, c: e['ratios'][k][c],
-            lambda e, k, c, v: e['ratios'][k].update({c: v}),
-            ratios_involved, ['T7', 'T8', 'avg']
-        )
-
-    def smooth_variations(self, bands_involved, metric_epoch_data, ratios_involved):
-        if cst.SMOOTH_DATA and len(metric_epoch_data) > 0:
+    def smooth_variations(self, metric_data, bands_involved, ratios_involved):
+        if cst.SMOOTH_DATA and len(metric_data) > 0:
             def apply_smoothing(extract_path_func, assign_path_func, keys, channels):
                 for key in keys:
                     for ch in channels:
-                        raw_vals = [extract_path_func(e, key, ch) for e in metric_epoch_data]
+                        raw_vals = [extract_path_func(e, key, ch) for e in metric_data]
 
-                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals): continue
+                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals):
+                            continue
 
                         smoothed = self._smooth_data(pd.Series(raw_vals))
 
                         for idx, val in enumerate(smoothed):
-                            final = float(val) if not pd.isna(val) else raw_vals[idx]
-                            assign_path_func(metric_epoch_data[idx], key, ch, final)
+                            final = float(val) if not pd.isna(val) else np.nan
+                            assign_path_func(metric_data[idx], key, ch, final)
 
             # 3.1 Smooth BP Variations
             apply_smoothing(
@@ -319,41 +295,58 @@ class Metrics:
                 ratios_involved, ['T7', 'T8', 'avg']
             )
 
-    def normalize_variations(self, bands_involved, metric_epoch_data, ratios_involved):
-        if cst.NORMALIZE_DATA and len(metric_epoch_data) > 0:
+            # 3.3 Smooth Entropy Variations
+            apply_smoothing(
+                lambda e, k, c: e['variations']['entropy'][c],
+                lambda e, k, c, v: e['variations']['entropy'].update({c: v}),
+                ['entropy'], ['T7', 'T8']
+            )
+
+    def normalize_variations(self, metric_data, bands_involved, ratios_involved):
+        if cst.NORMALIZE_DATA and len(metric_data) > 0:
             def apply_normalization(extract_path_func, assign_path_func, keys, channels):
                 for key in keys:
                     for ch in channels:
-                        raw_vals = [extract_path_func(e, key, ch) for e in metric_epoch_data]
+                        raw_vals = [extract_path_func(e, key, ch) for e in metric_data]
 
-                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals): continue
+                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals):
+                            continue
 
                         normalized = self._normalize_data(raw_vals)
 
                         for idx, val in enumerate(normalized):
-                            final = float(val) if not pd.isna(val) else raw_vals[idx]
-                            assign_path_func(metric_epoch_data[idx], key, ch, final)
+                            final = float(val) if not pd.isna(val) else np.nan
+                            assign_path_func(metric_data[idx], key, ch, final)
 
-            # 3.1 Smooth BP Variations
+            # 4.1 Normalize BP Variations
             apply_normalization(
                 lambda e, k, c: e['variations']['bp'][k][c],
                 lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
                 bands_involved, ['T7', 'T8']
             )
 
-            # 3.2 Smooth Ratio Variations
+            # 4.2 Normalize Ratio Variations
             apply_normalization(
                 lambda e, k, c: e['variations']['ratio'][k][c],
                 lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
                 ratios_involved, ['T7', 'T8', 'avg']
             )
 
-        return
+            # 4.3 Normalize Entropy Variations
+            apply_normalization(
+                lambda e, k, c: e['variations']['entropy'][c],
+                lambda e, k, c, v: e['variations']['entropy'].update({c: v}),
+                ['entropy'], ['T7', 'T8']
+            )
 
     ### Helper Methods ###
 
+
     def _clip_data(self, val, minim=None, maxim=None):
-        if cst.CLIP_DATA and val is not None and pd.isna(val).empty:
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            return val
+
+        if cst.CLIP_DATA:
             if cst.CLIP_MIN_TO_ZERO:
                 val = max(val, 0)
             elif minim is not None:
@@ -381,9 +374,10 @@ class Metrics:
         else:
             data_to_smooth = data_series
 
-        if smooth_mode == "median" or smooth_mode == "median":
+        if smooth_mode == "median" or smooth_mode == "savgol":
             # SG e median richiedono finestra dispari
-            if window_size % 2 == 0: window_size += 1
+            if window_size % 2 == 0:
+                window_size += 1
 
         match smooth_mode:
             case "sma":  # Simple Moving Average
@@ -393,7 +387,7 @@ class Metrics:
             case "median":  # Median Filter
                 smoothed_arr = medfilt(data_to_smooth.values, window_size)
                 smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
-            case "sg":  # Savitzky-Golay
+            case "savgol":  # Savitzky-Golay
                 smoothed_arr = savgol_filter(data_to_smooth.values, window_size, 3)
                 smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
             case "lowess":  # LOWESS
@@ -407,10 +401,7 @@ class Metrics:
         smoothed.loc[nan_mask] = np.nan
         return smoothed
 
-    def _normalize_data(self, data_series):
-        # Crea un NUOVO scaler per ogni normalizzazione
-        scaler = EmotivScaler(n_std=2.5)
-
+    def _normalize_data(self, data_series, use_emotiv_norm=cst.USE_EMOTIV_NORM):
         # Converti in Series se è una lista
         if not isinstance(data_series, pd.Series):
             data_series = pd.Series(data_series)
@@ -418,14 +409,26 @@ class Metrics:
         # Array per memorizzare i valori scalati
         scaled_values = np.zeros(len(data_series))
 
-        # Processa ogni valore sequenzialmente
-        for i, raw_value in enumerate(data_series):
-            # Salta valori NaN
-            if pd.isna(raw_value):
-                scaled_values[i] = np.nan
-                continue
+        if use_emotiv_norm:
+            # Normalizzazione Emotiv con algoritmo di Welford
+            scaler = EmotivScaler(n_std=2.5)
 
-            scaled_values[i] = scaler.update_and_scale(raw_value)
+            for i, raw_value in enumerate(data_series):
+                if pd.isna(raw_value):
+                    scaled_values[i] = np.nan
+                    continue
+                scaled_values[i] = scaler.update_and_scale(raw_value)
+        else:
+            # Normalizzazione Min-Max [0, 1]
+            valid_mask = ~data_series.isna()
+            valid_data = data_series[valid_mask].values.reshape(-1, 1)
+
+            if len(valid_data) > 0:
+                self.minMaxScaler.fit(valid_data)
+                scaled_valid = self.minMaxScaler.transform(valid_data).flatten()
+
+                scaled_values[valid_mask] = scaled_valid
+                scaled_values[~valid_mask] = np.nan
 
         # Mantieni l'indice originale se presente
         return pd.Series(

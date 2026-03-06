@@ -5,6 +5,7 @@ import slugify
 from features import *
 from metrics import *
 from processing import *
+import plotter
 
 baseplotter = plotter.BasePlotter()
 metricplotter = plotter.MetricPlotter()
@@ -69,8 +70,8 @@ def main():
         'epochs': cleaned_epochs_list[1]
     }
 
-    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
-    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
+    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s, blo_entropy, blo_entropy_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
+    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s, blc_entropy, blc_entropy_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
 
     for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_stats", blo_bp_s),
                        ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s)]:
@@ -84,27 +85,30 @@ def main():
 
     match cst.BASELINE_TYPE:
         case "open":
-            BL_BP_STATS, BL_RATIO_STATS = blo_bp_s, blo_ratio_s
+            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS = blo_bp_s, blo_ratio_s, blo_entropy_s
         case "closed" | _:
-            BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
+            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS = blc_bp_s, blc_ratio_s, blc_entropy_s
 
-    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS)
+    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS)
 
     # 3. Task Loop
     for idx, (info, raw, epochs) in enumerate(zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:])):
         name_task = f"{slugify.slugify(info['label'])}"
         print(f"\n---- Processing {info['label']} ----")
 
-        t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
-        t_vars, t_vars_s = calculate_task_variations_from_baseline(blo_bp_s, blo_ratio_s, t_bp, t_ratio)
+        t_bp, t_bp_stats, t_ratio, t_ratio_stats, t_entropy, t_entropy_stats = calculate_task_data(epochs, info)
+        t_vars, t_vars_s = calculate_task_variations_from_baseline(
+            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS, t_bp, t_ratio, t_entropy)
 
-        t_metrics = metrics.calculate_metrics(t_vars, t_ratio, emotiv_pm)
+        t_metrics = metrics.calculate_metrics(t_vars, t_bp, t_ratio, t_entropy, emotiv_pm)
 
         results_map = {
             f"{name_task}_bp": t_bp,
             f"{name_task}_bp_stats": t_bp_stats,
             f"{name_task}_ratio": t_ratio,
             f"{name_task}_ratio_stats": t_ratio_stats,
+            f"{name_task}_entropy": t_entropy,
+            f"{name_task}_entropy_stats": t_entropy_stats,
 
             f"{name_task}_variations": t_vars,
             f"{name_task}_variations_stats": t_vars_s,

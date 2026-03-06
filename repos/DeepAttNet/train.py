@@ -61,10 +61,10 @@ class EEGDataset(Dataset):
 def load_data(folder_path, channels):
     data = []
     labels = []
-    for label, subfolder in enumerate(["Relax", "Stroop_Stress"]):  # 0: Relax, 1: Stress
-        subfolder_path = os.path.normpath(os.path.join(folder_path, subfolder))
+    for label, subfolder in enumerate(["Relax", "Stress"]):  # 0: Relax, 1: Stress
+        subfolder_path = os.path.join(folder_path, subfolder)
         for subject in sorted(os.listdir(subfolder_path)):
-            subject_path = os.path.normpath(os.path.join(subfolder_path, subject))
+            subject_path = os.path.join(subfolder_path, subject)
             subject_data = np.expand_dims(np.load(subject_path), 0)
             data.append(subject_data[:, channels, :])
             labels.append(np.full(len(subject_data), label))
@@ -74,8 +74,8 @@ def load_data(folder_path, channels):
 seed_everything(42)
 
 # Load data & Ear-EEG channel selection
-channels = [0, 1]
-data_folder = "SAM40_DS/TrialSplit_Preprocessed_DAT_MAT_128/Trial_1"
+channels = [6, 7]
+data_folder = "Preprocessed"
 data, labels = load_data(data_folder, channels)
 
 subjects = [f.split('/')[-1].split('.')[0] for f in os.listdir(os.path.join(data_folder, "Relax"))]
@@ -280,7 +280,7 @@ def grid_search(device):
         with open("best_config.json","w") as f:
             json.dump(best, f, indent=2)
 
-    print("\n=== BEST (by from_mean test_acc) ===")
+    print("\n=== BEST (by mean test_acc) ===")
     print(json.dumps(best, indent=2))
     return best
 

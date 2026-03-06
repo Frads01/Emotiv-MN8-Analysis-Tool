@@ -1,20 +1,14 @@
 # https://emotiv.gitbook.io/emotivpro-v3/notes-on-the-data/dc-offset
-from inspect import cleandoc
-
-import mne
-import pandas
-from matplotlib import pyplot as plt
-from scipy.stats import zscore
-
-import CONSTANTS as cst
-import plotter
-from repos.waveletdenoise.wavelet_denoise_py import wavelet_denoise
 
 import mne
 import numpy as np
+import pandas
 import pandas as pd
-from scipy.signal import lfilter
+import pywt
 from scipy.fft import fft
+from scipy.signal import lfilter
+
+import CONSTANTS as cst
 
 
 class EmotivProcessing:
@@ -101,6 +95,39 @@ class EmotivProcessing:
 # region Preprocessing
 
 
+def dwt_soft_thresholding(data, wavelet='db4', level=4):
+    # VisuShrink method
+    denoised_data = np.zeros_like(data)
+
+    for ch in range(data.shape[0]):
+        signal = data[ch, :]
+
+        # Decomposizione del segnale nei coefficienti di approssimazione e dettaglio
+        coeffs = pywt.wavedec(signal, wavelet, level=level)
+
+        # Stima del rumore (sigma) tramite Median Absolute Deviation (MAD) sul dettaglio di livello 1
+        detail_level_1 = coeffs[-1]
+        mad = np.median(np.abs(detail_level_1 - np.median(detail_level_1)))
+        sigma = mad / 0.6745
+
+        # Calcolo della Universal Threshold: T = sigma * sqrt(2 * log(N))
+        n_samples = len(signal)
+        threshold = sigma * np.sqrt(2 * np.log(n_samples))
+
+        # Applicazione del Soft Thresholding esclusivamente ai coefficienti di dettaglio
+        denoised_coeffs = [coeffs[0]]  # Preserva l'approssimazione (basse frequenze)
+        for detail_coeff in coeffs[1:]:
+            denoised_coeffs.append(pywt.threshold(detail_coeff, value=threshold, mode='soft'))
+
+        # Ricostruzione del segnale
+        reconstructed_signal = pywt.waverec(denoised_coeffs, wavelet)
+
+        # Tronca eventuali campioni in eccesso dovuti a padding matematico durante la ricostruzione
+        denoised_data[ch, :] = reconstructed_signal[:n_samples]
+
+    return denoised_data
+
+
 def epoch_data(r):
     event_len = cst.EPOCH_SEC
     event_overlap = cst.OVERLAP_SEC
@@ -116,8 +143,7 @@ def epoch_data(r):
         verbose=True,
     )
 
-    print(epochs.drop_log)
-
+    # print(epochs.drop_log)
     return epochs
 
 
@@ -129,7 +155,7 @@ def filter(raw):
     cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
 
     data = cleaned_raw.get_data()
-    cleaned_raw_data = wavelet_denoise(data, srate=cst.SAMPLING_FREQ_HZ, method="adjusted", wavelet_type="db4")
+    cleaned_raw_data = dwt_soft_thresholding(data, wavelet="db4", level=2)
     cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
     return cleaned_raw
@@ -168,7 +194,12 @@ def split_record(raw, markers):
     segments = []
 
     for idx, marker in enumerate(markers):
-        if idx == 0 or idx == 1:
+        # Get marker info
+        marker_type = marker.get('type', '')
+        marker_value = marker.get('marker_value', '')
+        marker_id = marker.get('marker_id', '')
+
+        if (idx == 0 or idx == 1) and "Baseline" in marker_type:
             baseline_start_offset = cst.BASELINE_START_OFFSET
             baseline_end_offset = cst.BASELINE_END_OFFSET
         else:
@@ -176,16 +207,11 @@ def split_record(raw, markers):
 
         tmin = float(marker['latency']) + baseline_start_offset
         duration = float(marker['duration']) - (baseline_start_offset + baseline_end_offset)
-        start_timestamp = float(marker['timestamp'])
+        start_timestamp = float(marker['timestamp']) + baseline_start_offset
         tmax = tmin + duration
 
-        # Get marker info
-        marker_type = marker.get('type', '')
-        marker_value = marker.get('marker_value', '')
-        marker_id = marker.get('marker_id', '')
-
         # Ensure times are within recording bounds
-        tmin_crop = max(0, tmin - cst.EPOCH_SEC)
+        tmin_crop = max(0, tmin)
         tmax_crop = min(raw.times[-1], tmax)
 
         if tmin >= tmax:
