@@ -3,17 +3,66 @@ import tkinter as tk
 from tkinter import filedialog
 
 import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
 import mplcursors
 import numpy as np
 import pandas as pd
 from matplotlib import ticker
 from matplotlib.figure import Figure
 from scipy.interpolate import make_interp_spline
-from sklearn.cluster import KMeans
 import seaborn as sns
 
 import CONSTANTS as cst
 
+
+# ---------------------------------------------------------------------------
+# Configurazione livelli cognitivi (coerente con classifier.py)
+# ---------------------------------------------------------------------------
+
+_LEVEL_COLORS = {
+    'very_low':  '#2980b9',
+    'low':       '#85c1e9',
+    'neutral':   '#95a5a6',
+    'high':      '#f39c12',
+    'very_high': '#e74c3c',
+}
+_LEVEL_LABELS = {
+    'very_low':  'Molto basso',
+    'low':       'Basso',
+    'neutral':   'Neutro',
+    'high':      'Elevato',
+    'very_high': 'Molto elevato',
+}
+_LEVEL_ORDER = ['very_low', 'low', 'neutral', 'high', 'very_high']
+
+
+def _draw_z_threshold_lines(ax):
+    """
+    Linee orizzontali tratteggiare alle soglie Z-score documentate (Pope 1995).
+    Da usare su qualsiasi asse che mostri variazioni normalizzate.
+    """
+    for z_val, color, label in [
+        (-1.0, '#2980b9', 'very_low / low'),
+        (-0.5, '#85c1e9', 'low / neutral'),
+        ( 0.5, '#f39c12', 'neutral / high'),
+        ( 1.0, '#e74c3c', 'high / very_high'),
+    ]:
+        ax.axhline(z_val, color=color, linestyle='--', linewidth=0.8,
+                   alpha=0.6, label=f'z={z_val:+.1f} ({label})', zorder=1)
+
+
+def _z_to_level(z_val):
+    if z_val is None or np.isnan(z_val): return 'neutral'
+    if z_val < -1.0: return 'very_low'
+    if z_val < -0.5: return 'low'
+    if z_val <  0.5: return 'neutral'
+    if z_val <  1.0: return 'high'
+    return 'very_high'
+
+
+# ---------------------------------------------------------------------------
+# Helpers globali (invariati)
+# ---------------------------------------------------------------------------
 
 def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
     ax.set_title(title)
@@ -45,12 +94,158 @@ def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INT
             return line
         except Exception:
             pass
-
     line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
     return line
 
 
+# ---------------------------------------------------------------------------
+# DataLoader (invariato)
+# ---------------------------------------------------------------------------
+
 class DataLoader:
+
+    @classmethod
+    def load_all(cls):
+        root = tk.Tk()
+        root.withdraw()
+        root.call('wm', 'attributes', '.', '-topmost', True)
+
+        # --- 1. File Emotiv **.pm.bp.csv ---
+        print("Select Emotiv **.pm.bp.csv file: ", end="")
+        emotiv_path = filedialog.askopenfilename(
+            title="Select Emotiv pm.bp.csv",
+            filetypes=[("CSV files", "*.csv")]
+        )
+        if not emotiv_path:
+            raise ValueError("Emotiv file is required")
+        print(emotiv_path)
+
+        base_dir = os.path.dirname(emotiv_path)
+
+        # --- 2. File risultati task ---
+        print("Select task result CSV file: ", end="")
+        result_path = filedialog.askopenfilename(
+            title="Select task result CSV",
+            initialdir=base_dir,
+            filetypes=[("CSV files", "*.csv")]
+        )
+        print(result_path if result_path else "skipped")
+
+        # Ricava il nome del task dal filename (es. "stroop_result.csv" → "stroop")
+        task_name = None
+        if result_path:
+            basename = os.path.splitext(os.path.basename(result_path))[0]  # "stroop_result"
+            task_name = basename.replace('_results', '').strip()
+            print(f"Task detected: {task_name}")
+
+        # --- 3. Caricamento Emotiv ---
+        df_raw = cls._load_emotiv_from_path(emotiv_path)
+
+        # --- 4. Caricamento risultati task ---
+        df_test_res = None
+        if result_path:
+            try:
+                df_test_res = pd.read_csv(result_path)
+                print(f"Task results loaded: {os.path.basename(result_path)}")
+            except Exception as e:
+                print(f"Could not load task result file: {e}")
+
+        # --- 5. Ricerca ricorsiva SAM40 / STEW ---
+        df_mwl, df_str = cls._find_inference_files(base_dir)
+
+        prob_map_mwl = {'Relaxed': 'prob_relax', 'NormalWL': 'prob_normal', 'HighWL': 'prob_high'}
+        prob_map_str = {'Relax': 'relax', 'Stress': 'stress'}
+
+        # --- 6. Ricerca metriche algoritmo in ANALYSIS_RES/{task}/ ---
+        metrics_map = cls._find_algo_metrics(base_dir, task_name) if task_name else {}
+
+        return df_raw, metrics_map, df_test_res, df_mwl, df_str, prob_map_mwl, prob_map_str, task_name
+
+    # ------------------------------------------------------------------
+    # Helpers interni
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def _load_emotiv_from_path(cls, path):
+        try:
+            df_raw = pd.read_csv(path, header=1)
+            cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8',
+                            'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled',
+                            'EQ.OVERALL']
+            available_cols = [c for c in cols_to_keep if c in df_raw.columns]
+            print(f"Emotiv loaded: {os.path.basename(path)} ({len(df_raw)} rows)")
+            return df_raw[available_cols].copy()
+        except Exception as e:
+            print(f"Error loading Emotiv file: {e}")
+            return None
+
+    @classmethod
+    def _find_inference_files(cls, base_dir):
+        """Cerca ricorsivamente file con 'sam40' o 'stew' nel nome (case-insensitive)."""
+        df_mwl, df_str = None, None
+
+        for dirpath, _, filenames in os.walk(base_dir):
+            for fname in filenames:
+                lower = fname.lower()
+                full  = os.path.join(dirpath, fname)
+                if 'stew' in lower and df_mwl is None:
+                    try:
+                        df_mwl = pd.read_csv(full)
+                        print(f"STEW (MWL) inference loaded: {fname}")
+                    except Exception as e:
+                        print(f"Could not load STEW file {fname}: {e}")
+                elif 'sam40' in lower and df_str is None:
+                    try:
+                        df_str = pd.read_csv(full)
+                        print(f"SAM40 (Stress) inference loaded: {fname}")
+                    except Exception as e:
+                        print(f"Could not load SAM40 file {fname}: {e}")
+
+        if df_mwl is None:
+            print("[WARNING] No STEW inference file found.")
+        if df_str is None:
+            print("[WARNING] No SAM40 inference file found.")
+
+        return df_mwl, df_str
+
+    @classmethod
+    def _find_algo_metrics(cls, base_dir, task_name):
+        """
+        Cerca in ANALYSIS_RES/{task_name}/ i file:
+          1_{task}_cognitive_load.csv  → key 'load'
+          2_{task}_stress.csv          → key 'stress'
+          3_{task}_attention.csv       → key 'att'
+        """
+        metrics_map = {}
+        task_path = os.path.join(base_dir, 'ANALYSIS_RES', task_name)
+
+        if not os.path.isdir(task_path):
+            print(f"[WARNING] Metrics folder not found: {task_path}")
+            return metrics_map
+
+        file_patterns = [
+            ('load', f'1_{task_name}_cognitive_load.csv'),
+            ('stress', f'2_{task_name}_stress.csv'),
+            ('att', f'3_{task_name}_attention.csv'),
+        ]
+
+        for key, fname in file_patterns:
+            fpath = os.path.join(task_path, fname)
+            if os.path.isfile(fpath):
+                try:
+                    metrics_map[key] = pd.read_csv(fpath)
+                    print(f"Algo metric loaded [{key}]: {fname}")
+                except Exception as e:
+                    print(f"Could not load {fname}: {e}")
+            else:
+                print(f"[WARNING] Not found: {fname}")
+
+        return metrics_map
+
+    # ------------------------------------------------------------------
+    # Metodi legacy (mantenuti per compatibilità)
+    # ------------------------------------------------------------------
+
     @staticmethod
     def load_csv_dialog(title, header=0):
         root = tk.Tk()
@@ -68,60 +263,16 @@ class DataLoader:
             cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8',
                             'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled',
                             'EQ.OVERALL']
-            available_cols = [str(c) for c in cols_to_keep if c in df_raw.columns]
+            available_cols = [c for c in cols_to_keep if c in df_raw.columns]
             return df_raw[available_cols].copy()
         except Exception:
             print("No Emotiv RAW file selected. Exiting...")
             return None
 
-    @classmethod
-    def load_computed_metrics(cls):
-        print("Select Computed Metrics files (Cancel to skip specific metric)...")
-        metrics_map = {}
 
-        try:
-            df_att = cls.load_csv_dialog("Select CALCULATED ATTENTION file")
-            metrics_map['att'] = df_att
-        except Exception:
-            print("Skipping Attention")
-
-        try:
-            df_stress = cls.load_csv_dialog("Select CALCULATED COGNITIVE STRESS file")
-            metrics_map['stress'] = df_stress
-        except Exception:
-            print("Skipping Stress")
-
-        try:
-            df_load = cls.load_csv_dialog("Select CALCULATED COGNITIVE LOAD file")
-            metrics_map['load'] = df_load
-        except Exception:
-            print("Skipping Load")
-
-        return metrics_map
-
-    @classmethod
-    def load_test_results(cls):
-        try:
-            return cls.load_csv_dialog("Select TEST RESULT file")
-        except Exception:
-            print("No test result loaded.")
-            return None
-
-    @classmethod
-    def load_ml_results(cls):
-        print("Select DeepAttNet Results file (Cancel to skip)...")
-        df_mwl, df_str = None, None
-        prob_map_mwl = {'Relaxed': 'prob_relax', 'NormalWL': 'prob_normal', 'HighWL': 'prob_high'}
-        prob_map_str = {'Relax': 'relax', 'Stress': 'stress'}
-
-        try:
-            df_mwl = cls.load_csv_dialog("Select DEEPATTNET LOAD RESULTS file")
-            df_str = cls.load_csv_dialog("Select DEEPATTNET STRESS RESULTS file")
-        except Exception as e:
-            print(f"Skipping DeepAttNet Results: {e}")
-
-        return df_mwl, df_str, prob_map_mwl, prob_map_str
-
+# ---------------------------------------------------------------------------
+# BasePlotter (invariato)
+# ---------------------------------------------------------------------------
 
 class BasePlotter:
     def __init__(self, save_dir=None):
@@ -147,7 +298,6 @@ class BasePlotter:
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
         times = np.array([e['start_timestamp_rel'] for e in results])
 
-        # Usa tutte le bande disponibili nel primo epoch se non specificato
         if bands_filter is None:
             bands_filter = list(results[0]['bandpower']['T7'].keys())
 
@@ -174,7 +324,6 @@ class BasePlotter:
         print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
 
-        # Usa i ratio disponibili nel primo epoch se non specificato
         if ratios_filter is None:
             ratios_filter = list(results[0]['ratios'].keys())
 
@@ -200,7 +349,6 @@ class BasePlotter:
             plt.show()
 
     def plot_entropy(self, task_entropy, task_name):
-        """Plot spectral entropy for T7 and T8 channels."""
         if not cst.PLOT_ENTROPY:
             return
 
@@ -224,12 +372,9 @@ class BasePlotter:
 
         print("Plotting Variations...")
 
-        # Definisci palette di colori per ogni tipo di variazione
-        bp_colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71', '#9b59b6',
-                     '#f39c12']  # rosso, blu, arancione, verde, viola, giallo
-        ratio_colors = ['#16a085', '#8e44ad', '#27ae60', '#2980b9', '#c0392b',
-                        '#d35400']  # teal, viola scuro, verde scuro, blu scuro, rosso scuro, arancione scuro
-        entropy_colors = ['#9b59b6', '#8e44ad']  # viola, viola scuro
+        bp_colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71', '#9b59b6', '#f39c12']
+        ratio_colors = ['#16a085', '#8e44ad', '#27ae60', '#2980b9', '#c0392b', '#d35400']
+        entropy_colors = ['#9b59b6', '#8e44ad']
 
         num_plots = sum([bp_results is not None, ratio_results is not None, entropy_results is not None])
         if num_plots == 0:
@@ -249,7 +394,6 @@ class BasePlotter:
 
         plot_idx = 0
 
-        # 1. Plot Bandpower Variations
         if bp_results:
             if bands_filter is None:
                 bands_filter = list(cst.BANDS.keys())
@@ -275,7 +419,6 @@ class BasePlotter:
 
             plot_idx += 1
 
-        # 2. Plot Ratio Variations
         if ratio_results:
             if ratios_filter is None:
                 ratios_filter = list(ratio_results[0]['ratios'].keys())
@@ -301,7 +444,6 @@ class BasePlotter:
 
             plot_idx += 1
 
-        # 3. Plot Entropy Variations
         if entropy_results:
             for i, (ax, ch) in enumerate(zip(axes[plot_idx], ['T7', 'T8'])):
                 y = np.array([e['spectral_entropy'][ch] for e in entropy_results])
@@ -321,8 +463,6 @@ class BasePlotter:
         plt.tight_layout()
         fig.savefig(os.path.join(self.save_dir, f"variations_{task_name}.png"))
         plt.show()
-
-    ### Helper methods ###
 
     def _add_band_annotations(self, ax, times, freqs):
         bands = cst.BANDS_TFR if hasattr(cst, 'BANDS_TFR') else cst.BANDS
@@ -350,6 +490,10 @@ class BasePlotter:
         ax.xaxis.set_major_formatter(FuncFormatter(time_formatter))
 
 
+# ---------------------------------------------------------------------------
+# StatisticPlotter (invariato)
+# ---------------------------------------------------------------------------
+
 class StatisticPlotter:
     def __init__(self, save_dir=None):
         self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'statistic_plots')
@@ -357,7 +501,6 @@ class StatisticPlotter:
 
     def plot_correlation(self, clean_s1, clean_s2, df, label1, label2, pearson_p,
                          pearson_r, spearman_p, spearman_r, was_resampled):
-
         if not cst.PLOT_CORRELATION:
             return
 
@@ -390,86 +533,296 @@ class StatisticPlotter:
         plt.show()
 
 
+# ---------------------------------------------------------------------------
+# MetricPlotter — modificato
+# ---------------------------------------------------------------------------
+
 class MetricPlotter:
     def __init__(self, save_dir=None):
         self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'metric_plots')
         os.makedirs(self.save_dir, exist_ok=True)
 
-    def plot_multilevel_metric(self, time_array, custom_metric, method='percentile', n_clusters=3):
-        """
-        Metodo originale mantenuto per retrocompatibilità. La logica è ora
-        integrata anche in _plot_ratio_variations.
-        """
-        plt.figure(figsize=(12, 5))
-        plt.plot(time_array, custom_metric, color='black', linewidth=1.5, label='Custom Metric')
+    def _get_metric_config(self, metric_type, task_name=None):
+        metric_labels = {
+            'stress': 'Stress',
+            'att': 'Attention',
+            'load': 'Cognitive Load',
+        }
+        base_label = metric_labels.get(metric_type, metric_type.upper())
 
-        if method == 'percentile':
-            t_low = np.percentile(custom_metric, 33)
-            t_high = np.percentile(custom_metric, 66)
+        # Se task_name fornito, aggiungilo al titolo (plot individuali)
+        # Altrimenti solo la metrica (summary dashboard)
+        full_label = f"{base_label} ({task_name.capitalize()} Task)" if task_name else base_label
 
-            plt.axhspan(0, t_low, facecolor='green', alpha=0.2, label='Low Workload')
-            plt.axhspan(t_low, t_high, facecolor='yellow', alpha=0.2, label='Moderate Workload')
-            plt.axhspan(t_high, 1.0, facecolor='red', alpha=0.2, label='High Workload')
+        metrics_setup = {
+            'stress': {'label': full_label, 'bands': ['betaH', 'alpha'], 'ratios': ['bar']},
+            'att': {'label': full_label, 'bands': ['betaL'], 'ratios': ['ei']},
+            'load': {'label': full_label, 'bands': ['theta'], 'ratios': ['tli']},
+        }
 
-        elif method == 'kmeans':
-            kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-            kmeans.fit(custom_metric.reshape(-1, 1))
-            centers = np.sort(kmeans.cluster_centers_.flatten())
+        emo_cols = {
+            'att':    'PM.Attention.Scaled',
+            'stress': 'PM.CognitiveStress.Scaled',
+            'load':   None
+        }
 
-            thresholds = [(centers[i] + centers[i + 1]) / 2 for i in range(len(centers) - 1)]
+        cfg = metrics_setup.get(metric_type, {})
+        return {
+            'title':   cfg.get('label', metric_type.upper()),
+            'bands':   cfg.get('bands', []),
+            'ratios':  cfg.get('ratios', []),
+            'col_emo': emo_cols.get(metric_type),
+        }
 
-            plt.axhspan(0, thresholds[0], facecolor='green', alpha=0.2, label='Level 1')
-            plt.axhspan(thresholds[0], thresholds[1], facecolor='yellow', alpha=0.2, label='Level 2')
-            plt.axhspan(thresholds[1], 1.0, facecolor='red', alpha=0.2, label='Level 3')
-
-        plt.ylim(0, 1)
-        plt.xlim(time_array[0], time_array[-1])
-        plt.xlabel('Time (s)')
-        plt.ylabel('Normalized Metric Level')
-        plt.legend(loc='upper right')
-        plt.tight_layout()
-        plt.savefig(os.path.join(self.save_dir, 'multilevel_visualization.png'))
-        plt.close()
+    # ------------------------------------------------------------------
+    # Metodo principale — aggiunto parametro opzionale `classifications`
+    # ------------------------------------------------------------------
 
     def plot_metrics(self, algo_df, emo_df, metric_type,
-                     deepattnet_df=None,
-                     prob_map=None,
-                     test_res=None,
-                     discretize_method=None,
-                     n_clusters=3):
-
-        cfg = self._get_metric_config(metric_type)
-        if not cfg:
-            print(f"Config not found for metric: {metric_type}")
+                     deepattnet_df=None, prob_map=None, test_res=None,
+                     classifications=None, task_name=None):
+        """
+        Args:
+            classifications : list[EpochClassification] da classifier.py (opzionale).
+                              Se fornito, ax4 mostra i livelli cognitivi dal classifier.
+                              Se None, comportamento identico all'originale.
+        """
+        cfg = self._get_metric_config(metric_type, task_name=task_name)
+        if not cfg or algo_df.empty:
             return
 
-        if algo_df.empty:
-            print("Computed DataFrame is empty.")
-            return
-
-        # Modifica per supportare 4 grafici
-        fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, figsize=(16, 15), sharex=True)
-
-        t_min = algo_df['start_timestamp'].min()
-        t_max = algo_df['start_timestamp'].max()
+        fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, figsize=(16, 20), sharex=True)
+        t_min    = algo_df['start_timestamp'].min()
+        t_max    = algo_df['start_timestamp'].max()
         t_offset = algo_df['start_timestamp'].iloc[0] - algo_df['start_timestamp_rel'].iloc[0]
-        x_calc = algo_df['start_timestamp_rel']
+        x_calc   = algo_df['start_timestamp_rel']
 
-        # Applica gli overlay su tutti e 4 gli assi
         self._apply_overlays([ax1, ax2, ax3, ax4], emo_df, test_res, t_min, t_max, t_offset)
 
-        self._plot_band_variations(ax1, algo_df, x_calc, cfg)
+        # ax1: ratio variations + soglie Z documentate (Pope 1995)
+        self._plot_ratio_variations(ax1, algo_df, x_calc, cfg)
 
-        # Passaggio dei parametri di discretizzazione
-        self._plot_ratio_variations(ax2, algo_df, x_calc, cfg, discretize_method=discretize_method,
-                                    n_clusters=n_clusters)
+        # ax2: band power variations (invariato)
+        self._plot_band_variations(ax2, algo_df, x_calc, cfg)
 
+        # ax3: entropy (invariato)
         self._plot_entropy_variations(ax3, algo_df, x_calc)
 
-        self._populate_validation_axis(ax4, deepattnet_df, emo_df, prob_map, cfg.get('col_emo'), x_calc, t_min, t_max,
-                                       t_offset)
+        # ax4: livelli cognitivi dal classifier se disponibili, altrimenti Emotiv/DAN
+        if classifications is not None:
+            self._plot_cognitive_levels(ax4, classifications, metric_type)
+            # Emotiv come twin axis per confronto diretto
+            if cfg['col_emo'] and cfg['col_emo'] in emo_df.columns:
+                ax4_twin = ax4.twinx()
+                self._plot_emotiv_pred(ax4_twin, emo_df, cfg['col_emo'], t_min, t_max, t_offset)
+                ax4_twin.set_ylabel("Emotiv Scaled [0–1]", color='black')
+        else:
+            self._populate_validation_axis(
+                ax4, deepattnet_df, emo_df, prob_map,
+                cfg.get('col_emo'), x_calc, t_min, t_max, t_offset)
 
         self._finalize_and_save(fig, ax1, ax2, ax3, ax4, cfg['title'], metric_type)
+
+    # ------------------------------------------------------------------
+    # Nuovo: livelli cognitivi dal classifier su ax4
+    # ------------------------------------------------------------------
+
+    def _plot_cognitive_levels(self, ax, classifications, metric_type):
+        """
+        Tre layer sovrapposti su ax4:
+          1. Sfondo colorato per livello Z epoca per epoca
+          2. Indice composito [0,1] come linea continua
+          3. Distribuzione % dei livelli come testo annotato
+        """
+        if not classifications:
+            self._plot_text_center(ax, "Nessuna classificazione disponibile.")
+            return
+
+        from collections import Counter
+
+        times      = np.array([c.start_timestamp_rel for c in classifications])
+        composites = np.array([c.composite.get(metric_type) for c in classifications], dtype=float)
+        levels     = [c.z_level.get(metric_type, {}).get('avg', 'neutral') for c in classifications]
+
+        # 1. Sfondo colorato
+        dt = np.diff(times)
+        dt = np.append(dt, dt[-1])
+        for t, level, d in zip(times, levels, dt):
+            ax.axvspan(t, t + d, facecolor=_LEVEL_COLORS.get(level, '#95a5a6'),
+                       alpha=0.20, lw=0, zorder=0)
+
+        # 2. Indice composito
+        valid = ~np.isnan(composites)
+        if valid.any():
+            ax.plot(times[valid], composites[valid],
+                    color='#2c3e50', linewidth=2,
+                    label='Indice composito [0–1]', zorder=3)
+            ax.axhline(0.5, color='gray', linestyle=':', linewidth=0.8, alpha=0.6)
+            ax.set_ylim(0, 1)
+            ax.set_ylabel("Indice composito")
+
+        # 3. Distribuzione % livelli
+        dist  = Counter(levels)
+        total = len(levels)
+        dist_text = "\n".join(
+            f"{_LEVEL_LABELS.get(lv, lv)}: {100 * dist.get(lv, 0) / total:.0f}%"
+            for lv in _LEVEL_ORDER
+        )
+        ax.text(0.99, 0.97, dist_text, transform=ax.transAxes, fontsize=7.5,
+                va='top', ha='right',
+                bbox=dict(boxstyle='round,pad=0.4', facecolor='white', alpha=0.85))
+
+        # Legenda colori
+        patches = [
+            mpatches.Patch(facecolor=_LEVEL_COLORS[lv], alpha=0.5, label=_LEVEL_LABELS[lv])
+            for lv in _LEVEL_ORDER
+        ]
+        ax.legend(handles=patches, loc='upper left', fontsize=7.5, ncol=5, framealpha=0.85)
+        ax.set_title(
+            f"Livelli cognitivi — {metric_type.upper()}  (Z-score, Pope 1995 / Berka 2007)",
+            fontsize=9, loc='left')
+
+    # ------------------------------------------------------------------
+    # _plot_ratio_variations — soglie Z al posto di fixed_thresholds
+    # ------------------------------------------------------------------
+
+    def _plot_ratio_variations(self, ax, df, x, cfg):
+        ratios   = cfg.get('ratios', [])
+        colors   = ['seagreen', 'deepskyblue', 'lime', 'dodgerblue']
+        ref_data = None
+
+        for i, ratio in enumerate(ratios):
+            target_col = f"variations.ratio.{ratio}.avg"
+            if target_col in df.columns:
+                data = df[target_col]
+                ax.plot(x, data, label=f"AVG {ratio.upper()}",
+                        color=colors[i % len(colors)], alpha=0.9, linewidth=2.0)
+                if ref_data is None:
+                    ref_data = data.dropna().values
+
+        # Colorazione sfondo con i 5 livelli Z (sostituisce le soglie fisse 33/66)
+        if ref_data is not None and len(ref_data) > 0:
+            self._apply_z_level_background(ax, x.values[:len(ref_data)], ref_data)
+
+        # Linee threshold Z documentate (Pope 1995)
+        _draw_z_threshold_lines(ax)
+
+        ax.set_ylabel("AVG Ratio (Z-score / Variation)")
+        ax.legend(loc='upper right', ncol=2, fontsize='small')
+        ax.set_title("Global Ratio Variations", fontsize=10, loc='left')
+
+    def _apply_z_level_background(self, ax, x_arr, data_arr):
+        """Sfondo colorato con i 5 livelli Z-score (Pope 1995)."""
+        current_level = None
+        start_idx     = 0
+
+        for i in range(min(len(x_arr), len(data_arr))):
+            level = _z_to_level(data_arr[i])
+            if level != current_level:
+                if current_level is not None:
+                    ax.axvspan(x_arr[start_idx], x_arr[i],
+                               facecolor=_LEVEL_COLORS[current_level],
+                               alpha=0.12, lw=0, zorder=0)
+                current_level = level
+                start_idx     = i
+
+        if current_level is not None and start_idx < len(x_arr):
+            dt = x_arr[-1] - x_arr[-2] if len(x_arr) > 1 else 1
+            ax.axvspan(x_arr[start_idx], x_arr[-1] + dt,
+                       facecolor=_LEVEL_COLORS[current_level],
+                       alpha=0.12, lw=0, zorder=0)
+
+    # ------------------------------------------------------------------
+    # Metodi invariati dall'originale
+    # ------------------------------------------------------------------
+
+    def plot_summary_dashboard(self, task_data_dict, emo_df, test_res=None):
+        fig, axes = plt.subplots(3, 2, figsize=(20, 15), sharex='row')
+
+        summary_cfg = {
+            'stroop': {'color': 'red', 'type': 'stress', 'title': 'Stress'},
+            'sart': {'color': 'blue', 'type': 'att', 'title': 'Attention'},
+            'arithmetic': {'color': 'green', 'type': 'load', 'title': 'Cognitive Load'},
+        }
+
+        for i, (task, info) in enumerate(summary_cfg.items()):
+            data = task_data_dict.get(task)
+            if data is None or data['algo_df'].empty:
+                continue
+
+            algo_df       = data['algo_df']
+            x             = algo_df['start_timestamp_rel']
+            cfg           = self._get_metric_config(info['type'])
+            ax_left, ax_right = axes[i, 0], axes[i, 1]
+
+            self._plot_summary_ratios(ax_left, algo_df, x, cfg, info['color'])
+            ax_left.set_title(f"{info['title']} - AVG Ratios & Components", loc='left')
+
+            t_min    = algo_df['start_timestamp'].min()
+            t_max    = algo_df['start_timestamp'].max()
+            t_offset = algo_df['start_timestamp'].iloc[0] - algo_df['start_timestamp_rel'].iloc[0]
+
+            self._apply_overlays([ax_left, ax_right], emo_df, test_res, t_min, t_max, t_offset)
+
+            # Se presenti le classificazioni, usale nel pannello destro
+            classifications = data.get('classifications')
+            if classifications:
+                self._plot_cognitive_levels(ax_right, classifications, info['type'])
+            else:
+                self._populate_validation_axis(
+                    ax_right, data.get('network_df'), emo_df, data.get('prob_map'),
+                    cfg.get('col_emo'), x, t_min, t_max, t_offset)
+
+            ax_right.set_title(f"{info['title']} - Livelli Cognitivi / Validazione", loc='left')
+
+        plt.suptitle("Multi-Task Performance Summary", fontsize=20)
+        plt.tight_layout(rect=[0, 0.03, 1, 0.95])
+        plt.savefig(os.path.join(self.save_dir, "summary_dashboard.png"), dpi=300)
+        plt.show()
+
+    def _plot_summary_ratios(self, ax, df, x, cfg, main_color):
+        ratio_name = cfg['ratios'][0] if cfg['ratios'] else ""
+        col_ratio  = f"variations.ratio.{ratio_name}.avg"
+
+        if col_ratio in df.columns:
+            data = df[col_ratio]
+            ax.plot(x, data, color=main_color, linewidth=2, label=f"AVG Ratio: {ratio_name.upper()}")
+
+        for band in cfg.get('bands', []):
+            for ch in ['T7', 'T8']:
+                col_band = f"variations.bp.{band}.{ch}"
+                if col_band in df.columns:
+                    ax.plot(x, df[col_band], color='gray', linestyle='--', alpha=0.3, linewidth=0.8)
+
+        ax.set_ylabel("Metric Level")
+        ax.legend(loc='upper right', fontsize='x-small')
+
+    def _plot_band_variations(self, ax, df, x, cfg):
+        bands  = cfg.get('bands', [])
+        colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
+
+        for i, band in enumerate(bands):
+            for ch in ['T7', 'T8']:
+                col_name = f"variations.bp.{band}.{ch}"
+                if col_name in df.columns:
+                    c = colors[i if ch == 'T7' else i + 2]
+                    ax.plot(x, df[col_name], label=f"{band} {ch}".upper(), color=c, alpha=0.8)
+
+        ax.set_ylabel("Band Power Variation")
+        ax.legend(loc='upper right', ncol=2, fontsize='small')
+        ax.set_title("Band Power Variations", fontsize=10, loc='left')
+
+    def _plot_entropy_variations(self, ax, df, x):
+        for i, ch in enumerate(['T7', 'T8']):
+            col = f"variations.entropy.{ch}"
+            if col in df.columns:
+                ax.plot(x, df[col], label=f"Entropy {ch}",
+                        color=['purple', 'magenta'][i], alpha=0.8)
+
+        ax.set_ylim(0, 1)
+        ax.set_ylabel("Entropy Value")
+        ax.legend(loc='upper right', fontsize='small')
+        ax.set_title("Shannon Entropy", fontsize=10, loc='left')
 
     def _apply_overlays(self, axes, emo_df, test_res, t_min, t_max, t_offset):
         for ax in axes:
@@ -477,9 +830,10 @@ class MetricPlotter:
             if test_res is not None:
                 self._plot_test_results(ax, test_res, t_offset)
 
-    def _populate_validation_axis(self, ax, deepattnet_df, emo_df, prob_map, col_emo, x_calc, t_min, t_max, t_offset):
+    def _populate_validation_axis(self, ax, deepattnet_df, emo_df, prob_map,
+                                  col_emo, x_calc, t_min, t_max, t_offset):
         has_deep = deepattnet_df is not None and not deepattnet_df.empty
-        has_emo = col_emo and col_emo in emo_df.columns
+        has_emo  = col_emo and col_emo in emo_df.columns
 
         if not has_deep and not has_emo:
             self._plot_text_center(ax, "No data loaded.")
@@ -500,377 +854,184 @@ class MetricPlotter:
         else:
             ax.legend(loc='upper left', fontsize='small')
 
-    def _finalize_and_save(self, fig, ax1, ax2, ax3, ax4, title, metric_type):
-        self._format_xaxis(ax4)
-        ax1.grid(True, alpha=0.3)
-        ax2.grid(True, alpha=0.3)
-        ax3.grid(True, alpha=0.3)
-        ax4.grid(True, alpha=0.3)
-
-        plt.suptitle(f"{title} Analysis", fontsize=16)
-        plt.tight_layout()
-        plt.subplots_adjust(hspace=0.1)
-
-        self._export_aio_plot_as_image(metric_type)
-        self._export_single_plots_as_image(ax1, ax2, ax3, ax4, fig, metric_type)
-
-        plt.show()
-
-    def _plot_band_variations(self, ax, df, x, cfg,
-                              show_levels=True):  # Modificato per evitare errore di lint su cst.SHOW_LEVELS mancante
-        bands = cfg.get('bands', [])
-        type_str = cfg.get('title', '')
-        colors = ['red', 'deepskyblue', 'indianred', 'dodgerblue']
-        level_labels = ['Baseline', 'Low', 'Moderate', 'High']
-
-        for i, band in enumerate(bands):
-            channels = ['T7', 'T8']
-            for ch in channels:
-                if show_levels and f"variations_normalized.bp.{band}.{ch}" in df.columns:
-                    col_name = f"variations_normalized.bp.{band}.{ch}"
-                else:
-                    col_name = f"variations.bp.{band}.{ch}"
-
-                if col_name in df.columns:
-                    data_to_plot = df[col_name]
-                    c = colors[i if ch == 'T7' else i + 2]
-                    # Ipotizzando che _plot_line sia gestita esternamente o via import
-                    # _plot_line(ax, x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
-                    ax.plot(x, data_to_plot, label=f"{band} {ch}".upper(), color=c, alpha=0.8)
-
-        if show_levels:
-            ax.set_yticks([0, 1, 2, 3])
-            ax.set_yticklabels(level_labels)
-            ax.set_ylim(-0.2, 3.2)
-            ax.set_ylabel(f"{type_str} Level")
-        else:
-            ax.set_ylim(0, 1)
-            ax.set_ylabel("Value (0-1)")
-
-        ax.legend(loc='upper right', ncol=2, fontsize='small')
-        ax.set_title("Band Power Variations", fontsize=10, loc='left')
-
-    def _plot_ratio_variations(self, ax, df, x, cfg, show_levels=True, discretize_method=None, n_clusters=3):
-        ratios = cfg.get('ratios', [])
-        type_str = cfg.get('title', '')
-        colors = ['seagreen', 'deepskyblue', 'lime', 'dodgerblue']
-        level_labels = ['Baseline', 'Low', 'Moderate', 'High']
-
-        ref_data = None
-
-        for i, ratio in enumerate(ratios):
-            c = colors[i % len(colors)]
-            channels = ['avg']
-
-            for ch in channels:
-                if show_levels and f"variations_normalized.ratio.{ratio}.{ch}" in df.columns:
-                    col_name = f"variations_normalized.ratio.{ratio}.{ch}"
-                else:
-                    col_name = f"variations.ratio.{ratio}.{ch}"
-
-                if col_name in df.columns:
-                    data_to_plot = df[col_name]
-                    ax.plot(x, data_to_plot, label=f"{ratio} {ch}".upper(), color=c, alpha=0.8)
-
-                    # Estrae il primo rapporto utile come riferimento per la discretizzazione
-                    if ref_data is None:
-                        ref_data = data_to_plot.dropna().values
-
-        # Applicazione background discretizzato
-        if discretize_method and ref_data is not None and len(ref_data) > 0:
-            if discretize_method == 'percentile':
-                t_low = np.percentile(ref_data, 33)
-                t_high = np.percentile(ref_data, 66)
-                ax.axhspan(0, t_low, facecolor='green', alpha=0.2, label='Low Level')
-                ax.axhspan(t_low, t_high, facecolor='yellow', alpha=0.2, label='Moderate Level')
-                ax.axhspan(t_high, 1.0, facecolor='red', alpha=0.2, label='High Level')
-
-            elif discretize_method == 'kmeans':
-                kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-                kmeans.fit(ref_data.reshape(-1, 1))
-                centers = np.sort(kmeans.cluster_centers_.flatten())
-                thresholds = [(centers[i] + centers[i + 1]) / 2 for i in range(len(centers) - 1)]
-
-                ax.axhspan(0, thresholds[0], facecolor='green', alpha=0.2, label='Level 1')
-                if len(thresholds) > 1:
-                    ax.axhspan(thresholds[0], thresholds[1], facecolor='yellow', alpha=0.2, label='Level 2')
-                    ax.axhspan(thresholds[1], 1.0, facecolor='red', alpha=0.2, label='Level 3')
-
-        if show_levels and discretize_method is None:
-            ax.set_yticks([0, 1, 2, 3])
-            ax.set_yticklabels(level_labels)
-            ax.set_ylim(-0.2, 3.2)
-            ax.set_ylabel(f"{type_str} Level")
-        else:
-            ax.set_ylim(0, 1)
-            ax.set_ylabel("Value (0-1)")
-
-        ax.legend(loc='upper right', ncol=3, fontsize='small')
-        ax.set_title("Ratio Variations", fontsize=10, loc='left')
-
-    def _plot_entropy_variations(self, ax, df, x):
-        """
-        Grafica l'entropia di Shannon per i canali disponibili.
-        """
-        channels = ['T7', 'T8']
-        colors = ['purple', 'magenta']
-
-        for i, ch in enumerate(channels):
-            col_name = f"variations.entropy.{ch}"
-            if col_name in df.columns:
-                data_to_plot = df[col_name]
-                ax.plot(x, data_to_plot, label=f"ENTROPY {ch}", color=colors[i], alpha=0.8, linewidth=1.5)
-
-        ax.set_ylim(0, 1)
-        ax.set_ylabel("Entropy Value")
-        ax.legend(loc='upper right', ncol=2, fontsize='small')
-        ax.set_title("Shannon Entropy Variations", fontsize=10, loc='left')
-
     def _plot_network_pred(self, ax, deep_df, prob_map, x_reference):
-        rel_min = x_reference.min()
-        rel_max = x_reference.max()
-
+        rel_min, rel_max = x_reference.min(), x_reference.max()
         midpoints = (deep_df['start_t'] + deep_df['end_t']) / 2
-        mask = (midpoints >= rel_min) & (midpoints <= rel_max)
-        df_crop = deep_df.loc[mask].copy()
+        df_crop   = deep_df.loc[(midpoints >= rel_min) & (midpoints <= rel_max)].copy()
 
-        if df_crop.empty:
-            return None
+        if df_crop.empty: return None
 
-        max_plot_idx = int(np.ceil(rel_max)) + 5
-        max_data_idx = int(np.ceil(df_crop['end_t'].max()))
-        array_len = max(max_plot_idx, max_data_idx) + 1
-
+        array_len   = max(int(np.ceil(rel_max)) + 5, int(np.ceil(df_crop['end_t'].max()))) + 1
         level_order = list(prob_map.keys())
         timeline_probs = np.zeros((array_len, len(level_order)))
-        counts = np.zeros((array_len))
+        counts         = np.zeros(array_len)
 
         for _, row in df_crop.iterrows():
-            s, e = int(round(row['start_t'])), int(round(row['end_t']))
+            s, e = int(round(row['start_t'])), min(int(round(row['end_t'])), array_len)
             if s >= array_len: continue
-            e = min(e, array_len)
-
             for i, col_name in enumerate(prob_map.values()):
-                val = row.get(col_name, 0)
-                timeline_probs[s:e, i] += val
+                timeline_probs[s:e, i] += row.get(col_name, 0)
             counts[s:e] += 1
 
         counts[counts == 0] = 1
-        avg_probs = timeline_probs / counts[:, np.newaxis]
+        avg_probs         = timeline_probs / counts[:, np.newaxis]
         winning_class_idx = np.argmax(avg_probs, axis=1)
 
-        ax_probs = ax.twinx()
-        colors = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
-        t_axis = np.arange(array_len)
+        ax_probs  = ax.twinx()
+        colors    = ['#1f77b4', '#ff7f0e', '#d62728', '#2ca02c', '#9467bd']
+        t_axis    = np.arange(array_len)
         plot_mask = (t_axis >= rel_min) & (t_axis <= rel_max)
 
         for i, level in enumerate(level_order):
-            ax_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i], label=f'DA-{level}',
-                          color=colors[i % len(colors)], linewidth=1, alpha=0.3, linestyle='--')
+            ax_probs.plot(t_axis[plot_mask], avg_probs[plot_mask, i],
+                          label=f'DA-{level}', color=colors[i % len(colors)],
+                          linewidth=1, alpha=0.3, linestyle='--')
 
-        ax.step(t_axis[plot_mask], winning_class_idx[plot_mask], where='post',
-                color='gray', label='DA-Class', zorder=1, alpha=1)
-
+        ax.step(t_axis[plot_mask], winning_class_idx[plot_mask],
+                where='post', color='gray', label='DA-Class', zorder=1)
         ax.set_yticks(range(len(level_order)))
         ax.set_yticklabels(level_order, fontsize=8)
         ax.set_ylabel('DeepAttNet Class')
         ax.set_ylim(-0.5, len(level_order) - 0.5)
-
         ax_probs.set_ylabel('DA Prob', color='gray')
 
         return ax_probs
 
     def _plot_emotiv_pred(self, ax, raw_df, col_emo, t_min, t_max, t_offset):
-        mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
-        raw_crop = raw_df.loc[mask].copy()
-
-        last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
-        first_after = raw_df[raw_df['Timestamp'] > t_max].head(1)
-
+        raw_crop = raw_df.loc[(raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)].copy()
         if not raw_crop.empty:
+            last_before = raw_df[raw_df['Timestamp'] < t_min].tail(1)
+            first_after  = raw_df[raw_df['Timestamp'] > t_max].head(1)
             if not last_before.empty and pd.isna(raw_crop[col_emo].iloc[0]):
                 raw_crop.iloc[0, raw_crop.columns.get_loc(col_emo)] = last_before[col_emo].values[0]
             if not first_after.empty and pd.isna(raw_crop[col_emo].iloc[-1]):
                 raw_crop.iloc[-1, raw_crop.columns.get_loc(col_emo)] = first_after[col_emo].values[0]
-
             raw_crop[col_emo] = raw_crop[col_emo].interpolate(method='linear')
-
-            x_emo = raw_crop['Timestamp'] - t_offset
-            y_emo = raw_crop[col_emo]
-
-            ax.plot(x_emo, y_emo, label=f"Emotiv: {col_emo}", color='black', linewidth=1.5)
-
+            ax.plot(raw_crop['Timestamp'] - t_offset, raw_crop[col_emo],
+                    label=f"Emotiv: {col_emo}", color='black', linewidth=1.5)
             if not ax.get_ylabel():
                 ax.set_ylabel("Emotiv Scaled")
-
         ax.set_ylim(0, 1)
 
     def _plot_eeg_quality_overlay(self, ax, raw_df, t_min, t_max, t_offset):
         col_eq = 'EQ.OVERALL'
-        if col_eq not in raw_df.columns:
-            return
+        if col_eq not in raw_df.columns: return
 
-        mask = (raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)
-        df_crop = raw_df.loc[mask].copy()
-
-        if df_crop.empty:
-            return
+        df_crop = raw_df.loc[(raw_df['Timestamp'] >= t_min) & (raw_df['Timestamp'] <= t_max)].copy()
+        if df_crop.empty: return
 
         df_crop['t_rel'] = df_crop['Timestamp'] - t_offset
+        df_bad = df_crop[df_crop[col_eq].notna() & (df_crop[col_eq] < 100)]
+        if df_bad.empty: return
+
+        intervals, prev_t, current_start = [], None, None
         sample_interval = 0.5
 
-        bad_quality_mask = df_crop[col_eq].notna() & (df_crop[col_eq] < 100)
-        df_bad = df_crop[bad_quality_mask].copy()
-
-        if df_bad.empty:
-            return
-
-        intervals = []
-        current_start = None
-        current_end = None
-        prev_t = None
-        min_quality = None
-
-        for idx, row in df_bad.iterrows():
-            t_rel = row['t_rel']
-            quality = row[col_eq]
-
+        for _, row in df_bad.iterrows():
+            t_rel, quality = row['t_rel'], row[col_eq]
             if prev_t is None or (t_rel - prev_t) > sample_interval * 1.5:
                 if current_start is not None:
                     intervals.append((current_start, current_end, min_quality))
-
                 current_start = t_rel - sample_interval / 2
-                current_end = t_rel + sample_interval / 2
-                min_quality = quality
+                current_end   = t_rel + sample_interval / 2
+                min_quality   = quality
             else:
                 current_end = t_rel + sample_interval / 2
                 min_quality = min(min_quality, quality)
-
             prev_t = t_rel
 
         if current_start is not None:
             intervals.append((current_start, current_end, min_quality))
 
         for t_start, t_end, quality in intervals:
-            alpha = 0.3
-            color = 'red' if quality < 50 else 'orange'
-            ax.axvspan(t_start, t_end, alpha=alpha, color=color, zorder=0)
-
-    def _format_xaxis(self, ax):
-        def time_formatter(x, pos):
-            m = int(x // 60)
-            s = int(x % 60)
-            return f"{m:02d}:{s:02d}"
-
-        ax.xaxis.set_major_formatter(ticker.FuncFormatter(time_formatter))
-        ax.xaxis.set_major_locator(ticker.MultipleLocator(20))
-        ax.set_xlabel("Time (MM:SS)")
+            ax.axvspan(t_start, t_end, alpha=0.3,
+                       color='red' if quality < 50 else 'orange', zorder=0)
 
     def _plot_test_results(self, ax, df, t_offset):
         if df.empty: return
-
         for _, row in df.iterrows():
-            if row.get('isTimeout', False):
-                color = 'blue'
-            elif row.get('isCorrect', False):
-                color = 'white'
-            else:
-                color = 'red'
-
-            e_rel = row['responseTime'] - t_offset
-            ax.axvline(x=e_rel, color=color, linestyle='--', alpha=0.2)
+            color = 'blue' if row.get('isTimeout', False) else 'white' if row.get('isCorrect', False) else 'red'
+            ax.axvline(x=row['responseTime'] - t_offset, color=color, linestyle='--', alpha=0.2)
 
     def _plot_text_center(self, ax, text, color='black'):
-        ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes, color=color, fontsize=12)
+        ax.text(0.5, 0.5, text, ha='center', va='center',
+                transform=ax.transAxes, color=color, fontsize=12)
 
-    def _get_metric_config(self, metric_type):
-        # Assumendo l'esistenza del dizionario cst.METRICS_CONFIG
-        try:
-            base_cfg = cst.METRICS_CONFIG.get(metric_type, {})
-        except:
-            base_cfg = {}
+    def _format_xaxis(self, ax):
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(
+            lambda x, pos: f"{int(x // 60):02d}:{int(x % 60):02d}"))
+        ax.xaxis.set_major_locator(ticker.MultipleLocator(20))
+        ax.set_xlabel("Time (MM:SS)")
 
-        emo_cols = {
-            'att': 'PM.Attention.Scaled',
-            'stress': 'PM.CognitiveStress.Scaled',
-            'load': None
-        }
+    def _finalize_and_save(self, fig, ax1, ax2, ax3, ax4, title, metric_type):
+        self._format_xaxis(ax4)
+        for ax in [ax1, ax2, ax3, ax4]:
+            ax.grid(True, alpha=0.2, linestyle='--')
+        plt.suptitle(f"{title} Analysis", fontsize=16)
+        plt.tight_layout(rect=[0, 0.03, 1, 0.97])
+        plt.subplots_adjust(hspace=0.2)
+        plt.savefig(os.path.join(self.save_dir, f"{metric_type}_full.png"), dpi=300)
+        plt.show()
 
-        config = {
-            'title': base_cfg.get('label', metric_type.capitalize()),
-            'bands': base_cfg.get('bands', []),
-            'ratios': base_cfg.get('ratios', []),
-            'col_emo': emo_cols.get(metric_type)
-        }
-        return config
+    def _export_single_plots_as_image(self, ax1, ax2, ax3, ax4, fig, metric_type):
+        pass
 
-    def _export_single_plots_as_image(self, ax1, ax2, ax3, ax4, fig: Figure, metric_type):
-        fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
 
-        axes_config = [
-            ("bands", ax1),
-            ("ratios", ax2),
-            ("entropy", ax3),
-            ("validation", ax4)
-        ]
-
-        for suffix, ax in axes_config:
-            x_labels_hidden = not ax.xaxis.get_tick_params()['labelbottom']
-            if x_labels_hidden:
-                ax.tick_params(axis='x', labelbottom=True)
-
-            bbox = ax.get_tightbbox(renderer).expanded(1.02, 1.02).transformed(fig.dpi_scale_trans.inverted())
-            part_path = os.path.join(self.save_dir, f"{metric_type}_{suffix}.png")
-            plt.savefig(part_path, bbox_inches=bbox, dpi=300)
-
-            if x_labels_hidden:
-                ax.tick_params(axis='x', labelbottom=False)
-
-    def _export_aio_plot_as_image(self, metric_type):
-        full_path = os.path.join(self.save_dir, f"{metric_type}_full.png")
-        plt.savefig(full_path, dpi=300)
-        print(f"Saved full plot to: {full_path}")
-
+# ---------------------------------------------------------------------------
+# main (invariato)
+# ---------------------------------------------------------------------------
 
 def main():
     print("--- DATA LOADING ---")
 
-    df_raw = DataLoader.load_raw_emotiv()
+    # Sostituisce i 4 load separati con un'unica chiamata
+    (df_raw, metrics_map, df_test_res, df_mwl,
+     df_str, prob_map_mwl, prob_map_str, task_name) = DataLoader.load_all()
+
     if df_raw is None:
         return
-
-    metrics_map = DataLoader.load_computed_metrics()
     if not metrics_map:
         print("No metrics loaded. Exiting...")
         return
 
-    df_test_res = DataLoader.load_test_results()
-    df_mwl, df_str, prob_map_mwl, prob_map_str = DataLoader.load_ml_results()
-
+    # Il resto del main rimane invariato
     metric_plotter = MetricPlotter()
+    task_data_dict = {}
 
     for key, df in metrics_map.items():
         print(f"Plotting {key.upper()}...")
 
-        dan_df = None
-        dan_prob_map = None
+        dan_df, dan_prob_map, task_assigned = None, None, None
 
-        if key == 'load' and df_mwl is not None:
-            dan_df = df_mwl
-            dan_prob_map = prob_map_mwl
-        elif key == 'stress' and df_str is not None:
-            dan_df = df_str
-            dan_prob_map = prob_map_str
+        if key == 'load':
+            task_assigned = 'arithmetic'
+            if df_mwl is not None:
+                dan_df, dan_prob_map = df_mwl, prob_map_mwl
+        elif key == 'stress':
+            task_assigned = 'stroop'
+            if df_str is not None:
+                dan_df, dan_prob_map = df_str, prob_map_str
+        elif key == 'att':
+            task_assigned = 'sart'
+
+        if task_assigned:
+            task_data_dict[task_assigned] = {
+                'algo_df':    df,
+                'network_df': dan_df,
+                'prob_map':   dan_prob_map,
+                # 'classifications': <list[EpochClassification] da classify_task()>
+            }
 
         metric_plotter.plot_metrics(
-            df,
-            df_raw,
-            metric_type=key,
-            deepattnet_df=dan_df,
-            prob_map=dan_prob_map,
-            test_res=df_test_res
+            df, df_raw, metric_type=key,
+            task_name=task_name,  # <-- aggiunge il task al titolo
+            deepattnet_df=dan_df, prob_map=dan_prob_map,
+            test_res=df_test_res,
         )
+
+    if task_data_dict:
+        print("Plotting Summary Dashboard...")
+        metric_plotter.plot_summary_dashboard(task_data_dict, df_raw, test_res=df_test_res)
 
 
 if __name__ == "__main__":

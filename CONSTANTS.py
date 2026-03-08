@@ -27,8 +27,8 @@ CHANS_ENUM = {
 # =============================================================================
 
 # Durata e sovrapposizione delle epoche
-EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 0.5            # Scorrimento epoca (secondi)
+EPOCH_SEC = 1.0           # Lunghezza epoca (secondi)
+STEP_SEC = 1.0            # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -126,7 +126,7 @@ INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
 # Normalizzazione dati
 NORMALIZE_DATA = True       # Abilita normalizzazione
-USE_EMOTIV_NORM = False     # Usa normalizzazione EMOTIV
+NORM_MODE = "robust"        # Modalità: "standard", "minMax", "robust", "emotiv"
 
 # Uso standardizzazione per variazione
 #   True: usa std
@@ -154,10 +154,10 @@ IS_LOG = False  # COMMENTED: rimosso calcolo logaritmico
 # =============================================================================
 
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_WIN_SECS = 10                              # Finestra smoothing (secondi)
+SMOOTH_WIN_SECS = 5                              # Finestra smoothing (secondi)
 SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC) # Finestra smoothing (epoche)
 SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
-
+SAVGOL_DEGREE = 2
 
 # =============================================================================
 # PARAMETRI DI CLIPPING

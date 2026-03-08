@@ -1,0 +1,22 @@
+{
+  "val_f1": null,
+  "hp": {
+    "n_filters_time": 64.0,
+    "filter_time_length": 1.0,
+    "pool_time_length": 0.078125,
+    "pool_time_stride": 0.015625,
+    "n_filters2": 16.0,
+    "filter_length2": 20.0,
+    "n_filters3": 64.0,
+    "filter_length3": 20.0,
+    "n_filters4": 128.0,
+    "filter_length4": 20.0,
+    "hidden": 64.0,
+    "drop_prob": 0.3,
+    "init_xavier": 0.0
+  },
+  "test_f1": null,
+  "test_acc": 0.675,
+  "test_f1_std": null,
+  "test_acc_std": null
+}

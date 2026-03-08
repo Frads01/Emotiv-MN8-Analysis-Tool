@@ -21,6 +21,7 @@ from scipy.signal import medfilt, savgol_filter
 from sklearn.preprocessing import Normalizer, MinMaxScaler, StandardScaler, RobustScaler
 from statsmodels.nonparametric.smoothers_lowess import lowess
 import CONSTANTS as cst
+from CONSTANTS import SAVGOL_DEGREE
 
 
 # -CLASSES-------------------------------------------------------------------
@@ -388,7 +389,7 @@ class Metrics:
                 smoothed_arr = medfilt(data_to_smooth.values, window_size)
                 smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
             case "savgol":  # Savitzky-Golay
-                smoothed_arr = savgol_filter(data_to_smooth.values, window_size, 3)
+                smoothed_arr = savgol_filter(data_to_smooth.values, window_size, getattr(cst, "SAVGOL_DEGREE", 2))
                 smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
             case "lowess":  # LOWESS
                 smoothed_arr = lowess(data_to_smooth.values, np.arange(len(data_to_smooth)),
@@ -401,34 +402,61 @@ class Metrics:
         smoothed.loc[nan_mask] = np.nan
         return smoothed
 
-    def _normalize_data(self, data_series, use_emotiv_norm=cst.USE_EMOTIV_NORM):
+    def _normalize_data(self, data_series, norm_mode=cst.NORM_MODE):
+        """
+        Applica normalizzazione alla serie di dati.
+
+        Args:
+            data_series: Serie di dati da normalizzare (pd.Series o lista)
+            norm_mode: Modalità di normalizzazione ("standard", "minMax", "robust", "emotiv")
+
+        Returns:
+            pd.Series normalizzata con stesso indice e NaN preservati
+        """
         # Converti in Series se è una lista
         if not isinstance(data_series, pd.Series):
             data_series = pd.Series(data_series)
 
+        # Maschera dei NaN originali
+        nan_mask = data_series.isna()
+
         # Array per memorizzare i valori scalati
         scaled_values = np.zeros(len(data_series))
 
-        if use_emotiv_norm:
-            # Normalizzazione Emotiv con algoritmo di Welford
-            scaler = EmotivScaler(n_std=2.5)
+        # Identifica i valori validi (non-NaN)
+        valid_mask = ~nan_mask
+        valid_data = data_series[valid_mask].values
 
-            for i, raw_value in enumerate(data_series):
-                if pd.isna(raw_value):
-                    scaled_values[i] = np.nan
-                    continue
-                scaled_values[i] = scaler.update_and_scale(raw_value)
-        else:
-            # Normalizzazione Min-Max [0, 1]
-            valid_mask = ~data_series.isna()
-            valid_data = data_series[valid_mask].values.reshape(-1, 1)
+        # Se non ci sono dati validi, ritorna la serie originale
+        if len(valid_data) == 0:
+            return data_series
 
-            if len(valid_data) > 0:
-                self.minMaxScaler.fit(valid_data)
-                scaled_valid = self.minMaxScaler.transform(valid_data).flatten()
+        match norm_mode:
+            case "standard":  # StandardScaler
+                valid_data_2d = valid_data.reshape(-1, 1)
+                self.standardizer.fit(valid_data_2d)
+                scaled_valid = self.standardizer.transform(valid_data_2d).flatten()
 
-                scaled_values[valid_mask] = scaled_valid
-                scaled_values[~valid_mask] = np.nan
+            case "minMax":  # MinMaxScaler [0, 1]
+                valid_data_2d = valid_data.reshape(-1, 1)
+                self.minMaxScaler.fit(valid_data_2d)
+                scaled_valid = self.minMaxScaler.transform(valid_data_2d).flatten()
+
+            case "robust":  # RobustScaler
+                valid_data_2d = valid_data.reshape(-1, 1)
+                self.robustScaler.fit(valid_data_2d)
+                scaled_valid = self.robustScaler.transform(valid_data_2d).flatten()
+
+            case "emotiv":  # EmotivScaler (online algorithm)
+                scaler = EmotivScaler(n_std=2.5)
+                scaled_valid = np.array([scaler.update_and_scale(val) for val in valid_data])
+
+            case _:  # Default: nessuna normalizzazione
+                scaled_valid = valid_data
+
+        # Assegna i valori scalati mantenendo i NaN originali
+        scaled_values[valid_mask] = scaled_valid
+        scaled_values[~valid_mask] = np.nan
 
         # Mantieni l'indice originale se presente
         return pd.Series(

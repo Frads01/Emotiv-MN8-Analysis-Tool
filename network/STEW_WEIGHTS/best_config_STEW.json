@@ -1,0 +1,20 @@
+{
+  "val_f1": 0.18234126984126983,
+  "hp": {
+    "n_filters_time": 64,
+    "filter_time_length": 1.0,
+    "pool_time_length": 0.078125,
+    "pool_time_stride": 0.015625,
+    "n_filters2": 32,
+    "filter_length2": 20,
+    "n_filters3": 64,
+    "filter_length3": 20,
+    "n_filters4": 128,
+    "filter_length4": 20,
+    "hidden": 64,
+    "drop_prob": 0.3,
+    "init_xavier": 0
+  },
+  "test_f1": 0.3675595238095238,
+  "test_acc": 0.6083333333333334
+}

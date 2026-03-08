@@ -223,7 +223,7 @@ def find_files_in_folder():
                     if filename == expected_name:
                         found_paths[task][ftype] = os.path.join(dirpath, filename)
 
-    return found_paths
+    return found_paths, folder_path
 
 
 def find_metric_files(base_path):
@@ -238,7 +238,7 @@ def find_metric_files(base_path):
 
 
 def main_1():
-    files = find_files_in_folder()
+    files, dirpath = find_files_in_folder()
     if not files:
         return
     print(files)
@@ -338,7 +338,9 @@ def main_1():
                 })
 
     df_results = pd.DataFrame(results)
-    df_results.to_csv('statistical_comparison_results.csv', index=False)
+    out_path=os.path.join(dirpath, "ANALYSIS_CORR")
+    os.makedirs(out_path, exist_ok=True)
+    df_results.to_csv(os.path.join(out_path, "statistical_comparison_results.csv"), index=False)
 
     significant = df_results[df_results['Significant'] == True]
     print(f"Totale confronti eseguiti: {len(df_results)}")
@@ -364,7 +366,7 @@ def main_2():
     base_dir = os.path.dirname(emotiv_path)
 
     # Creazione della cartella 'comparison' nella directory del file Emotiv
-    comparison_dir = os.path.join(base_dir, 'comparison')
+    comparison_dir = os.path.join(base_dir, 'ANALYSIS_CORR')
     os.makedirs(comparison_dir, exist_ok=True)
 
     metrics_dict = find_metric_files(base_dir)
@@ -386,11 +388,15 @@ def main_2():
 
             for col in metric_cols:
                 custom_metric = df_metric[col].dropna().values
+                if len(custom_metric) < 2:
+                    continue
 
                 if mtype == 'attention':
                     emotiv_ref = df_emotiv['PM.Attention.Scaled'].dropna().values
                     min_len = min(len(custom_metric), len(emotiv_ref))
 
+                    if min_len < 2:
+                        continue
                     res = validator.compare_with_emotiv_metric(custom_metric[:min_len], emotiv_ref[:min_len])
                     results.append({
                         'Task': task, 'Metric_Type': mtype, 'Column': col,
@@ -402,6 +408,10 @@ def main_2():
                 elif mtype == 'stress':
                     emotiv_ref = df_emotiv['PM.CognitiveStress.Scaled'].dropna().values
                     min_len_emotiv = min(len(custom_metric), len(emotiv_ref))
+                    if min_len_emotiv < 2:
+                        print(f"[SKIP] {task} / {mtype} / {col}: too few samples "
+                              f"(custom={len(custom_metric)}, emotiv={len(emotiv_ref)})")
+                        continue
                     res_emotiv = validator.compare_with_emotiv_metric(custom_metric[:min_len_emotiv],
                                                                       emotiv_ref[:min_len_emotiv])
                     results.append({
@@ -413,13 +423,16 @@ def main_2():
 
                     sam40_ref = df_sam40['label'].dropna().values
                     min_len_sam40 = min(len(custom_metric), len(sam40_ref))
-                    res_sam40 = validator.compare_with_network(custom_metric[:min_len_sam40], sam40_ref[:min_len_sam40])
-                    results.append({
-                        'Task': task, 'Metric_Type': mtype, 'Column': col,
-                        'Reference': 'SAM40_label',
-                        'Comparison_Type': 'compare_with_network',
-                        **res_sam40
-                    })
+                    if min_len_sam40 < 2:
+                        pass  # or skip with a flag
+                    else:
+                        res_sam40 = validator.compare_with_network(custom_metric[:min_len_sam40], sam40_ref[:min_len_sam40])
+                        results.append({
+                            'Task': task, 'Metric_Type': mtype, 'Column': col,
+                            'Reference': 'SAM40_label',
+                            'Comparison_Type': 'compare_with_network',
+                            **res_sam40
+                        })
 
                 elif mtype == 'cogload':
                     stew_ref = df_stew['label'].dropna().values
