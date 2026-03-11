@@ -472,8 +472,8 @@ if __name__ == "__main__":
     os.makedirs(inference_dir, exist_ok=True)
     print(f"Cartella di output configurata: {inference_dir}")
 
-    sam40_weights_dir = "SAM40_WEIGHTS"
-    stew_weights_dir = "STEW_WEIGHTS"
+    sam40_weights_dir = "DeepAttNet/SAM40_WEIGHTS"
+    stew_weights_dir = "DeepAttNet/STEW_WEIGHTS"
 
     tmp_hp = hp_from_config({}, n_classes_override=2)
 

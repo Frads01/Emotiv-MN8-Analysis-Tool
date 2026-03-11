@@ -174,7 +174,7 @@ def remove_dc(raw):
 
 # Raw file loading
 def load_raw(filepath):
-    raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1")
+    raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1", infer_types=True)
     raw.pick(['T7', 'T8'])
     raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
     raw.set_montage(mne.channels.make_standard_montage('standard_1005'))

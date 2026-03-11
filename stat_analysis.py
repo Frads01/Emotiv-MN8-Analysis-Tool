@@ -10,6 +10,7 @@ from sklearn.metrics import roc_auc_score
 warnings.filterwarnings("ignore")
 
 import pandas as pd
+import CONSTANTS as cst
 import numpy as np
 from scipy import stats
 from statsmodels.stats.anova import AnovaRM
@@ -165,6 +166,17 @@ class Statistics:
         return auc_scores
 
 
+# ---------------------------------------------------------------------------
+# CONFIGURAZIONE ANALISI STATISTICA
+# ---------------------------------------------------------------------------
+# Se True: main_1 lavora sulle variazioni % change (task già centrato su 0)
+#          → test one-sample vs 0 (Wilcoxon) o t-test one-sample
+# Se False (default): main_1 lavora sui valori raw BP/ratio
+#          → test two-sample paired baseline vs task
+# I due approcci sono statisticamente equivalenti con Wilcoxon,
+# ma lavorare sulle variazioni è più coerente con il resto della pipeline.
+STAT_USE_VARIATIONS = False
+
 EXPECTED_FILES = {
     'baseline_open': {'bp': 'baseline_open_bp.csv', 'ratio': 'baseline_open_ratio.csv'},
     'baseline_closed': {'bp': 'baseline_closed_bp.csv', 'ratio': 'baseline_closed_ratio.csv'},
@@ -173,6 +185,17 @@ EXPECTED_FILES = {
     'arithmetic': {'bp': 'arithmetic_bp.csv', 'ratio': 'arithmetic_ratio.csv'}
     # 'nextmind': {'bp': 'nextmind_bp.csv', 'ratio': 'nextmind_ratio.csv'}
 }
+
+# File variazioni (usati se STAT_USE_VARIATIONS=True)
+VARIATION_FILES = {
+    'stroop':     {'bp': 'stroop_variations.csv',     'ratio': 'stroop_variations.csv'},
+    'sart':       {'bp': 'sart_variations.csv',       'ratio': 'sart_variations.csv'},
+    'arithmetic': {'bp': 'arithmetic_variations.csv', 'ratio': 'arithmetic_variations.csv'},
+}
+
+# Prefissi colonne nelle variazioni
+VAR_BP_PREFIX    = 'bp.'      # es. bp.T7.theta
+VAR_RATIO_PREFIX = 'ratio.'   # es. ratio.avg.tli
 
 METRIC_FILES = {
     'stroop': {
@@ -237,108 +260,340 @@ def find_metric_files(base_path):
     return found_metrics
 
 
+def compute_adaptive_thresholds(results_csv_path: str,
+                                alpha: float = 0.05,
+                                method: str = 'tukey') -> dict:
+    """
+    Deriva soglie di discretizzazione adattive al soggetto dai risultati di main_1.
+
+    Le soglie sono calcolate sulla distribuzione empirica del *task* per le sole
+    metriche risultate statisticamente significative (p < alpha). Per le metriche
+    non significative viene restituito None: il plotter può usare un fallback
+    (es. ±0.5 SD baseline) o non mostrare soglie.
+
+    Parametri
+    ----------
+    results_csv_path : percorso al CSV prodotto da main_1
+                       ('statistical_comparison_results.csv')
+    alpha            : soglia di significatività (default 0.05)
+    method           : strategia di calcolo delle soglie
+                       'tukey'    → Q1/Q3 ± 1.5*IQR  (Tukey 1977, boxplot fences)
+                       'quartile' → Q1/Q3 senza estensione IQR
+                       'sigma'    → mean ± 0.5*std  e  mean ± 1.5*std
+
+    Returns
+    -------
+    dict con struttura:
+        {
+          'tli':   {'low': float, 'mid_low': float, 'mid_high': float, 'high': float,
+                    'method': str, 'significant': bool, 'task': str, 'direction': str},
+          'theta': { ... },
+          ...
+        }
+
+    Le 4 soglie delimitano 5 zone (very_low | low | neutral | high | very_high)
+    coerentemente con i label già definiti in plotter.py.
+
+    Uso tipico
+    ----------
+        thresholds = compute_adaptive_thresholds('ANALYSIS_CORR/statistical_comparison_results.csv')
+        # → passa a plotter come parametro di configurazione per la sessione
+    """
+    df = pd.read_csv(results_csv_path)
+
+    # Normalizza nomi colonne (rimuove spazi accidentali)
+    df.columns = df.columns.str.strip()
+
+    # Controlla che le colonne essenziali esistano
+    required = {'Metric', 'p_value', 'Significant', 'Mean_Baseline', 'Mean_Task', 'Trend', 'Task'}
+    missing = required - set(df.columns)
+    if missing:
+        raise ValueError(f"Colonne mancanti nel CSV: {missing}")
+
+    thresholds = {}
+
+    # Raggruppa per metrica: se la stessa metrica appare in più task/baseline,
+    # usa il confronto con p più basso (test più conservativo superato)
+    for metric, grp in df.groupby('Metric'):
+        # Prendi la riga con p_value minore tra quelle significative
+        sig_rows = grp[grp['p_value'] < alpha]
+        if sig_rows.empty:
+            # Metrica non significativa in nessun confronto
+            thresholds[metric] = {
+                'low': None, 'mid_low': None, 'mid_high': None, 'high': None,
+                'method': method, 'significant': False,
+                'task': None, 'direction': None, 'p_value': float(grp['p_value'].min())
+            }
+            continue
+
+        best = sig_rows.loc[sig_rows['p_value'].idxmin()]
+
+        mean_task = float(best['Mean_Task'])
+        mean_bl   = float(best['Mean_Baseline'])
+        direction = str(best['Trend'])   # 'Aumento' | 'Diminuzione'
+        task_name = str(best['Task'])
+        p_val     = float(best['p_value'])
+
+        # ----------------------------------------------------------------
+        # Stima std del task dalla colonna Mean_Task.
+        # main_1 non salva std per task → usiamo il gruppo per approssimarla
+        # come deviazione dei Mean_Task tra i confronti disponibili, oppure
+        # fall-back a |mean_task - mean_bl| come proxy della variabilità.
+        # Se hai più righe per la stessa metrica, la std è calcolabile.
+        # ----------------------------------------------------------------
+        if len(grp) > 1:
+            std_task = float(grp['Mean_Task'].std(ddof=1))
+        else:
+            # Proxy: metà della distanza media task-baseline
+            std_task = abs(mean_task - mean_bl) / 2.0
+            if std_task < 1e-9:
+                std_task = abs(mean_task) * 0.2 if abs(mean_task) > 1e-9 else 1.0
+
+        # ----------------------------------------------------------------
+        # Calcolo soglie secondo il metodo scelto
+        # ----------------------------------------------------------------
+        if method == 'tukey':
+            # Ricostruisce Q1/Q3 come mean ± 0.674*std (gaussiana)
+            # e applica le fences di Tukey: Q1 - 1.5*IQR, Q3 + 1.5*IQR
+            Q1 = mean_task - 0.674 * std_task
+            Q3 = mean_task + 0.674 * std_task
+            IQR = Q3 - Q1
+            t_low  = Q1 - 1.5 * IQR   # very_low / low
+            t_mlow = Q1                 # low / neutral
+            t_mhigh = Q3               # neutral / high
+            t_high  = Q3 + 1.5 * IQR  # high / very_high
+
+        elif method == 'quartile':
+            Q1 = mean_task - 0.674 * std_task
+            Q3 = mean_task + 0.674 * std_task
+            t_low   = mean_task - 1.5 * std_task
+            t_mlow  = Q1
+            t_mhigh = Q3
+            t_high  = mean_task + 1.5 * std_task
+
+        elif method == 'sigma':
+            t_low   = mean_task - 1.5 * std_task
+            t_mlow  = mean_task - 0.5 * std_task
+            t_mhigh = mean_task + 0.5 * std_task
+            t_high  = mean_task + 1.5 * std_task
+
+        else:
+            raise ValueError(f"Metodo '{method}' non riconosciuto. Usa 'tukey', 'quartile' o 'sigma'.")
+
+        thresholds[metric] = {
+            'low':      round(t_low,   4),   # very_low  | low
+            'mid_low':  round(t_mlow,  4),   # low       | neutral
+            'mid_high': round(t_mhigh, 4),   # neutral   | high
+            'high':     round(t_high,  4),   # high      | very_high
+            'mean_task': round(mean_task, 4),
+            'std_task':  round(std_task,  4),
+            'method':    method,
+            'significant': True,
+            'task':      task_name,
+            'direction': direction,
+            'p_value':   round(p_val, 6),
+        }
+
+    # ----------------------------------------------------------------
+    # Normalizza i nomi delle metriche per compatibilità con plotter.py
+    # es. 'ratios.tli.avg' → 'tli',  'bandpower.T7.theta' → 'theta_T7'
+    # ----------------------------------------------------------------
+    normalized = {}
+    for raw_key, val in thresholds.items():
+        key = raw_key.lower().strip()
+        if key.startswith('ratios.') and key.endswith('.avg'):
+            short = key.replace('ratios.', '').replace('.avg', '')
+        elif key.startswith('bandpower.'):
+            parts = key.split('.')   # ['bandpower', 'T7', 'theta']
+            short = f"{parts[2]}_{parts[1]}" if len(parts) == 3 else key
+        else:
+            short = key
+        normalized[short] = val
+
+    _print_threshold_summary(normalized)
+    return normalized
+
+
+def _print_threshold_summary(thresholds: dict):
+    """Stampa una tabella riassuntiva delle soglie calcolate."""
+    print("\n" + "=" * 70)
+    print("  ADAPTIVE THRESHOLDS SUMMARY")
+    print("=" * 70)
+    print(f"  {'Metric':<20} {'Sig':>4}  {'p':>8}  {'Dir':<12}  "
+          f"{'low':>8} {'mid_l':>8} {'mid_h':>8} {'high':>8}")
+    print("-" * 70)
+    for metric, t in sorted(thresholds.items()):
+        sig_flag = "✓" if t['significant'] else "–"
+        p_str    = f"{t['p_value']:.4f}" if t['p_value'] is not None else "  n/a "
+        dir_str  = (t['direction'] or '')[:12]
+        if t['significant']:
+            print(f"  {metric:<20} {sig_flag:>4}  {p_str:>8}  {dir_str:<12}  "
+                  f"{t['low']:>8.3f} {t['mid_low']:>8.3f} "
+                  f"{t['mid_high']:>8.3f} {t['high']:>8.3f}")
+        else:
+            print(f"  {metric:<20} {sig_flag:>4}  {p_str:>8}  {'(not significant)':<40}")
+    print("=" * 70 + "\n")
+
+
 def main_1():
+    """
+    Analisi statistica baseline vs task.
+
+    STAT_USE_VARIATIONS=False (default):
+        Confronto paired baseline vs task su valori raw BP e ratio.
+        Test: Shapiro → t-test paired / Wilcoxon signed-rank.
+
+    STAT_USE_VARIATIONS=True:
+        Analisi one-sample sulle variazioni % change (già centrate su 0 = baseline).
+        Test: Shapiro → t-test one-sample vs 0 / Wilcoxon signed-rank vs 0.
+        Più coerente con il resto della pipeline (usa gli stessi file variations/).
+    """
+    use_variations = STAT_USE_VARIATIONS
     files, dirpath = find_files_in_folder()
     if not files:
         return
-    print(files)
+    print(f"Modalità: {'variazioni % change' if use_variations else 'raw BP/ratio'}")
 
-    validator = Statistics(alpha=0.05)
+    validator = Statistics(alpha=getattr(cst, "STAT_ALPHA", 0.05))
 
-    bp_metrics = [
-        'bandpower.T7.theta', 'bandpower.T8.theta',
-        'bandpower.T7.alpha', 'bandpower.T8.alpha',
-        'bandpower.T7.betaL', 'bandpower.T8.betaL',
-        'bandpower.T7.betaH', 'bandpower.T8.betaH'
-    ]
-
-    ratio_metrics = [
-        'ratios.tli.avg', 'ratios.btr.avg', 'ratios.ei.avg', 'ratios.bar.avg', 'ratios.aa.avg'
-    ]
+    # Nomi colonne — differiscono tra file raw e file variazioni
+    if use_variations:
+        bp_metrics = [
+            'bp.T7.theta', 'bp.T8.theta',
+            'bp.T7.alpha', 'bp.T8.alpha',
+            'bp.T7.betaL', 'bp.T8.betaL',
+            'bp.T7.betaH', 'bp.T8.betaH',
+        ]
+        ratio_metrics = [
+            'ratio.avg.tli', 'ratio.avg.btr',
+            'ratio.avg.ei',  'ratio.avg.bar', 'ratio.avg.aa',
+        ]
+    else:
+        bp_metrics = [
+            'bandpower.T7.theta', 'bandpower.T8.theta',
+            'bandpower.T7.alpha', 'bandpower.T8.alpha',
+            'bandpower.T7.betaL', 'bandpower.T8.betaL',
+            'bandpower.T7.betaH', 'bandpower.T8.betaH',
+        ]
+        ratio_metrics = [
+            'ratios.tli.avg', 'ratios.btr.avg',
+            'ratios.ei.avg',  'ratios.bar.avg', 'ratios.aa.avg',
+        ]
 
     results = []
-    baselines = ['baseline_open', 'baseline_closed']
     tasks = ['stroop', 'sart', 'arithmetic']
 
-    for bl in baselines:
-        df_bl_bp = pd.read_csv(files[bl]['bp'])
-        df_bl_ratio = pd.read_csv(files[bl]['ratio'])
-
+    if use_variations:
+        # --- Modalità variazioni: one-sample vs 0 ---
         for tk_ in tasks:
-            df_tk_bp = pd.read_csv(files[tk_]['bp'])
-            df_tk_ratio = pd.read_csv(files[tk_]['ratio'])
+            var_path_bp    = VARIATION_FILES.get(tk_, {}).get('bp')
+            var_path_ratio = VARIATION_FILES.get(tk_, {}).get('ratio')
 
-            # Analisi sulle bande di potenza
-            for metric in bp_metrics:
-                b_data = df_bl_bp[metric].dropna().values
-                t_data = df_tk_bp[metric].dropna().values
+            # Cerca i file nella cartella selezionata
+            import glob as _glob
+            def _find(folder, fname):
+                matches = _glob.glob(os.path.join(folder, '**', fname), recursive=True)
+                return matches[0] if matches else None
 
-                min_len = min(len(b_data), len(t_data))
-                if min_len < 3:
+            bp_file    = _find(dirpath, os.path.basename(var_path_bp))    if var_path_bp    else None
+            ratio_file = _find(dirpath, os.path.basename(var_path_ratio)) if var_path_ratio else None
+
+            if not bp_file and not ratio_file:
+                print(f"[SKIP] {tk_}: nessun file variazioni trovato")
+                continue
+
+            for metric, fpath, dtype in (
+                    [(m, bp_file,    'Bandpower') for m in bp_metrics   if bp_file]    +
+                    [(m, ratio_file, 'Ratio')     for m in ratio_metrics if ratio_file]
+            ):
+                df_var = pd.read_csv(fpath)
+                if metric not in df_var.columns:
+                    continue
+                data = df_var[metric].dropna().values
+                if len(data) < 3:
                     continue
 
-                b_data = b_data[:min_len]
-                t_data = t_data[:min_len]
+                _, _, is_normal = validator.check_normality(data)
 
-                diff = t_data - b_data
-                _, _, is_normal = validator.check_normality(diff)
-                test_name, stat, p_val, is_sig = validator.compare_conditions(b_data, t_data, is_normal)
+                if is_normal:
+                    from scipy.stats import ttest_1samp
+                    stat_val, p_val = ttest_1samp(data, popmean=0)
+                    test_name = "One-sample t-test"
+                else:
+                    from scipy.stats import wilcoxon
+                    try:
+                        stat_val, p_val = wilcoxon(data)
+                    except ValueError:
+                        continue
+                    test_name = "Wilcoxon signed-rank"
 
-                mean_bl = np.mean(b_data)
-                mean_tk = np.mean(t_data)
-                trend = "Aumento" if mean_tk > mean_bl else "Diminuzione"
+                is_sig  = p_val < validator.alpha
+                mean_tk = float(np.mean(data))
+                trend   = "Aumento" if mean_tk > 0 else "Diminuzione"
 
                 results.append({
-                    'Baseline': bl,
-                    'Task': tk_,
-                    'Type': 'Bandpower',
-                    'Metric': metric,
-                    'Test': test_name,
-                    'p_value': p_val,
+                    'Baseline': 'baseline (via % change)',
+                    'Task':     tk_,
+                    'Type':     dtype,
+                    'Metric':   metric,
+                    'Test':     test_name,
+                    'p_value':  p_val,
                     'Significant': is_sig,
-                    'Mean_Baseline': mean_bl,
-                    'Mean_Task': mean_tk,
-                    'Trend': trend
+                    'Mean_Baseline': 0.0,   # per costruzione delle variazioni
+                    'Mean_Task':     round(mean_tk, 4),
+                    'Trend':    trend,
                 })
 
-            # Analisi sui rapporti spettrali
-            for metric in ratio_metrics:
-                if metric not in df_bl_ratio.columns or metric not in df_tk_ratio.columns:
-                    continue
+    else:
+        # --- Modalità raw: paired baseline vs task ---
+        baselines = ['baseline_open', 'baseline_closed']
 
-                b_data = df_bl_ratio[metric].dropna().values
-                t_data = df_tk_ratio[metric].dropna().values
+        for bl in baselines:
+            df_bl_bp    = pd.read_csv(files[bl]['bp'])
+            df_bl_ratio = pd.read_csv(files[bl]['ratio'])
 
-                min_len = min(len(b_data), len(t_data))
-                if min_len < 3:
-                    continue
+            for tk_ in tasks:
+                df_tk_bp    = pd.read_csv(files[tk_]['bp'])
+                df_tk_ratio = pd.read_csv(files[tk_]['ratio'])
 
-                b_data = b_data[:min_len]
-                t_data = t_data[:min_len]
+                for metric, df_bl, df_tk, dtype in (
+                        [(m, df_bl_bp,    df_tk_bp,    'Bandpower') for m in bp_metrics]    +
+                        [(m, df_bl_ratio, df_tk_ratio, 'Ratio')     for m in ratio_metrics]
+                ):
+                    if metric not in df_bl.columns or metric not in df_tk.columns:
+                        continue
 
-                diff = t_data - b_data
-                _, _, is_normal = validator.check_normality(diff)
-                test_name, stat, p_val, is_sig = validator.compare_conditions(b_data, t_data, is_normal)
+                    b_data = df_bl[metric].dropna().values
+                    t_data = df_tk[metric].dropna().values
+                    min_len = min(len(b_data), len(t_data))
+                    if min_len < 3:
+                        continue
 
-                mean_bl = np.mean(b_data)
-                mean_tk = np.mean(t_data)
-                trend = "Aumento" if mean_tk > mean_bl else "Diminuzione"
+                    b_data, t_data = b_data[:min_len], t_data[:min_len]
+                    diff = t_data - b_data
+                    _, _, is_normal = validator.check_normality(diff)
+                    test_name, stat_val, p_val, is_sig = validator.compare_conditions(
+                        b_data, t_data, is_normal)
 
-                results.append({
-                    'Baseline': bl,
-                    'Task': tk_,
-                    'Type': 'Ratio',
-                    'Metric': metric,
-                    'Test': test_name,
-                    'p_value': p_val,
-                    'Significant': is_sig,
-                    'Mean_Baseline': mean_bl,
-                    'Mean_Task': mean_tk,
-                    'Trend': trend
-                })
+                    mean_bl = float(np.mean(b_data))
+                    mean_tk = float(np.mean(t_data))
+                    trend   = "Aumento" if mean_tk > mean_bl else "Diminuzione"
+
+                    results.append({
+                        'Baseline':      bl,
+                        'Task':          tk_,
+                        'Type':          dtype,
+                        'Metric':        metric,
+                        'Test':          test_name,
+                        'p_value':       p_val,
+                        'Significant':   is_sig,
+                        'Mean_Baseline': round(mean_bl, 4),
+                        'Mean_Task':     round(mean_tk, 4),
+                        'Trend':         trend,
+                    })
 
     df_results = pd.DataFrame(results)
-    out_path=os.path.join(dirpath, "ANALYSIS_CORR")
+    out_path = os.path.join(dirpath, "ANALYSIS_CORR")
     os.makedirs(out_path, exist_ok=True)
     df_results.to_csv(os.path.join(out_path, "statistical_comparison_results.csv"), index=False)
 
@@ -346,7 +601,7 @@ def main_1():
     print(f"Totale confronti eseguiti: {len(df_results)}")
     print(f"Confronti statisticamente significativi (p < 0.05): {len(significant)}")
     print("\nPrime righe dei risultati significativi:")
-    print(significant[['Baseline', 'Task', 'Metric', 'p_value', 'Trend']].head(20).to_string())
+    print(significant[['Task', 'Metric', 'p_value', 'Trend']].head(20).to_string())
 
 
 def main_2():
@@ -375,7 +630,7 @@ def main_2():
     df_sam40 = pd.read_csv(sam40_path)
     df_stew = pd.read_csv(stew_path)
 
-    validator = Statistics(alpha=0.05)
+    validator = Statistics(alpha=getattr(cst, "STAT_ALPHA", 0.05))
     results = []
 
     for task, types in metrics_dict.items():
@@ -392,7 +647,7 @@ def main_2():
                     continue
 
                 if mtype == 'attention':
-                    emotiv_ref = df_emotiv['PM.Attention.Scaled'].dropna().values
+                    emotiv_ref = df_emotiv['PM.Attention.Raw'].dropna().values
                     min_len = min(len(custom_metric), len(emotiv_ref))
 
                     if min_len < 2:
@@ -400,13 +655,13 @@ def main_2():
                     res = validator.compare_with_emotiv_metric(custom_metric[:min_len], emotiv_ref[:min_len])
                     results.append({
                         'Task': task, 'Metric_Type': mtype, 'Column': col,
-                        'Reference': 'Emotiv_PM.Attention.Scaled',
+                        'Reference': 'Emotiv_PM.Attention.Raw',
                         'Comparison_Type': 'compare_with_emotiv_metric',
                         **res
                     })
 
                 elif mtype == 'stress':
-                    emotiv_ref = df_emotiv['PM.CognitiveStress.Scaled'].dropna().values
+                    emotiv_ref = df_emotiv['PM.CognitiveStress.Raw'].dropna().values
                     min_len_emotiv = min(len(custom_metric), len(emotiv_ref))
                     if min_len_emotiv < 2:
                         print(f"[SKIP] {task} / {mtype} / {col}: too few samples "
@@ -416,7 +671,7 @@ def main_2():
                                                                       emotiv_ref[:min_len_emotiv])
                     results.append({
                         'Task': task, 'Metric_Type': mtype, 'Column': col,
-                        'Reference': 'Emotiv_PM.CognitiveStress.Scaled',
+                        'Reference': 'Emotiv_PM.CognitiveStress.Raw',
                         'Comparison_Type': 'compare_with_emotiv_metric',
                         **res_emotiv
                     })
@@ -466,13 +721,46 @@ def main_2():
 
 if __name__ == "__main__":
     print("Seleziona quale operazione eseguire:")
-    print("1 - Confronto baseline/task raw")
+    print("1 - Confronto baseline/task raw  →  statistical_comparison_results.csv")
     print("2 - Confronto file metriche con Emotiv e Inferenza Reti (SAM40/STEW)")
+    print("3 - Calcola soglie adattive da statistical_comparison_results.csv")
 
-    scelta = input("Scelta (1 o 2): ")
+    scelta = input("Scelta (1 / 2 / 3): ").strip()
+
     if scelta == '1':
         main_1()
+
     elif scelta == '2':
         main_2()
+
+    elif scelta == '3':
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes('-topmost', True)
+
+        csv_path = filedialog.askopenfilename(
+            title="Seleziona statistical_comparison_results.csv",
+            filetypes=[("CSV files", "*.csv")]
+        )
+        if not csv_path:
+            print("Nessun file selezionato.")
+        else:
+            print("\nMetodo di calcolo soglie:")
+            print("  tukey    → Q1/Q3 ± 1.5*IQR  (Tukey 1977) [default]")
+            print("  quartile → Q1/Q3 senza estensione")
+            print("  sigma    → mean ± 0.5σ  e  mean ± 1.5σ")
+            _default_method = getattr(cst, "ADAPTIVE_THRESHOLD_METHOD", "tukey")
+            method = input(f"Metodo [invio = {_default_method}]: ").strip() or _default_method
+
+            thresholds = compute_adaptive_thresholds(csv_path, method=method)
+
+            # Salva come JSON nella stessa cartella del CSV
+            import json
+            out_path = os.path.join(os.path.dirname(csv_path),
+                                    f"adaptive_thresholds_{method}.json")
+            with open(out_path, 'w') as f:
+                json.dump(thresholds, f, indent=2)
+            print(f"Soglie salvate in: {out_path}")
+
     else:
         print("Scelta non riconosciuta.")

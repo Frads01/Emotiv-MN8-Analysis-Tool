@@ -55,8 +55,9 @@ def _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=False):
 
     powers = raw_out.reshape(n_channels, n_bands)
 
+    # Scala a µV² solo per potenza assoluta
     if not relative:
-        powers = powers * 1e12  # Scala a µV², coerente con la versione originale
+        powers = powers * 1e12
 
     return {
         b_name: {
@@ -75,34 +76,29 @@ class PSD:
     @staticmethod
     def calculate_welch_psd(raw):
         """Compute Power Spectral Density using Welch method."""
-        return raw.compute_psd(method='welch', verbose=False, picks="eeg")
+        return raw.compute_psd(method='welch',
+                               fmin=4.0,
+                               fmax=45.0,
+                               n_fft=256,
+                               n_overlap=64,
+                               n_per_seg=128,
+                               window='hann',
+                               verbose=False,
+                               picks="eeg")
 
     @staticmethod
     def calculate_multitaper_psd(raw):
         """Compute Power Spectral Density using Multitaper method."""
-        return raw.compute_psd(method='multitaper', verbose=False, picks="eeg")
+        return raw.compute_psd(method='multitaper',
+                               fmin=4.0,
+                               fmax=45.0,
+                               n_fft=256,
+                               n_overlap=64,
+                               n_per_seg=128,
+                               window='hann',
+                               verbose=False,
+                               picks="eeg")
 
-    @staticmethod
-    def calculate_spectral_entropy(psd_array):
-        """
-        Calcola l'Entropia Spettrale Normalizzata [0, 1] dalla PSD di Welch.
-
-        Args:
-            psd_array: Array 1D o 2D contenente le potenze spettrali
-        Returns:
-            float: Spectral Entropy normalizzata (0 = segnale prevedibile, 1 = rumore bianco)
-        """
-        psd_sum = np.sum(psd_array, axis=-1, keepdims=True)
-        psd_norm = psd_array / np.clip(psd_sum, a_min=1e-12, a_max=None)
-
-        se = -np.sum(
-            psd_norm * np.log2(np.clip(psd_norm, a_min=1e-12, a_max=None)),
-            axis=-1
-        )
-
-        n_bins = psd_array.shape[-1]
-        se_normalized = se / np.log2(n_bins)
-        return float(se_normalized)
 
 
 # ---------------------------------------------------------------------------
@@ -195,18 +191,31 @@ class Bandpower:
         Args:
             data_2d    : np.ndarray, shape (n_channels, n_times)
             sfreq      : float, frequenza di campionamento
-            is_relative: bool, se True restituisce potenza relativa
+            is_relative: bool, se True calcola sia assoluta che relativa,
+                              se False calcola solo assoluta
 
         Returns:
             dict { 'T7': { band: float }, 'T8': { band: float } }
-            — formato identico alla versione originale, compatibile con
-              tutto il codice esterno (main, metrics, plotter).
+            oppure
+            dict { 'T7': { band: float, band+'_rel': float }, 'T8': { band: float, band+'_rel': float } }
+            quando is_relative=True
         """
-        bp_dict = _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=is_relative)
-        return {
-            'T7': {b: bp_dict[b]['T7'] for b in cst.BANDS},
-            'T8': {b: bp_dict[b]['T8'] for b in cst.BANDS},
+        # Calcola sempre la potenza assoluta
+        bp_dict_abs = _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=False)
+
+        result = {
+            'T7': {b: bp_dict_abs[b]['T7'] for b in cst.BANDS},
+            'T8': {b: bp_dict_abs[b]['T8'] for b in cst.BANDS},
         }
+
+        # Se richiesto, calcola anche la potenza relativa
+        if is_relative:
+            bp_dict_rel = _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
+            for ch in ['T7', 'T8']:
+                for b in cst.BANDS:
+                    result[ch][b + '_rel'] = bp_dict_rel[b][ch]
+
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -330,45 +339,58 @@ class Variations:
 
     @staticmethod
     def calculate_variation(baseline_mean, current_value, baseline_std=None,
-                            is_std=cst.USE_STD_FOR_VARIATION, is_log=cst.IS_LOG):
-        """
-        Calcola la variazione per un singolo valore di canale.
-
-        Args:
-            baseline_mean  : float, media/mediana dalla baseline
-            current_value  : float, valore dell'epoca corrente
-            baseline_std   : float, deviazione standard dalla baseline
-            is_std         : bool, usa normalizzazione per std se True
-            is_log         : bool (non usato, mantenuto per compatibilità)
-
-        Returns:
-            float: valore di variazione
-        """
-        if is_std and baseline_std is not None:
-            variation = (current_value - baseline_mean) / baseline_std
-        else:
-            variation = ((current_value - baseline_mean) / baseline_mean) * 100
-
-        return float(variation)
+                            is_std=cst.USE_STD_FOR_VARIATION,
+                            is_log=cst.IS_LOG):
+        if is_log:
+            safe_current = max(current_value, 1e-12)
+            safe_baseline = max(baseline_mean, 1e-12)
+            return float(10 * np.log10(safe_current / safe_baseline))
+        if is_std and baseline_std is not None and baseline_std > 1e-12:
+            return float((current_value - baseline_mean) / baseline_std)
+        if abs(baseline_mean) < 1e-12:
+            return np.nan
+        return float(((current_value - baseline_mean) / baseline_mean) * 100)
 
 
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
 
+
 def _get_stats(data):
     clean_data = [x for x in data if x is not None and not np.isnan(x)]
     if not clean_data:
         return {
             'mean': np.nan, 'median': np.nan,
-            'std': np.nan, 'min': np.nan, 'max': np.nan
+            'std': np.nan, 'mad': np.nan, 'mad_scaled': np.nan,
+            'q25': np.nan, 'q75': np.nan, 'iqr': np.nan,
+            'min_val': np.nan, 'max': np.nan,
         }
+
+    arr    = np.array(clean_data)
+
+    mean        = float(np.mean(arr))
+    median      = float(np.median(arr))
+    std         = float(np.std(arr))
+    mad         = float(np.median(np.abs(arr - median)))
+    mad_scaled  = mad * 1.4826
+    q25         = float(np.percentile(arr, 25))
+    q75         = float(np.percentile(arr, 75))
+    iqr         = q75 - q25
+    min_val     = float(np.min(arr))
+    max_val     = float(np.max(arr))
+
     return {
-        'mean':   float(np.mean(clean_data)),
-        'median': float(np.median(clean_data)),
-        'std':    float(np.std(clean_data)),
-        'min':    float(np.min(clean_data)),
-        'max':    float(np.max(clean_data)),
+        'mean':       mean,
+        'median':     median,
+        'std':        std,
+        'mad':        mad,
+        'mad_scaled': mad_scaled,   # equivalente gaussiano robusto della SD
+        'q25':        q25,
+        'q75':        q75,
+        'iqr':        iqr,
+        'min_val':    min_val,
+        'max':        max_val,
     }
 
 
@@ -378,7 +400,7 @@ def _interpolate_missing_epochs(data_list, data_type):
 
     Args:
         data_list : list[dict]
-        data_type : 'bandpower' | 'ratios' | 'spectral_entropy'
+        data_type : 'bandpower' | 'ratios'
 
     Returns:
         list[dict] completa con epoche interpolate
@@ -427,15 +449,6 @@ def _interpolate_missing_epochs(data_list, data_type):
                         for r in ratios_present
                     }
                 }
-            elif data_type == 'spectral_entropy':
-                nan_entry = {
-                    'epoch_idx': current_idx,
-                    'start_timestamp': np.nan,
-                    'start_timestamp_rel': np.nan,
-                    'tmin': np.nan,
-                    'tmax': np.nan,
-                    'spectral_entropy': {'T7': np.nan, 'T8': np.nan},
-                }
 
             complete_data.append(nan_entry)
 
@@ -482,18 +495,6 @@ def _interpolate_missing_epochs(data_list, data_type):
                             else np.nan
                         )
 
-    elif data_type == 'spectral_entropy':
-        for ch in ['T7', 'T8']:
-            vals = [e['spectral_entropy'][ch] for e in complete_data]
-            vals_interp = pd.Series(vals, dtype=float).interpolate('linear')
-            for i, e in enumerate(complete_data):
-                if pd.isna(vals[i]):
-                    e['spectral_entropy'][ch] = (
-                        float(vals_interp.iloc[i])
-                        if not pd.isna(vals_interp.iloc[i])
-                        else np.nan
-                    )
-
     return complete_data
 
 
@@ -503,12 +504,12 @@ def _interpolate_missing_epochs(data_list, data_type):
 
 def calculate_task_data(epochs, info):
     """
-    Calcola bandpower, ratio ed entropia spettrale per tutte le epoche.
+    Calcola bandpower e ratio per tutte le epoche.
 
     Returns:
-        bp, bp_stats, ratio, ratio_stats, entropy, entropy_stats
+        bp, bp_stats, ratio, ratio_stats
     """
-    bp, ratio, entropy = [], [], []
+    bp, ratio = [], []
 
     events = epochs.events
     sfreq  = epochs.info['sfreq']
@@ -529,52 +530,50 @@ def calculate_task_data(epochs, info):
         # epoch ha shape (1, n_channels, n_times) → squeeze a (n_channels, n_times)
         data_2d = epoch.squeeze(0) if epoch.ndim == 3 else epoch
 
-        # ---- PSD Welch via MNE (usata solo per Spectral Entropy) ----
+        # ---- PSD Welch via MNE ----
         spec = PSD().calculate_welch_psd(epochs[i])
         psd_data, _ = spec.get_data(return_freqs=True)
 
-        # ---- Bandpower: UNA sola chiamata a mne_features per tutta l'epoca ----
-        # _bp_internal = { band: { 'T7': float, 'T8': float } }  — formato interno
-        # Condiviso con Indexes: la PSD non viene ricalcolata per ogni ratio/banda
-        _bp_internal = _compute_pow_freq_bands_for_epoch(data_2d, sfreq,
-                                                         relative=cst.USE_RELATIVE_POWER)
+        # ---- Bandpower: calcola potenza assoluta (e relativa se richiesto) ----
+        # bp_all_data = { 'T7': { band: float, [band+'_rel': float] }, 'T8': { ... } }
+        # Contiene sempre la potenza assoluta; se USE_RELATIVE_POWER=True contiene anche '_rel'
+        bp_all_data = Bandpower.calculate_task_bp(data_2d, sfreq, is_relative=cst.USE_RELATIVE_POWER)
 
-        # Formato output pubblico: { 'T7': { band: val }, 'T8': { band: val } }
-        # Identico alla versione originale → main, metrics, plotter invariati
+        # Formato output pubblico: salva tutti i dati calcolati
         bp.append({
             **meta,
-            'bandpower': {
-                'T7': {b: _bp_internal[b]['T7'] for b in cst.BANDS},
-                'T8': {b: _bp_internal[b]['T8'] for b in cst.BANDS},
-            }
+            'bandpower': bp_all_data
         })
 
-        # ---- Ratios: Indexes legge da _bp_internal → zero ricalcoli PSD ----
-        ratio.append({**meta, 'ratios': idx_calc.calculate_task_ratios(_bp_internal)})
-
-        t7_idx = cst.CHANS_ENUM['T7']
-        t8_idx = cst.CHANS_ENUM['T8']
-
-        if psd_data.ndim == 2:
-            se_t7 = PSD.calculate_spectral_entropy(psd_data[t7_idx, :])
-            se_t8 = PSD.calculate_spectral_entropy(psd_data[t8_idx, :])
-        elif psd_data.ndim == 3:
-            se_t7 = PSD.calculate_spectral_entropy(psd_data[:, t7_idx, :].mean(axis=0))
-            se_t8 = PSD.calculate_spectral_entropy(psd_data[:, t8_idx, :].mean(axis=0))
-
-        entropy.append({**meta, 'spectral_entropy': {'T7': se_t7, 'T8': se_t8}})
+        # ---- Ratios: Indexes usa solo le bande assolute (senza '_rel') ----
+        # Crea un dict filtrato con solo le bande base per i calcoli dei ratios
+        _bp_for_ratios = {
+            b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
+            for b in cst.BANDS
+        }
+        ratio.append({
+            **meta,
+            'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)
+        })
 
     # Interpolazione epoche mancanti
     if cst.INTERPOLATE_MISSING_EPOCHS:
         bp      = _interpolate_missing_epochs(bp,      'bandpower')
         ratio   = _interpolate_missing_epochs(ratio,   'ratios')
-        entropy = _interpolate_missing_epochs(entropy, 'spectral_entropy')
 
     # ---- Statistiche BP ----
     bp_stats = {'T7': {}, 'T8': {}}
     for ch in ['T7', 'T8']:
+        # Statistiche per bande assolute
         for b in cst.BANDS.keys():
             bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
+
+        # Statistiche per bande relative (se presenti)
+        if cst.USE_RELATIVE_POWER:
+            for b in cst.BANDS.keys():
+                rel_key = b + '_rel'
+                if rel_key in bp[0]['bandpower'][ch]:
+                    bp_stats[ch][rel_key] = _get_stats([e['bandpower'][ch][rel_key] for e in bp])
 
     # ---- Statistiche Ratio ----
     ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
@@ -583,33 +582,24 @@ def calculate_task_data(epochs, info):
             vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
             ratio_stats[ch][r] = _get_stats(vals) if vals else None
 
-    # ---- Statistiche Entropia ----
-    entropy_stats = {'T7': {}, 'T8': {}}
-    for ch in ['T7', 'T8']:
-        vals = [e['spectral_entropy'][ch] for e in entropy]
-        entropy_stats[ch] = _get_stats(vals)
-
-    return bp, bp_stats, ratio, ratio_stats, entropy, entropy_stats
+    return bp, bp_stats, ratio, ratio_stats
 
 
 # ---------------------------------------------------------------------------
-# calculate_task_variations_from_baseline  (invariata)
+# calculate_task_variations_from_baseline
 # ---------------------------------------------------------------------------
 
 def calculate_task_variations_from_baseline(baseline_bp_stats,
                                             baseline_ratio_stats,
-                                            baseline_entropy_stats,
                                             task_bp,
-                                            task_ratio,
-                                            task_entropy):
+                                            task_ratio):
     task_variations = []
 
-    for epoch_bp, epoch_ratio, epoch_entropy in zip(task_bp, task_ratio, task_entropy):
+    for epoch_bp, epoch_ratio in zip(task_bp, task_ratio):
         epoch_var = {k: v for k, v in epoch_bp.items() if k != 'bandpower'}
 
         epoch_var['bp']      = {'T7': {}, 'T8': {}}
         epoch_var['ratio']   = {'T7': {}, 'T8': {}, 'avg': {}}
-        epoch_var['entropy'] = {'T7': None, 'T8': None}
 
         for ch in ['T7', 'T8']:
             for band in cst.BANDS.keys():
@@ -617,26 +607,32 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                     baseline_mean=baseline_bp_stats[ch][band]['median'],
                     current_value=epoch_bp['bandpower'][ch][band],
                     baseline_std=baseline_bp_stats[ch][band]['std'],
+                    is_log=cst.IS_LOG,
                     is_std=cst.USE_STD_FOR_VARIATION,
                 )
+
+            # Calcola variazioni per bande relative se presenti
+            if cst.USE_RELATIVE_POWER:
+                for band in cst.BANDS.keys():
+                    rel_key = band + '_rel'
+                    if rel_key in epoch_bp['bandpower'][ch] and rel_key in baseline_bp_stats[ch]:
+                        epoch_var['bp'][ch][rel_key] = Variations().calculate_variation(
+                            baseline_mean=baseline_bp_stats[ch][rel_key]['median'],
+                            current_value=epoch_bp['bandpower'][ch][rel_key],
+                            baseline_std=baseline_bp_stats[ch][rel_key]['std'],
+                            is_log=cst.IS_LOG,
+                            is_std=cst.USE_STD_FOR_VARIATION,
+                        )
 
         for ch in ['T7', 'T8', 'avg']:
             for r in cst.RATIOS.keys():
                 if not (r == 'aa' and ch in ('T7', 'T8')):
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
-                        baseline_mean=baseline_ratio_stats[ch][r]['mean'],
+                        baseline_mean=baseline_ratio_stats[ch][r]['median'],
                         current_value=epoch_ratio['ratios'][r][ch],
                         baseline_std=baseline_ratio_stats[ch][r]['std'],
                         is_std=cst.USE_STD_FOR_VARIATION,
                     )
-
-        for ch in ['T7', 'T8']:
-            epoch_var['entropy'][ch] = Variations().calculate_variation(
-                baseline_mean=baseline_entropy_stats[ch]['median'],
-                current_value=epoch_entropy['spectral_entropy'][ch],
-                baseline_std=baseline_entropy_stats[ch]['std'],
-                is_std=cst.USE_STD_FOR_VARIATION,
-            )
 
         task_variations.append(epoch_var)
 
@@ -644,7 +640,6 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
     task_variations_stats = {
         'bp':      {'T7': {}, 'T8': {}},
         'ratio':   {'T7': {}, 'T8': {}, 'avg': {}},
-        'entropy': {'T7': {}, 'T8': {}},
     }
 
     for ch in ['T7', 'T8']:
@@ -653,14 +648,19 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                 vals = [e['bp'][ch][band] for e in task_variations]
                 task_variations_stats['bp'][ch][band] = _get_stats(vals)
 
+        # Statistiche per bande relative se presenti
+        if cst.USE_RELATIVE_POWER:
+            for band in cst.BANDS.keys():
+                rel_key = band + '_rel'
+                if rel_key in task_variations[0]['bp'][ch]:
+                    vals = [e['bp'][ch][rel_key] for e in task_variations]
+                    task_variations_stats['bp'][ch][rel_key] = _get_stats(vals)
+
     for ch in ['T7', 'T8', 'avg']:
         for r in cst.RATIOS.keys():
             if r in task_variations[0]['ratio'][ch]:
                 vals = [e['ratio'][ch][r] for e in task_variations]
                 task_variations_stats['ratio'][ch][r] = _get_stats(vals)
 
-    for ch in ['T7', 'T8']:
-        vals = [e['entropy'][ch] for e in task_variations]
-        task_variations_stats['entropy'][ch] = _get_stats(vals)
 
     return task_variations, task_variations_stats

@@ -2,14 +2,15 @@
 
 from tkinter import Tk, filedialog
 from slugify import slugify
-from features import *
-from metrics import *
-from processing import *
+
 import plotter
+from features import *
+from metrics import *  # include save_data_to_file, save_task_results
+from processing import *
+import plotter_new
 import glob
 
 baseplotter = plotter.BasePlotter()
-metricplotter = plotter.MetricPlotter()
 
 
 def print_settings_summary():
@@ -64,16 +65,14 @@ def print_settings_summary():
     print(f"\n{'PREPROCESSING':^80}")
     print("-" * 80)
     print(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
-    print(f"  Normalizzazione dati: {'SÌ' if cst.NORMALIZE_DATA else 'NO'}")
-    if cst.NORMALIZE_DATA:
-        print(f"    → Metodo: {cst.NORM_MODE}")
+    print(f"  Robust scaling (IQR baseline): SÌ")
+    print(f"    → Clip outlier: {'SÌ' if cst.CLIP_OUTLIERS else 'NO'}")
+    if cst.CLIP_OUTLIERS:
+        print(f"    → Clip a ±{cst.ROBUST_CLIP_IQR} IQR")
     print(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
     if cst.SMOOTH_DATA:
         print(f"    → Metodo: {cst.SMOOTH_MODE}")
         print(f"    → Finestra: {cst.SMOOTH_WIN_SECS} s ({cst.SMOOTH_WIN_LEN} epoche)")
-    print(f"  Clipping dati: {'SÌ' if cst.CLIP_DATA else 'NO'}")
-    if cst.CLIP_DATA:
-        print(f"    → Clip min a zero: {'SÌ' if cst.CLIP_MIN_TO_ZERO else 'NO'}")
 
     # Calcoli
     print(f"\n{'METODI DI CALCOLO':^80}")
@@ -162,57 +161,57 @@ def main():
         'epochs': cleaned_epochs_list[1]
     }
 
-    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s, blo_entropy, blo_entropy_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
-    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s, blc_entropy, blc_entropy_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
+    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
+    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
 
-    for name, data in [("baseline_open_bp", blo_bp), ("baseline_open_bp_stats", blo_bp_s),
-                       ("baseline_open_ratio", blo_ratio), ("baseline_open_ratio_stats", blo_ratio_s)]:
-        save_data_to_file(save_path, "baseline_open", name, data, "json")
-        save_data_to_file(save_path, "baseline_open", name, data, "csv")
+    for name, data, subfolder in [
+        ("baseline_open_bp",           blo_bp,    "baseline_open/bp"),
+        ("baseline_open_bp_stats",     blo_bp_s,  "baseline_open/bp"),
+        ("baseline_open_ratio",        blo_ratio, "baseline_open/ratio"),
+        ("baseline_open_ratio_stats",  blo_ratio_s, "baseline_open/ratio"),
+    ]:
+        save_data_to_file(save_path, subfolder, name, data, "json")
+        save_data_to_file(save_path, subfolder, name, data, "csv")
 
-    for name, data in [("baseline_closed_bp", blc_bp), ("baseline_closed_bp_stats", blc_bp_s),
-                       ("baseline_closed_ratio", blc_ratio), ("baseline_closed_ratio_stats", blc_ratio_s)]:
-        save_data_to_file(save_path, "baseline_closed", name, data, "json")
-        save_data_to_file(save_path, "baseline_closed", name, data, "csv")
+    for name, data, subfolder in [
+        ("baseline_closed_bp",          blc_bp,    "baseline_closed/bp"),
+        ("baseline_closed_bp_stats",    blc_bp_s,  "baseline_closed/bp"),
+        ("baseline_closed_ratio",       blc_ratio, "baseline_closed/ratio"),
+        ("baseline_closed_ratio_stats", blc_ratio_s, "baseline_closed/ratio"),
+    ]:
+        save_data_to_file(save_path, subfolder, name, data, "json")
+        save_data_to_file(save_path, subfolder, name, data, "csv")
 
     match cst.BASELINE_TYPE:
         case "open":
-            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS = blo_bp_s, blo_ratio_s, blo_entropy_s
+            BL_BP_STATS, BL_RATIO_STATS = blo_bp_s, blo_ratio_s
         case "closed" | _:
-            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS = blc_bp_s, blc_ratio_s, blc_entropy_s
+            BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
 
-    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS)
+    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS)
+    metricplotter = plotter.MetricPlotter(
+        bl_bp_stats=BL_BP_STATS,
+        bl_ratio_stats=BL_RATIO_STATS
+    )
 
     # 3. Task Loop
     for idx, (info, raw, epochs) in enumerate(zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:])):
         name_task = f"{slugify(info['label'])}"
         print(f"\n---- Processing {info['label']} ----")
 
-        t_bp, t_bp_stats, t_ratio, t_ratio_stats, t_entropy, t_entropy_stats = calculate_task_data(epochs, info)
+        t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
         t_vars, t_vars_s = calculate_task_variations_from_baseline(
-            BL_BP_STATS, BL_RATIO_STATS, BL_ENTROPY_STATS, t_bp, t_ratio, t_entropy)
+            BL_BP_STATS, BL_RATIO_STATS, t_bp, t_ratio)
 
-        t_metrics = metrics.calculate_metrics(t_vars, t_bp, t_ratio, t_entropy, emotiv_pm)
+        t_metrics = metrics.calculate_metrics(t_vars, t_bp, t_ratio, emotiv_pm)
 
-        results_map = {
-            f"{name_task}_bp": t_bp,
-            f"{name_task}_bp_stats": t_bp_stats,
-            f"{name_task}_ratio": t_ratio,
-            f"{name_task}_ratio_stats": t_ratio_stats,
-            f"{name_task}_entropy": t_entropy,
-            f"{name_task}_entropy_stats": t_entropy_stats,
-
-            f"{name_task}_variations": t_vars,
-            f"{name_task}_variations_stats": t_vars_s,
-
-            f"1_{name_task}_cognitive_load": t_metrics["load"],
-            f"2_{name_task}_stress": t_metrics["stress"],
-            f"3_{name_task}_attention": t_metrics["att"]
-        }
-
-        for name, data in results_map.items():
-            save_data_to_file(save_path, name_task, name, data, "json")
-            save_data_to_file(save_path, name_task, name, data, "csv")
+        save_task_results(
+            save_path, name_task,
+            t_bp, t_bp_stats,
+            t_ratio, t_ratio_stats,
+            t_vars, t_vars_s,
+            t_metrics
+        )
 
         print(f"Export completed for: {name_task}")
 

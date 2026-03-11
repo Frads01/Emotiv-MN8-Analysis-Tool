@@ -27,7 +27,7 @@ CHANS_ENUM = {
 # =============================================================================
 
 # Durata e sovrapposizione delle epoche
-EPOCH_SEC = 1.0           # Lunghezza epoca (secondi)
+EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
 STEP_SEC = 1.0            # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
@@ -64,7 +64,7 @@ BANDS = {
 }
 
 # Range di frequenze per l'analisi
-FREQ_RANGE = (4, 45)  # Range per calcolo potenza totale (Hz)
+FREQ_RANGE = (4, 25)  # Range per calcolo potenza totale (Hz)
 
 
 # =============================================================================
@@ -89,12 +89,12 @@ METRICS_CONFIG = {
     },
     "att": {
         "bands": ["betaL"],
-        "ratios": ["ei", "btr"],
+        "ratios": ["ei"],
         "label": "Attention"
     },
     "stress": {
         "bands": ["betaH", "alpha"],
-        "ratios": ["bar", "aa"],
+        "ratios": ["bar"],
         "label": "Stress"
     }
 }
@@ -124,19 +124,21 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
-# Normalizzazione dati
-NORMALIZE_DATA = True       # Abilita normalizzazione
-NORM_MODE = "robust"        # Modalità: "standard", "minMax", "robust", "emotiv"
-
 # Uso standardizzazione per variazione
 #   True: usa std
 #   False: usa percentuale
 USE_STD_FOR_VARIATION = False
 
+# Clipping outlier nel robust scaling
+#   True:  clip a ±ROBUST_CLIP_IQR unità di IQR dopo lo scaling
+#   False: nessun clip (valori estremi preservati)
+CLIP_OUTLIERS     = False
+ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTLIERS=True)
+
 # Calcolo bandpower
-#   True: potenza relativa (utile per analisi tra più soggetti)
-#   False: potenza assoluta (utile per analisi su un solo soggetto con più task)
-USE_RELATIVE_POWER = False  # COMMENTED: rimosso calcolo logaritmico
+#   True: potenza assoluta + relativa
+#   False: potenza assoluta
+USE_RELATIVE_POWER = True
 
 # Calcolo ratios
 #   True: ratio = ratio delle medie di banda per canale
@@ -145,8 +147,8 @@ USE_BAND_AVG = True
 
 # Calcolo variazioni
 #   True: Normalizzazione logaritmica
-#   False: Normalizzazione lineare (e quindi ratio come divisione)
-IS_LOG = False  # COMMENTED: rimosso calcolo logaritmico
+#   False: Normalizzazione lineare
+IS_LOG = False
 
 
 # =============================================================================
@@ -158,13 +160,6 @@ SMOOTH_WIN_SECS = 5                              # Finestra smoothing (secondi)
 SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC) # Finestra smoothing (epoche)
 SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
-
-# =============================================================================
-# PARAMETRI DI CLIPPING
-# =============================================================================
-
-CLIP_DATA = False          # Abilita clipping serie temporali
-CLIP_MIN_TO_ZERO = False   # Clippa valori minimi a zero
 
 
 # =============================================================================
@@ -179,7 +174,7 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 # =============================================================================
 
 # Opzioni grafici generali
-INTERPOLATE_GRAPHS = False
+INTERPOLATE_GRAPHS = True
 SHOW_LEVELS = False
 
 # Plot dati grezzi e PSD
@@ -189,9 +184,52 @@ PLOT_PSD = False
 # Plot features spettrali
 PLOT_BANDPOWERS = False
 PLOT_RATIO = False
-PLOT_ENTROPY = False
-PLOT_VARIATIONS = True
+PLOT_VARIATIONS = False
 
 # Plot analisi statistiche
 PLOT_CORRELATION = False
 
+# =============================================================================
+# ANALISI STATISTICA E SOGLIE ADATTIVE
+# =============================================================================
+
+# Soglia di significatività per i test statistici (Wilcoxon, Shapiro, ecc.)
+STAT_ALPHA = 0.05
+
+# ---------------------------------------------------------------------------
+# SOGLIE DI DISCRETIZZAZIONE PER I GRAFICI
+# ---------------------------------------------------------------------------
+# Definisce i cut-off per i livelli cognitivi sui grafici delle variazioni.
+# Espressi in unità IQR_baseline (dopo robust scaling) oppure Z-score
+# (dopo robust scaling con IQR baseline).
+#
+# Il numero di valori determina il numero di zone (livelli = len + 1):
+#   2 soglie → 3 livelli: low | neutral | high
+#   4 soglie → 5 livelli: very_low | low | neutral | high | very_high  ← default
+#
+# Con robust scaling [0,1] le soglie corrispondono a:
+#   (valore + 3) / 6  → es. -1.5 IQR = 0.25, +1.5 IQR = 0.75
+#
+# Esempi:
+#   3 livelli: LEVEL_THRESHOLDS = (-0.5, 0.5)
+#   4 livelli: LEVEL_THRESHOLDS = (-1.5, 0.0, 1.5)    ← asimmetrico
+#   5 livelli: LEVEL_THRESHOLDS = (-1.5, -0.5, 0.5, 1.5)  ← default
+LEVEL_THRESHOLDS = (-1.5, -0.5, 0.5, 1.5)
+
+# Label corrispondenti (len = len(LEVEL_THRESHOLDS) + 1)
+# Per 5 livelli:
+LEVEL_LABELS = ('very_low', 'low', 'neutral', 'high', 'very_high')
+# Per 3 livelli usare: LEVEL_LABELS = ('low', 'neutral', 'high')
+# Per 4 livelli usare: LEVEL_LABELS = ('very_low', 'neutral', 'high', 'very_high')
+
+# Metodo calcolo soglie adattive
+#   'quartile' → Q1/Q3 empirici ± 1.5·IQR  (Tukey fences sui percentili reali)
+#                RACCOMANDATO per distribuzioni asimmetriche
+#   'sigma'    → mean ± 0.5σ / ± 1.5σ  (sconsigliato: σ distorta dagli outlier)
+ADAPTIVE_THRESHOLD_METHOD = 'quartile'
+
+# Path JSON prodotto da stat_analysis.py (opzione 3).
+# None = fallback automatico a soglie su IQR baseline (sempre disponibile).
+# Dopo aver eseguito stat_analysis.py op.1 poi op.3, impostare il path:
+# es. ADAPTIVE_THRESHOLDS_PATH = "ANALYSIS_CORR/adaptive_thresholds_quartile.json"
+ADAPTIVE_THRESHOLDS_PATH = "ANALYSIS_CORR/adaptive_thresholds_quartile.json"
