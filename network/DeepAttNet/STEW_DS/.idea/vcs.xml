@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="VcsDirectoryMappings">
+    <mapping directory="$PROJECT_DIR$/../../../../.." vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../../../../RECORDER/Unity-Emotiv-Recorder" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../../../../RECORDER/Unity-Emotiv-Recorder/Assets/Plugins/Emotiv-Unity-Plugin" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../../../../RECORDER/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../../../../XR/xr-project" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/../../../../../XR/xr-project/submodules/NextMind" vcs="Git" />
+  </component>
+</project>

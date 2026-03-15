@@ -1,0 +1,92 @@
+{
+    "Markers": [
+        {
+            "deleted": false,
+            "endDatetime": "2026-03-10T10:18:26.555041+01:00",
+            "extras": {
+            },
+            "index": 1,
+            "isInterval": false,
+            "label": "Baseline_Open",
+            "originalEndDatetime": "2026-03-10T10:18:26.556000+01:00",
+            "originalStartDatetime": "2026-03-10T10:16:56.554000+01:00",
+            "port": "Software",
+            "startDatetime": "2026-03-10T10:16:56.557249+01:00",
+            "type": "interval",
+            "uuid": "d039c494-c59d-4987-a5a8-97b96fd89501",
+            "value": "Start"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2026-03-10T10:20:06.560635+01:00",
+            "extras": {
+            },
+            "index": 2,
+            "isInterval": false,
+            "label": "Baseline_Closed",
+            "originalEndDatetime": "2026-03-10T10:20:06.561000+01:00",
+            "originalStartDatetime": "2026-03-10T10:18:36.561000+01:00",
+            "port": "Software",
+            "startDatetime": "2026-03-10T10:18:36.563096+01:00",
+            "type": "interval",
+            "uuid": "7778f1ce-e231-46e0-8135-cf4564242aaf",
+            "value": "Start"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2026-03-10T10:22:46.227721+01:00",
+            "extras": {
+            },
+            "index": 3,
+            "isInterval": false,
+            "label": "Stroop",
+            "originalEndDatetime": "2026-03-10T10:22:46.230000+01:00",
+            "originalStartDatetime": "2026-03-10T10:20:45.470000+01:00",
+            "port": "Software",
+            "startDatetime": "2026-03-10T10:20:45.468991+01:00",
+            "type": "interval",
+            "uuid": "652c78d5-3c00-4355-9240-cf1a18d34011",
+            "value": "Start"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2026-03-10T10:25:57.481891+01:00",
+            "extras": {
+            },
+            "index": 4,
+            "isInterval": false,
+            "label": "SART",
+            "originalEndDatetime": "2026-03-10T10:25:57.479000+01:00",
+            "originalStartDatetime": "2026-03-10T10:23:56.539000+01:00",
+            "port": "Software",
+            "startDatetime": "2026-03-10T10:23:56.536914+01:00",
+            "type": "interval",
+            "uuid": "ba61b91b-9fb0-4266-af5e-72adf1ddc23a",
+            "value": "Start"
+        },
+        {
+            "deleted": false,
+            "endDatetime": "2026-03-10T10:28:52.040363+01:00",
+            "extras": {
+            },
+            "index": 5,
+            "isInterval": false,
+            "label": "Arithmetic",
+            "originalEndDatetime": "2026-03-10T10:28:52.040000+01:00",
+            "originalStartDatetime": "2026-03-10T10:26:50.038000+01:00",
+            "port": "Software",
+            "startDatetime": "2026-03-10T10:26:50.040002+01:00",
+            "type": "interval",
+            "uuid": "8abc51c4-b635-4e84-9cea-cca7e32ba013",
+            "value": "Start"
+        }
+    ],
+    "connectionType": "bluetooth",
+    "exportApp": "com.frads01.cortex-app-noraw",
+    "exportTime": "2026-03-10T10:29:03.287+01:00",
+    "headsetType": "MN8",
+    "mappings": null,
+    "montageType": "UNKNOWN",
+    "recordId": "6112b688-3de8-4af3-9d85-d71ab8d77eaa",
+    "user": "frads01"
+}
