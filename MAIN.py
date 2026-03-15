@@ -2,12 +2,12 @@
 
 from tkinter import Tk, filedialog
 from slugify import slugify
-
-import plotter
-from features import *
-from metrics import *  # include save_data_to_file, save_task_results
-from processing import *
-import plotter_new
+import os, sys
+import modules.plotter as plotter
+import modules.features as features
+import modules.metrics as metrics
+import modules.processing as processing
+import modules.CONSTANTS as cst
 import glob
 
 baseplotter = plotter.BasePlotter()
@@ -131,22 +131,22 @@ def load_files():
 def main():
     # 1. Loading and Initial Preprocessing
     raw_path_edf, markers_path, emotiv_path = load_files()
-    task_raw = load_raw(raw_path_edf)
-    markers = load_markers(markers_path)
-    emotiv_pm = load_emotiv_pm(emotiv_path)
+    task_raw = processing.data_loader.DataManager.load_raw(raw_path_edf)
+    markers = processing.data_loader.DataManager.load_markers(markers_path)
+    emotiv_pm = metrics.load_emotiv_pm(emotiv_path)
 
     fname = raw_path_edf.split("/")[-2]
     save_path = "/".join(raw_path_edf.split("/")[:-1])
 
-    # Filter and montage setup (includes EEG + Performance Metrics)
-    cleaned_raw = filter(task_raw)
-    infos_list, cleaned_raws_list = split_record(cleaned_raw, markers)
+    # Filter and montage setup (includes EEG + Performance StdMetrics)
+    cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
+    infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
 
     if len(cleaned_raws_list) <= 2:
         raise ValueError("Insufficient segments. Required: Open Baseline, Closed Baseline, Tasks.")
 
     # 2. Segment Processing (Baselines and Tasks)
-    cleaned_epochs_list = [epoch_data(seg) for seg in cleaned_raws_list]
+    cleaned_epochs_list = [processing.data_loader.MNEProcessing.epoch_data(seg) for seg in cleaned_raws_list]
 
     # Baseline processing
     baseline_open = {
@@ -161,8 +161,8 @@ def main():
         'epochs': cleaned_epochs_list[1]
     }
 
-    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = calculate_task_data(baseline_open['epochs'], baseline_open['info'])
-    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
+    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = features.calculate_task_data(baseline_open['epochs'], baseline_open['info'])
+    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = features.calculate_task_data(baseline_closed['epochs'], baseline_closed['info'])
 
     for name, data, subfolder in [
         ("baseline_open_bp",           blo_bp,    "baseline_open/bp"),
@@ -170,8 +170,8 @@ def main():
         ("baseline_open_ratio",        blo_ratio, "baseline_open/ratio"),
         ("baseline_open_ratio_stats",  blo_ratio_s, "baseline_open/ratio"),
     ]:
-        save_data_to_file(save_path, subfolder, name, data, "json")
-        save_data_to_file(save_path, subfolder, name, data, "csv")
+        metrics.save_data_to_file(save_path, subfolder, name, data, "json")
+        metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
 
     for name, data, subfolder in [
         ("baseline_closed_bp",          blc_bp,    "baseline_closed/bp"),
@@ -179,8 +179,8 @@ def main():
         ("baseline_closed_ratio",       blc_ratio, "baseline_closed/ratio"),
         ("baseline_closed_ratio_stats", blc_ratio_s, "baseline_closed/ratio"),
     ]:
-        save_data_to_file(save_path, subfolder, name, data, "json")
-        save_data_to_file(save_path, subfolder, name, data, "csv")
+        metrics.save_data_to_file(save_path, subfolder, name, data, "json")
+        metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
 
     match cst.BASELINE_TYPE:
         case "open":
@@ -188,24 +188,26 @@ def main():
         case "closed" | _:
             BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
 
-    metrics = Metrics(BL_BP_STATS, BL_RATIO_STATS)
-    metricplotter = plotter.MetricPlotter(
+    metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
+    metric_plotter = plotter.MetricPlotter(
         bl_bp_stats=BL_BP_STATS,
         bl_ratio_stats=BL_RATIO_STATS
     )
 
     # 3. Task Loop
+    all_task_metrics = {}   # { name_task: t_metrics } — usato per normalize_global
+
     for idx, (info, raw, epochs) in enumerate(zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:])):
         name_task = f"{slugify(info['label'])}"
         print(f"\n---- Processing {info['label']} ----")
 
-        t_bp, t_bp_stats, t_ratio, t_ratio_stats = calculate_task_data(epochs, info)
-        t_vars, t_vars_s = calculate_task_variations_from_baseline(
+        t_bp, t_bp_stats, t_ratio, t_ratio_stats = features.calculate_task_data(epochs, info)
+        t_vars, t_vars_s = features.calculate_task_variations_from_baseline(
             BL_BP_STATS, BL_RATIO_STATS, t_bp, t_ratio)
 
-        t_metrics = metrics.calculate_metrics(t_vars, t_bp, t_ratio, emotiv_pm)
+        t_metrics = metric_obj.calculate_metrics(t_vars, t_vars_s, t_bp, t_ratio, emotiv_pm)
 
-        save_task_results(
+        metrics.save_task_results(
             save_path, name_task,
             t_bp, t_bp_stats,
             t_ratio, t_ratio_stats,
@@ -213,7 +215,29 @@ def main():
             t_metrics
         )
 
+        all_task_metrics[name_task] = t_metrics
         print(f"Export completed for: {name_task}")
+
+    # 4. Normalizzazione globale [0,1] per confronto cross-task / Emotiv / reti
+    # _norm     → per-task (dinamica interna, già salvato in save_task_results)
+    # _norm_global → su tutti i task insieme (scala comune, confrontabile con Emotiv)
+    if all_task_metrics:
+        print("\n---- Global normalization ----")
+
+        # Costruisce bands_by_metric e ratios_by_metric da METRICS_CONFIG
+        bands_by_metric  = {k: v.get('bands',  []) for k, v in cst.METRICS_CONFIG.items()}
+        ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
+
+        all_task_metrics, global_range = metrics.normalize_global(
+            all_task_metrics, bands_by_metric, ratios_by_metric)
+
+        for name_task, t_metrics in all_task_metrics.items():
+            metrics.save_norm_global(save_path, name_task, t_metrics)
+            print(f"  norm_global saved: {name_task}")
+
+        print(f"  Global range computed over {len(all_task_metrics)} task(s):")
+        for (metric_key, dtype, key, ch), (vmin, vmax) in sorted(global_range.items()):
+            print(f"    {metric_key} / {dtype}.{key}.{ch}: [{vmin:.3f}, {vmax:.3f}]")
 
     # Stampa riepilogo settings alla fine
     print_settings_summary()

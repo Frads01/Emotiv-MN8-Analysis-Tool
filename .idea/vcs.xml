@@ -7,7 +7,5 @@
     <mapping directory="$PROJECT_DIR$/../../RECORDER/Unity-Emotiv-Recorder/Assets/Plugins/XCharts" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../XR/xr-project" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/../../XR/xr-project/submodules/NextMind" vcs="Git" />
-    <mapping directory="$PROJECT_DIR$/repos/BandRatios" vcs="Git" />
-    <mapping directory="$PROJECT_DIR$/repos/waveletdenoise" vcs="Git" />
   </component>
 </project>
