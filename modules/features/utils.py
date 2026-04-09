@@ -37,7 +37,7 @@ def _get_stats(data):
     }
 
 
-def _interpolate_missing_epochs(data_list, data_type):
+def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
     """
     Interpola i valori mancanti nelle epoche scartate.
 
@@ -66,6 +66,7 @@ def _interpolate_missing_epochs(data_list, data_type):
         if current_idx in data_dict:
             complete_data.append(data_dict[current_idx])
         else:
+            nan_entry = None
             if data_type == 'bandpower':
                 bands_present = list(data_list[0]['bandpower']['T7'].keys())
                 nan_entry = {
@@ -93,7 +94,8 @@ def _interpolate_missing_epochs(data_list, data_type):
                     }
                 }
 
-            complete_data.append(nan_entry)
+            if nan_entry is not None:
+                complete_data.append(nan_entry)
 
     # Interpola metadati temporali
     timestamps     = pd.Series([e['start_timestamp']     for e in complete_data]).interpolate('linear')
@@ -106,6 +108,20 @@ def _interpolate_missing_epochs(data_list, data_type):
         e['start_timestamp_rel'] = round(float(timestamps_rel.iloc[i]), 6)
         e['tmin']                = round(float(tmin_vals.iloc[i]),      2)
         e['tmax']                = round(float(tmax_vals.iloc[i]),      2)
+
+    # Metadati PM passivi: indicizzazione per riga CSV dal primo indice del task.
+    if isinstance(pm_row_ctx, dict):
+        row0 = pm_row_ctx.get('row0')
+        counter_arr = pm_row_ctx.get('counter')
+        timestamp_arr = pm_row_ctx.get('timestamp')
+
+        if row0 is not None and counter_arr is not None and timestamp_arr is not None:
+            max_len = min(len(counter_arr), len(timestamp_arr))
+            for e in complete_data:
+                row_idx = int(row0) + int(e['epoch_idx']) * cst.STEP_SAMPLES
+                if 0 <= row_idx < max_len:
+                    e['csv_counter'] = int(counter_arr[row_idx])
+                    e['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
 
     # Interpola valori specifici
     if data_type == 'bandpower':
@@ -141,7 +157,7 @@ def _interpolate_missing_epochs(data_list, data_type):
     return complete_data
 
 
-def calculate_task_data(epochs, info):
+def calculate_task_data(epochs, info, pm_row_ctx=None):
     """
     Calcola bandpower e ratio per tutte le epoche.
 
@@ -150,6 +166,20 @@ def calculate_task_data(epochs, info):
     """
     bp, ratio = [], []
 
+    if pm_row_ctx is None and isinstance(info, dict):
+        pm_row_ctx = info.get('pm_row_ctx')
+
+    row0 = None
+    counter_arr = None
+    timestamp_arr = None
+    max_len = 0
+    if isinstance(pm_row_ctx, dict):
+        row0 = pm_row_ctx.get('row0')
+        counter_arr = pm_row_ctx.get('counter')
+        timestamp_arr = pm_row_ctx.get('timestamp')
+        if row0 is not None and counter_arr is not None and timestamp_arr is not None:
+            max_len = min(len(counter_arr), len(timestamp_arr))
+
     events = epochs.events
     sfreq  = epochs.info['sfreq']
 
@@ -157,26 +187,29 @@ def calculate_task_data(epochs, info):
 
     for i, epoch in enumerate(epochs):
         event_time_sec = events[i, 0] / sfreq
+        epoch_idx = int(epochs.selection[i])
 
         meta = {
-            'epoch_idx':           int(epochs.selection[i]),
+            'epoch_idx':           epoch_idx,
             'start_timestamp':     round(float(info['start_timestamp']) + event_time_sec, 6),
             'start_timestamp_rel': round(float(info['tmin']) + event_time_sec, 6),
             'tmin':                round(event_time_sec - cst.EPOCH_SEC, 2),
             'tmax':                round(event_time_sec, 2),
         }
 
+        if row0 is not None and counter_arr is not None and timestamp_arr is not None:
+            row_idx = int(row0) + epoch_idx * cst.STEP_SAMPLES
+            if 0 <= row_idx < max_len:
+                meta['csv_counter'] = int(counter_arr[row_idx])
+                meta['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
+
         # epoch ha shape (1, n_channels, n_times) → squeeze a (n_channels, n_times)
         data_2d = epoch.squeeze(0) if epoch.ndim == 3 else epoch
 
-        # ---- PSD Welch via MNE ----
-        spec = PSD().calculate_welch_psd(epochs[i])
-        psd_data, _ = spec.get_data(return_freqs=True)
-
         # ---- Bandpower: calcola potenza assoluta (e relativa se richiesto) ----
         # bp_all_data = { 'T7': { band: float, [band+'_rel': float] }, 'T8': { ... } }
-        # Contiene sempre la potenza assoluta; se USE_RELATIVE_POWER=True contiene anche '_rel'
-        bp_all_data = Bandpower.calculate_task_bp(data_2d, sfreq, is_relative=cst.USE_RELATIVE_POWER)
+        # Contiene sempre la potenza assoluta; se GET_RELATIVE_POWER=True contiene anche '_rel'
+        bp_all_data = Bandpower().calculate_task_bandpowers(data_2d, sfreq)
 
         # Formato output pubblico: salva tutti i dati calcolati
         bp.append({
@@ -190,6 +223,7 @@ def calculate_task_data(epochs, info):
             b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
             for b in cst.BANDS
         }
+
         ratio.append({
             **meta,
             'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)
@@ -197,8 +231,8 @@ def calculate_task_data(epochs, info):
 
     # Interpolazione epoche mancanti
     if cst.INTERPOLATE_MISSING_EPOCHS:
-        bp      = _interpolate_missing_epochs(bp,      'bandpower')
-        ratio   = _interpolate_missing_epochs(ratio,   'ratios')
+        bp      = _interpolate_missing_epochs(bp,      'bandpower', pm_row_ctx)
+        ratio   = _interpolate_missing_epochs(ratio,   'ratios', pm_row_ctx)
 
     # ---- Statistiche BP ----
     bp_stats = {'T7': {}, 'T8': {}}
@@ -208,7 +242,7 @@ def calculate_task_data(epochs, info):
             bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
 
         # Statistiche per bande relative (se presenti)
-        if cst.USE_RELATIVE_POWER:
+        if getattr(cst, 'GET_RELATIVE_POWER', False):
             for b in cst.BANDS.keys():
                 rel_key = b + '_rel'
                 if rel_key in bp[0]['bandpower'][ch]:
@@ -239,34 +273,21 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
         for ch in ['T7', 'T8']:
             for band in cst.BANDS.keys():
                 epoch_var['bp'][ch][band] = Variations().calculate_variation(
-                    baseline_mean=baseline_bp_stats[ch][band]['median'],
+                    baseline_m=baseline_bp_stats[ch][band]['median'],
                     current_value=epoch_bp['bandpower'][ch][band],
-                    baseline_std=baseline_bp_stats[ch][band]['std'],
-                    is_log=cst.IS_LOG,
-                    is_std=cst.USE_STD_FOR_VARIATION,
+                    baseline_s=baseline_bp_stats[ch][band]['std'],
+                    get_log_variation=cst.USE_LOG_FOR_VARIATION,
+                    get_std_variation=cst.USE_STD_FOR_VARIATION,
                 )
-
-            # Calcola variazioni per bande relative se presenti
-            if cst.USE_RELATIVE_POWER:
-                for band in cst.BANDS.keys():
-                    rel_key = band + '_rel'
-                    if rel_key in epoch_bp['bandpower'][ch] and rel_key in baseline_bp_stats[ch]:
-                        epoch_var['bp'][ch][rel_key] = Variations().calculate_variation(
-                            baseline_mean=baseline_bp_stats[ch][rel_key]['median'],
-                            current_value=epoch_bp['bandpower'][ch][rel_key],
-                            baseline_std=baseline_bp_stats[ch][rel_key]['std'],
-                            is_log=cst.IS_LOG,
-                            is_std=cst.USE_STD_FOR_VARIATION,
-                        )
 
         for ch in ['T7', 'T8', 'avg']:
             for r in cst.RATIOS.keys():
                 if not (r == 'aa' and ch in ('T7', 'T8')):
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
-                        baseline_mean=baseline_ratio_stats[ch][r]['median'],
+                        baseline_m=baseline_ratio_stats[ch][r]['median'],
                         current_value=epoch_ratio['ratios'][r][ch],
-                        baseline_std=baseline_ratio_stats[ch][r]['std'],
-                        is_std=cst.USE_STD_FOR_VARIATION,
+                        baseline_s=baseline_ratio_stats[ch][r]['std'],
+                        get_std_variation=cst.USE_STD_FOR_VARIATION,
                     )
 
         task_variations.append(epoch_var)
@@ -282,14 +303,6 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
             if band in task_variations[0]['bp'][ch]:
                 vals = [e['bp'][ch][band] for e in task_variations]
                 task_variations_stats['bp'][ch][band] = _get_stats(vals)
-
-        # Statistiche per bande relative se presenti
-        if cst.USE_RELATIVE_POWER:
-            for band in cst.BANDS.keys():
-                rel_key = band + '_rel'
-                if rel_key in task_variations[0]['bp'][ch]:
-                    vals = [e['bp'][ch][rel_key] for e in task_variations]
-                    task_variations_stats['bp'][ch][rel_key] = _get_stats(vals)
 
     for ch in ['T7', 'T8', 'avg']:
         for r in cst.RATIOS.keys():

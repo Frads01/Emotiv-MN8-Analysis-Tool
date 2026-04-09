@@ -12,6 +12,7 @@ from .. import CONSTANTS as cst
 from .data_loader import DataManager
 from .mne_processing import MNEProcessing
 from .emotiv_processing import EmotivProcessing
+from .validator import verify_signal_integrity
 
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 

@@ -1,67 +1,73 @@
 from . import *
-
-# ---------------------------------------------------------------------------
-# Configurazione livelli cognitivi
-# ---------------------------------------------------------------------------
-_LEVEL_COLORS = {
-    'very_low':  '#2980b9',
-    'low':       '#85c1e9',
-    'neutral':   '#95a5a6',
-    'high':      '#f39c12',
-    'very_high': '#e74c3c',
-}
-_LEVEL_LABELS = {
-    'very_low':  'Molto basso',
-    'low':       'Basso',
-    'neutral':   'Neutro',
-    'high':      'Elevato',
-    'very_high': 'Molto elevato',
-}
-_LEVEL_ORDER = ['very_low', 'low', 'neutral', 'high', 'very_high']
+import glob
 
 
-# ---------------------------------------------------------------------------
-# Cache soglie adattive
-# ---------------------------------------------------------------------------
-_ADAPTIVE_THRESHOLDS_CACHE: dict | None = None
-
-
-def _load_adaptive_thresholds(base_dir=None) -> dict | None:
+def _load_adaptive_thresholds(base_dir=None, task_name=None, metric_name=None) -> dict | None:
     """
-    Carica soglie adattive con fallback progressivo:
-      1. ADAPTIVE_THRESHOLDS_PATH da CONSTANTS (metodo quartile, default)
-      2. Stesso path con 'quartile' sostituito da 'tukey'
-      3. None → _draw_threshold_lines userà IQR_baseline × LEVEL_THRESHOLDS
-    """
-    global _ADAPTIVE_THRESHOLDS_CACHE
-    if _ADAPTIVE_THRESHOLDS_CACHE is not None:
-        return _ADAPTIVE_THRESHOLDS_CACHE
+    Carica il file soglie adattive.
 
-    base_path = getattr(cst, "ADAPTIVE_THRESHOLDS_PATH", None)
-    if base_path is None:
+    Modalita task-specific (preferita):
+      <base_dir>/THRESHOLDS/<task>/adaptive_thresholds_<task>_<metric>.json
+
+    Modalita legacy (fallback, solo se task/metric non specificati):
+      <base_dir>/ANALYSIS_CORR/adaptive_thresholds_*.json
+
+    Priorità file:
+      1) adaptive_thresholds_quartile.json
+      2) adaptive_thresholds_tukey.json
+      3) qualsiasi altro adaptive_thresholds_*.json
+
+    Se il file non esiste, ritorna None e il plotter userà i percentili
+    della serie corrente come fallback.
+    """
+    if not base_dir:
         return None
 
-    # Candidati in ordine di priorità
-    candidates = [base_path]
-    if 'quartile' in base_path:
-        candidates.append(base_path.replace('quartile', 'tukey'))
-    elif 'tukey' in base_path:
-        candidates.append(base_path.replace('tukey', 'quartile'))
+    # 1) Task/metric specifico in THRESHOLDS
+    if task_name and metric_name:
+        t_name = str(task_name).strip().lower()
+        m_name = str(metric_name).strip().lower()
+        fpath = os.path.join(
+            base_dir,
+            'THRESHOLDS',
+            t_name,
+            f'adaptive_thresholds_{t_name}_{m_name}.json',
+        )
+        if os.path.isfile(fpath):
+            try:
+                with open(fpath, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                print(f"[plotter] Soglie task-specific caricate: {os.path.basename(fpath)}")
+                return data
+            except Exception as e:
+                print(f"[plotter] Errore caricamento {fpath}: {e}")
+                return None
+        return None
 
-    for path in candidates:
-        full_path = os.path.join(base_dir, path) if base_dir else path
+    # 2) Fallback legacy in ANALYSIS_CORR
+    corr_dir = os.path.join(base_dir, 'ANALYSIS_CORR')
+    if not os.path.isdir(corr_dir):
+        return None
+
+    candidates = [
+        os.path.join(corr_dir, 'adaptive_thresholds_quartile.json'),
+        os.path.join(corr_dir, 'adaptive_thresholds_tukey.json'),
+    ]
+    for p in glob.glob(os.path.join(corr_dir, 'adaptive_thresholds_*.json')):
+        if p not in candidates:
+            candidates.append(p)
+
+    for full_path in candidates:
         if not os.path.isfile(full_path):
             continue
         try:
-            with open(full_path, "r") as f:
-                _ADAPTIVE_THRESHOLDS_CACHE = json.load(f)
-            print(f"[plotter] Soglie adattive caricate ({os.path.basename(full_path)}): "
-                  f"{len(_ADAPTIVE_THRESHOLDS_CACHE)} metriche")
-            return _ADAPTIVE_THRESHOLDS_CACHE
+            with open(full_path, 'r') as f:
+                data = json.load(f)
+            print(f"[plotter] Soglie adattive caricate: {os.path.basename(full_path)} ({len(data)} metriche)")
+            return data
         except Exception as e:
             print(f"[plotter] Errore caricamento {full_path}: {e}")
 
-    print(f"[plotter] Nessun file soglie adattive trovato — fallback IQR baseline")
     return None
 
 
@@ -87,16 +93,70 @@ def _get_metric_labels(metric_key):
     return _METRIC_LEVEL_LABELS.get(metric_key.lower(), _DEFAULT_LEVEL_LABELS)
 
 
-def _draw_threshold_lines(ax, metric_key=None, series=None):
+def _entry_to_thresholds(entry: dict) -> list[float] | None:
+    """Estrae le 4 soglie standard da una entry JSON già nella scala del grafico."""
+    if not isinstance(entry, dict):
+        return None
+    required = ('low', 'mid_low', 'mid_high', 'high')
+    if any(k not in entry for k in required):
+        return None
+    return [float(entry[k]) for k in required]
+
+
+def _get_adaptive_thresh_vals(adaptive_thresholds: dict, metric_key: str) -> list[float] | None:
+    """
+    Cerca il metric_key nel dizionario delle soglie adattive e restituisce
+    [low, mid_low, mid_high, high] nella stessa scala del file metrica.
+
+    Strategia di lookup (in ordine):
+      1. Chiave diretta  (es. 'bar', 'tli')
+      2. Media T7+T8     (es. 'betaH' → 'betaH_T7' + 'betaH_T8')
+      3. Solo T7 o T8 se l'altra manca
+    """
+    if not adaptive_thresholds or not metric_key:
+        return None
+
+    key_lower = metric_key.lower()
+
+    # 1. Chiave diretta (es. ratio avg: 'bar', 'tli', 'ei')
+    if key_lower in adaptive_thresholds:
+        return _entry_to_thresholds(adaptive_thresholds[key_lower])
+
+    # 2. Cerca versioni case-sensitive (la chiave JSON potrebbe essere 'betaH' vs 'betah')
+    for k in adaptive_thresholds:
+        if k.lower() == key_lower:
+            return _entry_to_thresholds(adaptive_thresholds[k])
+
+    # 3. Cerca {key}_T7 e {key}_T8 (per le bande per canale)
+    t7_entry, t8_entry = None, None
+    for k, v in adaptive_thresholds.items():
+        kl = k.lower()
+        if kl == f'{key_lower}_t7':
+            t7_entry = v
+        elif kl == f'{key_lower}_t8':
+            t8_entry = v
+
+    if t7_entry and t8_entry:
+        t7_vals = _entry_to_thresholds(t7_entry)
+        t8_vals = _entry_to_thresholds(t8_entry)
+        if t7_vals is not None and t8_vals is not None:
+            return [float((a + b) / 2.0) for a, b in zip(t7_vals, t8_vals)]
+    elif t7_entry:
+        return _entry_to_thresholds(t7_entry)
+    elif t8_entry:
+        return _entry_to_thresholds(t8_entry)
+
+    return None
+
+
+def _draw_threshold_lines(ax, metric_key=None, series=None, adaptive_thresholds=None, data_type='ratio'):
     """
     Disegna soglie di threshold sull'asse Y e aggiunge label contestuali
     sull'asse Y secondario (destra).
 
     Priorità soglie:
-      1. JSON adattivo (compute_adaptive_thresholds) — solo metriche significative
-      2. IQR baseline × LEVEL_THRESHOLDS — fallback se iqr_baseline noto
-      3. LEVEL_THRESHOLDS fissi in unità % change — se IQR non disponibile
-      4. Niente — se LEVEL_THRESHOLDS non definito in CONSTANTS
+      1. adaptive_thresholds dict (da adaptive_thresholds_*.json del soggetto)
+      2. Percentili P10/P25/P75/P90 della serie corrente (fallback)
 
     Label (asse destro):
       Letti da LEVEL_LABELS in CONSTANTS.py se definiti, altrimenti da
@@ -104,17 +164,29 @@ def _draw_threshold_lines(ax, metric_key=None, series=None):
       Numero label deve essere len(soglie) + 1.
     """
     # --- Soglie ---
-    if series is None or len(series.dropna()) < 4:
+    thresh_vals = None
+
+    # 1. Tenta soglie adattive da JSON soggetto
+    if adaptive_thresholds is not None and metric_key:
+        thresh_vals = _get_adaptive_thresh_vals(adaptive_thresholds, metric_key)
+
+    # 2. Fallback: percentili della serie corrente
+    if thresh_vals is None:
+        if series is None or len(series.dropna()) < 4:
+            return
+        thresh_vals = [
+            float(np.percentile(series.dropna(), 10)),
+            float(np.percentile(series.dropna(), 25)),
+            float(np.percentile(series.dropna(), 75)),
+            float(np.percentile(series.dropna(), 90)),
+        ]
+
+    # Guard: non dovrebbe mai essere None qui, ma per sicurezza
+    if thresh_vals is None:
         return
+    thresh_vals_f: list[float] = [float(v) for v in thresh_vals]
 
-    thresh_vals = [
-        float(np.percentile(series.dropna(), 10)),
-        float(np.percentile(series.dropna(), 25)),
-        float(np.percentile(series.dropna(), 75)),
-        float(np.percentile(series.dropna(), 90)),
-    ]
-
-    n_thresh = len(thresh_vals)
+    n_thresh = len(thresh_vals_f)
 
     # --- Label ---
     # Priorità: CONSTANTS.LEVEL_LABELS → _METRIC_LEVEL_LABELS → _DEFAULT_LEVEL_LABELS
@@ -136,14 +208,14 @@ def _draw_threshold_lines(ax, metric_key=None, series=None):
     label_colors  = _palette[:n_thresh + 1]
 
     # --- Disegno linee soglia ---
-    for y_val, color in zip(thresh_vals, thresh_colors):
+    for y_val, color in zip(thresh_vals_f, thresh_colors):
         ax.axhline(y_val, color=color, linestyle="--", linewidth=0.9, alpha=0.55, zorder=1)
 
     # --- Asse Y secondario con label posizionati al centro di ogni zona ---
     # Zona i = [thresh_vals[i-1], thresh_vals[i]]  (con bordi estesi per prima/ultima)
-    extended = ([thresh_vals[0] - abs(thresh_vals[1] - thresh_vals[0]) * 0.6]
-                + list(thresh_vals)
-                + [thresh_vals[-1] + abs(thresh_vals[-1] - thresh_vals[-2]) * 0.6])
+    extended = ([thresh_vals_f[0] - abs(thresh_vals_f[1] - thresh_vals_f[0]) * 0.6]
+                + list(thresh_vals_f)
+                + [thresh_vals_f[-1] + abs(thresh_vals_f[-1] - thresh_vals_f[-2]) * 0.6])
     tick_positions = [(extended[i] + extended[i + 1]) / 2 for i in range(len(extended) - 1)]
 
     ax_r = ax.secondary_yaxis("right")
@@ -223,12 +295,23 @@ def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INT
 # ---------------------------------------------------------------------------
 
 def _variation_unit_label(data_type='bp'):
-    """Etichetta asse Y coerente con PLOT_SCALE e le costanti correnti."""
-    plot_scale = getattr(cst, 'PLOT_SCALE', 'percent')
-    if getattr(cst, 'IS_LOG', False) and data_type == 'bp':
+    """
+    Etichetta asse Y coerente con la scala effettivamente usata in std_metrics.py.
+
+    Priorità:
+      1. USE_LOG_FOR_VARIATION (solo bp)  → 'Variation (dB)'
+      2. USE_STD_FOR_VARIATION             → 'Variation (Z-score vs baseline)'
+      3. IS_ROBUST_SCALING=True            → 'Robust scale (IQR units, task)'
+         con annotazione clip se CLIP_OUTLIERS=True
+      4. Fallback                          → 'Variation (% vs baseline)'
+    """
+    if getattr(cst, 'USE_LOG_FOR_VARIATION', False) and data_type == 'bp':
         return 'Variation (dB)'
     if getattr(cst, 'USE_STD_FOR_VARIATION', False):
         return 'Variation (Z-score vs baseline)'
-    if plot_scale == 'rscale':
-        return 'Robust scale (IQR units vs baseline)'
+    if getattr(cst, 'IS_ROBUST_SCALING', False):
+        if getattr(cst, 'CLIP_OUTLIERS', False):
+            clip_val = getattr(cst, 'ROBUST_CLIP_IQR', 3.0)
+            return f'Robust scale [+-{clip_val:.0f} IQR task]'
+        return 'Robust scale (IQR units, task)'
     return 'Variation (% vs baseline)'

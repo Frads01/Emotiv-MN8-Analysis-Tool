@@ -133,36 +133,42 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
+# Calcolo bandpower (potenza relativa)
+#   True: potenza assoluta + relativa
+#   False: potenza assoluta
+GET_RELATIVE_POWER = True
+
+# Calcolo bandpower (logaritmica)
+#   True: potenza assoluta lineare + logaritmica
+#   False: potenza assoluta lineare
+GET_LOG_POWER = False
+
 # Uso standardizzazione per variazione
 #   True: usa std
 #   False: usa percentuale
 USE_STD_FOR_VARIATION = False
 
-# Clipping outlier nel robust scaling
-#   True:  clip a ±ROBUST_CLIP_IQR unità di IQR dopo lo scaling
-#   False: nessun clip (valori estremi preservati)
-CLIP_OUTLIERS     = False
-ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTLIERS=True)
-
-# Se True: il file principale delle metriche contiene % change grezze
-#           e _norm/_norm_global sono minmax su quelle.
-# Se False: il file principale contiene robust-scaled (x - median_var) / iqr_var
-IS_ROBUST_SCALING = True
-
-# Calcolo bandpower
-#   True: potenza assoluta + relativa
-#   False: potenza assoluta
-USE_RELATIVE_POWER = True
+# Calcolo variazioni
+#   True: Normalizzazione logaritmica
+#   False: Normalizzazione lineare
+USE_LOG_FOR_VARIATION = False
 
 # Calcolo ratios
 #   True: ratio = ratio delle medie di banda per canale
 #   False: ratio = media dei ratios per canale
 USE_BAND_AVG = True
 
-# Calcolo variazioni
-#   True: Normalizzazione logaritmica
-#   False: Normalizzazione lineare
-IS_LOG = False
+# Se False: il file principale delle metriche contiene % change grezze
+#           e _norm/_norm_global sono minmax calcolate su quelle.
+# Se True: il file principale contiene robust-scaled (x - median_var) / iqr_var
+#           e _norm/_norm_global sono minmax calcolate su quelle.
+IS_ROBUST_SCALING = False
+
+# Clipping outlier nel robust scaling
+#   True:  clip a ±ROBUST_CLIP_IQR unità di IQR dopo lo scaling
+#   False: nessun clip (valori estremi preservati)
+CLIP_OUTLIERS     = True
+ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTLIERS=True)
 
 
 # =============================================================================
@@ -172,7 +178,7 @@ IS_LOG = False
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
 SMOOTH_WIN_SECS = 5                              # Finestra smoothing (secondi)
 SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC) # Finestra smoothing (epoche)
-SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
+SMOOTH_MODE = "savgol"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
 
 
@@ -209,23 +215,3 @@ PLOT_CORRELATION = False
 
 # Soglia di significatività per i test statistici (Wilcoxon, Shapiro, ecc.)
 STAT_ALPHA = 0.05
-
-# ---------------------------------------------------------------------------
-# SOGLIE DI DISCRETIZZAZIONE PER I GRAFICI
-# ---------------------------------------------------------------------------
-# Definisce i cut-off per i livelli cognitivi sui grafici delle variazioni.
-# Espressi in unità IQR_baseline (dopo robust scaling) oppure Z-score
-# (dopo robust scaling con IQR baseline).
-#
-# Il numero di valori determina il numero di zone (livelli = len + 1):
-#   2 soglie → 3 livelli: low | neutral | high
-#   4 soglie → 5 livelli: very_low | low | neutral | high | very_high  ← default
-#
-# Con robust scaling [0,1] le soglie corrispondono a:
-#   (valore + 3) / 6  → es. -1.5 IQR = 0.25, +1.5 IQR = 0.75
-
-# Label corrispondenti (len = len(LEVEL_THRESHOLDS) + 1)
-# Per 5 livelli:
-LEVEL_LABELS = ('very_low', 'low', 'neutral', 'high', 'very_high')
-# Per 3 livelli usare: LEVEL_LABELS = ('low', 'neutral', 'high')
-# Per 4 livelli usare: LEVEL_LABELS = ('very_low', 'neutral', 'high', 'very_high')

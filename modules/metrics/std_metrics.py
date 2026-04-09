@@ -5,150 +5,75 @@ from ..plotter import BasePlotter
 
 class StdMetrics:
     def __init__(self, bl_bp_stats, bl_ratio_stats):
+        """
+        Inizializza l'oggetto StdMetrics con le statistiche della baseline.
+        
+        Args:
+            bl_bp_stats (dict): Statistiche della potenza di banda (BP) in baseline.
+            bl_ratio_stats (dict): Statistiche dei ratio in baseline.
+        """
         self.baseline_bandpower_data = bl_bp_stats
         self.baseline_ratio_data = bl_ratio_stats
 
         self.emotivScaler = EmotivScaler()  # usato per compare_with_emotiv_metric
 
-    def calculate_metrics(self, task_vars, task_vars_stats, task_bp, task_ratios, emotiv_pm=None):
+    def calculate_raw_metrics(self, task_vars):
         """
-        Calcola le metriche finali producendo DUE strutture dati distinte per metrica:
-
-        1. `<key>`      → variazioni robust-scaled sulla baseline:
-                          x_robust = clip((x - bl_median) / bl_iqr, -3, 3)
-                          Valore 0.0 = mediana baseline, ±0.5 = quartili baseline.
-                          Unità: multipli di IQR_baseline (robusto, asimmetria-safe).
-
-        2. `<key>_norm` → variazioni robust-scaled poi mappate su [0, 1]:
-                          x_01 = (x_robust + 3) / 6
-                          Valore 0.5 = mediana baseline.
-                          Confrontabile con Emotiv PM scaled e output reti.
-
-        Returns
-        -------
-        dict con chiavi '<metric_key>' (robust) e '<metric_key>_norm' ([0,1])
+        Calcola le metriche cognitive finali per un task.
+        In questa fase produce SOLO variazioni raw (eventualmente smoothate).
+        Robust scaling e normalizzazione [0,1] vengono applicate globalmente dopo.
         """
         results = {}
 
         for metric_key, config in cst.METRICS_CONFIG.items():
-            bands_involved  = config['bands']
+            bands_involved = config['bands']
             ratios_involved = config['ratios']
-            metric_data     = []
+            metric_data = []
 
-            # --- 1. Raccolta variazioni % change grezze ---
-            self.extract_variations(metric_data, bands_involved,
-                                    ratios_involved, task_vars)
+            # 1) Estrazione raw variations
+            self.extract_variations(metric_data, bands_involved, ratios_involved, task_vars)
 
-            # --- 2. Smoothing (su valori % change) ---
+            # 2) Smoothing
             self.smooth_variations(metric_data, bands_involved, ratios_involved)
 
-            # --- 3. Scaling: robust (IS_ROBUST_SCALING=True) o % change grezzo (False)
-            if getattr(cst, 'IS_ROBUST_SCALING', False):
-                self.robust_scale_variations(metric_data, bands_involved, ratios_involved, task_vars_stats)
-
-            # --- 4. Normalizzazione [0,1] per-task
-            self.normalize_to_01(metric_data, bands_involved, ratios_involved,
-                                 task_vars_stats, use_robust=getattr(cst, 'IS_ROBUST_SCALING', False))
-
-            # --- 5. Plot ---
-            self.plot_single_data(metric_data, metric_key,
-                                  bands_involved, ratios_involved)
-
-            # --- 6. Costruzione output separati ---
-            scaled_list = []
-            norm_list   = []
-
+            # 3) Output raw-only
+            raw_list = []
             for data in metric_data:
                 info = data['info']
+                raw_entry = {
+                    **info,
+                    'variations': {
+                        'bp': {
+                            band: {ch: data['variations']['bp'][band].get(ch) for ch in ['T7', 'T8']}
+                            for band in bands_involved
+                        },
+                        'ratio': {
+                            ratio: {ch: data['variations']['ratio'][ratio].get(ch) for ch in ['T7', 'T8', 'avg']}
+                            for ratio in ratios_involved
+                        },
+                    }
+                }
+                raw_list.append(raw_entry)
 
-                # Output 1: robust-scaled (unità IQR_baseline)
-                _key = '_robust' if getattr(cst, 'IS_ROBUST_SCALING', False) else ''
-                scaled_entry = {**info, 'variations': {
-                    'bp': {
-                        band: {ch: data['variations']['bp'][band].get(f'{ch}{_key}' if _key else ch)
-                               for ch in ['T7', 'T8']}
-                        for band in bands_involved
-                    },
-                    'ratio': {
-                        ratio: {ch: data['variations']['ratio'][ratio].get(f'{ch}{_key}' if _key else ch)
-                                for ch in ['T7', 'T8', 'avg']}
-                        for ratio in ratios_involved
-                    },
-                }}
-                scaled_list.append(scaled_entry)
-
-                # Output 2: normalizzato [0,1]
-                norm_entry = {**info, 'variations': {
-                    'bp': {
-                        band: {ch: data['variations']['bp'][band].get(f'{ch}_norm')
-                               for ch in ['T7', 'T8']}
-                        for band in bands_involved
-                    },
-                    'ratio': {
-                        ratio: {ch: data['variations']['ratio'][ratio].get(f'{ch}_norm')
-                                for ch in ['T7', 'T8', 'avg']}
-                        for ratio in ratios_involved
-                    },
-                }}
-                norm_list.append(norm_entry)
-
-            results[metric_key]           = scaled_list  # robust-scaled
-            results[f"{metric_key}_norm"] = norm_list    # [0, 1]
+            results[metric_key] = raw_list
 
         return results
 
-    def plot_single_data(self, metric_data: list[Any], metric_key: str,
-                         bands_involved: list[str] | str, ratios_involved: list[str] | str,
-                         fill_rejected: bool = True):
-        plotter = BasePlotter()
-
-        # Ricostruisci i dati nel formato atteso dal plotter
-        processed_bp = []
-        processed_ratios = []
-        processed_entropy = []
-
-        for epoch in metric_data:
-            # 1. Variazioni Bandpower
-            bp_entry = {
-                **epoch['info'],
-                'bandpower': {
-                    'T7': {},
-                    'T8': {}
-                }
-            }
-
-            for band in bands_involved:
-                if band in epoch['variations']['bp']:
-                    bp_entry['bandpower']['T7'][band] = epoch['variations']['bp'][band]['T7']
-                    bp_entry['bandpower']['T8'][band] = epoch['variations']['bp'][band]['T8']
-
-            processed_bp.append(bp_entry)
-
-            # 2. Variazioni Ratio
-            ratio_entry = {
-                **epoch['info'],
-                'ratios': {}
-            }
-
-            for ratio in ratios_involved:
-                if ratio in epoch['variations']['ratio']:
-                    ratio_entry['ratios'][ratio] = epoch['variations']['ratio'][ratio]
-
-            processed_ratios.append(ratio_entry)
-
-        # Plot delle variazioni usando un unico metodo
-        plotter.plot_variations(
-            bp_results=processed_bp if processed_bp else None,
-            ratio_results=processed_ratios if processed_ratios else None,
-            task_name=f"{metric_key}_processed",
-            bands_filter=bands_involved,
-            ratios_filter=ratios_involved
-        )
 
     ### Main Methods ###
 
+
     def extract_variations(self, metric_data, bands_involved,
                            ratios_involved, task_vars):
+        """
+        Estrae le variazioni rilevanti per una metrica cognitiva dai dati del task.
+        
+        Args:
+            metric_data (list): Lista in cui appendere i dati estratti.
+            bands_involved (list): Bande richieste dalla metrica.
+            ratios_involved (list): Ratio richiesti dalla metrica.
+            task_vars (list): Variazioni calcolate per tutte le bande/ratio.
+        """
 
         for epoch_vars in task_vars:
 
@@ -181,6 +106,8 @@ class StdMetrics:
                     'start_timestamp_rel': epoch_vars['start_timestamp_rel'],
                     'tmin': epoch_vars['tmin'],
                     'tmax': epoch_vars['tmax'],
+                    **({'csv_counter': epoch_vars['csv_counter']} if 'csv_counter' in epoch_vars else {}),
+                    **({'csv_timestamp': epoch_vars['csv_timestamp']} if 'csv_timestamp' in epoch_vars else {}),
                 },
                 'variations': {
                     'bp': bp_vars_extracted,
@@ -189,6 +116,15 @@ class StdMetrics:
             })
 
     def smooth_variations(self, metric_data, bands_involved, ratios_involved):
+        """
+        Applica lo smoothing (SMA, EMA, Median, SavGol o Lowess) alle variazioni.
+        Il metodo di smoothing è configurato in CONSTANTS.py.
+        
+        Args:
+            metric_data (list): Dati della metrica per epoca.
+            bands_involved (list): Bande da filtrare.
+            ratios_involved (list): Ratio da filtrare.
+        """
         if cst.SMOOTH_DATA and len(metric_data) > 0:
             def apply_smoothing(extract_path_func, assign_path_func, keys, channels):
                 for key in keys:
@@ -219,128 +155,23 @@ class StdMetrics:
             )
 
 
-    def robust_scale_variations(self, metric_data, bands_involved, ratios_involved, task_vars_stats):
-        """
-        Normalizzazione delle variazioni % change usando le stats delle variazioni stesse.
-
-        Formula:
-            x_norm = (x - median_var) / iqr_var
-
-        Dove median_var e iqr_var sono calcolati sulle variazioni % change del task
-        (task_vars_stats), non sui valori raw della baseline. Questo è corretto perché
-        x è già una variazione % change e le sue stats devono essere omogenee.
-
-        Clipping (CLIP_OUTLIERS in CONSTANTS.py):
-          Se True: clip a ±ROBUST_CLIP_IQR dopo la normalizzazione.
-          Se False (default): valori preservati interamente.
-        """
-        do_clip  = getattr(cst, 'CLIP_OUTLIERS', False)
-        clip_val = getattr(cst, 'ROBUST_CLIP_IQR', 3.0)
-
-        def _scale(val, var_stats):
-            if val is None or (isinstance(val, float) and np.isnan(val)):
-                return np.nan
-            median = var_stats.get('median', np.nan)
-            iqr    = var_stats.get('iqr',    np.nan)
-            if np.isnan(median) or np.isnan(iqr) or iqr < 1e-9:
-                return np.nan
-            robust = (val - median) / iqr
-            if do_clip:
-                robust = float(np.clip(robust, -clip_val, clip_val))
-            return float(robust)
-
-        for epoch in metric_data:
-            # BP
-            for band in bands_involved:
-                bp = epoch['variations']['bp'].get(band, {})
-                for ch in ['T7', 'T8']:
-                    stats = task_vars_stats.get('bp', {}).get(ch, {}).get(band, {})
-                    bp[f'{ch}_robust'] = _scale(bp.get(ch), stats)
-
-            # Ratio
-            for ratio in ratios_involved:
-                rt = epoch['variations']['ratio'].get(ratio, {})
-                for ch in ['T7', 'T8']:
-                    stats = task_vars_stats.get('ratio', {}).get(ch, {}).get(ratio, {})
-                    rt[f'{ch}_robust'] = _scale(rt.get(ch), stats)
-                # avg: usa stats avg direttamente
-                stats_avg = task_vars_stats.get('ratio', {}).get('avg', {}).get(ratio, {})
-                rt['avg_robust'] = _scale(rt.get('avg'), stats_avg)
-
-    def normalize_to_01(self, metric_data, bands_involved, ratios_involved, task_vars_stats=None, use_robust=False):
-        """
-        Mappa i valori robust-scaled su [0, 1].
-
-        Se CLIP_OUTLIERS=True (range fisso ±ROBUST_CLIP_IQR):
-            x_01 = (x_robust + clip_val) / (2 * clip_val)
-            Proprietà: 0.5 = mediana baseline, 0.25/0.75 = fences di Tukey (con clip_val=3).
-            Range garantito [0, 1] per costruzione.
-
-        Se CLIP_OUTLIERS=False (range adattivo sull'intera sessione):
-            x_01 = (x_robust - min_session) / (max_session - min_session)
-            Proprietà: preserva la forma reale della distribuzione senza perdita.
-            0.5 NON corrisponde necessariamente alla mediana baseline.
-            Range [0, 1] garantito solo per i dati della sessione corrente.
-
-        Legge le chiavi '_robust' prodotte da robust_scale_variations.
-        Scrive le chiavi '_norm' senza sovrascrivere.
-        """
-        do_clip  = getattr(cst, 'CLIP_OUTLIERS', False)
-        clip_val = getattr(cst, 'ROBUST_CLIP_IQR', 3.0)
-
-        if do_clip and use_robust:
-            # Range fisso → mappa lineare diretta
-            def _to_01(v):
-                if v is None or np.isnan(v): return np.nan
-                return float((v + clip_val) / (2 * clip_val))
-
-            for epoch in metric_data:
-                for band in bands_involved:
-                    bp = epoch['variations']['bp'].get(band, {})
-                    for ch in ['T7', 'T8']:
-                        bp[f'{ch}_norm'] = _to_01(bp.get(f'{ch}_robust', np.nan))
-                for ratio in ratios_involved:
-                    rt = epoch['variations']['ratio'].get(ratio, {})
-                    for ch in ['T7', 'T8', 'avg']:
-                        rt[f'{ch}_norm'] = _to_01(rt.get(f'{ch}_robust', np.nan))
-        else:
-            # Range adattivo: calcola min/max sull'intera sessione per metrica
-            _src = '_robust' if use_robust else ''
-
-            def _collect(key_type, key, ch):
-                src_key = f'{ch}{_src}' if _src else ch
-                return [e['variations'][key_type].get(key, {}).get(src_key, np.nan)
-                        for e in metric_data]
-
-            def _minmax_scale(vals):
-                arr = np.array(vals, dtype=float)
-                valid = arr[~np.isnan(arr)]
-                if len(valid) < 2: return arr
-                vmin, vmax = valid.min(), valid.max()
-                if vmax - vmin < 1e-12: return np.full_like(arr, 0.5)
-                scaled = (arr - vmin) / (vmax - vmin)
-                return scaled
-
-            for band in bands_involved:
-                for ch in ['T7', 'T8']:
-                    scaled = _minmax_scale(_collect('bp', band, ch))
-                    for i, epoch in enumerate(metric_data):
-                        v = scaled[i]
-                        epoch['variations']['bp'].get(band, {})[f'{ch}_norm'] =                             float(v) if not np.isnan(v) else np.nan
-
-            for ratio in ratios_involved:
-                for ch in ['T7', 'T8', 'avg']:
-                    scaled = _minmax_scale(_collect('ratio', ratio, ch))
-                    for i, epoch in enumerate(metric_data):
-                        v = scaled[i]
-                        epoch['variations']['ratio'].get(ratio, {})[f'{ch}_norm'] =                             float(v) if not np.isnan(v) else np.nan
-
-
     ### Helper Methods ###
 
 
     def _smooth_data(self, data_series, window_size=cst.SMOOTH_WIN_LEN, smooth_mode=cst.SMOOTH_MODE):
-        """Apply smoothing to the data series."""
+        """
+        Metodo interno per l'applicazione dei filtri di smoothing su una serie temporale (Pandas Series).
+        Gestisce i valori mancanti (NaN) tramite interpolazione temporanea per evitare 
+        artefatti nei filtri di Scipy/Statsmodels, ripristinandoli alla fine.
+        
+        Args:
+            data_series (pd.Series): Serie di dati da filtrare.
+            window_size (int): Lunghezza della finestra di smoothing (in epoche).
+            smooth_mode (str): Algoritmo da utilizzare ('sma', 'ema', 'median', 'savgol', 'lowess').
+            
+        Returns:
+            pd.Series: Serie temporale filtrata.
+        """
         if len(data_series) < window_size:
             return data_series  # Not enough data to smooth
 

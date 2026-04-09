@@ -12,14 +12,14 @@ class Indexes:
     """
 
     @staticmethod
-    def _get_band(bp_dict, band_name):
+    def _get_bandpowers(bp_dict, band_name):
         """Estrae (t7, t8) per una banda dal dizionario pre-calcolato."""
-        return Bandpower.calculate_bandpowers(bp_dict, band_name)
+        return Bandpower.get_bandpowers(bp_dict, band_name)
 
     def calculate_beta_theta_ratio(self, bp_dict):
         """Beta/Theta Ratio (BTR) — associato all'attenzione."""
-        t7_theta, t8_theta = self._get_band(bp_dict, 'theta')
-        t7_beta,  t8_beta  = self._get_band(bp_dict, 'beta')
+        t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
+        t7_beta,  t8_beta  = self._get_bandpowers(bp_dict, 'beta')
 
         btr_t7 = t7_beta / t7_theta
         btr_t8 = t8_beta / t8_theta
@@ -33,8 +33,8 @@ class Indexes:
 
     def calculate_task_load_index(self, bp_dict):
         """Task Load Index (TLI = Theta/Alpha) — carico cognitivo."""
-        t7_theta, t8_theta = self._get_band(bp_dict, 'theta')
-        t7_alpha, t8_alpha = self._get_band(bp_dict, 'alpha')
+        t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
+        t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
 
         tli_t7 = t7_theta / t7_alpha
         tli_t8 = t8_theta / t8_alpha
@@ -48,9 +48,9 @@ class Indexes:
 
     def calculate_engagement_index(self, bp_dict):
         """Engagement Index (EI = BetaH / (Alpha + Theta)) — focus."""
-        t7_theta, t8_theta = self._get_band(bp_dict, 'theta')
-        t7_alpha, t8_alpha = self._get_band(bp_dict, 'alpha')
-        t7_betaH, t8_betaH = self._get_band(bp_dict, 'betaH')
+        t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
+        t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
+        t7_betaH, t8_betaH = self._get_bandpowers(bp_dict, 'betaH')
 
         ei_t7 = t7_betaH / (t7_alpha + t7_theta)
         ei_t8 = t8_betaH / (t8_alpha + t8_theta)
@@ -67,8 +67,8 @@ class Indexes:
 
     def calculate_beta_alpha_ratio(self, bp_dict):
         """Beta/Alpha Ratio (BAR = BetaH/Alpha) — rilassamento."""
-        t7_alpha,  t8_alpha  = self._get_band(bp_dict, 'alpha')
-        t7_betaH,  t8_betaH  = self._get_band(bp_dict, 'betaH')
+        t7_alpha,  t8_alpha  = self._get_bandpowers(bp_dict, 'alpha')
+        t7_betaH,  t8_betaH  = self._get_bandpowers(bp_dict, 'betaH')
 
         bar_t7 = t7_betaH / t7_alpha
         bar_t8 = t8_betaH / t8_alpha
@@ -82,8 +82,11 @@ class Indexes:
 
     def calculate_alpha_asymmetry(self, bp_dict):
         """Alpha Asymmetry (AA = log(AlphaT8) − log(AlphaT7))."""
-        t7_alpha, t8_alpha = self._get_band(bp_dict, 'alpha')
-        aa = float(np.log(t8_alpha) - np.log(t7_alpha))
+        t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
+        if getattr(cst, 'GET_LOG_POWER', False):
+            aa = float(t8_alpha - t7_alpha)
+        else:
+            aa = float(np.log(t8_alpha) - np.log(t7_alpha))
         return {'T7': None, 'T8': None, 'avg': aa}
 
     def calculate_task_ratios(self, bp_dict):

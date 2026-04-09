@@ -1,0 +1,1329 @@
+"""
+inference.py — Inferenza EEG su file EDF / CSV da Emotiv MN8.
+
+Flusso operativo:
+1) seleziona il file EEG e il relativo *_intervalMarker.csv nella stessa cartella;
+2) estrae i segmenti task dai marker (escludendo gli intervalli intermedi);
+3) concatena i task, applica filtro+normalizzazione una sola volta,
+   poi risplitta nei singoli task preprocessati;
+4) esegue inferenza per task con checkpoint PyTorch (.pt) e/o SVM (.pkl);
+5) salva i risultati per task in results/<registrazione>/INFERENCE.
+
+Formato atteso del segnale:
+- Emotiv MN8 con due canali ear-EEG (T7/T8);
+- fs target 128 Hz (ricampionamento automatico se necessario);
+- EDF: cerca T7/T8 per nome, fallback ai primi due canali;
+- CSV/TSV: cerca colonne T7/T8, fallback a prime due colonne numeriche.
+"""
+
+# ── Dipendenze standard ───────────────────────────────────────────────────────
+import os
+import sys
+import glob
+import argparse
+import warnings
+import re
+import builtins
+from datetime import datetime, timezone
+import scipy.signal
+warnings.filterwarnings("ignore")
+
+# ── tkinter (dialog always-on-top) ───────────────────────────────────────────
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+# ── Numerica ─────────────────────────────────────────────────────────────────
+import numpy as np
+from scipy.signal import resample_poly, welch
+
+# ── PyTorch ──────────────────────────────────────────────────────────────────
+import torch
+import torch.nn as nn
+
+# ── Sklearn / Joblib (per SVM) ────────────────────────────────────────────────
+import joblib
+import pandas as pd
+
+# ─────────────────────────────────────────────────────────────────────────────
+# COSTANTI — configurabili
+# ─────────────────────────────────────────────────────────────────────────────
+FS_ORIGINAL    = 128
+WINDOW_SEC     = 4.0   # Default, può essere sovrascritto da argparse
+STEP_SEC       = 0.5
+WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)
+STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
+INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
+
+def update_constants(win_sec):
+    global WINDOW_SEC, WINDOW_SAMPLES, STEP_SAMPLES, INPUT_SIZE
+    WINDOW_SEC     = float(win_sec)
+    WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)
+    STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
+    INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
+    print(f"[CONFIG] Finestra impostata a {WINDOW_SEC}s ({WINDOW_SAMPLES} campioni)")
+
+STEW_LABELS  = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
+SAM40_LABELS = {0: 'Relax',   1: 'Stress'}
+
+BANDS = {
+    'theta': (4,   8),
+    'alpha': (8,  12),
+    'betaL': (12, 16),
+    'betaH': (16, 25),
+    'beta':  (12, 25),
+}
+
+CUDA = torch.cuda.is_available()
+
+_ORIGINAL_PRINT = builtins.print
+
+
+def configure_output():
+    """Configura output console minimo: mostra solo save CSV e abort."""
+    def _filtered_print(*args, **kwargs):
+        msg = " ".join(str(a) for a in args)
+        if "[SAVE]" in msg or "[ABORT]" in msg:
+            _ORIGINAL_PRINT(*args, **kwargs)
+
+    builtins.print = _filtered_print
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MODELLI — fedeli al notebook (struttura invariata)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class Conv2dWithConstraint(nn.Conv2d):
+    def __init__(self, *args, max_norm=1, **kwargs):
+        self.max_norm = max_norm
+        super().__init__(*args, **kwargs)
+
+    def forward(self, x):
+        self.weight.data = torch.renorm(
+            self.weight.data, p=2, dim=0, maxnorm=self.max_norm)
+        return super().forward(x)
+
+
+class TSception(nn.Module):
+    def conv_block(self, in_chan, out_chan, kernel, step, pool):
+        return nn.Sequential(
+            nn.Conv2d(in_channels=in_chan, out_channels=out_chan,
+                      kernel_size=kernel, stride=step),
+            nn.LeakyReLU(),
+            nn.AvgPool2d(kernel_size=(1, pool), stride=(1, pool)))
+
+    def __init__(self, num_classes, input_size, sampling_rate,
+                 num_T, num_S, hidden, dropout_rate):
+        super().__init__()
+        self.inception_window = [0.5, 0.25, 0.125]
+        self.pool = 8
+        self.Tception1 = self.conv_block(
+            1, num_T, (1, int(self.inception_window[0] * sampling_rate)), 1, self.pool)
+        self.Tception2 = self.conv_block(
+            1, num_T, (1, int(self.inception_window[1] * sampling_rate)), 1, self.pool)
+        self.Tception3 = self.conv_block(
+            1, num_T, (1, int(self.inception_window[2] * sampling_rate)), 1, self.pool)
+        self.Sception1 = self.conv_block(
+            num_T, num_S, (int(input_size[1]), 1), 1, int(self.pool * 0.25))
+        self.Sception2 = self.conv_block(
+            num_T, num_S, (int(input_size[1] * 0.5), 1),
+            (int(input_size[1] * 0.5), 1), int(self.pool * 0.25))
+        self.fusion_layer = self.conv_block(num_S, num_S, (3, 1), 1, 4)
+        self.BN_t      = nn.BatchNorm2d(num_T)
+        self.BN_s      = nn.BatchNorm2d(num_S)
+        self.BN_fusion = nn.BatchNorm2d(num_S)
+        self.fc = nn.Sequential(
+            nn.Linear(num_S, hidden), nn.ReLU(), nn.Dropout(dropout_rate),
+            nn.Linear(hidden, num_classes))
+
+    def forward(self, x):
+        y = self.Tception1(x); out = y
+        y = self.Tception2(x); out = torch.cat((out, y), dim=-1)
+        y = self.Tception3(x); out = torch.cat((out, y), dim=-1)
+        out = self.BN_t(out)
+        z = self.Sception1(out); out_ = z
+        z = self.Sception2(out); out_ = torch.cat((out_, z), dim=2)
+        out = self.BN_s(out_)
+        out = self.fusion_layer(out)
+        out = self.BN_fusion(out)
+        out = torch.squeeze(torch.mean(out, dim=-1), dim=-1)
+        return self.fc(out)
+
+
+class EEGNet(nn.Module):
+    def __init__(self, num_classes, input_size,
+                 dropout_rate=0.5, F1=8, D=2, C1=64):
+        super().__init__()
+        nChan, nTime, F2 = input_size[1], input_size[2], D * F1
+        self.firstBlocks = nn.Sequential(
+            nn.Sequential(
+                nn.Conv2d(1, F1, (1, C1), padding=(0, C1 // 2), bias=False),
+                nn.BatchNorm2d(F1),
+                Conv2dWithConstraint(F1, F1 * D, (nChan, 1),
+                                     padding=0, bias=False,
+                                     max_norm=1, groups=F1),
+                nn.BatchNorm2d(F1 * D), nn.ELU(),
+                nn.AvgPool2d((1, 4), stride=4), nn.Dropout(dropout_rate)),
+            nn.Sequential(
+                nn.Conv2d(F1 * D, F1 * D, (1, 22),
+                          padding=(0, 22 // 2), bias=False, groups=F1 * D),
+                nn.Conv2d(F1 * D, F2, (1, 1), bias=False),
+                nn.BatchNorm2d(F2), nn.ELU(),
+                nn.AvgPool2d((1, 8), stride=8), nn.Dropout(dropout_rate)))
+        with torch.no_grad():
+            fsize = self.firstBlocks(
+                torch.zeros(1, 1, nChan, nTime)).shape
+        self.lastLayer = nn.Conv2d(F2, num_classes, (1, fsize[-1]))
+
+    def forward(self, x):
+        x = self.firstBlocks(x)
+        x = self.lastLayer(x)
+        return torch.squeeze(torch.squeeze(x, 3), 2)
+
+
+class DeepConvNet(nn.Module):
+    def _cb(self, inF, outF, dp, k):
+        return nn.Sequential(
+            nn.Dropout(dp),
+            Conv2dWithConstraint(inF, outF, k, bias=False, max_norm=2),
+            nn.BatchNorm2d(outF), nn.ELU(),
+            nn.MaxPool2d((1, 3), stride=(1, 3)))
+
+    def __init__(self, num_classes, input_size, dropout_rate=0.25):
+        super().__init__()
+        nChan, nTime, k = input_size[1], input_size[2], (1, 5)
+        self.firstLayer = nn.Sequential(
+            Conv2dWithConstraint(1, 25, k, bias=False, max_norm=2),
+            Conv2dWithConstraint(25, 25, (nChan, 1),
+                                 padding=0, bias=False, max_norm=2),
+            nn.BatchNorm2d(25), nn.ELU(),
+            nn.MaxPool2d((1, 3), stride=(1, 3)))
+        self.middleLayers = nn.Sequential(
+            self._cb(25,  50,  dropout_rate, k),
+            self._cb(50,  100, dropout_rate, k),
+            self._cb(100, 200, dropout_rate, k))
+        with torch.no_grad():
+            fsize = self.middleLayers(
+                self.firstLayer(torch.zeros(1, 1, nChan, nTime))).shape[-1]
+        self.lastLayer = Conv2dWithConstraint(
+            200, num_classes, (1, fsize), max_norm=0.5)
+
+    def forward(self, x):
+        x = self.middleLayers(self.firstLayer(x))
+        x = self.lastLayer(x)
+        return torch.squeeze(torch.squeeze(x, 3), 2)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# FACTORY
+# ─────────────────────────────────────────────────────────────────────────────
+
+def get_model(model_name: str, num_classes: int,
+              input_size: tuple, hp: dict) -> nn.Module:
+    if model_name == 'TSception':
+        return TSception(num_classes, input_size, FS_ORIGINAL,
+                         hp.get('num_T', 15), hp.get('num_S', 15),
+                         hp.get('hidden', 32), hp.get('dropout', 0.5))
+    elif model_name == 'EEGNet':
+        return EEGNet(num_classes, input_size,
+                      dropout_rate=hp.get('dropout', 0.5),
+                      F1=hp.get('F1', 8), D=hp.get('D', 2),
+                      C1=hp.get('C1', 64))
+    elif model_name == 'DeepConvNet':
+        return DeepConvNet(num_classes, input_size,
+                           dropout_rate=hp.get('dropout', 0.25))
+    raise ValueError(f'Modello non riconosciuto: {model_name}')
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PREPROCESSING — identico al notebook
+# ─────────────────────────────────────────────────────────────────────────────
+
+def standardize_raw_data(data: np.ndarray, norm_type: str = 'robust') -> np.ndarray:
+    """Standardizzazione per-canale basata sul tipo specificato."""
+    data = data.copy().astype(np.float32)
+    for ch in range(data.shape[0]):
+        if norm_type == 'robust':
+            q25 = np.percentile(data[ch], 25)
+            q75 = np.percentile(data[ch], 75)
+            median = np.median(data[ch])
+            iqr = q75 - q25
+            if iqr < 1e-8:
+                iqr = 1.0
+            data[ch] = (data[ch] - median) / iqr
+        elif norm_type == 'minmax':
+            mi = np.min(data[ch])
+            ma = np.max(data[ch])
+            if (ma - mi) < 1e-8:
+                data[ch] = data[ch] - mi
+            else:
+                data[ch] = (data[ch] - mi) / (ma - mi)
+        elif norm_type == 'standard':
+            mu = np.mean(data[ch])
+            sd = np.std(data[ch])
+            if sd < 1e-8:
+                sd = 1.0
+            data[ch] = (data[ch] - mu) / sd
+    return data
+
+
+def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
+    """
+    Applica Bandpass (4-45 Hz) e Notch (50 & 60 Hz).
+    data: (n_chan, n_samples)
+    """
+    nyquist = fs / 2
+    # 1. Bandpass 4-45 Hz (Butterworth ordine 3 come da richiesta)
+    b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
+    
+    # 2. Notch 50 Hz e 60 Hz (Butterworth ordine 2 bandstop)
+    b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
+    b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
+    
+    filtered = np.zeros_like(data)
+    for ch in range(data.shape[0]):
+        # Notch 50
+        temp = scipy.signal.filtfilt(b_notch50, a_notch50, data[ch])
+        # Notch 60
+        temp = scipy.signal.filtfilt(b_notch60, a_notch60, temp)
+        # Bandpass
+        filtered[ch] = scipy.signal.filtfilt(b_bp, a_bp, temp)
+    
+    return filtered
+
+
+def sliding_window(data: np.ndarray) -> np.ndarray:
+    """data: (n_chan, n_samples) → (n_windows, 1, n_chan, WINDOW_SAMPLES)"""
+    windows, start = [], 0
+    while start + WINDOW_SAMPLES <= data.shape[1]:
+        windows.append(data[:, start:start + WINDOW_SAMPLES])
+        start += STEP_SAMPLES
+    if not windows:
+        return np.empty((0, 1, 2, WINDOW_SAMPLES), dtype=np.float32)
+    return np.array(windows)[:, np.newaxis, :, :]   # (W, 1, C, T)
+
+
+def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
+    """Feature bandpower + Hjorth + asimmetria — identiche al notebook."""
+    N, _, n_chan, T = windows.shape
+    n_bands = len(BANDS)
+    n_features = (n_chan * (n_bands + 2)) + n_bands
+    feats = np.zeros((N, n_features), dtype=np.float32)
+    nperseg = min(T, fs)
+
+    for i in range(N):
+        ch_powers = []
+        for ch in range(n_chan):
+            sig = windows[i, 0, ch, :]
+            freqs, psd = welch(sig, fs=fs, nperseg=nperseg)
+            total_power = np.sum(psd[(freqs >= 4) & (freqs <= 45)])
+            if total_power == 0:
+                total_power = 1.0
+
+            band_powers = []
+            for lo, hi in BANDS.values():
+                mask = (freqs >= lo) & (freqs < hi)
+                rel_power = np.sum(psd[mask]) / total_power
+                band_powers.append(rel_power)
+            ch_powers.append(band_powers)
+
+            dy  = np.diff(sig)
+            ddy = np.diff(dy)
+            var_y   = np.var(sig) or 1.0
+            var_dy  = np.var(dy)  or 1.0
+            var_ddy = np.var(ddy) or 1.0
+            mobility   = np.sqrt(var_dy / var_y)
+            complexity = np.sqrt(var_ddy / var_dy) / mobility
+
+            base_idx = ch * (n_bands + 2)
+            feats[i, base_idx:base_idx + n_bands] = np.log1p(band_powers)
+            feats[i, base_idx + n_bands]     = mobility
+            feats[i, base_idx + n_bands + 1] = complexity
+
+        offset = n_chan * (n_bands + 2)
+        for b in range(n_bands):
+            feats[i, offset + b] = (np.log1p(ch_powers[0][b]) -
+                                    np.log1p(ch_powers[1][b]))
+    return feats
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# LETTURA FILE EDF / CSV
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
+    """Ricampiona a FS_ORIGINAL se necessario."""
+    if abs(fs_in - FS_ORIGINAL) < 1:
+        return data
+    print(f"  [INFO] Ricampionamento {fs_in:.1f} Hz → {FS_ORIGINAL} Hz …")
+    from math import gcd
+    g = gcd(int(fs_in), FS_ORIGINAL)
+    up   = FS_ORIGINAL // g
+    down = int(fs_in)  // g
+    resampled = np.zeros(
+        (data.shape[0], int(data.shape[1] * up / down)), dtype=np.float32)
+    for ch in range(data.shape[0]):
+        resampled[ch] = resample_poly(data[ch], up, down).astype(np.float32)
+    return resampled
+
+
+def load_edf(path: str) -> np.ndarray:
+    """
+    Carica un file EDF da Emotiv MN8.
+    Cerca i canali T7 / T8; altrimenti usa i primi due canali disponibili.
+    Ritorna (2, n_samples) float32.
+    """
+    try:
+        import mne
+    except ImportError:
+        sys.exit("Errore: 'mne' non installato. Esegui:  pip install mne")
+
+    raw = mne.io.read_raw_edf(path, preload=True, verbose=False)
+    fs  = raw.info['sfreq']
+    ch_names_lower = [c.lower() for c in raw.ch_names]
+
+    # Cerca T7 / T8 (nomi Emotiv possono avere prefissi come "EEG T7" o "AF3")
+    t7_idx = next((i for i, n in enumerate(ch_names_lower)
+                   if 't7' in n), None)
+    t8_idx = next((i for i, n in enumerate(ch_names_lower)
+                   if 't8' in n), None)
+
+    if t7_idx is None or t8_idx is None:
+        print(f"  [WARN] Canali T7/T8 non trovati. "
+              f"Canali disponibili: {raw.ch_names}")
+        print("  [INFO] Uso i primi due canali.")
+        t7_idx, t8_idx = 0, 1
+
+    data = raw.get_data(picks=[t7_idx, t8_idx]).astype(np.float32)
+    data = _resample_if_needed(data, fs)
+    print(f"  [EDF] {os.path.basename(path)} | "
+          f"canali: [{raw.ch_names[t7_idx]}, {raw.ch_names[t8_idx]}] | "
+          f"campioni: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
+    return data
+
+
+def load_csv(path: str) -> np.ndarray:
+    """
+    Carica un file CSV da Emotiv MN8.
+    Cerca colonne "T7" e "T8" (case-insensitive); altrimenti usa le prime
+    due colonne numeriche.
+    Ritorna (2, n_samples) float32.
+    """
+    import pandas as pd
+
+    df = pd.read_csv(path, header=1)
+    # Prova a trovare T7 / T8
+    cols_lower = {c.lower(): c for c in df.columns}
+    t7_col = next((cols_lower[k] for k in cols_lower if 't7' in k), None)
+    t8_col = next((cols_lower[k] for k in cols_lower if 't8' in k), None)
+
+    if t7_col and t8_col:
+        data = df[[t7_col, t8_col]].to_numpy(dtype=np.float32).T
+        print(f"  [CSV] Colonne usate: [{t7_col}, {t8_col}]")
+    else:
+        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+        if len(numeric_cols) < 2:
+            sys.exit("Errore: CSV non contiene almeno 2 colonne numeriche.")
+        print(f"  [WARN] Colonne T7/T8 non trovate. "
+              f"Uso: [{numeric_cols[0]}, {numeric_cols[1]}]")
+        data = df[numeric_cols[:2]].to_numpy(dtype=np.float32).T
+
+    # Gestione frequenza: cerca colonna 'Timestamp' o 'time' per calcolarla
+    fs_in = FS_ORIGINAL
+    time_col = next((cols_lower[k] for k in cols_lower
+                     if k in ('timestamp', 'time', 'times', 't')), None)
+    if time_col is not None:
+        times = df[time_col].to_numpy(dtype=np.float64)
+        diffs = np.diff(times)
+        med_dt = np.median(diffs)
+        if med_dt > 0:
+            fs_in = 1.0 / med_dt
+            print(f"  [CSV] Frequenza stimata dalla colonna '{time_col}': "
+                  f"{fs_in:.2f} Hz")
+
+    data = _resample_if_needed(data, fs_in)
+    print(f"  [CSV] {os.path.basename(path)} | campioni: {data.shape[1]} "
+          f"({data.shape[1]/FS_ORIGINAL:.1f}s)")
+    return data
+
+
+def load_signal(path: str) -> np.ndarray:
+    """Dispatcher EDF / CSV."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.edf':
+        return load_edf(path)
+    elif ext in ('.csv', '.tsv'):
+        return load_csv(path)
+    else:
+        sys.exit(f"Formato non supportato: {ext}  (usare .edf o .csv)")
+
+
+def find_interval_marker_file(eeg_path: str) -> str:
+    """Trova il file *_intervalMarker.csv nella stessa cartella del file EEG."""
+    base_dir = os.path.dirname(eeg_path)
+    marker_files = sorted(glob.glob(os.path.join(base_dir, "*_intervalMarker.csv")))
+    if not marker_files:
+        return ""
+
+    eeg_base = os.path.splitext(os.path.basename(eeg_path))[0].lower()
+    for marker in marker_files:
+        marker_name = os.path.basename(marker).lower()
+        if eeg_base in marker_name:
+            return marker
+
+    if len(marker_files) > 1:
+        print("  [WARN] Trovati più file _intervalMarker.csv. Uso il primo in ordine alfabetico.")
+    return marker_files[0]
+
+
+def _edf_start_unix(path: str):
+    """Restituisce timestamp UNIX di inizio EDF, se disponibile."""
+    try:
+        import mne
+        raw = mne.io.read_raw_edf(path, preload=False, verbose=False)
+        meas_date = raw.info.get('meas_date')
+        if meas_date is None:
+            return None
+        if isinstance(meas_date, tuple):
+            sec, usec = meas_date
+            return float(sec) + (float(usec) / 1_000_000.0)
+        if isinstance(meas_date, datetime):
+            if meas_date.tzinfo is None:
+                meas_date = meas_date.replace(tzinfo=timezone.utc)
+            return meas_date.timestamp()
+        return None
+    except Exception:
+        return None
+
+
+def _recording_start_unix_from_marker(marker_path: str):
+    """Stima l'inizio registrazione UNIX usando timestamp-latency del marker."""
+    try:
+        df = pd.read_csv(marker_path)
+        if 'timestamp' not in df.columns or 'latency' not in df.columns:
+            return None
+        ts = np.asarray(pd.to_numeric(df['timestamp'], errors='coerce'), dtype=np.float64)
+        lat = np.asarray(pd.to_numeric(df['latency'], errors='coerce'), dtype=np.float64)
+        valid = np.isfinite(ts) & np.isfinite(lat)
+        if not np.any(valid):
+            return None
+        return float(np.nanmedian(ts[valid] - lat[valid]))
+    except Exception:
+        return None
+
+
+def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs: int = FS_ORIGINAL):
+    """
+    Legge i task validi da *_intervalMarker.csv.
+
+    Restituisce una lista di dict con:
+    - task_index, task_label
+    - start_sec, end_sec (clippati dentro la durata del segnale)
+
+    Note:
+    - richiede le colonne latency e duration;
+    - se disponibile timestamp (EDF), applica riallineamento automatico
+      quando rileva offset vicino a ~3600s;
+    - se trova sovrapposizioni tra task, solleva ValueError.
+    """
+    if not os.path.exists(marker_path):
+        return []
+
+    df = pd.read_csv(marker_path)
+    required = {'latency', 'duration'}
+    if not required.issubset(set(df.columns)):
+        print(f"  [WARN] Marker senza colonne richieste {required}: {marker_path}")
+        return []
+
+    lat = np.asarray(pd.to_numeric(df['latency'], errors='coerce'), dtype=np.float64)
+    dur = np.asarray(pd.to_numeric(df['duration'], errors='coerce'), dtype=np.float64)
+
+    starts = lat.copy()
+    ext = os.path.splitext(eeg_path)[1].lower()
+
+    # Per EDF, preferiamo latenza da timestamp assoluto se disponibile, con correzione timezone.
+    if ext == '.edf' and 'timestamp' in df.columns:
+        rec_start_unix = _edf_start_unix(eeg_path)
+        ts = np.asarray(pd.to_numeric(df['timestamp'], errors='coerce'), dtype=np.float64)
+        valid = np.isfinite(ts) & np.isfinite(lat)
+        if rec_start_unix is not None and np.any(valid):
+            ts_lat = ts - rec_start_unix
+            delta = ts_lat - lat
+            delta_med = np.nanmedian(delta[valid])
+            if np.isfinite(delta_med) and abs(abs(delta_med) - 3600.0) <= 180.0:
+                print(f"  [INFO] Riallineamento marker EDF applicato (offset ~{delta_med:.1f}s)")
+                ts_lat = ts_lat - delta_med
+            starts = np.where(np.isfinite(ts_lat), ts_lat, starts)
+
+    total_sec = total_samples / float(fs)
+    task_col = None
+    for candidate in ("type", "task", "label", "name"):
+        if candidate in df.columns:
+            task_col = candidate
+            break
+
+    tasks = []
+    for row_idx, (s, d) in enumerate(zip(starts, dur)):
+        if not (np.isfinite(s) and np.isfinite(d)):
+            continue
+        if d <= 0:
+            continue
+        start_sec = max(0.0, float(s))
+        end_sec = min(total_sec, float(s + d))
+        if end_sec <= start_sec:
+            continue
+        raw_label = f"task{len(tasks) + 1}"
+        if task_col is not None:
+            val = str(df.iloc[row_idx][task_col]).strip()
+            if val and val.lower() != 'nan':
+                raw_label = val
+        tasks.append({
+            'task_index': len(tasks) + 1,
+            'task_label': raw_label,
+            'start_sec': start_sec,
+            'end_sec': end_sec,
+        })
+
+    # Se i marker si sovrappongono, fermiamo il flusso (input non coerente).
+    sorted_tasks = sorted(tasks, key=lambda t: t['start_sec'])
+    for i in range(1, len(sorted_tasks)):
+        prev = sorted_tasks[i - 1]
+        cur = sorted_tasks[i]
+        if cur['start_sec'] < prev['end_sec']:
+            raise ValueError(
+                "Marker sovrapposti rilevati: "
+                f"task '{prev['task_label']}' ({prev['start_sec']:.3f}-{prev['end_sec']:.3f}s) "
+                f"e task '{cur['task_label']}' ({cur['start_sec']:.3f}-{cur['end_sec']:.3f}s)."
+            )
+
+    print(f"  [INFO] Task validi dal marker: {len(tasks)}")
+    return tasks
+
+
+def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float, fs: int = FS_ORIGINAL) -> np.ndarray:
+    """Estrae un singolo segmento [start_sec, end_sec] dal segnale (n_chan, n_samples)."""
+    n_samples = data.shape[1]
+    i0 = max(0, int(round(start_sec * fs)))
+    i1 = min(n_samples, int(round(end_sec * fs)))
+    if i1 <= i0:
+        return np.empty((data.shape[0], 0), dtype=np.float32)
+    return data[:, i0:i1].astype(np.float32)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CARICAMENTO CHECKPOINT
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _dataset_from_path(ckpt_path: str) -> str:
+    """
+    Inferisce il dataset (sam40 / stew) dal percorso del checkpoint.
+    Cerca le stringhe 'sam40' e 'stew' (case-insensitive) nella path.
+    """
+    p = ckpt_path.lower()
+    if 'sam40' in p:
+        return 'sam40'
+    if 'stew' in p:
+        return 'stew'
+    return 'unknown'
+
+
+def _model_from_path(ckpt_path: str) -> str:
+    """Inferisce il nome del modello dal percorso del checkpoint."""
+    p = ckpt_path.lower()
+    for name in ('tsception', 'eegnet', 'deepconvnet', 'svm'):
+        if name in p:
+            return name.replace('tsception', 'TSception') \
+                       .replace('eegnet', 'EEGNet') \
+                       .replace('deepconvnet', 'DeepConvNet') \
+                       .replace('svm', 'SVM')
+    return 'unknown'
+
+
+def load_pytorch_checkpoint(ckpt_path: str):
+    """
+    Carica un checkpoint .pt e ricrea il modello.
+    Il checkpoint è un dict con chiavi: model_state, model_name, hp, fold,
+    accuracy, macro_f1, stopped_epoch  (formato salvato da train_fold).
+    """
+    ckpt = torch.load(ckpt_path, map_location='cpu')
+    model_name  = ckpt.get('model_name',  _model_from_path(ckpt_path))
+    hp          = ckpt.get('hp',          {})
+    dataset     = _dataset_from_path(ckpt_path)
+    num_classes = 2 if dataset == 'sam40' else 3
+
+    model = get_model(model_name, num_classes, INPUT_SIZE, hp)
+    model.load_state_dict(ckpt['model_state'])
+    model.eval()
+    if CUDA:
+        model = model.cuda()
+
+    meta = {
+        'model_name':  model_name,
+        'dataset':     dataset,
+        'num_classes': num_classes,
+        'hp':          hp,
+        'fold':        ckpt.get('fold', '?'),
+        'accuracy':    ckpt.get('accuracy', None),
+        'macro_f1':    ckpt.get('macro_f1', None),
+    }
+    return model, meta
+
+
+def load_svm_checkpoint(ckpt_path: str):
+    """
+    Carica un checkpoint .pkl con clf + scaler + hp  (formato da train_fold_svm).
+    """
+    data        = joblib.load(ckpt_path)
+    dataset     = _dataset_from_path(ckpt_path)
+    num_classes = 2 if dataset == 'sam40' else 3
+    meta = {
+        'model_name':  'SVM',
+        'dataset':     dataset,
+        'num_classes': num_classes,
+        'hp':          data.get('hp', {}),
+        'fold':        data.get('fold', '?'),
+        'accuracy':    data.get('accuracy', None),
+        'macro_f1':    data.get('macro_f1', None),
+        'clf':         data['clf'],
+        'scaler':      data['scaler'],
+    }
+    return meta
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# INFERENZA
+# ─────────────────────────────────────────────────────────────────────────────
+
+def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = False) -> np.ndarray:
+    """Esegue l'inferenza su tutti i windows e restituisce le predizioni o le probabilità."""
+    model.eval()
+    all_outputs = []
+    batch_size = 32
+    with torch.no_grad():
+        for i in range(0, len(windows), batch_size):
+            xb = torch.from_numpy(windows[i:i + batch_size]).float()
+            if CUDA:
+                xb = xb.cuda()
+            out = model(xb)
+            if return_probs:
+                # Softmax per ottenere le probabilità
+                probs = torch.softmax(out, dim=1).cpu().numpy()
+                all_outputs.append(probs)
+            else:
+                pred = torch.argmax(out, dim=1).cpu().numpy()
+                all_outputs.append(pred)
+    return np.concatenate(all_outputs)
+
+
+def infer_svm(meta: dict, windows: np.ndarray, return_probs: bool = False) -> np.ndarray:
+    """Estrae le feature e classifica con SVM. Se return_probs=True, tenta di restituire le probabilità."""
+    feats = extract_features(windows)
+    feats = meta['scaler'].transform(feats)
+    if return_probs and hasattr(meta['clf'], "predict_proba"):
+        return meta['clf'].predict_proba(feats)
+    return meta['clf'].predict(feats)
+
+
+def majority_vote(preds: np.ndarray) -> int:
+    """Restituisce la classe con il maggior numero di voti."""
+    counts = np.bincount(preds)
+    return int(np.argmax(counts))
+
+
+def print_result(meta: dict, preds: np.ndarray):
+    """Stampa il risultato dell'inferenza in modo leggibile."""
+    label_map = SAM40_LABELS if meta['dataset'] == 'sam40' else STEW_LABELS
+    num_classes = meta['num_classes']
+
+    # Distribuzione predizioni
+    counts = np.bincount(preds, minlength=num_classes)
+    total  = len(preds)
+    vote   = majority_vote(preds)
+    label  = label_map.get(vote, str(vote))
+
+    border = "─" * 60
+    print(f"\n{border}")
+    print(f"  Modello  : {meta['model_name']}")
+    print(f"  Dataset  : {meta['dataset'].upper()}  "
+          f"({num_classes} classi)")
+    if meta['accuracy'] is not None:
+        print(f"  Acc training: {meta['accuracy']:.3f}   "
+              f"F1: {meta['macro_f1']:.3f}")
+    print(f"  Finestre processate: {total}")
+    print(f"  Distribuzione voti:")
+    for cls_idx, cls_name in label_map.items():
+        bar = "█" * int(30 * counts[cls_idx] / max(total, 1))
+        print(f"    [{cls_idx}] {cls_name:<10} : {counts[cls_idx]:4d}  {bar}")
+    print(f"\n  ► Predizione finale (majority vote): "
+          f"[{vote}] {label.upper()}")
+    print(border)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# RACCOLTA CHECKPOINT
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _get_best_hparams(ckpt_dir: str):
+    """
+    Legge sweep_results_sam40.csv e sweep_results_stew.csv dalla cartella dei pesi
+    e restituisce un dizionario {(dataset, model): hparams_dict}.
+    """
+    best_hp = {}
+    for ds in ['sam40', 'stew']:
+        csv_path = os.path.join(ckpt_dir, f"sweep_results_{ds}.csv")
+        if not os.path.exists(csv_path):
+            continue
+        try:
+            df = pd.read_csv(csv_path)
+            # Per ogni modello, prendi la riga con acc_mean massima
+            for model_name in df['model'].unique():
+                model_df = df[df['model'] == model_name]
+                best_idx = model_df['acc_mean'].idxmax()
+                row = model_df.loc[best_idx].to_dict()
+                
+                # Pulizia hparams (rimuoviamo colonne non necessarie)
+                hp = {k: v for k, v in row.items() if k not in [
+                    'model', 'dataset', 'acc_mean', 'acc_std', 'f1_mean', 'f1_std', 
+                    'run_id', 'fold1_acc', 'fold2_acc', 'fold3_acc', 'fold4_acc', 
+                    'fold5_acc', 'fold6_acc', 'fold7_acc', 'fold8_acc', 'fold1_f1', 
+                    'fold2_f1', 'fold3_f1', 'fold4_f1', 'fold5_f1', 'fold6_f1', 
+                    'fold7_f1', 'fold8_f1'
+                ] and pd.notna(v)}
+                
+                # Normalizzazione nomi modelli per matching
+                mod_norm = model_name.replace('tsception', 'TSception') \
+                                     .replace('eegnet', 'EEGNet') \
+                                     .replace('deepconvnet', 'DeepConvNet') \
+                                     .replace('svm', 'SVM')
+                best_hp[(ds, mod_norm)] = hp
+        except Exception as e:
+            print(f"  [WARN] Errore lettura {csv_path}: {e}")
+    return best_hp
+
+
+def _matches_hparams(model_meta: dict, best_hp_dict: dict) -> bool:
+    """Verifica se i parametri del modello corrispondono a quelli 'best'."""
+    ds = model_meta['dataset']
+    mod = model_meta['model_name']
+    target_hp = best_hp_dict.get((ds, mod))
+    if target_hp is None:
+        return True # Se non abbiamo info, teniamo tutto
+    
+    current_hp = model_meta.get('hp', {})
+    
+    # Confronto tollerante (molti hparam nei CSV sono float .0)
+    for k, v_target in target_hp.items():
+        if k in current_hp:
+            v_curr = current_hp[k]
+            try:
+                if float(v_target) != float(v_curr):
+                    return False
+            except:
+                if str(v_target) != str(v_curr):
+                    return False
+    return True
+
+
+def deduce_params_from_path(path: str):
+    """
+    Tenta di dedurre dataset, modello e normalizzazione dal path.
+    Ritorna (dataset, model, normalization) o None se non trovati.
+    """
+    p = path.lower()
+    
+    dataset = 'sam40' if 'sam40' in p else ('stew' if 'stew' in p else None)
+    model = None
+    for m in ('tsception', 'eegnet', 'deepconvnet', 'svm'):
+        if m in p:
+            model = m.replace('tsception', 'TSception').replace('eegnet', 'EEGNet').replace('deepconvnet', 'DeepConvNet').replace('svm', 'SVM')
+            break
+            
+    normalization = 'minmax' if 'minmax' in p else \
+                    ('standard' if 'standard' in p else \
+                    ('robust' if 'robust' in p else None))
+                    
+    return dataset, model, normalization
+
+
+def ask_missing_params(dataset, model, normalization):
+    """Chiede all'utente i parametri mancanti tramite GUI o console."""
+    # Cerchiamo di usare un root esistente se possibile
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    
+    if not dataset:
+        dataset = messagebox.askquestion("Parametri mancanti", "Il dataset è SAM40?", parent=root)
+        dataset = 'sam40' if dataset == 'yes' else 'stew'
+        
+    if not model:
+        # Per semplicità usiamo console o un semplice dialog se necessario, 
+        # ma di solito il modello è nel nome del file.
+        print("\n[?] Modello non rilevato automaticamente.")
+        m_idx = input("Scegli modello (1: TSception, 2: EEGNet, 3: DeepConvNet, 4: SVM): ")
+        model = {'1': 'TSception', '2': 'EEGNet', '3': 'DeepConvNet', '4': 'SVM'}.get(m_idx, 'TSception')
+
+    if not normalization:
+        print("\n[?] Tipo normalizzazione non rilevato automaticamente.")
+        n_idx = input("Scegli normalizzazione (1: MinMax, 2: Standard, 3: Robust): ")
+        normalization = {'1': 'minmax', '2': 'standard', '3': 'robust'}.get(n_idx, 'robust')
+        
+    root.destroy()
+    return dataset, model, normalization
+
+
+def collect_checkpoints(ckpt_dir: str):
+    """
+    Raccoglie tutti i .pt e .pkl nella cartella (ricorsiva).
+    Filtra i checkpoint mantenendo solo quelli con gli iperparametri migliori
+    definiti nei file sweep_results_*.csv.
+    """
+    pt_all  = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pt'), recursive=True))
+    pkl_all = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pkl'), recursive=True))
+    
+    best_hp = _get_best_hparams(ckpt_dir)
+    if not best_hp:
+        print("  [INFO] Nessun file sweep_results trovato. Uso tutti i checkpoint.")
+        return pt_all, pkl_all
+
+    print(f"  [INFO] Filtro checkpoint basato su sweep_results...")
+    pt_filtered = []
+    for p in pt_all:
+        try:
+            # Caricamento parziale per i metadati (hp)
+            ckpt = torch.load(p, map_location='cpu')
+            meta = {
+                'model_name': ckpt.get('model_name', _model_from_path(p)),
+                'dataset':    _dataset_from_path(p),
+                'hp':         ckpt.get('hp', {})
+            }
+            if _matches_hparams(meta, best_hp):
+                pt_filtered.append(p)
+        except:
+            pt_filtered.append(p)
+
+    pkl_filtered = []
+    for p in pkl_all:
+        try:
+            data = joblib.load(p)
+            meta = {
+                'model_name': 'SVM',
+                'dataset':    _dataset_from_path(p),
+                'hp':         data.get('hp', {})
+            }
+            if _matches_hparams(meta, best_hp):
+                pkl_filtered.append(p)
+        except:
+            pkl_filtered.append(p)
+            
+    print(f"  [INFO] Checkpoint filtrati: {len(pt_filtered)}/{len(pt_all)} .pt, "
+          f"{len(pkl_filtered)}/{len(pkl_all)} .pkl")
+    return pt_filtered, pkl_filtered
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# UI TKINTER
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _make_root() -> tk.Tk:
+    """Crea una finestra Tk invisibile sempre-in-primo-piano."""
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost', True)
+    root.lift()
+    root.focus_force()
+    return root
+
+
+def ask_eeg_file() -> str:
+    """Dialogo di selezione file EEG (EDF o CSV)."""
+    root = _make_root()
+    path = filedialog.askopenfilename(
+        parent=root,
+        title="Seleziona il file EEG (Emotiv MN8)",
+        filetypes=[
+            ("File EEG", "*.edf *.csv *.tsv"),
+            ("EDF",      "*.edf"),
+            ("CSV",      "*.csv *.tsv"),
+            ("Tutti",    "*.*"),
+        ])
+    root.destroy()
+    return path
+
+
+def ask_checkpoint_dir() -> str:
+    """Dialogo di selezione cartella checkpoint."""
+    root = _make_root()
+    path = filedialog.askdirectory(
+        parent=root,
+        title="Seleziona la cartella dei checkpoint (checkpoints/)")
+    root.destroy()
+    return path
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────────────────────────────────────
+
+def save_inference_csv(results, eeg_path):
+    """
+    Salva un CSV per risultato task/modello in results/<registrazione>/INFERENCE.
+
+    Filename: inference_results_<dataset>_<model>_<task_label>.csv
+    """
+    if not results:
+        return
+
+    # Ricaviamo il nome della registrazione dalla cartella eeg_path
+    # eeg_path è solitamente C:/.../records/Sub49_.../file.edf
+    record_name = os.path.basename(os.path.dirname(eeg_path))
+    
+    # Nuova destinazione: results/{nome_registrazione}/INFERENCE
+    base_results_dir = os.path.join(os.getcwd(), "results", record_name)
+    out_dir = os.path.join(base_results_dir, "INFERENCE")
+    
+    # Non puliamo la cartella: eventuali file con lo stesso nome verranno sovrascritti.
+    os.makedirs(out_dir, exist_ok=True)
+
+    for entry in results:
+        dataset = entry['dataset']
+        model   = entry['model_name']
+        task_idx = entry.get('task_index', 'na')
+        task_label_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
+        task_label = re.sub(r'[^A-Za-z0-9_-]+', '_', task_label_raw).strip('_') or 'task'
+
+        filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
+        out_path = os.path.join(out_dir, filename)
+
+        # Preparazione dati
+        preds = entry['preds']
+        label_map = SAM40_LABELS if dataset == 'sam40' else STEW_LABELS
+        pred_labels = [label_map.get(int(p), str(p)) for p in preds]
+        local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
+        timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
+        # start/end sono riferiti alla timeline locale del task
+        start_ts = local_ts
+        end_ts = local_ts + WINDOW_SEC
+        rec_start_unix = float(entry.get('recording_start_unix', np.nan))
+        if np.isfinite(rec_start_unix):
+            timestamp_unix = rec_start_unix + timestamp_rel
+        else:
+            timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
+
+        df = pd.DataFrame({
+            'window_idx': np.arange(len(preds)),
+            'timestamp': timestamp_unix,
+            'timestamp_rel': timestamp_rel,
+            'start': start_ts,
+            'end': end_ts,
+            'PREDICTION': preds,
+            'LABEL': pred_labels,
+        })
+
+        # Formatta solo `timestamp` evitando notazione scientifica; le altre colonne restano numeriche native.
+        df_out = df.copy()
+        df_out['timestamp'] = df_out['timestamp'].map(
+            lambda x: '' if not np.isfinite(x) else f"{x:.6f}"
+        )
+        df_out.to_csv(out_path, index=False)
+        print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
+
+def main():
+    parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8")
+    parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
+    args, unknown = parser.parse_known_args()
+
+    configure_output()
+
+    if args.window != 4.0:
+        update_constants(args.window)
+
+    print("=" * 70)
+    print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW")
+    print("=" * 70)
+
+    # 1 — Selezione file EEG
+    eeg_path = ask_eeg_file()
+    if not eeg_path:
+        print("[ABORT] Nessun file selezionato.")
+        return
+    print(f"\n[FILE] {eeg_path}")
+
+    # 2 — Caricamento segnale
+    print("\n[STEP 1] Caricamento segnale …")
+    data = load_signal(eeg_path)            # (2, n_samples)
+
+    marker_path = find_interval_marker_file(eeg_path)
+    if not marker_path:
+        root = _make_root()
+        messagebox.showerror(
+            "Marker non trovato",
+            "Nessun file *_intervalMarker.csv trovato nella cartella della registrazione.",
+            parent=root)
+        root.destroy()
+        print("[ABORT] File _intervalMarker.csv non trovato.")
+        return
+
+    print(f"  [MARKER] {marker_path}")
+    rec_start_unix = _edf_start_unix(eeg_path)
+    if rec_start_unix is None:
+        rec_start_unix = _recording_start_unix_from_marker(marker_path)
+
+    try:
+        tasks = load_valid_intervals(marker_path, eeg_path, total_samples=data.shape[1], fs=FS_ORIGINAL)
+    except ValueError as exc:
+        root = _make_root()
+        messagebox.showerror("Marker non validi", str(exc), parent=root)
+        root.destroy()
+        print(f"[ABORT] {exc}")
+        return
+    if not tasks:
+        root = _make_root()
+        messagebox.showerror(
+            "Dati insufficienti",
+            "Nessun task valido trovato nel file _intervalMarker.csv.",
+            parent=root)
+        root.destroy()
+        print("[ABORT] Nessun task valido per l'inferenza.")
+        return
+
+    raw_tasks = []
+    for task in sorted(tasks, key=lambda t: t['start_sec']):
+        seg = extract_interval_segment(data, task['start_sec'], task['end_sec'], fs=FS_ORIGINAL)
+        if seg.shape[1] == 0:
+            print(
+                f"  [WARN] Task {task['task_index']} ({task['task_label']}) vuoto dopo il ritaglio. Skippato."
+            )
+            continue
+        raw_tasks.append({**task, 'segment': seg, 'n_samples': seg.shape[1]})
+
+    if not raw_tasks:
+        root = _make_root()
+        messagebox.showerror(
+            "Dati insufficienti",
+            "Nessun segmento valido estratto dal file _intervalMarker.csv.",
+            parent=root)
+        root.destroy()
+        print("[ABORT] Nessun segmento valido per l'inferenza.")
+        return
+
+    # 3 — Selezione cartella checkpoint
+    print("\n[STEP 2] Selezione cartella checkpoint …")
+    ckpt_dir = ask_checkpoint_dir()
+    if not ckpt_dir:
+        print("[ABORT] Nessuna cartella selezionata.")
+        return
+    print(f"  Cartella: {ckpt_dir}")
+
+    # --- DEDUZIONE PARAMETRI ---
+    ds, mod, norm = deduce_params_from_path(ckpt_dir)
+    if not all([ds, mod, norm]):
+        ds, mod, norm = ask_missing_params(ds, mod, norm)
+    
+    print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Norm: {norm}")
+
+    # 4 — Preprocessing su concatenazione dei soli task (esclude gli intervalli intermedi)
+    concat_raw = np.concatenate([t['segment'] for t in raw_tasks], axis=1)
+    print(
+        f"  [PRE] Concatenazione task: {concat_raw.shape[1]} campioni "
+        f"({concat_raw.shape[1] / FS_ORIGINAL:.2f}s)"
+    )
+    print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sulla concatenazione …")
+    concat_pre = filter_signal(concat_raw)
+    concat_pre = standardize_raw_data(concat_pre, norm_type=norm)
+
+    valid_tasks = []
+    cursor = 0
+    for task in raw_tasks:
+        n = task['n_samples']
+        seg_pre = concat_pre[:, cursor:cursor + n]
+        cursor += n
+
+        if seg_pre.shape[1] < WINDOW_SAMPLES:
+            print(
+                f"  [WARN] Task {task['task_index']} ({task['task_label']}) troppo corto: "
+                f"{seg_pre.shape[1] / FS_ORIGINAL:.2f}s < finestra {WINDOW_SEC:.2f}s. Skippato."
+            )
+            continue
+
+        valid_tasks.append({**task, 'segment': seg_pre})
+
+    if not valid_tasks:
+        root = _make_root()
+        messagebox.showerror(
+            "Dati insufficienti",
+            "Nessun task ha durata sufficiente per creare almeno una finestra.",
+            parent=root)
+        root.destroy()
+        print("[ABORT] Tutti i task sono troppo corti per l'inferenza.")
+        return
+
+    # 5 — Raccolta file
+    pt_files, pkl_files = collect_checkpoints(ckpt_dir)
+    if not pt_files and not pkl_files:
+        root = _make_root()
+        messagebox.showerror(
+            "Nessun checkpoint",
+            f"Nessun file .pt o .pkl trovato in:\n{ckpt_dir}",
+            parent=root)
+        root.destroy()
+        return
+    print(f"  Trovati: {len(pt_files)} .pt  |  {len(pkl_files)} .pkl")
+
+    # 6 — Usa sempre tutti i checkpoint trovati nella cartella selezionata
+    pt_sel, pkl_sel = pt_files, pkl_files
+
+    if not pt_sel and not pkl_sel:
+        print("[ABORT] Nessun modello selezionato.")
+        return
+
+    # 5 — Inferenza (Ensemble dei Folds), task per task
+    print(f"\n[STEP 3] Inferenza su {len(pt_sel)} reti + "
+          f"{len(pkl_sel)} SVM …")
+    print(f"  Finestra: {WINDOW_SEC}s | Step: {STEP_SEC}s")
+    print(f"  Task validi: {len(valid_tasks)}\n")
+
+    results_sam40 = []
+    results_stew  = []
+
+    # Raggruppiamo i checkpoint per (dataset, model)
+    from collections import defaultdict
+    pt_groups  = defaultdict(list)
+    pkl_groups = defaultdict(list)
+
+    for p in pt_sel:
+        pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
+    for p in pkl_sel:
+        pkl_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
+
+    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_info):
+        label_map = SAM40_LABELS if ds_name == 'sam40' else STEW_LABELS
+        vote = majority_vote(ensemble_preds)
+        local_ts = np.arange(len(ensemble_preds), dtype=np.float64) * STEP_SEC
+        global_ts = task_info['start_sec'] + local_ts
+        return {
+            **ensemble_meta,
+            'vote': vote,
+            'label': label_map.get(vote, str(vote)),
+            'normalization': norm,
+            'preds': ensemble_preds,
+            'task_index': task_info['task_index'],
+            'task_label': task_info['task_label'],
+            'task_start_sec': task_info['start_sec'],
+            'task_end_sec': task_info['end_sec'],
+            'timestamp_sec_local': local_ts,
+            'timestamp_sec_global': global_ts,
+            'recording_start_unix': rec_start_unix,
+        }
+
+    for task in valid_tasks:
+        print(
+            f"\n[TASK {task['task_index']}] {task['task_label']} | "
+            f"{task['start_sec']:.2f}s -> {task['end_sec']:.2f}s"
+        )
+
+        task_data = task['segment']
+        windows = sliding_window(task_data)
+
+        if len(windows) == 0:
+            print("  [WARN] Nessuna finestra disponibile dopo il preprocessing. Task skippato.")
+            continue
+
+        print(f"  [INFO] Finestre task: {len(windows)}")
+
+        # — Processamento Reti Neurali —
+        for (ds, mod), paths in pt_groups.items():
+            print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
+            all_fold_probs = []
+            last_meta = {}
+            for ckpt_path in paths:
+                try:
+                    model, meta = load_pytorch_checkpoint(ckpt_path)
+                    probs = infer_pytorch(model, windows, return_probs=True)
+                    all_fold_probs.append(probs)
+                    last_meta = meta
+                except Exception as exc:
+                    print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
+
+            if all_fold_probs:
+                avg_probs = np.mean(all_fold_probs, axis=0)
+                ensemble_preds = np.argmax(avg_probs, axis=1)
+
+                ensemble_meta = last_meta.copy()
+                print_result(ensemble_meta, ensemble_preds)
+
+                entry = build_entry(ensemble_meta, ds, ensemble_preds, task)
+                if ds == 'sam40':
+                    results_sam40.append(entry)
+                else:
+                    results_stew.append(entry)
+
+        # — Processamento SVM —
+        for (ds, mod), paths in pkl_groups.items():
+            print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
+            all_fold_preds = []
+            last_meta = {}
+            for ckpt_path in paths:
+                try:
+                    meta = load_svm_checkpoint(ckpt_path)
+                    probs = infer_svm(meta, windows, return_probs=True)
+                    all_fold_preds.append(probs)
+                    last_meta = meta
+                except Exception as exc:
+                    print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
+
+            if all_fold_preds:
+                if all_fold_preds[0].ndim == 2:
+                    avg_probs = np.mean(all_fold_preds, axis=0)
+                    ensemble_preds = np.argmax(avg_probs, axis=1)
+                else:
+                    stacked_preds = np.array(all_fold_preds)
+                    from scipy import stats
+                    ensemble_preds, _ = stats.mode(stacked_preds, axis=0)
+                    ensemble_preds = ensemble_preds.flatten().astype(int)
+
+                ensemble_meta = last_meta.copy()
+                print_result(ensemble_meta, ensemble_preds)
+
+                entry = build_entry(ensemble_meta, ds, ensemble_preds, task)
+                if ds == 'sam40':
+                    results_sam40.append(entry)
+                else:
+                    results_stew.append(entry)
+
+    # 8 — Riepilogo finale
+    print("\n" + "═" * 70)
+    print("  RIEPILOGO FINALE")
+    print("═" * 70)
+
+    def print_summary(results, dataset_name, label_map):
+        if not results:
+            return
+        print(f"\n  [{dataset_name.upper()}]")
+        task_ids = sorted(set(r.get('task_index') for r in results))
+        for task_id in task_ids:
+            task_rows = [r for r in results if r.get('task_index') == task_id]
+            if not task_rows:
+                continue
+            task_label = task_rows[0].get('task_label', f'task{task_id}')
+            all_preds = np.concatenate([r['preds'] for r in task_rows])
+            ensemble_vote = majority_vote(all_preds)
+            ensemble_label = label_map.get(ensemble_vote, str(ensemble_vote))
+            print(f"\n    Task {task_id} ({task_label}):")
+            for r in task_rows:
+                print(f"      {r['model_name']:<14}  → {r['label']}")
+            print(f"      ★ Combinazione ({len(task_rows)} modelli): "
+                  f"[{ensemble_vote}] {ensemble_label.upper()}")
+
+    print_summary(results_sam40, 'sam40', SAM40_LABELS)
+    print_summary(results_stew,  'stew',  STEW_LABELS)
+    print("\n" + "═" * 70)
+
+    # 9 — Salvataggio CSV
+    print("\n[STEP 4] Salvataggio risultati …")
+    save_inference_csv(results_sam40, eeg_path)
+    save_inference_csv(results_stew,  eeg_path)
+    print("\n" + "═" * 70)
+
+
+if __name__ == '__main__':
+    main()

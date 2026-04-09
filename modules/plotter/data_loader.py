@@ -1,4 +1,5 @@
 from . import *
+import re
 
 
 class DataLoader:
@@ -19,6 +20,7 @@ class DataLoader:
         print(emotiv_path)
 
         base_dir = os.path.dirname(emotiv_path)
+        results_dir = cls._resolve_results_session_dir(base_dir)
 
         print("Select task result CSV file: ", end="")
         result_path = filedialog.askopenfilename(
@@ -44,14 +46,41 @@ class DataLoader:
             except Exception as e:
                 print(f"Could not load task result file: {e}")
 
-        df_mwl, df_str = cls._find_inference_files(base_dir)
+        df_mwl, df_str = cls._find_inference_files(results_dir, task_name=task_name)
 
         prob_map_mwl = {'Relaxed': 'prob_relax', 'NormalWL': 'prob_normal', 'HighWL': 'prob_high'}
         prob_map_str = {'Relax': 'relax', 'Stress': 'stress'}
 
-        metrics_map = cls._find_algo_metrics(base_dir, task_name) if task_name else {}
+        metrics_map = cls._find_algo_metrics(results_dir, task_name) if task_name else {}
 
         return df_raw, metrics_map, df_test_res, df_mwl, df_str, prob_map_mwl, prob_map_str, task_name, base_dir
+
+    @staticmethod
+    def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
+        """
+        Converte una sessione in records/<sessione> nella cartella parallela
+        results/<sessione>. Se non applicabile, ritorna il path originale.
+        """
+        if not records_session_dir:
+            return records_session_dir
+
+        norm_path = os.path.normpath(records_session_dir)
+        drive, tail = os.path.splitdrive(norm_path)
+        has_root = tail.startswith(os.sep)
+        parts = [p for p in tail.split(os.sep) if p]
+
+        for i, part in enumerate(parts):
+            if part.lower() == 'records':
+                parts[i] = 'results'
+                mapped_tail = os.path.join(*parts) if parts else ''
+                if has_root:
+                    mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
+                candidate = f"{drive}{mapped_tail}" if drive else mapped_tail
+                print(f"Metrics/Inference base dir: {candidate}")
+                return candidate
+
+        print(f"Metrics/Inference base dir: {records_session_dir}")
+        return records_session_dir
 
     @classmethod
     def _load_emotiv_from_path(cls, path):
@@ -68,24 +97,56 @@ class DataLoader:
             return None
 
     @classmethod
-    def _find_inference_files(cls, base_dir):
+    def _find_inference_files(cls, results_dir: str | None, task_name: str | None = None):
         df_mwl, df_str = None, None
-        for dirpath, _, filenames in os.walk(base_dir):
+        inference_dir = os.path.join(results_dir, 'INFERENCE') if results_dir else None
+        if not inference_dir or not os.path.isdir(inference_dir):
+            print(f"[WARNING] Inference folder not found: {inference_dir}")
+            return df_mwl, df_str
+
+        if not task_name:
+            print("[WARNING] Task non selezionato: impossibile scegliere i CSV inferenza per task.")
+            return df_mwl, df_str
+
+        task_token = re.sub(r'[^a-z0-9]+', '_', task_name.strip().lower()).strip('_')
+        stew_matches = []
+        sam40_matches = []
+
+        for dirpath, _, filenames in os.walk(inference_dir):
             for fname in filenames:
                 lower = fname.lower()
-                full  = os.path.join(dirpath, fname)
-                if 'stew' in lower and df_mwl is None:
-                    try:
-                        df_mwl = pd.read_csv(full)
-                        print(f"STEW (MWL) inference loaded: {fname}")
-                    except Exception as e:
-                        print(f"Could not load STEW file {fname}: {e}")
-                elif 'sam40' in lower and df_str is None:
-                    try:
-                        df_str = pd.read_csv(full)
-                        print(f"SAM40 (Stress) inference loaded: {fname}")
-                    except Exception as e:
-                        print(f"Could not load SAM40 file {fname}: {e}")
+                if not lower.endswith('.csv'):
+                    continue
+
+                base = os.path.splitext(lower)[0]
+                tokens = [t for t in re.split(r'[^a-z0-9]+', base) if t]
+                if task_token not in tokens:
+                    continue
+
+                full_path = str(os.path.join(dirpath, fname))
+                if 'stew' in tokens:
+                    stew_matches.append(full_path)
+                elif 'sam40' in tokens:
+                    sam40_matches.append(full_path)
+
+        if len(stew_matches) == 1:
+            try:
+                df_mwl = pd.read_csv(stew_matches[0])
+                print(f"STEW inference loaded: {os.path.basename(stew_matches[0])}")
+            except Exception as e:
+                print(f"Could not load STEW file {os.path.basename(stew_matches[0])}: {e}")
+        else:
+            print(f"[WARNING] Atteso 1 file STEW per task '{task_token}', trovati {len(stew_matches)}.")
+
+        if len(sam40_matches) == 1:
+            try:
+                df_str = pd.read_csv(sam40_matches[0])
+                print(f"SAM40 inference loaded: {os.path.basename(sam40_matches[0])}")
+            except Exception as e:
+                print(f"Could not load SAM40 file {os.path.basename(sam40_matches[0])}: {e}")
+        else:
+            print(f"[WARNING] Atteso 1 file SAM40 per task '{task_token}', trovati {len(sam40_matches)}.")
+
         if df_mwl is None:
             print("[WARNING] No STEW inference file found.")
         if df_str is None:
@@ -93,11 +154,11 @@ class DataLoader:
         return df_mwl, df_str
 
     @classmethod
-    def _find_algo_metrics(cls, base_dir, task_name):
+    def _find_algo_metrics(cls, base_dir: str, task_name: str):
         """
-        Carica le metriche cognitive dalla struttura definita in METRICS_CONFIG:
-            ANALYSIS_RES/<task>/<idx>_<fname>/<idx>_<task>_<fname>[_norm].csv
-        Carica: base (robust), _norm (per-task), _norm_global (globale, opzionale).
+        Carica solo le metriche cognitive normalizzate:
+            ANALYSIS_RES/<task>/<idx>_<fname>/<idx>_<task>_<fname>_norm.csv
+        Le serie vengono mappate sulle chiavi base: load, stress, att.
         """
         metrics_map = {}
         task_path = os.path.join(base_dir, 'ANALYSIS_RES', task_name)
@@ -105,103 +166,23 @@ class DataLoader:
             print(f"[WARNING] Metrics folder not found: {task_path}")
             return metrics_map
 
-        suffixes = [
-            ('',             lambda k: k),
-            ('_norm',        lambda k: f'{k}_norm'),
-            ('_norm_global', lambda k: f'{k}_norm_global'),
-        ]
-
         for key, mcfg in cst.METRICS_CONFIG.items():
             idx    = mcfg['idx']
             fname  = mcfg['fname']
             folder = os.path.join(task_path, f'{idx}_{fname}')
+            file_name = f'{idx}_{task_name}_{fname}_norm.csv'
+            fpath     = os.path.join(folder, file_name)
 
-            for file_suffix, map_key_fn in suffixes:
-                map_key   = map_key_fn(key)
-                file_name = f'{idx}_{task_name}_{fname}{file_suffix}.csv'
-                fpath     = os.path.join(folder, file_name)
+            if os.path.isfile(fpath):
+                try:
+                    metrics_map[key] = pd.read_csv(fpath)
+                    print(f"Algo metric loaded [{key}]: {file_name}")
+                except Exception as e:
+                    print(f"Could not load {file_name}: {e}")
+            else:
+                print(f"[WARNING] Not found: {fpath}")
 
-                if os.path.isfile(fpath):
-                    try:
-                        metrics_map[map_key] = pd.read_csv(fpath)
-                        print(f"Algo metric loaded [{map_key}]: {file_name}")
-                    except Exception as e:
-                        print(f"Could not load {file_name}: {e}")
-                elif file_suffix == '':
-                    print(f"[WARNING] Not found: {fpath}")
 
         return metrics_map
 
-        # Nuova struttura (da save_task_results corrente)
-        new_structure = {
-            'load':   ('load',   None),
-            'stress': ('stress', None),
-            'att':    ('att',    None),
-        }
-        # Vecchia struttura (retrocompatibilità)
-        old_structure = {
-            'load':   (1, 'cognitive_load'),
-            'stress': (2, 'stress'),
-            'att':    (3, 'attention'),
-        }
-
-        suffixes = [
-            ('',            lambda k: k),
-            ('_norm',       lambda k: f'{k}_norm'),
-            ('_norm_global',lambda k: f'{k}_norm_global'),
-        ]
-
-        for key in ('load', 'stress', 'att'):
-            folder_new, _ = new_structure[key]
-            idx_old, name_old = old_structure[key]
-
-            for file_suffix, map_key_fn in suffixes:
-                map_key = map_key_fn(key)
-
-                # Tentativo 1 — nuova struttura
-                fname_new = f"{task_name}_{key}{file_suffix}.csv"
-                fpath_new = os.path.join(task_path, folder_new, fname_new)
-
-                # Tentativo 2 — vecchia struttura
-                fname_old = f"{idx_old}_{task_name}_{name_old}{file_suffix}.csv"
-                fpath_old = os.path.join(task_path, f"{idx_old}_{name_old}", fname_old)
-
-                loaded = False
-                for fpath, fname in [(fpath_new, fname_new), (fpath_old, fname_old)]:
-                    if os.path.isfile(fpath):
-                        try:
-                            metrics_map[map_key] = pd.read_csv(fpath)
-                            print(f"Algo metric loaded [{map_key}]: {fname}")
-                            loaded = True
-                            break
-                        except Exception as e:
-                            print(f"Could not load {fname}: {e}")
-
-                if not loaded and file_suffix == '':
-                    # Avvisa solo per le chiavi base (non per _norm/_norm_global opzionali)
-                    print(f"[WARNING] Not found: {key} — cercato in {fpath_new} e {fpath_old}")
-
-        return metrics_map
-
-    @staticmethod
-    def load_csv_dialog(title, header=0):
-        root = tk.Tk()
-        root.withdraw()
-        root.call('wm', 'attributes', '.', '-topmost', True)
-        path = filedialog.askopenfilename(title=title, filetypes=[("CSV files", "*.csv")])
-        if not path:
-            raise ValueError(f"File {title} not selected")
-        return pd.read_csv(path, header=header)
-
-    @classmethod
-    def load_raw_emotiv(cls):
-        try:
-            df_raw = cls.load_csv_dialog("Select RAW EMOTIV file", header=1)
-            cols_to_keep = ['Timestamp', 'EEG.T7', 'EEG.T8',
-                            'PM.Attention.Scaled', 'PM.CognitiveStress.Scaled',
-                            'EQ.OVERALL']
-            available_cols = [c for c in cols_to_keep if c in df_raw.columns]
-            return df_raw[available_cols].copy()
-        except Exception:
-            print("No Emotiv RAW file selected. Exiting...")
-            return None
+    # Metodi legacy rimossi: il flusso ufficiale passa solo da load_all().

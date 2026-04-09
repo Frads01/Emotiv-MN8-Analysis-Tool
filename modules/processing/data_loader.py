@@ -4,12 +4,41 @@ from .mne_processing import MNEProcessing
 class DataManager:
     @staticmethod
     def load_raw(filepath):
-        raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1", infer_types=True)
-        raw.pick(['T7', 'T8'])
-        raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
-        raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
-        # print(raw.info)
-        return raw
+        if filepath.endswith('.csv'):
+            df = pd.read_csv(filepath, skiprows=1)
+            ch_names = ['T7', 'T8']
+            data = df[['EEG.T7', 'EEG.T8']].values.T  # Shape (n_channels, n_samples)
+            data = data * 1e-6
+
+            # Definiamo le info per MNE
+            sfreq = cst.SAMPLING_FREQ_HZ
+
+            info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types='eeg')
+
+            try:
+                with open(filepath, 'r') as f:
+                    first_line = f.readline()
+                    import re
+                    match = re.search(r"start timestamp:(\d+\.\d+)", first_line)
+                    if match:
+                        start_ts = float(match.group(1))
+                        info.set_meas_date(start_ts)
+            except Exception as e:
+                print(f"Warning: could not set meas_date from CSV: {e}")
+
+            raw = mne.io.RawArray(data, info)
+
+            raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
+            return raw
+
+        else:
+            raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1", infer_types=True)
+            raw.pick(['T7', 'T8'])
+            raw.set_channel_types({'T7': 'eeg', 'T8': 'eeg'})
+            raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
+            print(raw.info)
+            return raw
+
 
     # Markers file loading
     @staticmethod
@@ -40,15 +69,15 @@ class DataManager:
             tmax = tmin + duration
 
             # Ensure times are within recording bounds
-            tmin_crop = max(0, tmin)
-            tmax_crop = min(raw.times[-1], tmax)
+            tmin_win = max(0.0, tmin - cst.EPOCH_SEC)
+            tmax_win = min(raw.times[-1], tmax)
 
             if tmin >= tmax:
                 print(f"Skipping marker {marker_type}: invalid time range")
                 continue
 
             # Crop the raw data for this segment and remove DC offset
-            raw_seg = raw.copy().crop(tmin=tmin_crop, tmax=tmax_crop)
+            raw_seg = raw.copy().crop(tmin=tmin_win, tmax=tmax_win)
             raw_seg = MNEProcessing.remove_dc(raw_seg)
             raw_seg.info['description'] = marker_type
 
@@ -58,8 +87,8 @@ class DataManager:
                 'marker_id': marker_id,
                 'tmin': tmin,
                 'tmax': tmax,
-                'tmin_crop': tmin_crop,
-                'tmax_crop': tmax_crop,
+                'tmin_win': tmin_win,
+                'tmax_win': tmax_win,
                 'start_timestamp': start_timestamp,
                 'duration': duration
             })

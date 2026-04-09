@@ -13,18 +13,23 @@ def main():
         print("No metrics loaded. Exiting...")
         return
 
-    # Determina la directory di salvataggio per i plot
+    # Salva i plot nella cartella results/<registrazione>/PLOTS
     if base_dir:
-        plots_dir = os.path.join(base_dir, 'PLOTS')
+        save_base_dir = DataLoader._resolve_results_session_dir(base_dir) or base_dir
+        plots_dir = os.path.join(save_base_dir, 'PLOTS')
         print(f"Plots will be saved in: {plots_dir}")
     else:
         plots_dir = 'PLOTS'
         print(f"Using default plots directory: {plots_dir}")
 
+    # Mantiene PLOTS: la pulizia viene fatta solo nella cartella del task corrente.
+    os.makedirs(plots_dir, exist_ok=True)
+
     metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir)
     task_data_dict = {}
+    selected_task = (task_name or '').strip().lower()
 
-    # Itera solo sulle chiavi base (load, stress, att) — esclude _norm e _norm_global
+    # Itera sulle chiavi base (load, stress, att) già caricate da file *_norm.csv
     BASE_METRICS = ('load', 'stress', 'att')
 
     for key in BASE_METRICS:
@@ -57,7 +62,7 @@ def main():
 
         metric_plotter.plot_metrics(
             df, df_raw, metric_type=key,
-            task_name=task_name,
+            task_name=selected_task or task_assigned,
             deepattnet_df=dan_df, prob_map=dan_prob_map,
             test_res=df_test_res,
         )

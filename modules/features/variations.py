@@ -1,18 +1,23 @@
 from . import *
 
 class Variations:
-    """Calcola variazioni rispetto alla baseline (ERD/ERS)."""
+    """Calcola variazioni rispetto alla baseline (default: ERDS)"""
 
     @staticmethod
-    def calculate_variation(baseline_mean, current_value, baseline_std=None,
-                            is_std=cst.USE_STD_FOR_VARIATION,
-                            is_log=cst.IS_LOG):
-        if is_log:
+    def calculate_variation(baseline_m, current_value,
+                            baseline_s=None,
+                            get_std_variation=cst.USE_STD_FOR_VARIATION,
+                            get_log_variation=cst.USE_LOG_FOR_VARIATION):
+
+        if get_log_variation:
             safe_current = max(current_value, 1e-12)
-            safe_baseline = max(baseline_mean, 1e-12)
+            safe_baseline = max(baseline_m, 1e-12)
             return float(10 * np.log10(safe_current / safe_baseline))
-        if is_std and baseline_std is not None and baseline_std > 1e-12:
-            return float((current_value - baseline_mean) / baseline_std)
-        if abs(baseline_mean) < 1e-12:
+
+        if get_std_variation and baseline_s is not None and baseline_s > 1e-12:
+            return float((current_value - baseline_m) / baseline_s)
+
+        if abs(baseline_m) < 1e-12:
             return np.nan
-        return float(((current_value - baseline_mean) / baseline_mean) * 100)
+
+        return float(((current_value - baseline_m) / baseline_m) * 100)

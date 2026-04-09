@@ -1,0 +1,126 @@
+def run_vs_rt(base_dir, out_dir):
+    """
+    Analizza la correlazione tra metriche cognitive EEG e tempi di risposta (RT).
+    Si focalizza sui trial errati o in timeout, ritagliando la registrazione
+    nell'intervallo tra l'onetime e la risposta dell'utente.
+
+    Args:
+        base_dir (str): Cartella del soggetto.
+        out_dir (str): Cartella di output.
+    """
+    """
+    Correlazione (Spearman) tra metriche EEG e tempi di risposta (reactionTime)
+    focalizzata sui trial ERRATI (isCorrect=False) o in TIMEOUT (isTimeout=True).
+
+    Per ogni trial errato/timeout:
+    1. Si definisce l'intervallo [onsetTime, responseTime].
+    2. Si estraggono i campioni della metrica EEG che cadono in tale finestra.
+    3. Si calcola la media della metrica in quell'intervallo.
+    4. Si correla tale media con il reactionTime del trial.
+    """
+    results = []
+
+    # File comportamentali per task
+    rt_files = {}
+    records_dir = _resolve_records_session_dir(base_dir)
+    for task in TASKS:
+        path = _find(records_dir, f'{task}_results.csv')
+        if path:
+            df_rt = pd.read_csv(path)
+            # Aggiungiamo responseTime se manca (onsetTime + reactionTime)
+            if 'onsetTime' in df_rt.columns and 'reactionTime' in df_rt.columns:
+                if 'responseTime' not in df_rt.columns:
+                    df_rt['responseTime'] = df_rt['onsetTime'] + df_rt['reactionTime']
+                rt_files[task] = df_rt
+                print(f"  RT caricato [{task}]: {len(df_rt)} trial")
+        else:
+            print(f"  [WARN] {task}_results.csv non trovato")
+
+    if not rt_files:
+        print("  Nessun file RT trovato — skip confronto RT")
+        return None
+
+    for task, df_rt in rt_files.items():
+        # Filtro: solo trial sbagliati o missati
+        mask_err = pd.Series(False, index=df_rt.index)
+        if 'isCorrect' in df_rt.columns:
+            mask_err |= (df_rt['isCorrect'] == False)
+        if 'isTimeout' in df_rt.columns:
+            mask_err |= (df_rt['isTimeout'] == True)
+
+        df_err = df_rt[mask_err].copy()
+        if df_err.empty:
+            print(f"  [SKIP] {task}: nessun trial errato/timeout trovato")
+            continue
+
+        print(f"  Analisi {task}: {len(df_err)} trial errati/timeout")
+
+        for metric_key, mcfg in cst.METRICS_CONFIG.items():
+            idx = mcfg['idx']
+            fname = mcfg['fname']
+            fpath = _find_analysis_res(
+                base_dir, task,
+                f'{idx}_{fname}',
+                f'{idx}_{task}_{fname}.csv'
+            )
+            if not fpath: continue
+
+            df_m = pd.read_csv(os.fspath(fpath))
+            if 'start_timestamp' not in df_m.columns:
+                continue
+
+            # Colonne EEG da analizzare
+            skip_cols = {'epoch_idx', 'start_timestamp', 'start_timestamp_rel', 'tmin', 'tmax'}
+            value_cols = [c for c in df_m.columns
+                          if c not in skip_cols and pd.api.types.is_numeric_dtype(df_m[c])]
+
+            # Per ogni colonna della metrica, calcoliamo la correlazione con RT
+            for eeg_col in value_cols:
+                trial_data = []
+
+                for _, trial in df_err.iterrows():
+                    t_a = trial['onsetTime']
+                    t_b = trial['responseTime']
+                    rt_val = trial['reactionTime']
+
+                    if pd.isna(t_a) or pd.isna(t_b) or pd.isna(rt_val):
+                        continue
+
+                    # Estraiamo campioni EEG nell'intervallo [t_a, t_b]
+                    t_eeg = df_m['start_timestamp'].values
+                    # Supporto per epoche con durata
+                    if 'tmin' in df_m.columns:
+                        t_eeg = t_eeg + df_m['tmin'].values
+
+                    mask_samples = (t_eeg >= t_a) & (t_eeg <= t_b)
+                    samples = df_m.loc[mask_samples, eeg_col].dropna()
+
+                    if not samples.empty:
+                        trial_data.append({
+                            'avg_metric': samples.mean(),
+                            'reactionTime': rt_val
+                        })
+
+                if len(trial_data) < 5:
+                    continue
+
+                df_trial_corr = pd.DataFrame(trial_data)
+                rho, p_val = spearmanr(df_trial_corr['avg_metric'], df_trial_corr['reactionTime'])
+
+                alpha = getattr(cst, 'STAT_ALPHA', 0.05)
+                results.append({
+                    'Task': task,
+                    'Metric': metric_key,
+                    'EEG_col': eeg_col,
+                    'n_trials_err': len(trial_data),
+                    'spearman_rho': round(rho, 4),
+                    'spearman_p': round(p_val, 6),
+                    'significant': p_val < alpha,
+                    'trend': interpret_correlation(rho),
+                })
+
+    df = pd.DataFrame(results)
+    _save_csv(df, out_dir, 'comparison_rt_errors.csv')
+    sig = df[df['significant']] if 'significant' in df.columns else df
+    print(f"  Correlazioni (errori) totali: {len(df)} | Significative: {len(sig)}")
+    return df

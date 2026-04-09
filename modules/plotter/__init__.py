@@ -17,7 +17,8 @@ from .. import CONSTANTS as cst
 from .base_plotter import BasePlotter
 from .metrics_plotter import MetricPlotter
 from .data_loader import DataLoader
-from .statistics_plotter import StatisticPlotter
+from .comparison_plotter import ComparisonPlotter
+from .thresholds import ThresholdCalculatorSingle, ThresholdCalculatorMulti
 from .utils import *
 
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))

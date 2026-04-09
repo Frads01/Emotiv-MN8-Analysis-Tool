@@ -1,10 +1,13 @@
 from . import *
+import shutil
 from .utils import _plot_line, _setup_ax, _variation_unit_label
 
 
 class BasePlotter:
-    def __init__(self, save_dir=None):
+    def __init__(self, save_dir=None, reset_dir=False):
         self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'base_plots')
+        if reset_dir and os.path.isdir(self.save_dir):
+            shutil.rmtree(self.save_dir)
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_raw(self, raw, task_name):

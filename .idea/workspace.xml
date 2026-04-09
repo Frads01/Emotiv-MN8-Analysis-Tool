@@ -4,7 +4,654 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="7bb09e02-fa72-4ae9-ae9b-f30c6c3bb9cc" name="Changes" comment="Refactor MAIN.py and update project configurations for improved module structure and processing" />
+    <list default="true" id="7bb09e02-fa72-4ae9-ae9b-f30c6c3bb9cc" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/AppConfig.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/AppConfig.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/AndroidManifest.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/AndroidManifest.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/drawable/ic_launcher_background.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/drawable/ic_launcher_background.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/drawable/ic_launcher_foreground.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/drawable/ic_launcher_foreground.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/AndroidPlugin/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Authorizer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Authorizer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BCIGameItf.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BCIGameItf.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BCITraining.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BCITraining.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BandPowerDataBuffer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BandPowerDataBuffer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BufferStream.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/BufferStream.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Config.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Config.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/CortexClient.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/CortexClient.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataBuffer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataBuffer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataStreamManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataStreamManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataStreamProcess.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DataStreamProcess.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DevDataBuffer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/DevDataBuffer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Editor/ExportUnityPackage.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Editor/ExportUnityPackage.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EegMotionDataBuffer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EegMotionDataBuffer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EmbeddedCortexClient.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EmbeddedCortexClient.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EmotivUnityItf.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/EmotivUnityItf.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Headset.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Headset.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/HeadsetFinder.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/HeadsetFinder.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/MentalStateModel.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/MentalStateModel.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/MyLogger.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/MyLogger.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/PMDataBuffer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/PMDataBuffer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/PostProcessBuild/PostProcessBuild.Editor.asmdef" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/PostProcessBuild/PostProcessBuild.Editor.asmdef" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/RecordManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/RecordManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/RegistryConfig.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/RegistryConfig.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/SessionHandler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/SessionHandler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/TrainingHandler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/TrainingHandler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Types.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Types.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Utils.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/Utils.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/WebsocketCortexClient.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/WebsocketCortexClient.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSession.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSession.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSessionBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSessionBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSessionError.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/ASWebAuthenticationSessionError.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/BrowserResult.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/BrowserResult.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/BrowserStatus.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/BrowserStatus.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/CallbackManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/CallbackManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/CrossPlatformBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/CrossPlatformBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/DeepLinkBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/DeepLinkBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/StandaloneBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/StandaloneBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/WindowsSystemBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Browser/WindowsSystemBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Cdm.Authentication.asmdef" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Cdm.Authentication.asmdef" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Clients/MockServerAuth.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Clients/MockServerAuth.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/IUserInfo.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/IUserInfo.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequestErrorCode.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequestErrorCode.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequestException.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenRequestException.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenResponse.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenResponse.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenResponseExtensions.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AccessTokenResponseExtensions.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthenticationSession.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthenticationSession.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeFlow.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeFlow.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeFlowWithPkce.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeFlowWithPkce.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestError.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestError.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestErrorCode.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestErrorCode.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestException.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeRequestException.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeResponse.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/OAuth2/AuthorizationCodeResponse.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Utils/JsonHelper.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Utils/JsonHelper.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Utils/UrlBuilder.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Emotiv-Unity-Plugin/Src/com.cdm.authentication/Runtime/Utils/UrlBuilder.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/NextMind.UnitySDK.Runtime.asmdef" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/NextMind.UnitySDK.Runtime.asmdef" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Feedback/NeuroTagFeedback.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Feedback/NeuroTagFeedback.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Feedback/TriangleFeedbackStimulation.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Feedback/TriangleFeedbackStimulation.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ConnectedDeviceStatus.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ConnectedDeviceStatus.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ConstantPhysicalSize.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ConstantPhysicalSize.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ContactsVisualization.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Scripts/Utilities/ContactsVisualization.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/StimulationIncludes.cginc" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/StimulationIncludes.cginc" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_cutout.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_cutout.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_cutout_unlit.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_cutout_unlit.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_transparent.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_transparent.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_transparent_unlit.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_transparent_unlit.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_unlit.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Core/Runtime/Shaders/Built-in/Stimulation_unlit.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/ContactQualitySlider.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/ContactQualitySlider.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/DeviceUIElement.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/DeviceUIElement.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/FlashController.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/FlashController.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/AdjustDeviceStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/AdjustDeviceStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/DeviceConnectionStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/DeviceConnectionStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/MonoTargetCalibrationStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/MonoTargetCalibrationStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/ChooseDeviceToPairStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/ChooseDeviceToPairStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/ConfirmPairingStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/ConfirmPairingStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/DeviceConnectionSubstep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/DeviceConnectionSubstep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/PairingSuccessStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/PairingSteps/PairingSuccessStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/ResultStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/ResultStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/VideoTutorialStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/VideoTutorialStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/WaitingForCalibrationResultsStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Steps/WaitingForCalibrationResultsStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Utils/SchemeLedBlinker.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/Utils/SchemeLedBlinker.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/VideoPlayerController.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Calibration/Scripts/VideoPlayerController.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/ExampleScenesManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/ExampleScenesManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/AbstractStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/AbstractStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/HubManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/HubManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/StepsManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/StepsManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/WaitingForSystemReadyStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Steps/WaitingForSystemReadyStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/ActivationEffect.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/ActivationEffect.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/ImageFadeTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/ImageFadeTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/RotateTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/RotateTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/ScaleTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/ScaleTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/SlideTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/SlideTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/TextFadeTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/TextFadeTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/TweeningTransition.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/Transitions/TweeningTransition.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/TweeningEffect.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/Effects/TweeningEffect.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/TweeningAnimator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/TweeningAnimator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/TweeningSequencer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Tweening Library/TweeningSequencer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/CanvasFader.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/CanvasFader.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/DropdownHandler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/DropdownHandler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/EnsureWorldCamera.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/EnsureWorldCamera.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/EventNotifier.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/EventNotifier.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/MouseCursorEnabler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/Common Resources/Scripts/Utils/MouseCursorEnabler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ColoredNeuroTagStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ColoredNeuroTagStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ConclusionStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ConclusionStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ConstantSizeStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ConstantSizeStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/GuidelinesShapeStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/GuidelinesShapeStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/GuidelinesSizeStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/GuidelinesSizeStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/LitUnlitStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/LitUnlitStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/NeuroTagGalleryStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/NeuroTagGalleryStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ProjectionStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/ProjectionStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/RenderModeStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Steps/RenderModeStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Utils/DescriptionModifier.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NeuroTagGallery/Scripts/Utils/DescriptionModifier.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NextMind.UnitySDK.Examples.asmdef" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/NextMind.UnitySDK.Examples.asmdef" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/LevitatingNeuroTagFeedback.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/LevitatingNeuroTagFeedback.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/NeuroTagParticleBurst.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/NeuroTagParticleBurst.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/NeuroTagSmoothScale.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Feedbacks/NeuroTagSmoothScale.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/AnimationStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/AnimationStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CustomStimulation/CustomStimulation.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CustomStimulation/CustomStimulation.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CutPaste/CutPasteStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CutPaste/CutPasteStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CutPaste/PasteContainer.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/CutPaste/PasteContainer.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/DiscoveryStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/DiscoveryStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ExplosionStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ExplosionStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/FocusStrengthVisualizationStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/FocusStrengthVisualizationStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/PersistantToggleStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/PersistantToggleStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ToggleReleaseStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ToggleReleaseStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ZoomStep.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Steps/ZoomStep.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Utils/CircleLayout.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Utils/CircleLayout.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Utils/LevitationMovement.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/NextMindSDK/Examples/SDKDiscovery/Scripts/Utils/LevitationMovement.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Packages/CsvHelper.33.1.0/lib/netstandard2.1/CsvHelper.xml" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Packages/CsvHelper.33.1.0/lib/netstandard2.1/CsvHelper.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Arithmetic.unity" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Arithmetic.unity" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Baseline.unity" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Baseline.unity" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Stroop.unity" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scenes/Stroop.unity" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/ArithmeticTFTest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/ArithmeticTFTest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/ArithmeticTest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/ArithmeticTest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/Baseline.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/Baseline.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/GameManager.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/GameManager.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/MainScene.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/MainScene.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/SARTTest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/SARTTest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/StroopTest.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/Scripts/StroopTest.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/IStandaloneFileBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/IStandaloneFileBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/BasicSample.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/BasicSample.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileImage.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileImage.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileText.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileText.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileTextMultiple.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleOpenFileTextMultiple.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleSaveFileImage.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleSaveFileImage.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleSaveFileText.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/Sample/CanvasSampleSaveFileText.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowser.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowser.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserEditor.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserEditor.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserLinux.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserLinux.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserMac.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserMac.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserWindows.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/StandaloneFileBrowser/StandaloneFileBrowserWindows.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark01.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark01.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark01_UGUI.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark01_UGUI.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark02.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark02.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark03.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark03.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark04.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/Benchmark04.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/CameraController.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/CameraController.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ChatController.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ChatController.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/DropdownSample.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/DropdownSample.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/EnvMapAnimator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/EnvMapAnimator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ObjectSpin.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ObjectSpin.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ShaderPropAnimator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/ShaderPropAnimator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/SimpleScript.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/SimpleScript.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/SkewTextExample.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/SkewTextExample.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_DigitValidator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_DigitValidator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_ExampleScript_01.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_ExampleScript_01.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_FrameRateCounter.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_FrameRateCounter.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_PhoneNumberValidator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_PhoneNumberValidator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextEventCheck.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextEventCheck.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextEventHandler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextEventHandler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextInfoDebugTool.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextInfoDebugTool.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextSelector_A.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextSelector_A.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextSelector_B.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_TextSelector_B.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_UiFrameRateCounter.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMP_UiFrameRateCounter.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMPro_InstructionOverlay.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TMPro_InstructionOverlay.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TeleType.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TeleType.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextConsoleSimulator.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextConsoleSimulator.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextMeshProFloatingText.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextMeshProFloatingText.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextMeshSpawner.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/TextMeshSpawner.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexColorCycler.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexColorCycler.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexJitter.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexJitter.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexShakeA.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexShakeA.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexShakeB.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexShakeB.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexZoom.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/VertexZoom.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/WarpTextExample.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Examples &amp; Extras/Scripts/WarpTextExample.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/SDFFunctions.hlsl" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/SDFFunctions.hlsl" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap-Custom-Atlas.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap-Custom-Atlas.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap-Mobile.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap-Mobile.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Bitmap.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF Overlay.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF Overlay.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF SSD.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF SSD.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Masking.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Masking.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Overlay.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile Overlay.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile SSD.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile SSD.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile-2-Pass.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile-2-Pass.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Mobile.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Surface-Mobile.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Surface-Mobile.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Surface.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF-Surface.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_SDF.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Sprite.shader" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMP_Sprite.shader" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro.cginc" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro.cginc" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Mobile.cginc" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Mobile.cginc" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Properties.cginc" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Properties.cginc" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Surface.cginc" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Shaders/TMPro_Surface.cginc" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Sprites/EmojiOne.json" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TextMesh Pro/Sprites/EmojiOne.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TutorialInfo/Scripts/Editor/ReadmeEditor.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TutorialInfo/Scripts/Editor/ReadmeEditor.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../../XR/xr-project/Assets/TutorialInfo/Scripts/Readme.cs" beforeDir="false" afterPath="$PROJECT_DIR$/../../XR/xr-project/Assets/TutorialInfo/Scripts/Readme.cs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/MAIN.py" beforeDir="false" afterPath="$PROJECT_DIR$/MAIN.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/PLOTTER.py" beforeDir="false" afterPath="$PROJECT_DIR$/PLOTTER.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/CONSTANTS.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/CONSTANTS.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/_history/plotter_diffs.patch" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/bandpowers.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/features/bandpowers.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/indexes.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/features/indexes.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/utils.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/features/utils.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/variations.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/features/variations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/std_metrics.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/metrics/std_metrics.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/utils.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/metrics/utils.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/__init__.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/plotter/__init__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/base_plotter.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/plotter/base_plotter.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/data_loader.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/plotter/data_loader.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/metrics_plotter.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/plotter/metrics_plotter.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/statistics_plotter.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/utils.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/plotter/utils.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/__init__.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/processing/__init__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/data_loader.py" beforeDir="false" afterPath="$PROJECT_DIR$/modules/processing/data_loader.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/misc.xml" beforeDir="false" afterPath="$PROJECT_DIR$/network/.idea/misc.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/repos.iml" beforeDir="false" afterPath="$PROJECT_DIR$/network/.idea/repos.iml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold0__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold1__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold2__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold3__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold4__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold5__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold6__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/SAM40_WEIGHTS/temp_fold7__n_f64_n_f16_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__014ccd.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold0__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold1__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold2__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold3__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold4__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold5__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold6__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepAttNet/STEW_WEIGHTS/temp_fold7__n_f64_n_f32_n_f64_n_f128_hid64_dro0p3_fil1_poo0p07812_poo0p01562__e89a0c.pth" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold1_acc0.554_f10.488.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold2_acc0.480_f10.486.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold4_acc0.512_f10.109.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold5_acc0.497_f10.127.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold6_acc0.489_f10.547.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold7_acc0.496_f10.016.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.25_fold8_acc0.518_f10.152.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold1_acc0.508_f10.117.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold2_acc0.482_f10.415.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold6_acc0.482_f10.424.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/SAM40/DeepConvNet_SAM40_dropout0.5_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold1_acc0.502_f10.247.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold2_acc0.364_f10.223.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold3_acc0.473_f10.292.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold4_acc0.426_f10.353.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold5_acc0.236_f10.212.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold6_acc0.206_f10.122.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold7_acc0.210_f10.140.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.25_fold8_acc0.300_f10.154.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold1_acc0.497_f10.283.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold2_acc0.334_f10.169.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold3_acc0.424_f10.338.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold4_acc0.452_f10.358.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold5_acc0.311_f10.221.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold6_acc0.205_f10.122.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold7_acc0.289_f10.228.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/DeepConvNet/STEW/DeepConvNet_STEW_dropout0.5_fold8_acc0.400_f10.191.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C132_D2_F18_dropout0.5_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F116_dropout0.5_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D2_F18_dropout0.5_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/SAM40/EEGNet_SAM40_C164_D4_F116_dropout0.3_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold1_acc0.343_f10.276.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold2_acc0.520_f10.382.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold3_acc0.471_f10.347.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold4_acc0.375_f10.311.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold5_acc0.357_f10.270.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold6_acc0.201_f10.123.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold7_acc0.488_f10.399.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C132_D2_F18_dropout0.5_fold8_acc0.450_f10.345.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold1_acc0.366_f10.289.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold2_acc0.522_f10.394.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold3_acc0.493_f10.350.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold4_acc0.414_f10.384.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold5_acc0.518_f10.321.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold6_acc0.382_f10.371.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold7_acc0.512_f10.397.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F116_dropout0.5_fold8_acc0.444_f10.286.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold1_acc0.408_f10.314.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold2_acc0.423_f10.310.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold3_acc0.520_f10.338.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold4_acc0.436_f10.425.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold5_acc0.286_f10.186.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold6_acc0.267_f10.261.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold7_acc0.397_f10.321.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D2_F18_dropout0.5_fold8_acc0.423_f10.331.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold1_acc0.446_f10.365.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold2_acc0.452_f10.345.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold3_acc0.504_f10.297.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold4_acc0.417_f10.401.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold5_acc0.503_f10.266.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold6_acc0.244_f10.195.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold7_acc0.446_f10.441.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/EEGNet/STEW/EEGNet_STEW_C164_D4_F116_dropout0.3_fold8_acc0.460_f10.346.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold1_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold2_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold3_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold4_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold5_acc0.495_f10.005.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold6_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold7_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammaauto_kernellinear_fold8_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold1_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold2_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold3_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold4_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold5_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold6_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold7_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C1.0_gammascale_kernelrbf_fold8_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold1_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold2_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold3_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold4_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold5_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold6_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold7_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammaauto_kernellinear_fold8_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold1_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold2_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold3_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold4_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold5_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold6_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold7_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C10.0_gammascale_kernelrbf_fold8_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold1_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold2_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold3_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold4_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold5_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold6_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold7_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/SAM40/SVM_SAM40_C100.0_gammascale_kernelrbf_fold8_acc0.500_f10.000.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold1_acc0.371_f10.320.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold2_acc0.259_f10.164.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold3_acc0.173_f10.124.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold4_acc0.327_f10.227.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold5_acc0.263_f10.155.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold6_acc0.316_f10.296.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold7_acc0.387_f10.287.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammaauto_kernellinear_fold8_acc0.305_f10.254.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold1_acc0.333_f10.167.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold2_acc0.250_f10.133.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold3_acc0.167_f10.095.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold4_acc0.333_f10.167.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold5_acc0.250_f10.133.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold6_acc0.300_f10.163.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold7_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C1.0_gammascale_kernelrbf_fold8_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold1_acc0.356_f10.249.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold2_acc0.241_f10.170.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold3_acc0.173_f10.128.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold4_acc0.353_f10.270.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold5_acc0.265_f10.157.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold6_acc0.302_f10.291.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold7_acc0.363_f10.255.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammaauto_kernellinear_fold8_acc0.311_f10.261.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold1_acc0.333_f10.167.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold2_acc0.250_f10.134.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold3_acc0.167_f10.095.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold4_acc0.333_f10.167.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold5_acc0.500_f10.222.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold6_acc0.502_f10.231.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold7_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C10.0_gammascale_kernelrbf_fold8_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold1_acc0.333_f10.167.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold2_acc0.250_f10.134.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold3_acc0.167_f10.095.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold4_acc0.254_f10.148.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold5_acc0.500_f10.222.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold6_acc0.500_f10.222.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold7_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/SVM/STEW/SVM_STEW_C100.0_gammascale_kernelrbf_fold8_acc0.300_f10.154.pkl" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold2_acc0.454_f10.122.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold6_acc0.551_f10.381.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.3_hidden64_num_S30_num_T30_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S15_num_T15_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold2_acc0.496_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold5_acc0.492_f10.021.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold6_acc0.515_f10.087.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden32_num_S30_num_T30_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold1_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold2_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold3_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold4_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold5_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold6_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold7_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/SAM40/TSception_SAM40_dropout0.5_hidden64_num_S15_num_T15_fold8_acc0.500_f10.000.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold1_acc0.170_f10.112.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold2_acc0.344_f10.188.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold3_acc0.332_f10.166.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold4_acc0.279_f10.193.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold5_acc0.450_f10.210.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold6_acc0.391_f10.275.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold7_acc0.285_f10.255.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.3_hidden64_num_S30_num_T30_fold8_acc0.211_f10.149.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold1_acc0.295_f10.201.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold2_acc0.224_f10.161.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold3_acc0.178_f10.121.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold4_acc0.442_f10.368.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold5_acc0.303_f10.219.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold6_acc0.287_f10.231.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold7_acc0.500_f10.222.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S15_num_T15_fold8_acc0.312_f10.197.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold1_acc0.191_f10.154.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold2_acc0.414_f10.196.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold3_acc0.234_f10.187.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold4_acc0.335_f10.180.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold5_acc0.240_f10.207.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold6_acc0.305_f10.281.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold7_acc0.227_f10.200.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden32_num_S30_num_T30_fold8_acc0.288_f10.189.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold1_acc0.323_f10.190.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold2_acc0.417_f10.196.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold3_acc0.233_f10.205.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold4_acc0.277_f10.196.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold5_acc0.383_f10.211.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold6_acc0.363_f10.289.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold7_acc0.317_f10.231.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception/STEW/TSception_STEW_dropout0.5_hidden64_num_S15_num_T15_fold8_acc0.401_f10.192.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/net_inference_tsception.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/sweep_state.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub32_UNITY__06-23-53__dom-26-feb-22/Sub32_UNITY_MN8_413186_2026.02.22T18.13.06+01.00(1).json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub32_UNITY__06-23-53__dom-26-feb-22/Sub32_UNITY_MN8_413186_2026.02.22T18.13.06+01.00.edf" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub32_UNITY__06-23-53__dom-26-feb-22/Sub32_UNITY_MN8_413186_2026.02.22T18.13.06+01.00.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub36_UNITY2__05-10-02__lun-26-feb-23/Sub36_UNITY2_MN8_413186_2026.02.23T16.58.04+01.00(1).json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub36_UNITY2__05-10-02__lun-26-feb-23/Sub36_UNITY2_MN8_413186_2026.02.23T16.58.04+01.00.edf" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub36_UNITY2__05-10-02__lun-26-feb-23/Sub36_UNITY2_MN8_413186_2026.02.23T16.58.04+01.00.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/1_arithmetic_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/2_arithmetic_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/3_arithmetic_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/arithmetic/arithmetic_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_closed/baseline_closed_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_closed/baseline_closed_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_closed/baseline_closed_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_closed/baseline_closed_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_open/baseline_open_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_open/baseline_open_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_open/baseline_open_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/baseline_open/baseline_open_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/1_sart_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/2_sart_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/3_sart_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/sart/sart_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/1_stroop_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/2_stroop_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/3_stroop_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/ANALYSIS_RES/stroop/stroop_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/Sub37_UNITY3_MN8_413186_2026.02.23T17.19.05+01.00(1).json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/Sub37_UNITY3_MN8_413186_2026.02.23T17.19.05+01.00.edf" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub37_UNITY3__05-30-39__lun-26-feb-23/Sub37_UNITY3_MN8_413186_2026.02.23T17.19.05+01.00.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/0_cognitive_load/0_arithmetic_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/0_cognitive_load/0_arithmetic_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/1_attention/1_arithmetic_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/1_attention/1_arithmetic_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/2_stress/2_arithmetic_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/2_stress/2_arithmetic_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/bp/arithmetic_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/bp/arithmetic_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/ratio/arithmetic_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/ratio/arithmetic_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/variations/arithmetic_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/arithmetic/variations/arithmetic_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_closed/bp/baseline_closed_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_closed/bp/baseline_closed_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_closed/ratio/baseline_closed_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_closed/ratio/baseline_closed_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_open/bp/baseline_open_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_open/bp/baseline_open_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_open/ratio/baseline_open_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/baseline_open/ratio/baseline_open_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/0_cognitive_load/0_sart_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/0_cognitive_load/0_sart_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/1_attention/1_sart_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/1_attention/1_sart_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/2_stress/2_sart_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/2_stress/2_sart_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/bp/sart_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/bp/sart_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/ratio/sart_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/ratio/sart_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/variations/sart_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/sart/variations/sart_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/0_cognitive_load/0_stroop_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/0_cognitive_load/0_stroop_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/1_attention/1_stroop_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/1_attention/1_stroop_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/2_stress/2_stroop_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/2_stress/2_stroop_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/bp/stroop_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/bp/stroop_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/ratio/stroop_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/ratio/stroop_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/variations/stroop_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub39_TEST UNITY 5__10-29-02__mar-26-mar-10/ANALYSIS_RES/stroop/variations/stroop_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_CORR/adaptive_thresholds_quartile.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/1_cognitive_load/1_arithmetic_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/1_cognitive_load/1_arithmetic_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/1_cognitive_load/1_arithmetic_cognitive_load_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/2_attention/2_arithmetic_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/2_attention/2_arithmetic_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/2_attention/2_arithmetic_attention_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/3_stress/3_arithmetic_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/3_stress/3_arithmetic_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/3_stress/3_arithmetic_stress_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/bp/arithmetic_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/bp/arithmetic_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/ratio/arithmetic_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/ratio/arithmetic_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/variations/arithmetic_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/arithmetic/variations/arithmetic_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_closed/bp/baseline_closed_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_closed/bp/baseline_closed_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_closed/ratio/baseline_closed_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_closed/ratio/baseline_closed_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_open/bp/baseline_open_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_open/bp/baseline_open_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_open/ratio/baseline_open_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/baseline_open/ratio/baseline_open_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/1_cognitive_load/1_sart_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/1_cognitive_load/1_sart_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/1_cognitive_load/1_sart_cognitive_load_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/2_attention/2_sart_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/2_attention/2_sart_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/2_attention/2_sart_attention_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/3_stress/3_sart_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/3_stress/3_sart_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/3_stress/3_sart_stress_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/bp/sart_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/bp/sart_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/ratio/sart_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/ratio/sart_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/variations/sart_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/sart/variations/sart_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/1_cognitive_load/1_stroop_cognitive_load.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/1_cognitive_load/1_stroop_cognitive_load_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/1_cognitive_load/1_stroop_cognitive_load_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/2_attention/2_stroop_attention.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/2_attention/2_stroop_attention_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/2_attention/2_stroop_attention_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/3_stress/3_stroop_stress.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/3_stress/3_stroop_stress_norm.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/3_stress/3_stroop_stress_norm_global.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/bp/stroop_bp.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/bp/stroop_bp_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/ratio/stroop_ratio.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/ratio/stroop_ratio_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/variations/stroop_variations.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/ANALYSIS_RES/stroop/variations/stroop_variations_stats.json" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/att_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/att_norm_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/load_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/load_norm_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/stress_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/stress_norm_full.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/records/Sub44___11-43-06__mar-26-mar-10/PLOTS/metric_plots/summary_dashboard.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/stat_analysis_multi.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/stat_analysis_single.py" beforeDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -15,9 +662,36 @@
       <entry key="_C:/Users/franc/Desktop/Tesi/Codice/python/analysis" value="3AwhfdQGifnY71g7IJ3zoJexJMO" />
     </persistenceIdMap>
   </component>
+  <component name="CopilotUserSelectedChatMode">
+    <option name="chatModeId" value="Agent" />
+  </component>
+  <component name="CopilotUserSelectedModel">
+    <selectedModels>
+      <entry key="chat-panel" value="GPT-5.3-Codex" />
+      <entry key="agent-panel" value="GPT-5.3-Codex" />
+    </selectedModels>
+  </component>
   <component name="EmbeddingIndexingInfo">
-    <option name="cachedIndexableFilesCount" value="3018" />
+    <option name="cachedIndexableFilesCount" value="3073" />
     <option name="fileBasedEmbeddingIndicesEnabled" value="true" />
+  </component>
+  <component name="FileTemplateManagerImpl">
+    <option name="RECENT_TEMPLATES">
+      <list>
+        <option value="Python Script" />
+      </list>
+    </option>
+  </component>
+  <component name="FlaskConsoleOptions" custom-start-script="import sys; print('Python %s on %s' % (sys.version, sys.platform)); sys.path.extend([WORKING_DIR_AND_PYTHON_PATHS])&#10;from flask.cli import ScriptInfo, NoAppException&#10;for module in [&quot;main.py&quot;, &quot;wsgi.py&quot;, &quot;app.py&quot;]:&#10;    try: locals().update(ScriptInfo(app_import_path=module, create_app=None).load_app().make_shell_context()); print(&quot;\nFlask App: %s&quot; % app.import_name); break&#10;    except NoAppException: pass">
+    <envs>
+      <env key="FLASK_APP" value="app" />
+    </envs>
+    <option name="myCustomStartScript" value="import sys; print('Python %s on %s' % (sys.version, sys.platform)); sys.path.extend([WORKING_DIR_AND_PYTHON_PATHS])&#10;from flask.cli import ScriptInfo, NoAppException&#10;for module in [&quot;main.py&quot;, &quot;wsgi.py&quot;, &quot;app.py&quot;]:&#10;    try: locals().update(ScriptInfo(app_import_path=module, create_app=None).load_app().make_shell_context()); print(&quot;\nFlask App: %s&quot; % app.import_name); break&#10;    except NoAppException: pass" />
+    <option name="myEnvs">
+      <map>
+        <entry key="FLASK_APP" value="app" />
+      </map>
+    </option>
   </component>
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$/../.." />
@@ -38,27 +712,48 @@
   <component name="PropertiesComponent">{
   &quot;keyToString&quot;: {
     &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;Python.Correlations.executor&quot;: &quot;Run&quot;,
+    &quot;Python.Emotiv Plotter WA.executor&quot;: &quot;Run&quot;,
+    &quot;Python.Inference.executor&quot;: &quot;Run&quot;,
     &quot;Python.Main.executor&quot;: &quot;Run&quot;,
     &quot;Python.Plotter.executor&quot;: &quot;Run&quot;,
+    &quot;Python.Single Stats.executor&quot;: &quot;Run&quot;,
+    &quot;Python.Validation Single Session.executor&quot;: &quot;Run&quot;,
+    &quot;Python.folder_viewer_tool.executor&quot;: &quot;Run&quot;,
     &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252&quot;: &quot;true&quot;,
     &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;SHARE_PROJECT_CONFIGURATION_FILES&quot;: &quot;true&quot;,
     &quot;ai.playground.ignore.import.keys.banner.in.settings&quot;: &quot;true&quot;,
     &quot;com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1&quot;: &quot;true&quot;,
     &quot;git-widget-placeholder&quot;: &quot;main&quot;,
     &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
     &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;C:/Users/franc/Desktop/Tesi/Codice/python/analysis&quot;,
     &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
     &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
     &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
     &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
     &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;settings.editor.selected.configurable&quot;: &quot;preferences.pluginManager&quot;,
     &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;,
     &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
 }</component>
-  <component name="RunManager" selected="Python.Plotter">
+  <component name="RecentsManager">
+    <key name="CopyFile.RECENT_KEYS">
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis" />
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis\network\Pre-Trained Weights" />
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis\modules\_history" />
+    </key>
+    <key name="MoveFile.RECENT_KEYS">
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis\modules\_history" />
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis" />
+      <recent name="C:\Users\franc\Desktop\Tesi\Codice\python\analysis\modules\correlations" />
+    </key>
+  </component>
+  <component name="RunManager" selected="Python.Validation Single Session">
     <configuration name="Emotiv Plotter WA" type="PythonConfigurationType" factoryName="Python">
       <module name="analysis" />
       <option name="ENV_FILES" value="" />
@@ -76,6 +771,31 @@
       <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
       <option name="RUN_TOOL" value="" />
       <option name="SCRIPT_NAME" value="$PROJECT_DIR$/records/emotiv_plot_visualizer.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
+    <configuration name="Inference" type="PythonConfigurationType" factoryName="Python">
+      <module name="analysis" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="SDK_NAME" value="Python 3.13 (analysis)" />
+      <option name="WORKING_DIRECTORY" value="" />
+      <option name="IS_MODULE_SDK" value="false" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
+      <option name="RUN_TOOL" value="" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/network/inference.py" />
       <option name="PARAMETERS" value="" />
       <option name="SHOW_COMMAND_LINE" value="false" />
       <option name="EMULATE_TERMINAL" value="false" />
@@ -134,7 +854,7 @@
       <option name="INPUT_FILE" value="" />
       <method v="2" />
     </configuration>
-    <configuration name="Single Stats" type="PythonConfigurationType" factoryName="Python">
+    <configuration name="Validation Multi Session" type="PythonConfigurationType" factoryName="Python">
       <module name="analysis" />
       <option name="ENV_FILES" value="" />
       <option name="INTERPRETER_OPTIONS" value="" />
@@ -150,7 +870,32 @@
       <option name="ADD_SOURCE_ROOTS" value="true" />
       <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
       <option name="RUN_TOOL" value="" />
-      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/stat_analysis_single.py" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/modules/_history/VALIDATION_MULTI.py" />
+      <option name="PARAMETERS" value="" />
+      <option name="SHOW_COMMAND_LINE" value="false" />
+      <option name="EMULATE_TERMINAL" value="false" />
+      <option name="MODULE_MODE" value="false" />
+      <option name="REDIRECT_INPUT" value="false" />
+      <option name="INPUT_FILE" value="" />
+      <method v="2" />
+    </configuration>
+    <configuration name="Validation Single Session" type="PythonConfigurationType" factoryName="Python">
+      <module name="analysis" />
+      <option name="ENV_FILES" value="" />
+      <option name="INTERPRETER_OPTIONS" value="" />
+      <option name="PARENT_ENVS" value="true" />
+      <envs>
+        <env name="PYTHONUNBUFFERED" value="1" />
+      </envs>
+      <option name="SDK_HOME" value="" />
+      <option name="SDK_NAME" value="Python 3.13 (analysis)" />
+      <option name="WORKING_DIRECTORY" value="" />
+      <option name="IS_MODULE_SDK" value="false" />
+      <option name="ADD_CONTENT_ROOTS" value="true" />
+      <option name="ADD_SOURCE_ROOTS" value="true" />
+      <EXTENSION ID="PythonCoverageRunConfigurationExtension" runner="coverage.py" />
+      <option name="RUN_TOOL" value="" />
+      <option name="SCRIPT_NAME" value="$PROJECT_DIR$/VALIDATION_SINGLE.py" />
       <option name="PARAMETERS" value="" />
       <option name="SHOW_COMMAND_LINE" value="false" />
       <option name="EMULATE_TERMINAL" value="false" />
@@ -160,10 +905,12 @@
       <method v="2" />
     </configuration>
     <list>
+      <item itemvalue="Python.Emotiv Plotter WA" />
+      <item itemvalue="Python.Inference" />
       <item itemvalue="Python.Main" />
       <item itemvalue="Python.Plotter" />
-      <item itemvalue="Python.Single Stats" />
-      <item itemvalue="Python.Emotiv Plotter WA" />
+      <item itemvalue="Python.Validation Multi Session" />
+      <item itemvalue="Python.Validation Single Session" />
     </list>
   </component>
   <component name="SharedIndexes">
@@ -184,6 +931,30 @@
       <workItem from="1773509645354" duration="1674000" />
       <workItem from="1773564444259" duration="951000" />
       <workItem from="1773571880974" duration="158000" />
+      <workItem from="1773580967267" duration="1979000" />
+      <workItem from="1773587181446" duration="8338000" />
+      <workItem from="1773602631038" duration="1203000" />
+      <workItem from="1773654621807" duration="10654000" />
+      <workItem from="1773734488845" duration="16411000" />
+      <workItem from="1774188304273" duration="2923000" />
+      <workItem from="1774362301121" duration="4686000" />
+      <workItem from="1774426663413" duration="20936000" />
+      <workItem from="1774511569313" duration="16342000" />
+      <workItem from="1774556770341" duration="1364000" />
+      <workItem from="1774599326141" duration="725000" />
+      <workItem from="1774856860679" duration="12842000" />
+      <workItem from="1774877596986" duration="13546000" />
+      <workItem from="1774947515958" duration="21833000" />
+      <workItem from="1775028388675" duration="6653000" />
+      <workItem from="1775048046060" duration="13772000" />
+      <workItem from="1775134290474" duration="14548000" />
+      <workItem from="1775149518293" duration="1081000" />
+      <workItem from="1775218637052" duration="10679000" />
+      <workItem from="1775309757911" duration="3580000" />
+      <workItem from="1775548859769" duration="7749000" />
+      <workItem from="1775650235622" duration="17920000" />
+      <workItem from="1775719182149" duration="6112000" />
+      <workItem from="1775736436179" duration="3017000" />
     </task>
     <task id="LOCAL-00001" summary="Refactor MAIN.py and update project configurations for improved module structure and processing">
       <option name="closed" value="true" />
@@ -202,27 +973,69 @@
   <component name="VcsManagerConfiguration">
     <MESSAGE value="Add initial project structure and configuration files" />
     <MESSAGE value="Refactor MAIN.py and update project configurations for improved module structure and processing" />
-    <option name="LAST_COMMIT_MESSAGE" value="Refactor MAIN.py and update project configurations for improved module structure and processing" />
+    <option name="LAST_COMMIT_MESSAGE" value="" />
   </component>
   <component name="XDebuggerManager">
     <breakpoint-manager>
       <breakpoints>
         <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
-          <url>file://$PROJECT_DIR$/modules/features/utils.py</url>
-          <line>163</line>
-          <option name="timeStamp" value="1" />
-        </line-breakpoint>
-        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
           <url>file://$PROJECT_DIR$/PLOTTER.py</url>
           <line>6</line>
           <option name="timeStamp" value="3" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/VALIDATION_SINGLE.py</url>
+          <line>309</line>
+          <option name="timeStamp" value="9" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/modules/plotter/comparison_plotter.py</url>
+          <line>189</line>
+          <option name="timeStamp" value="24" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/modules/plotter/comparison_plotter.py</url>
+          <line>173</line>
+          <option name="timeStamp" value="25" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/modules/processing/validator.py</url>
+          <line>14</line>
+          <option name="timeStamp" value="35" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/MAIN.py</url>
+          <line>119</line>
+          <option name="timeStamp" value="43" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/network/inference.py</url>
+          <line>421</line>
+          <option name="timeStamp" value="45" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" suspend="THREAD" type="python-line">
+          <url>file://$PROJECT_DIR$/VALIDATION_SINGLE.py</url>
+          <line>439</line>
+          <option name="timeStamp" value="49" />
         </line-breakpoint>
       </breakpoints>
     </breakpoint-manager>
   </component>
   <component name="com.intellij.coverage.CoverageDataManagerImpl">
-    <SUITE FILE_PATH="coverage/analysis$Plotter.coverage" NAME="Plotter Coverage Results" MODIFIED="1773511296631" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
-    <SUITE FILE_PATH="coverage/analysis$Main.coverage" NAME="Main Coverage Results" MODIFIED="1773511210168" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$Plotter.coverage" NAME="Plotter Coverage Results" MODIFIED="1775134523545" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$Validation_Single_Session.coverage" NAME="Validation Single Session Coverage Results" MODIFIED="1775738857972" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$Correlations.coverage" NAME="Correlations Coverage Results" MODIFIED="1775150582420" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Inference.coverage" NAME="Inference Coverage Results" MODIFIED="1774554747878" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/analysis$Main.coverage" NAME="Main Coverage Results" MODIFIED="1773581256757" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$Inference.coverage" NAME="Inference Coverage Results" MODIFIED="1775029328086" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Plotter.coverage" NAME="Plotter Coverage Results" MODIFIED="1773746966262" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Main.coverage" NAME="Main Coverage Results" MODIFIED="1774544347376" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$Main.coverage" NAME="Main Coverage Results" MODIFIED="1775656879913" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Single_Stats.coverage" NAME="Correlations Coverage Results" MODIFIED="1774450322887" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/analysis$Plotter.coverage" NAME="Plotter Coverage Results" MODIFIED="1773581301747" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Correlations.coverage" NAME="Correlations Coverage Results" MODIFIED="1774542828582" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/emotiv_plot_visualizer_py$Emotiv_Plotter_WA.coverage" NAME="Emotiv Plotter WA Coverage Results" MODIFIED="1774426777685" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="" />
+    <SUITE FILE_PATH="coverage/mne_processing_py$folder_viewer_tool.coverage" NAME="folder_viewer_tool Coverage Results" MODIFIED="1775226373985" SOURCE_PROVIDER="com.intellij.coverage.DefaultCoverageFileProvider" RUNNER="coverage.py" COVERAGE_BY_TEST_ENABLED="false" COVERAGE_TRACING_ENABLED="false" WORKING_DIRECTORY="$PROJECT_DIR$" />
   </component>
   <component name="github-copilot-workspace">
     <instructionFileLocations>
