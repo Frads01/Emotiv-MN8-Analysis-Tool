@@ -5,7 +5,145 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="7bb09e02-fa72-4ae9-ae9b-f30c6c3bb9cc" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/copilot.data.migration.agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/copilot.data.migration.ask.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/copilot.data.migration.edit.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/python.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/../README.md" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/analysis.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/MAIN.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/PLOTTER.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/VALIDATION_MULTI.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/VALIDATION_SINGLE.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/folder_viewer_tool.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/CONSTANTS.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/LEGACY/VALIDATION_MULTI.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/LEGACY/bp_code_simpsons" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/LEGACY/legacy_funcs.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/LEGACY/plotter_diffs.patch" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/__init__.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/bandpowers.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/indexes.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/psd.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/utils.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/features/variations.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/__init__.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/emotiv_scaler.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/std_metrics.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/metrics/utils.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/__init__.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/base_plotter.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/comparison_plotter.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/data_loader.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/metrics_plotter.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/thresholds.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/plotter/utils.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/__init__.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/data_loader.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/emotiv_processing.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/mne_processing.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/modules/processing/validator.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/repos.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/DeepAttNet.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/copilot.data.migration.agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/copilot.data.migration.ask.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/copilot.data.migration.edit.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/Deep4Net.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/INSTRUCTIONS.md" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/LICENSE" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/README.md" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/copilot.data.migration.agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/copilot.data.migration.ask.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/copilot.data.migration.edit.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/editor.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/mixed_gen.py.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/sam40_ds.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/Coordinates.locs" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/DATASETS/mixed_gen_25secs.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/DATASETS/mixer.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/DATASETS/process_mat_multitrial.m" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/converter_mat-npy.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/npy_view.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/organize_sam40.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/process_mat_merged.m" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/process_methods.md" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/SAM40_DS/process_npy_merged.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/.gitignore" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/.name" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/STEW_DS.iml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/copilot.data.migration.agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/copilot.data.migration.ask.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/copilot.data.migration.ask2agent.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/copilot.data.migration.edit.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/inspectionProfiles/Project_Default.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/inspectionProfiles/profiles_settings.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/misc.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/modules.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/.idea/vcs.xml" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/EEG data summary.pdf" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/STEW_NOTEBOOK.ipynb" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/dataset_gen.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/STEW_DS/npy_view.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/DeepAttNet/train.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold1_acc0.576_f10.404.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold2_acc0.509_f10.416.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold3_acc0.381_f10.326.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold4_acc0.529_f10.420.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold5_acc0.550_f10.384.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold6_acc0.377_f10.215.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold7_acc0.557_f10.429.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSCeption-STEW-Ind-Standard/TSception_STEW_IND_dropout0.5_hidden16_num_S2_num_T9_fold8_acc0.537_f10.463.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold1_acc0.608_f10.687.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold2_acc0.513_f10.505.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold3_acc0.509_f10.508.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold4_acc0.541_f10.553.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold5_acc0.541_f10.585.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold6_acc0.573_f10.612.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold7_acc0.552_f10.488.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/Pre-Trained Weights/TSception-SAM40-Ind-Standard/TSception_SAM40_IND_dropout0.5_hidden32_num_S4_num_T15_fold8_acc0.557_f10.652.pt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/edf2npy.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/inference.py" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/network/net_inference_dan.py" beforeDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -309,7 +447,7 @@
       <workItem from="1775548859769" duration="7749000" />
       <workItem from="1775650235622" duration="17920000" />
       <workItem from="1775719182149" duration="6112000" />
-      <workItem from="1775736436179" duration="3810000" />
+      <workItem from="1775736436179" duration="4235000" />
     </task>
     <task id="LOCAL-00001" summary="Refactor MAIN.py and update project configurations for improved module structure and processing">
       <option name="closed" value="true" />
