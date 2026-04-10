@@ -27,7 +27,7 @@ LABELS_TRI = {
 
 def create_directory_tree():
     """Crea la struttura delle cartelle per output."""
-    base_dirs = ['STEW_Bi_Full_Raw', 'STEW_Tri_Full_Raw']
+    base_dirs = ['STEW_Bi_Full', 'STEW_Tri_Full']
 
     # Crea cartelle per STEW_Bi
     for cat in LABELS_BI.keys():
@@ -76,7 +76,8 @@ def process_signal(file_path):
         # Windowing centrale
         start_idx = (total_len - N_SAMPLES) // 2
         end_idx = start_idx + N_SAMPLES
-        window = signal[start_idx:end_idx, :]  # Shape: (N, 2)
+        # window = signal[start_idx:end_idx, :]  # Shape: (N, 2)
+        window = signal
 
         # Trasposta per avere (canali, campioni) -> (2, N)
         window = window.T
@@ -107,14 +108,14 @@ def save_data(data, sub_id, rating):
     # 1. Salvataggio STEW_Bi
     for label, rng in LABELS_BI.items():
         if rating in rng:
-            out_path = os.path.join('STEW_Bi_Full_Raw', label, filename)
+            out_path = os.path.join('STEW_Bi_Full', label, filename)
             np.save(out_path, data)
             break
 
     # 2. Salvataggio STEW_Tri
     for label, rng in LABELS_TRI.items():
         if rating in rng:
-            out_path = os.path.join('STEW_Tri_Full_Raw', label, filename)
+            out_path = os.path.join('STEW_Tri_Full', label, filename)
             np.save(out_path, data)
             break
 
