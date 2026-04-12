@@ -275,9 +275,7 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                 epoch_var['bp'][ch][band] = Variations().calculate_variation(
                     baseline_m=baseline_bp_stats[ch][band]['median'],
                     current_value=epoch_bp['bandpower'][ch][band],
-                    baseline_s=baseline_bp_stats[ch][band]['std'],
-                    get_log_variation=cst.USE_LOG_FOR_VARIATION,
-                    get_std_variation=cst.USE_STD_FOR_VARIATION,
+                    baseline_s=baseline_bp_stats[ch][band]['iqr'],
                 )
 
         for ch in ['T7', 'T8', 'avg']:
@@ -286,8 +284,7 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
                         baseline_m=baseline_ratio_stats[ch][r]['median'],
                         current_value=epoch_ratio['ratios'][r][ch],
-                        baseline_s=baseline_ratio_stats[ch][r]['std'],
-                        get_std_variation=cst.USE_STD_FOR_VARIATION,
+                        baseline_s=baseline_ratio_stats[ch][r]['iqr'],
                     )
 
         task_variations.append(epoch_var)

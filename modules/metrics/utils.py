@@ -271,9 +271,10 @@ def global_normalize_01(
     def _to01(v, vmin, vmax):
         if not _valid(v):
             return np.nan
-        if abs(vmax - vmin) < 1e-12:
+        bound = max(abs(vmin), abs(vmax))
+        if bound < 1e-12:
             return 0.5
-        return float(np.clip((float(v) - vmin) / (vmax - vmin), 0.0, 1.0))
+        return float(np.clip((float(v) + bound) / (2 * bound), 0.0, 1.0))
 
     for _, t_metrics in all_task_metrics.items():
         for metric_key, bands in bands_by_metric.items():
