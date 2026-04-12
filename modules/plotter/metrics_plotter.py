@@ -6,7 +6,7 @@ import shutil
 
 class MetricPlotter:
     Y_LABEL = 'Variazione [0-1]'
-    Y_LIM_MIN, Y_LIM_MAX = -0.3, 1.3
+    Y_LIM_MIN, Y_LIM_MAX = -0.1, 1.1
 
     @staticmethod
     def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:

@@ -119,7 +119,7 @@ class StdMetrics:
         """
         Applica lo smoothing (SMA, EMA, Median, SavGol o Lowess) alle variazioni.
         Il metodo di smoothing è configurato in CONSTANTS.py.
-        
+
         Args:
             metric_data (list): Dati della metrica per epoca.
             bands_involved (list): Bande da filtrare.
@@ -161,7 +161,7 @@ class StdMetrics:
     def _smooth_data(self, data_series, window_size=cst.SMOOTH_WIN_LEN, smooth_mode=cst.SMOOTH_MODE):
         """
         Metodo interno per l'applicazione dei filtri di smoothing su una serie temporale (Pandas Series).
-        Gestisce i valori mancanti (NaN) tramite interpolazione temporanea per evitare 
+        Gestisce i valori mancanti (NaN) tramite interpolazione temporanea per evitare
         artefatti nei filtri di Scipy/Statsmodels, ripristinandoli alla fine.
         
         Args:
@@ -194,7 +194,7 @@ class StdMetrics:
 
         match smooth_mode:
             case "sma":  # Simple Moving Average
-                smoothed = data_to_smooth.rolling(window=window_size, center=True).mean()
+                smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).mean()
             case "ema":  # Exponential Moving Average
                 smoothed = data_to_smooth.ewm(span=window_size, adjust=False).mean()
             case "median":  # Median Filter

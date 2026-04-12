@@ -136,7 +136,7 @@ class BasePlotter:
                     if ratio not in ratio_results[0]['ratios']:
                         continue
                     color = ratio_colors[i % len(ratio_colors)]
-                    # FIX #5 — AA (avg-only): plotta avg come tratteggiato
+
                     has_channel = ratio_results[0]['ratios'][ratio].get(ch) is not None
                     if has_channel:
                         y = np.array([e['ratios'][ratio][ch] for e in ratio_results])

@@ -280,10 +280,9 @@ def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
 def _plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
     if interp and len(x) > 3:
         try:
-            xs = np.linspace(x.min(), x.max(), 256)
-            spline = make_interp_spline(x, y, k=2)
-            ys = spline(xs)
-            line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
+            spline = make_interp_spline(x, y, k=3)
+            y = spline(x)
+            line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
             return line
         except Exception:
             pass

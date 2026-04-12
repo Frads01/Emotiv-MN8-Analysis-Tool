@@ -310,12 +310,6 @@ def main():
         all_task_metrics[name_task] = t_metrics
         print(f"Export completed for: {name_task}")
 
-    # # 4. Soglie adattive per task/metrica (prima della normalizzazione globale)
-    # thresholds_dir = os.path.join(save_path, 'THRESHOLDS')
-    # threshold_calc = plotter.ThresholdCalculatorSingle(save_path)
-    # threshold_calc.compute_thresholds(all_task_metrics=all_task_metrics, out_dir=thresholds_dir)
-    # print(f"\nThresholds saved in: {thresholds_dir}")
-
     # 5. Robust scaling globale + normalizzazione globale [0,1]
     print("\n---- Global robust scaling + global normalization ----")
 
@@ -325,12 +319,12 @@ def main():
     baseline_metrics = None  # se non hai baseline variations, resta None
 
     # 5.1 robust scaling globale
-    all_task_metrics, _ = metrics.global_robust_scaling(
-        all_task_metrics=all_task_metrics,
-        bands_by_metric=bands_by_metric,
-        ratios_by_metric=ratios_by_metric,
-        baseline_metrics=baseline_metrics,
-    )
+    # all_task_metrics, _ = metrics.global_robust_scaling(
+    #     all_task_metrics=all_task_metrics,
+    #     bands_by_metric=bands_by_metric,
+    #     ratios_by_metric=ratios_by_metric,
+    #     baseline_metrics=baseline_metrics,
+    # )
 
     # 5.2 normalizzazione globale 0-1
     all_task_metrics, _ = metrics.global_normalize_01(
@@ -338,7 +332,7 @@ def main():
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
         baseline_metrics=baseline_metrics,
-        source="scaled",
+        source="raw",
     )
 
     # 5.3 salvataggio norm

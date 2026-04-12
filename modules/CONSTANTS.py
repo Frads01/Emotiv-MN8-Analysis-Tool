@@ -176,9 +176,9 @@ ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTL
 # =============================================================================
 
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_WIN_SECS = 5                              # Finestra smoothing (secondi)
+SMOOTH_WIN_SECS = 10                              # Finestra smoothing (secondi)
 SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC) # Finestra smoothing (epoche)
-SMOOTH_MODE = "savgol"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
+SMOOTH_MODE = "sma"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
 
 
