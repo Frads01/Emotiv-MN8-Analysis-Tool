@@ -1,5 +1,4 @@
 from . import *
-import shutil
 from .utils import _plot_line, _setup_ax, _variation_unit_label
 
 

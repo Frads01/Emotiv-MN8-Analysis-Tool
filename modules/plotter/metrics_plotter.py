@@ -143,13 +143,13 @@ class MetricPlotter:
 
         metrics_setup = {
             'stress': {'label': full_label, 'bands': ['betaH', 'alpha'], 'ratios': ['bar'], 'fname': 'stress'},
-            'att':    {'label': full_label, 'bands': ['betaL'],          'ratios': ['ei'],  'fname': 'attention'},
+            'att':    {'label': full_label, 'bands': ['betaL', 'betaH'], 'ratios': ['ei'],  'fname': 'attention'},
             'load':   {'label': full_label, 'bands': ['theta'],          'ratios': ['tli'], 'fname': 'cognitive_load'},
         }
         emo_cols = {
             'att':    'PM.Attention.Scaled',
             'stress': 'PM.CognitiveStress.Scaled',
-            'load':   None,
+            'load':   'PM.CognitiveStress.Scaled',
         }
         cfg = metrics_setup.get(metric_type, {})
         return {

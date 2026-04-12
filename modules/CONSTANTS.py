@@ -94,7 +94,7 @@ METRICS_CONFIG = {
         "idx":    2,
         "folder": "2_attention",
         "fname":  "attention",
-        "bands":  ["betaL"],
+        "bands":  ["betaL", "betaH"],
         "ratios": ["ei"],
         "label":  "Attention"
     },
@@ -136,7 +136,7 @@ INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 # Calcolo bandpower (potenza relativa)
 #   True: potenza assoluta + relativa
 #   False: potenza assoluta
-GET_RELATIVE_POWER = True
+GET_RELATIVE_POWER = False
 
 # Calcolo bandpower (logaritmica)
 #   True: potenza assoluta lineare + logaritmica
@@ -151,7 +151,7 @@ USE_STD_FOR_VARIATION = False
 # Calcolo variazioni
 #   True: Normalizzazione logaritmica
 #   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = False
+USE_LOG_FOR_VARIATION = True
 
 # Calcolo ratios
 #   True: ratio = ratio delle medie di banda per canale
