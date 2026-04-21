@@ -122,19 +122,22 @@ class Bandpower:
         result = {
             'T7': {b: bp_dict_abs[b]['T7'] for b in cst.BANDS},
             'T8': {b: bp_dict_abs[b]['T8'] for b in cst.BANDS},
+            'avg': {b: (bp_dict_abs[b]['T7'] + bp_dict_abs[b]['T8'])/2 for b in cst.BANDS}
         }
 
         if get_log:
             bp_dict_rel = Bandpower()._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
-            for ch in ['T7', 'T8']:
-                for b in cst.BANDS:
-                    result[ch][b + '_log'] = bp_dict_rel[b][ch]
+            for b in cst.BANDS:
+                result['T7'][b + '_log'] = bp_dict_rel[b]['T7']
+                result['T8'][b + '_log'] = bp_dict_rel[b]['T8']
+                result['avg'][b + '_log'] = 10 * np.log10((result['T7'][b]+result['T8'][b]) / 2)
 
         # Se richiesto, calcola anche la potenza relativa
         if get_relative:
             bp_dict_rel = Bandpower()._compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
-            for ch in ['T7', 'T8']:
-                for b in cst.BANDS:
-                    result[ch][b + '_rel'] = bp_dict_rel[b][ch]
+            for b in cst.BANDS:
+                result['T7'][b + '_rel'] = bp_dict_rel[b]['T7']
+                result['T8'][b + '_rel'] = bp_dict_rel[b]['T8']
+                result['avg'][b + '_rel'] = (bp_dict_rel[b]['T7'] + bp_dict_rel[b]['T8']) / 2
 
         return result

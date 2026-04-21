@@ -7,7 +7,7 @@ def _get_stats(data):
             'mean': np.nan, 'median': np.nan,
             'std': np.nan, 'mad': np.nan, 'mad_scaled': np.nan,
             'q25': np.nan, 'q75': np.nan, 'iqr': np.nan,
-            'min_val': np.nan, 'max': np.nan,
+            'min_val': np.nan, 'max_val': np.nan,
         }
 
     arr    = np.array(clean_data)
@@ -33,7 +33,7 @@ def _get_stats(data):
         'q75':        q75,
         'iqr':        iqr,
         'min_val':    min_val,
-        'max':        max_val,
+        'max_val':        max_val,
     }
 
 
@@ -78,6 +78,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
                     'bandpower': {
                         'T7': {b: np.nan for b in bands_present},
                         'T8': {b: np.nan for b in bands_present},
+                        'avg': {b: np.nan for b in bands_present}
                     }
                 }
             elif data_type == 'ratios':
@@ -126,7 +127,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
     # Interpola valori specifici
     if data_type == 'bandpower':
         bands_present = list(data_list[0]['bandpower']['T7'].keys())
-        for ch in ['T7', 'T8']:
+        for ch in ['T7', 'T8', 'avg']:
             for band in bands_present:
                 vals = [e['bandpower'][ch][band] for e in complete_data]
                 vals_interp = pd.Series(vals, dtype=float).interpolate('linear')
@@ -235,8 +236,8 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
         ratio   = _interpolate_missing_epochs(ratio,   'ratios', pm_row_ctx)
 
     # ---- Statistiche BP ----
-    bp_stats = {'T7': {}, 'T8': {}}
-    for ch in ['T7', 'T8']:
+    bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+    for ch in ['T7', 'T8', 'avg']:
         # Statistiche per bande assolute
         for b in cst.BANDS.keys():
             bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
@@ -264,38 +265,41 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                                             task_ratio):
     task_variations = []
 
+    bl_center_key = cst.BASELINE_CENTER_STAT
+    bl_scale_key = cst.BASELINE_SCALE_STAT
+
     for epoch_bp, epoch_ratio in zip(task_bp, task_ratio):
         epoch_var = {k: v for k, v in epoch_bp.items() if k != 'bandpower'}
 
-        epoch_var['bp']      = {'T7': {}, 'T8': {}}
+        epoch_var['bp']      = {'T7': {}, 'T8': {}, 'avg': {}}
         epoch_var['ratio']   = {'T7': {}, 'T8': {}, 'avg': {}}
 
-        for ch in ['T7', 'T8']:
+        for ch in ['T7', 'T8', 'avg']:
             for band in cst.BANDS.keys():
                 epoch_var['bp'][ch][band] = Variations().calculate_variation(
-                    baseline_m=baseline_bp_stats[ch][band]['median'],
+                    baseline_m=baseline_bp_stats[ch][band][bl_center_key],
                     current_value=epoch_bp['bandpower'][ch][band],
-                    baseline_s=baseline_bp_stats[ch][band]['iqr'],
+                    baseline_s=baseline_bp_stats[ch][band][bl_scale_key],
                 )
 
         for ch in ['T7', 'T8', 'avg']:
             for r in cst.RATIOS.keys():
                 if not (r == 'aa' and ch in ('T7', 'T8')):
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
-                        baseline_m=baseline_ratio_stats[ch][r]['median'],
+                        baseline_m=baseline_ratio_stats[ch][r][bl_center_key],
                         current_value=epoch_ratio['ratios'][r][ch],
-                        baseline_s=baseline_ratio_stats[ch][r]['iqr'],
+                        baseline_s=baseline_ratio_stats[ch][r][bl_scale_key],
                     )
 
         task_variations.append(epoch_var)
 
     # Statistiche variazioni
     task_variations_stats = {
-        'bp':      {'T7': {}, 'T8': {}},
+        'bp':      {'T7': {}, 'T8': {}, 'avg': {}},
         'ratio':   {'T7': {}, 'T8': {}, 'avg': {}},
     }
 
-    for ch in ['T7', 'T8']:
+    for ch in ['T7', 'T8', 'avg']:
         for band in cst.BANDS.keys():
             if band in task_variations[0]['bp'][ch]:
                 vals = [e['bp'][ch][band] for e in task_variations]

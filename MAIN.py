@@ -3,7 +3,10 @@
 from tkinter import Tk, filedialog
 from slugify import slugify
 import os
-import pandas as pd
+import argparse
+import json
+import numpy as np
+from sklearn.cluster import KMeans
 import modules.features as features
 import modules.metrics as metrics
 import modules.processing as processing
@@ -68,13 +71,13 @@ def print_settings_summary():
     print("-" * 80)
     print(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
     print(f"  Robust scaling (IQR baseline): SÌ")
-    print(f"    → Clip outlier: {'SÌ' if cst.CLIP_OUTLIERS else 'NO'}")
-    if cst.CLIP_OUTLIERS:
-        print(f"    → Clip a ±{cst.ROBUST_CLIP_IQR} IQR")
+    print(f"    → Clip: {'SÌ' if cst.CLIP_DATA else 'NO'}")
+    if cst.CLIP_DATA:
+        print(f"    → Clip 0-100%")
     print(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
     if cst.SMOOTH_DATA:
         print(f"    → Metodo: {cst.SMOOTH_MODE}")
-        print(f"    → Finestra: {cst.SMOOTH_WIN_SECS} s ({cst.SMOOTH_WIN_LEN} epoche)")
+        print(f"    → Finestra: {cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)")
 
     # Calcoli
     print(f"\n{'METODI DI CALCOLO':^80}")
@@ -95,7 +98,7 @@ def print_settings_summary():
     print("\n" + "="*80 + "\n")
 
 
-def load_files():
+def load_files(raw_path_csv=None):
     """
     Seleziona il CSV della registrazione EEG e identifica automaticamente:
     - file marker (*_intervalMarker.csv)
@@ -104,17 +107,18 @@ def load_files():
     Returns:
         tuple: (raw_path_csv, markers_path, emotiv_path)
     """
-    root = Tk()
-    root.withdraw()
-    root.call('wm', 'attributes', '.', '-topmost', True)
+    if raw_path_csv is None:
+        root = Tk()
+        root.withdraw()
+        root.call('wm', 'attributes', '.', '-topmost', True)
 
-    print("Select raw EEG CSV file: ", end="")
-    raw_path_csv = filedialog.askopenfilename(
-        title="Select Raw EEG CSV",
-        filetypes=[("CSV files", "*.csv")]
-    )
-    if not raw_path_csv:
-        raise ValueError("Raw EEG CSV file is required")
+        print("Select raw EEG CSV file: ", end="")
+        raw_path_csv = filedialog.askopenfilename(
+            title="Select Raw EEG CSV",
+            filetypes=[("CSV files", "*.csv")]
+        )
+        if not raw_path_csv:
+            raise ValueError("Raw EEG CSV file is required")
 
     raw_name = os.path.basename(raw_path_csv)
     if not raw_name.endswith(".pm.bp.csv"):
@@ -134,32 +138,57 @@ def load_files():
     return raw_path_csv, markers_path
 
 
-def load_pm_counter_context(pm_csv_path):
-    """
-    Carica il tracciato PM valido (Counter/Timestamp) preservando l'ordine di riga.
-    """
-    pm_df = pd.read_csv(pm_csv_path, skiprows=1)
+def compute_global_ratio_thresholds(all_task_metrics):
+    """Calcola soglie globali Low/Medium/High usando tutte le ratio avg normalizzate dei task."""
+    values = []
 
-    if 'EEG.Counter' not in pm_df.columns or 'Timestamp' not in pm_df.columns:
-        raise ValueError("Missing required columns in .pm.bp.csv: 'EEG.Counter' and/or 'Timestamp'")
+    for task_name, t_metrics in all_task_metrics.items():
+        if str(task_name).startswith('baseline_'):
+            continue
 
-    counter_col = pd.to_numeric(pm_df['EEG.Counter'], errors='coerce')
-    timestamp_col = pd.to_numeric(pm_df['Timestamp'], errors='coerce')
+        for metric_key, mcfg in cst.METRICS_CONFIG.items():
+            metric_data = t_metrics.get(metric_key, [])
+            if not metric_data:
+                continue
 
-    valid_rows = pd.notna(counter_col) & pd.notna(timestamp_col)
-    pm_df_valid = pm_df.loc[valid_rows, ['EEG.Counter', 'Timestamp']].copy()
+            ratio_names = mcfg.get('ratios', [])
+            for epoch in metric_data:
+                var = epoch.get('variations', {})
+                ratio_map = var.get('ratio', {})
 
-    if pm_df_valid.empty:
-        raise ValueError("No valid EEG.Counter/Timestamp rows found in .pm.bp.csv")
+                for ratio_name in ratio_names:
+                    ratio_data = ratio_map.get(ratio_name, {})
+                    value = ratio_data.get('avg_norm', ratio_data.get('avg'))
+                    if value is None:
+                        continue
 
-    pm_df_valid['EEG.Counter'] = pm_df_valid['EEG.Counter'].astype(int)
-    pm_df_valid['Timestamp'] = pm_df_valid['Timestamp'].astype(float)
+                    value = float(value)
+                    if np.isfinite(value):
+                        values.append(value)
 
-    pm_df_valid = pm_df_valid.reset_index(drop=True)
-    return pm_df_valid
+    if len(values) < 3:
+        return None
+
+    unique_vals = np.unique(values)
+    if unique_vals.size < 3:
+        return None
+
+    value_span = float(np.max(values)) - float(np.min(values))
+    if value_span <= np.finfo(float).eps:
+        return None
+
+    km = KMeans(n_clusters=3, random_state=42, n_init=10)
+    km.fit(np.asarray(values, dtype=float).reshape(-1, 1))
+    centers = np.sort(km.cluster_centers_.ravel())
+
+    return {
+        "low_medium": float((centers[0] + centers[1]) / 2.0),
+        "medium_high": float((centers[1] + centers[2]) / 2.0),
+        "n_values": int(len(values)),
+    }
 
 
-def main():
+def main(raw_path_csv=None):
     """
     Punto di ingresso principale dell'applicazione di analisi.
     Coordina il flusso di lavoro:
@@ -173,10 +202,10 @@ def main():
     7. Stampa del riepilogo finale.
     """
     # 1. Loading and Initial Preprocessing
-    raw_path_csv, markers_path = load_files()
+    raw_path_csv, markers_path = load_files(raw_path_csv=raw_path_csv)
     task_raw = processing.data_loader.DataManager.load_raw(raw_path_csv)
     markers = processing.data_loader.DataManager.load_markers(markers_path)
-    pm_df_valid = load_pm_counter_context(raw_path_csv)
+    pm_df_valid = processing.data_loader.DataManager.load_pm_counter_context(raw_path_csv)
 
     record_name = os.path.basename(os.path.dirname(raw_path_csv))
     save_path = os.path.join("results", record_name)
@@ -190,6 +219,7 @@ def main():
 
     # Filter and montage setup (includes EEG + Performance StdMetrics)
     cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
+    cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cleaned_raw)
     infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
 
     pm_counter_arr = pm_df_valid['EEG.Counter'].to_numpy()
@@ -227,6 +257,9 @@ def main():
         'epochs': cleaned_epochs_list[1]
     }
 
+    pm_baseline_open_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline_open['info'])
+    pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline_closed['info'])
+
     blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = features.calculate_task_data(
         baseline_open['epochs'], baseline_open['info']
     )
@@ -248,6 +281,9 @@ def main():
     blo_metrics = metrics.StdMetrics(blo_bp_s, blo_ratio_s).calculate_raw_metrics(blo_vars)
     blc_metrics = metrics.StdMetrics(blc_bp_s, blc_ratio_s).calculate_raw_metrics(blc_vars)
 
+    metrics.attach_pm_to_metrics(blo_metrics, pm_df_valid, pm_baseline_open_stats)
+    metrics.attach_pm_to_metrics(blc_metrics, pm_df_valid, pm_baseline_closed_stats)
+
     BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
     match cst.BASELINE_TYPE:
         case "open":
@@ -256,6 +292,12 @@ def main():
             BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
 
     metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
+    PM_BL_STATS = pm_baseline_closed_stats
+    match cst.BASELINE_TYPE:
+        case "open":
+            PM_BL_STATS = pm_baseline_open_stats
+        case "closed" | _:
+            PM_BL_STATS = pm_baseline_closed_stats
 
     for base_name, bp, bp_s, ratio, ratio_s, vars_data, vars_s, base_metrics in [
         ("baseline_open", blo_bp, blo_bp_s, blo_ratio, blo_ratio_s, blo_vars, blo_vars_s, blo_metrics),
@@ -280,8 +322,9 @@ def main():
             raw_data = base_metrics.get(metric_key)
             if raw_data is not None:
                 vname = f"{idx}_{base_name}_{fname}"
-                metrics.save_data_to_file(save_path, folder, vname, raw_data, "json")
-                metrics.save_data_to_file(save_path, folder, vname, raw_data, "csv")
+                raw_data_filtered = metrics.filter_metric_pm_fields_for_raw(raw_data)
+                metrics.save_data_to_file(save_path, folder, vname, raw_data_filtered, "json")
+                metrics.save_data_to_file(save_path, folder, vname, raw_data_filtered, "csv")
 
     # 3. Task Loop
        # { name_task: t_metrics } — usato per normalizzazione globale
@@ -298,6 +341,7 @@ def main():
         )
 
         t_metrics = metric_obj.calculate_raw_metrics(t_vars)
+        metrics.attach_pm_to_metrics(t_metrics, pm_df_valid, PM_BL_STATS)
 
         metrics.save_task_results(
             save_path, name_task,
@@ -311,12 +355,15 @@ def main():
         print(f"Export completed for: {name_task}")
 
     # 5. Robust scaling globale + normalizzazione globale [0,1]
-    print("\n---- Global robust scaling + global normalization ----")
+    print("\n---- Global normalization ----")
 
     bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
     ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
 
-    baseline_metrics = None  # se non hai baseline variations, resta None
+    # Include anche le baseline nel pool globale per produrre i rispettivi file *_norm.
+    all_task_metrics["baseline_open"] = blo_metrics
+    all_task_metrics["baseline_closed"] = blc_metrics
+    baseline_metrics = None
 
     # 5.1 robust scaling globale
     # all_task_metrics, _ = metrics.global_robust_scaling(
@@ -327,13 +374,46 @@ def main():
     # )
 
     # 5.2 normalizzazione globale 0-1
-    all_task_metrics, _ = metrics.global_normalize_01(
+    all_task_metrics, global_range = metrics.global_normalize_01(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
         baseline_metrics=baseline_metrics,
         source="raw",
     )
+    metrics.normalize_pm_scaled_global(all_task_metrics)
+
+    baseline_reference_norm = metrics.normalize_baseline_reference_01(
+        baseline_bp_stats=BL_BP_STATS,
+        baseline_ratio_stats=BL_RATIO_STATS,
+        global_range=global_range,
+        bands_by_metric=bands_by_metric,
+        ratios_by_metric=ratios_by_metric,
+    )
+    metrics.save_data_to_file(
+        save_path,
+        "baseline_reference",
+        "baseline_reference_norm",
+        baseline_reference_norm,
+        "json",
+    )
+    metrics.save_data_to_file(
+        save_path,
+        "baseline_reference",
+        "baseline_reference_norm",
+        baseline_reference_norm,
+        "csv",
+    )
+
+    global_ratio_thresholds = compute_global_ratio_thresholds(all_task_metrics)
+    if global_ratio_thresholds is not None:
+        thresholds_path = os.path.join(save_path, 'ANALYSIS_RES', 'global_ratio_thresholds.json')
+        os.makedirs(os.path.dirname(thresholds_path), exist_ok=True)
+        with open(thresholds_path, 'w', encoding='utf-8') as f:
+            json.dump(global_ratio_thresholds, f, indent=4)
+        print(f"Global ratio thresholds saved: {thresholds_path}")
+    else:
+        print("[WARNING] Global ratio thresholds not computed (not enough valid values).")
 
     # 5.3 salvataggio norm
     for name_task, t_metrics in all_task_metrics.items():
@@ -344,4 +424,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="EEG analysis pipeline")
+    parser.add_argument(
+        "--raw-path",
+        dest="raw_path",
+        default=None,
+        help="Percorso assoluto del file .pm.bp.csv da processare"
+    )
+    args = parser.parse_args()
+    main(raw_path_csv=args.raw_path)

@@ -47,6 +47,51 @@ class DataManager:
         return markers
 
     @staticmethod
+    def load_pm_counter_context(pm_csv_path):
+        """
+        Carica il tracciato PM valido preservando l'ordine di riga.
+        """
+        pm_df = pd.read_csv(pm_csv_path, skiprows=1)
+
+        required_cols = [
+            'EEG.Counter',
+            'Timestamp',
+            'PM.CognitiveStress.Raw',
+            'PM.CognitiveStress.Scaled',
+            'PM.Attention.Raw',
+            'PM.Attention.Scaled',
+        ]
+        missing_cols = [col for col in required_cols if col not in pm_df.columns]
+        if missing_cols:
+            raise ValueError(f"Missing required columns in .pm.bp.csv: {missing_cols}")
+
+        counter_col = pd.to_numeric(pm_df['EEG.Counter'], errors='coerce')
+        timestamp_col = pd.to_numeric(pm_df['Timestamp'], errors='coerce')
+        stress_raw_col = pd.to_numeric(pm_df['PM.CognitiveStress.Raw'], errors='coerce')
+        stress_scaled_col = pd.to_numeric(pm_df['PM.CognitiveStress.Scaled'], errors='coerce')
+        attention_raw_col = pd.to_numeric(pm_df['PM.Attention.Raw'], errors='coerce')
+        attention_scaled_col = pd.to_numeric(pm_df['PM.Attention.Scaled'], errors='coerce')
+
+        valid_rows = pd.notna(counter_col) & pd.notna(timestamp_col)
+        pm_df_valid = pd.DataFrame({
+            'EEG.Counter': counter_col[valid_rows],
+            'Timestamp': timestamp_col[valid_rows],
+            'PM.CognitiveStress.Raw': stress_raw_col[valid_rows],
+            'PM.CognitiveStress.Scaled': stress_scaled_col[valid_rows],
+            'PM.Attention.Raw': attention_raw_col[valid_rows],
+            'PM.Attention.Scaled': attention_scaled_col[valid_rows],
+        })
+
+        if pm_df_valid.empty:
+            raise ValueError("No valid EEG.Counter/Timestamp rows found in .pm.bp.csv")
+
+        pm_df_valid['EEG.Counter'] = pm_df_valid['EEG.Counter'].astype(int)
+        pm_df_valid['Timestamp'] = pm_df_valid['Timestamp'].astype(float)
+
+        pm_df_valid = pm_df_valid.reset_index(drop=True)
+        return pm_df_valid
+
+    @staticmethod
     def split_record(raw, markers):
         infos = []
         segments = []
@@ -78,7 +123,7 @@ class DataManager:
 
             # Crop the raw data for this segment and remove DC offset
             raw_seg = raw.copy().crop(tmin=tmin_win, tmax=tmax_win)
-            raw_seg = MNEProcessing.remove_dc(raw_seg)
+            raw_seg = mne.io.RawArray(raw_seg.get_data(), raw_seg.info.copy())
             raw_seg.info['description'] = marker_type
 
             infos.append({

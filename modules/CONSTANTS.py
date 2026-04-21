@@ -28,7 +28,7 @@ CHANS_ENUM = {
 
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 1.0            # Scorrimento epoca (secondi)
+STEP_SEC = 0.5            # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -44,9 +44,9 @@ REJECT_VOLT_V = 100e-6    # Soglia reiezione epoca (Volt)
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 5  # Offset inizio baseline (secondi)
-BASELINE_END_OFFSET = 5    # Offset fine baseline (secondi)
-BASELINE_TYPE = "open"   # Tipo baseline: "closed" o "open"
+BASELINE_START_OFFSET = 15  # Offset inizio baseline (secondi)
+BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
+BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
 
 # =============================================================================
@@ -116,7 +116,7 @@ METRICS_CONFIG = {
 # Filtri passa-banda
 BUTTER_ORDER = 2
 HIGHPASS_FREQ_HZ = 4.0     # Frequenza taglio filtro passa-alto (Hz)
-LOWPASS_FREQ_HZ = 45.0     # Frequenza taglio filtro passa-basso (Hz)
+LOWPASS_FREQ_HZ = 25.0     # Frequenza taglio filtro passa-basso (Hz)
 NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
 
 # Coefficienti filtro EMOTIV (passa-alto)
@@ -133,6 +133,7 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
+# ---------------------------------------------------------------
 # Calcolo bandpower (potenza relativa)
 #   True: potenza assoluta + relativa
 #   False: potenza assoluta
@@ -143,32 +144,50 @@ GET_RELATIVE_POWER = False
 #   False: potenza assoluta lineare
 GET_LOG_POWER = False
 
-# Uso standardizzazione per variazione
+# ---------------------------------------------------------------
+# Usa variazione/normalizzazione logaritmica
 #   True: usa std
 #   False: usa percentuale
 USE_STD_FOR_VARIATION = False
+STD_LIM = 2.5
 
-# Calcolo variazioni
+# Usa variazione/normalizzazione logaritmica
 #   True: Normalizzazione logaritmica
 #   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = True
+USE_LOG_FOR_VARIATION = False
 
+# Statistiche baseline usate globalmente nel dominio variazioni:
+# - STD mode  -> center=mean,   scale=std
+# - %/LOG mode -> center=median, scale=iqr
+BASELINE_CENTER_STAT = 'mean' if USE_STD_FOR_VARIATION else 'median'
+BASELINE_SCALE_STAT = 'std' if USE_STD_FOR_VARIATION else 'iqr'
+
+# ---------------------------------------------------------------
+# Normalizzazione 0 - 100
+#   minmax: Min Max
+#   center: Centrata sullo zero/mediana (= 0.5)
+NORM_TYPE = "minmax"
+
+# Pool dei range globali in normalizzazione:
+#   True  -> range per sola banda/ratio (pool canali T7/T8/avg)
+#   False -> range separato per metrica+banda/ratio+canale (comportamento legacy)
+NORM_POOL_CHANNELS_BY_BAND_RATIO = True
+
+# Inclusione baseline nel pool globale della normalizzazione:
+#   True  -> task + baseline_*
+#   False -> solo task
+NORM_INCLUDE_BASELINES = True
+
+# ---------------------------------------------------------------
 # Calcolo ratios
 #   True: ratio = ratio delle medie di banda per canale
 #   False: ratio = media dei ratios per canale
 USE_BAND_AVG = True
 
-# Se False: il file principale delle metriche contiene % change grezze
-#           e _norm/_norm_global sono minmax calcolate su quelle.
-# Se True: il file principale contiene robust-scaled (x - median_var) / iqr_var
-#           e _norm/_norm_global sono minmax calcolate su quelle.
-IS_ROBUST_SCALING = False
-
 # Clipping outlier nel robust scaling
-#   True:  clip a ±ROBUST_CLIP_IQR unità di IQR dopo lo scaling
+#   True:  clip 0-100 con percentuale
 #   False: nessun clip (valori estremi preservati)
-CLIP_OUTLIERS     = True
-ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTLIERS=True)
+CLIP_DATA     = False
 
 
 # =============================================================================
@@ -176,9 +195,9 @@ ROBUST_CLIP_IQR   = 3.0   # multipli di IQR per il clip (usato solo se CLIP_OUTL
 # =============================================================================
 
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_WIN_SECS = 10                              # Finestra smoothing (secondi)
-SMOOTH_WIN_LEN = int(SMOOTH_WIN_SECS / STEP_SEC) # Finestra smoothing (epoche)
-SMOOTH_MODE = "sma"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
+SMOOTH_WIN_LEN_SECS = 20                             # Finestra smoothing (secondi)
+SMOOTH_WIN_LEN_EPOCS = int(SMOOTH_WIN_LEN_SECS / STEP_SEC)   # Finestra smoothing (epoche)
+SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
 
 
@@ -195,7 +214,7 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 
 # Opzioni grafici generali
 INTERPOLATE_GRAPHS = True
-SHOW_LEVELS = False
+SHOW_DISCRETE_PLOT = False
 
 # Plot dati grezzi e PSD
 PLOT_RAW = False

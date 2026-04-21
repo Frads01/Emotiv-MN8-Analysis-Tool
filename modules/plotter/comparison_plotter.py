@@ -1,12 +1,17 @@
 from . import *
 from .utils import *
 import shutil
+import re
 
 
 class ComparisonPlotter:
     def __init__(self, save_dir=None, analysis_corr_dir=None, base_dir=None, reset_dir=False):
         self.analysis_corr_dir = analysis_corr_dir
         self.base_dir = base_dir
+        self._last_curve_fig = None
+        self._last_window_geometry = None
+        self._task_result_cache = {}
+        self._warned_missing_task_results = set()
 
         if save_dir:
             self.save_dir = save_dir
@@ -23,6 +28,37 @@ class ComparisonPlotter:
             shutil.rmtree(self.plots_root)
 
         os.makedirs(self.save_dir, exist_ok=True)
+        self._baseline_reference_stats = self._load_baseline_reference_stats()
+
+    def _capture_window_geometry(self, fig):
+        if fig is None:
+            return
+        try:
+            manager = getattr(fig.canvas, 'manager', None)
+            window = getattr(manager, 'window', None)
+            if window is not None and hasattr(window, 'wm_geometry'):
+                self._last_window_geometry = window.wm_geometry()
+        except Exception:
+            pass
+
+    def _apply_window_geometry(self, fig):
+        if fig is None or not self._last_window_geometry:
+            return
+        try:
+            manager = getattr(fig.canvas, 'manager', None)
+            window = getattr(manager, 'window', None)
+            if window is not None and hasattr(window, 'wm_geometry'):
+                window.wm_geometry(self._last_window_geometry)
+        except Exception:
+            pass
+
+    def _bind_window_geometry_tracking(self, fig):
+        if fig is None:
+            return
+        try:
+            fig.canvas.mpl_connect('close_event', lambda event: self._capture_window_geometry(event.canvas.figure))
+        except Exception:
+            pass
 
     @staticmethod
     def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
@@ -43,6 +79,134 @@ class ComparisonPlotter:
                 return f"{drive}{mapped_tail}" if drive else mapped_tail
 
         return records_session_dir
+
+    @staticmethod
+    def _resolve_records_session_dir(results_session_dir: str | None) -> str | None:
+        if not results_session_dir:
+            return results_session_dir
+
+        norm_path = os.path.normpath(results_session_dir)
+        drive, tail = os.path.splitdrive(norm_path)
+        has_root = tail.startswith(os.sep)
+        parts = [p for p in tail.split(os.sep) if p]
+
+        for i, part in enumerate(parts):
+            if part.lower() == 'results':
+                parts[i] = 'records'
+                mapped_tail = os.path.join(*parts) if parts else ''
+                if has_root:
+                    mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
+                return f"{drive}{mapped_tail}" if drive else mapped_tail
+
+        return results_session_dir
+
+    @staticmethod
+    def _normalize_task_name(task_name: str | None) -> str:
+        if not task_name:
+            return ''
+        token = ''.join(ch if ch.isalnum() else '_' for ch in task_name.strip().lower()).strip('_')
+        if 'stroop' in token:
+            return 'stroop'
+        if 'sart' in token:
+            return 'sart'
+        if 'arith' in token:
+            return 'arithmetic'
+        return token
+
+    @staticmethod
+    def _task_from_curve_metric(metric_key: str) -> str:
+        return {
+            'bar': 'stroop',
+            'ei': 'sart',
+            'tli': 'arithmetic',
+        }.get(metric_key, '')
+
+    def _load_baseline_reference_stats(self):
+        if not self.base_dir:
+            return None
+
+        results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+        baseline_ref_path = os.path.join(
+            results_base,
+            'ANALYSIS_RES',
+            'baseline_reference',
+            'baseline_reference_norm.csv'
+        )
+
+        if not os.path.isfile(baseline_ref_path):
+            print(f"[WARNING] Baseline reference not found: {baseline_ref_path}")
+            return None
+
+        try:
+            df_ref = pd.read_csv(baseline_ref_path)
+            if df_ref.empty:
+                print(f"[WARNING] Baseline reference is empty: {baseline_ref_path}")
+                return None
+
+            row = df_ref.iloc[0].to_dict()
+            return {
+                'tli': pd.to_numeric(row.get('ratio.load.tli.avg.baseline_norm'), errors='coerce'),
+                'bar': pd.to_numeric(row.get('ratio.stress.bar.avg.baseline_norm'), errors='coerce'),
+                'ei': pd.to_numeric(row.get('ratio.att.ei.avg.baseline_norm'), errors='coerce'),
+            }
+        except Exception as e:
+            print(f"[WARNING] Could not load baseline reference stats: {e}")
+            return None
+
+    def _get_baseline_value(self, metric_key: str) -> float | None:
+        baseline_ref = self._baseline_reference_stats or {}
+        value = baseline_ref.get(metric_key)
+        if value is None or not np.isfinite(float(value)):
+            return None
+        return float(value)
+
+    def _load_task_results(self, task_name: str):
+        task_norm = self._normalize_task_name(task_name)
+        if task_norm in self._task_result_cache:
+            return self._task_result_cache[task_norm]
+
+        records_base = self._resolve_records_session_dir(self.base_dir) if self.base_dir else None
+        if not records_base:
+            self._task_result_cache[task_norm] = None
+            return None
+
+        path = os.path.join(records_base, f'{task_norm}_results.csv')
+        if not os.path.isfile(path):
+            if task_norm not in self._warned_missing_task_results:
+                print(f"[WARNING] Task results not found: {path}")
+                self._warned_missing_task_results.add(task_norm)
+            self._task_result_cache[task_norm] = None
+            return None
+
+        try:
+            df = pd.read_csv(path)
+        except Exception as e:
+            print(f"[WARNING] Could not load task results {os.path.basename(path)}: {e}")
+            df = None
+
+        self._task_result_cache[task_norm] = df
+        return df
+
+    @staticmethod
+    def _plot_task_results_errors(ax, df, t_offset):
+        if df is None or df.empty:
+            return
+
+        for _, row in df.iterrows():
+            is_correct = bool(row.get('isCorrect', False))
+            is_timeout = bool(row.get('isTimeout', False))
+            if is_correct:
+                continue
+
+            onset_raw = row.get('onsetTime', row.get('responseTime'))
+            response_raw = row.get('responseTime')
+            onset = pd.to_numeric(onset_raw, errors='coerce')
+            response = pd.to_numeric(response_raw, errors='coerce')
+            if not np.isfinite(onset) or not np.isfinite(response):
+                continue
+
+            color = 'blue' if is_timeout else 'red'
+            ax.axvspan(float(onset - t_offset), float(response - t_offset), alpha=0.1, color=color, zorder=0)
 
     def _resolve_analysis_corr_dir(self):
         if self.analysis_corr_dir and os.path.isdir(self.analysis_corr_dir):
@@ -69,266 +233,338 @@ class ComparisonPlotter:
             print(f"[plotter] Errore lettura {filename}: {e}")
             return None
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path, network_path=None):
+    @staticmethod
+    def _resolve_metric_col(df, preferred_col):
+        return preferred_col if preferred_col in df.columns else None
+
+    @staticmethod
+    def _curve_metric_from_filename(filename):
+        fname = os.path.basename(filename).lower()
+        if 'load' in fname:
+            return 'tli'
+        if 'stress' in fname:
+            return 'bar'
+        if 'attention' in fname:
+            return 'ei'
+        return None
+
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None):
         """
-        Crea una finestra con subplot per i rapporti global normalizzati (tli, bar, ei)
-        confrontandoli con le metriche Emotiv e i dati di inferenza (se disponibili).
+        Mostra un unico plot con le sole curve selezionate dall'utente.
+        Le serie sono filtrate per metrica coerente (tli/bar/ei) per evitare mix non validi.
         """
         import pandas as pd
         import matplotlib.pyplot as plt
         import numpy as np
 
-        # 1. Caricamento EEG _norm_global
         eeg_dfs = {}
         t0, t1 = None, None
         t_global_start = None
         task_name = "Task"
 
         for fpath in eeg_norm_global_files:
-            fname = os.path.basename(fpath).lower()
-            df = pd.read_csv(fpath)
+            try:
+                df = pd.read_csv(fpath)
+            except Exception as e:
+                print(f"[plotter] Errore lettura EEG {os.path.basename(fpath)}: {e}")
+                continue
+
             if df.empty or 'start_timestamp' not in df.columns:
                 continue
-            
-            # Estrae il nome del task dal percorso (la cartella selezionata dall'utente)
-            # In CORRELATIONS.py l'utente seleziona task_dir, e i file sono cercati lì.
-            # Il nome del task è solitamente il basename di task_dir.
-            # Cerchiamo di risalire dal percorso del file norm_global.
+
             if task_name == "Task":
-                # Se il file è in .../ANALYSIS_RES/arithmetic/1_cognitive_load/file.csv
-                # Risaliamo finché non troviamo la cartella che non è numerata o è specifica.
-                # Ma basandoci sulla richiesta "prima cartella selezionata", 
-                # e sapendo che in run_plot_curve_comparison l'utente seleziona task_dir:
                 path_parts = fpath.split(os.sep)
                 if "ANALYSIS_RES" in path_parts:
                     idx = path_parts.index("ANALYSIS_RES")
                     if idx + 1 < len(path_parts):
                         task_name = path_parts[idx + 1]
                 else:
-                    # Fallback: basename della cartella superiore
                     task_name = os.path.basename(os.path.dirname(fpath))
 
-            # Identifica la metrica (tli, bar, ei) dal nome file
-            metric_key = None
-            if 'load' in fname: metric_key = 'tli'
-            elif 'stress' in fname: metric_key = 'bar'
-            elif 'attention' in fname: metric_key = 'ei'
-            
-            if metric_key:
-                eeg_dfs[metric_key] = df
-                
-                # Calcola il riferimento globale solo se non ancora impostato
-                if t_global_start is None and 'start_timestamp' in df.columns and 'start_timestamp_rel' in df.columns:
-                    t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
+            metric_key = self._curve_metric_from_filename(fpath)
+            if not metric_key:
+                continue
 
-                cur_t0 = df['start_timestamp'].min()
-                cur_t1 = df['start_timestamp'].max()
-                if t0 is None or cur_t0 < t0: t0 = cur_t0
-                if t1 is None or cur_t1 > t1: t1 = cur_t1
+            eeg_dfs[metric_key] = df
+
+            if t_global_start is None and 'start_timestamp_rel' in df.columns:
+                t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
+
+            cur_t0 = pd.to_numeric(df['start_timestamp'], errors='coerce').min()
+            cur_t1 = pd.to_numeric(df['start_timestamp'], errors='coerce').max()
+            if pd.notna(cur_t0) and (t0 is None or cur_t0 < t0):
+                t0 = cur_t0
+            if pd.notna(cur_t1) and (t1 is None or cur_t1 > t1):
+                t1 = cur_t1
 
         if not eeg_dfs or t0 is None or t_global_start is None:
             print("[plotter] Nessun dato EEG valido trovato per il plot.")
             return
 
-        # 2. Caricamento Emotiv
-        df_em = pd.read_csv(emotiv_path, header=1)
-        # Ritaglio Emotiv sull'intervallo EEG [t0, t1]
-        df_em = df_em[(df_em['Timestamp'] >= t0) & (df_em['Timestamp'] <= t1)].copy()
-
-        # Interpoliamo linearmente le colonne di interesse per riempire i buchi
-        cols_to_fix = ['PM.Attention.Scaled', 'PM.CognitiveStress.Scaled',
-                       'PM.Attention.Raw', 'PM.CognitiveStress.Raw']
-        for col in cols_to_fix:
-            if col in df_em.columns:
-                # 'limit_direction' assicura che vengano riempiti i buchi interni
-                df_em[col] = df_em[col].interpolate(method='linear', limit_direction='both')
-
-        # Normalizzazione Emotiv RAW [0,1]
-        raw_cols = ['PM.Attention.Raw', 'PM.CognitiveStress.Raw']
-        for col in raw_cols:
-            if col in df_em.columns:
-                vmin = df_em[col].min()
-                vmax = df_em[col].max()
-                if not pd.isna(vmin) and not pd.isna(vmax) and (vmax - vmin > 1e-12):
-                    df_em[f"{col}_norm"] = (df_em[col] - vmin) / (vmax - vmin)
-
-        # 3. Caricamento Inferenza (se disponibile), separata per dataset
         net_frames = {}
         if isinstance(network_path, dict):
             for ds_key in ('sam40', 'stew'):
                 ds_path = network_path.get(ds_key)
                 if ds_path and os.path.isfile(ds_path):
-                    net_frames[ds_key] = pd.read_csv(ds_path)
-        elif isinstance(network_path, str) and os.path.isfile(network_path):
-            # Fallback legacy: singolo file passato dall'esterno
-            ds_key = 'sam40' if 'sam40' in os.path.basename(network_path).lower() else 'stew'
-            net_frames[ds_key] = pd.read_csv(network_path)
+                    try:
+                        net_frames[ds_key] = pd.read_csv(ds_path)
+                    except Exception as e:
+                        print(f"[plotter] Errore lettura rete {os.path.basename(ds_path)}: {e}")
+
+        selection_default = {
+            'tli': {'network': True, 'bands': [], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
+            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.emo_scaled']},
+            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.emo_scaled']},
+        }
+        selection = selected_series if isinstance(selected_series, dict) else selection_default
 
         def _time_formatter(val, pos):
             mins = int(val // 60)
             secs = int(val % 60)
             return f"{mins:02d}:{secs:02d}"
 
-        # 4. Plotting
-        metrics_to_plot = ['tli', 'bar', 'ei']
-        fig, axes = plt.subplots(3, 3, figsize=(18, 14), sharex=True, sharey=True)
+        fig = None
+        if self._last_curve_fig is not None:
+            try:
+                if plt.fignum_exists(self._last_curve_fig.number):
+                    fig = self._last_curve_fig
+            except Exception:
+                fig = None
 
-        for i, m_key in enumerate(metrics_to_plot):
-            # axes[i, 0]: EEG vs Emotiv Scaled
-            # axes[i, 1]: EEG vs Emotiv Raw Norm
-            # axes[i, 2]: EEG vs Neural Net Inference
-            
-            # --- 1. EEG (Comune a tutte le colonne della riga) ---
-            eeg_x = None
-            eeg_y = None
-            if m_key in eeg_dfs:
+        if fig is None:
+            fig, ax = plt.subplots(1, 1, figsize=(10, 5))
+            self._last_curve_fig = fig
+            self._apply_window_geometry(fig)
+            self._bind_window_geometry_tracking(fig)
+        else:
+            fig.clf()
+            ax = fig.add_subplot(1, 1, 1)
+        task_start_rel = float(t0 - t_global_start)
+        task_end_rel = float(t1 - t_global_start)
+
+        plotted = 0
+        all_x = []
+        ax_levels = None
+        discrete_levels_y = []
+        discrete_levels_labels = []
+
+        has_any_selection_for_task = False
+        for mk in ('tli', 'bar', 'ei'):
+            metric_selection = selection.get(mk, {})
+            metric_has_data = bool(metric_selection.get('network', False))
+            metric_has_data = metric_has_data or bool(metric_selection.get('bands', []))
+            metric_has_data = metric_has_data or bool(metric_selection.get('ratios', []))
+            metric_has_data = metric_has_data or bool(metric_selection.get('pm_fields', []))
+            if metric_has_data:
+                has_any_selection_for_task = True
+
+        for m_key in ('tli', 'bar', 'ei'):
+            metric_selection = selection.get(m_key, {})
+            plot_network = bool(metric_selection.get('network', False))
+            selected_bands = metric_selection.get('bands', []) if isinstance(metric_selection, dict) else []
+            selected_ratios = metric_selection.get('ratios', []) if isinstance(metric_selection, dict) else []
+            selected_pm_fields = metric_selection.get('pm_fields', []) if isinstance(metric_selection, dict) else []
+            if not isinstance(selected_bands, list):
+                selected_bands = []
+            if not isinstance(selected_ratios, list):
+                selected_ratios = []
+            if not isinstance(selected_pm_fields, list):
+                selected_pm_fields = []
+
+            if selected_ratios and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
-                val_col = f'variations.ratio.{m_key}.avg'
-                if val_col in df_m.columns:
-                    eeg_x = df_m['start_timestamp_rel']
-                    eeg_y = df_m[val_col]
+                ratio_cols_to_plot = [c for c in selected_ratios if c in df_m.columns]
+                if ratio_cols_to_plot and 'start_timestamp_rel' in df_m.columns:
+                    eeg_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                    for ratio_col in ratio_cols_to_plot:
+                        eeg_y = pd.to_numeric(df_m[ratio_col], errors='coerce').to_numpy()
+                        mask = np.isfinite(eeg_x) & np.isfinite(eeg_y)
+                        if mask.any():
+                            xv = eeg_x[mask]
+                            yv = eeg_y[mask]
+                            ax.plot(xv, yv, linewidth=1.0, label=f'EEG {ratio_col}')
+                            all_x.append(xv)
+                            plotted += 1
 
-            # --- 2. Emotiv ---
-            base_name = 'PM.CognitiveStress' if m_key in ('tli', 'bar') else 'PM.Attention'
-            em_scaled_col = f"{base_name}.Scaled"
-            em_raw_norm_col = f"{base_name}.Raw_norm"
-            em_x_rel = df_em['Timestamp'] - t_global_start
+            if selected_bands and m_key in eeg_dfs:
+                df_m = eeg_dfs[m_key]
+                if 'start_timestamp_rel' in df_m.columns:
+                    band_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                    for band_col in selected_bands:
+                        if band_col not in df_m.columns:
+                            continue
+                        band_y = pd.to_numeric(df_m[band_col], errors='coerce').to_numpy()
+                        mask = np.isfinite(band_x) & np.isfinite(band_y)
+                        if mask.any():
+                            xv = band_x[mask]
+                            yv = band_y[mask]
+                            ax.plot(xv, yv, linewidth=1.2, alpha=0.9, label=f'EEG {band_col}')
+                            all_x.append(xv)
+                            plotted += 1
 
-            # --- 3. Inferenza Rete ---
-            net_x_rel = None
-            net_y = None
-            net_level_x = None
-            net_level_codes = None
-            net_level_labels = None
-            ds_for_metric = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
-            df_net = net_frames.get(ds_for_metric) if ds_for_metric else None
-            if df_net is not None and not df_net.empty:
-                pred_col = None
-                for candidate in ('PREDICTION', 'prediction', 'value'):
-                    if candidate in df_net.columns:
-                        pred_col = candidate
-                        break
-                if not pred_col:
-                    num_cols = [
-                        c for c in df_net.columns
-                        if c not in ('timestamp', 'start_timestamp', 'timestamp_rel', 'start', 'end')
-                        and pd.api.types.is_numeric_dtype(df_net[c])
-                    ]
-                    if num_cols:
-                        pred_col = num_cols[0]
+            if selected_pm_fields and m_key in eeg_dfs and m_key in ('bar', 'ei'):
+                df_m = eeg_dfs[m_key]
+                if 'start_timestamp_rel' in df_m.columns:
+                    pm_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                    for pm_col in selected_pm_fields:
+                        if pm_col not in df_m.columns:
+                            continue
+                        pm_y = pd.to_numeric(df_m[pm_col], errors='coerce').to_numpy()
+                        mask = np.isfinite(pm_x) & np.isfinite(pm_y)
+                        if mask.any():
+                            xv = pm_x[mask]
+                            yv = pm_y[mask]
+                            ax.plot(xv, yv, linestyle='--', alpha=0.8, linewidth=1.2,
+                                    label=f'PM {pm_col}')
+                            all_x.append(xv)
+                            plotted += 1
 
-                if pred_col:
+            if plot_network:
+                ds_for_metric = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
+                df_net = net_frames.get(ds_for_metric) if ds_for_metric else None
+                y_scale = 0.25
+                if df_net is not None and not df_net.empty:
                     level_source_col = None
-                    if 'LABEL' in df_net.columns:
-                        level_source_col = 'LABEL'
-                    elif 'label' in df_net.columns:
-                        level_source_col = 'label'
-                    elif 'PREDICTION' in df_net.columns:
-                        level_source_col = 'PREDICTION'
-                    elif 'prediction' in df_net.columns:
-                        level_source_col = 'prediction'
+                    for candidate in ('PREDICTION', 'LABEL'):
+                        if candidate in df_net.columns:
+                            level_source_col = candidate
+                            break
 
-                    if 'timestamp_rel' in df_net.columns:
-                        net_x_raw = pd.to_numeric(df_net['timestamp_rel'], errors='coerce')
-                        mask = net_x_raw.notna()
-                        net_x_rel = net_x_raw[mask]
-                        net_y = pd.to_numeric(df_net.loc[mask, pred_col], errors='coerce')
+                    if level_source_col:
+                        if 'timestamp_rel' in df_net.columns:
+                            net_x_rel = pd.to_numeric(df_net['timestamp_rel'], errors='coerce')
+                        else:
+                            net_t_col = 'timestamp' if 'timestamp' in df_net.columns else (
+                                'start_timestamp' if 'start_timestamp' in df_net.columns else None
+                            )
+                            net_x_rel = pd.to_numeric(df_net[net_t_col], errors='coerce') - t_global_start if net_t_col else None
 
-                        if level_source_col is not None:
-                            level_vals = df_net.loc[mask, level_source_col]
-                            level_cat = pd.Categorical(level_vals.astype(str).str.strip())
-                            net_level_x = net_x_rel
-                            net_level_codes = pd.Series(level_cat.codes, index=level_vals.index).astype(float)
-                            net_level_codes[net_level_codes < 0] = np.nan
-                            net_level_labels = [str(v) for v in level_cat.categories]
-                    else:
-                        net_t_col = 'timestamp' if 'timestamp' in df_net.columns else (
-                            'start_timestamp' if 'start_timestamp' in df_net.columns else None)
-                        if net_t_col:
-                            net_t_raw = pd.to_numeric(df_net[net_t_col], errors='coerce')
-                            net_y_raw = pd.to_numeric(df_net[pred_col], errors='coerce')
-                            mask = net_t_raw.notna() & net_y_raw.notna()
-                            net_x_rel = net_t_raw[mask] - t_global_start
-                            net_y = net_y_raw[mask]
+                        if net_x_rel is not None:
+                            level_vals = df_net[level_source_col].astype(str).str.strip()
+                            mask = net_x_rel.notna() & level_vals.notna() & (level_vals != '')
+                            xv = net_x_rel[mask].to_numpy(dtype=float)
+                            lv = level_vals[mask].to_numpy(dtype=str)
+                            if len(xv) > 0:
+                                range_mask = (xv >= task_start_rel) & (xv <= task_end_rel)
+                                xv = xv[range_mask]
+                                lv = lv[range_mask]
+                                if len(xv) > 0:
+                                    if ds_for_metric == 'stew':
+                                        # Ordine dal basso verso l'alto: Relaxed, NormalWL, HighWL.
+                                        level_order = [
+                                            (0.0 + y_scale, {'0', 'relaxed', 'relax'}),
+                                            (0.5, {'1', 'normalwl', 'normal'}),
+                                            (1.0 - y_scale, {'2', 'highwl', 'high'}),
+                                        ]
+                                        discrete_levels_y = [0.0 + y_scale, 0.5, 1.0 - y_scale]
+                                        discrete_levels_labels = ['Relaxed', 'NormalWL', 'HighWL']
+                                    else:
+                                        # Ordine dal basso verso l'alto: Relax, Stress.
+                                        level_order = [
+                                            (0.0 + y_scale, {'0', 'relax'}),
+                                            (1.0 - y_scale, {'1', 'stress'}),
+                                        ]
+                                        discrete_levels_y = [0.0 + y_scale, 1.0 - y_scale]
+                                        discrete_levels_labels = ['Relax', 'Stress']
 
-                            if level_source_col is not None:
-                                level_vals = df_net.loc[mask, level_source_col]
-                                level_cat = pd.Categorical(level_vals.astype(str).str.strip())
-                                net_level_x = net_x_rel
-                                net_level_codes = pd.Series(level_cat.codes, index=level_vals.index).astype(float)
-                                net_level_codes[net_level_codes < 0] = np.nan
-                                net_level_labels = [str(v) for v in level_cat.categories]
+                                    yv_list = []
+                                    xv_list = []
+                                    for x_i, label_i in zip(xv, lv):
+                                        token = str(label_i).strip().lower().replace(' ', '')
+                                        mapped_y = None
+                                        for y_level, accepted_values in level_order:
+                                            if token in accepted_values:
+                                                mapped_y = y_level
+                                                break
+                                        if mapped_y is None:
+                                            continue
+                                        xv_list.append(x_i)
+                                        yv_list.append(mapped_y)
 
-                    if net_x_rel is not None and net_y is not None:
-                        mask_range = (net_x_rel >= 0) & (net_x_rel <= (t1 - t_global_start))
-                        net_x_rel = net_x_rel[mask_range]
-                        net_y = net_y[mask_range]
+                                    if len(xv_list) == 0:
+                                        continue
 
-                    if net_level_x is not None and net_level_codes is not None:
-                        mask_levels = (net_level_x >= 0) & (net_level_x <= (t1 - t_global_start))
-                        net_level_x = net_level_x[mask_levels]
-                        net_level_codes = net_level_codes[mask_levels]
+                                    xv = np.asarray(xv_list, dtype=float)
+                                    yv = np.asarray(yv_list, dtype=float)
 
-            # Colonna 0: EEG vs Emotiv Scaled
-            ax0 = axes[i, 0]
-            if eeg_x is not None:
-                ax0.plot(eeg_x, eeg_y, label=f'EEG {m_key.upper()}', color='blue', linewidth=1.5)
-            if em_scaled_col in df_em.columns:
-                ax0.plot(em_x_rel, df_em[em_scaled_col], label=f'Emotiv {em_scaled_col}', color='green', alpha=0.6, linestyle='--')
-            ax0.set_title(f"{m_key.upper()}: EEG vs Scaled")
-            ax0.legend(loc='upper right', fontsize='xx-small')
+                                    if ax_levels is None:
+                                        ax_levels = ax.twinx()
 
-            # Colonna 1: EEG vs Emotiv Raw Norm
-            ax1 = axes[i, 1]
-            if eeg_x is not None:
-                ax1.plot(eeg_x, eeg_y, label=f'EEG {m_key.upper()}', color='blue', linewidth=1.5)
-            if em_raw_norm_col in df_em.columns:
-                ax1.plot(em_x_rel, df_em[em_raw_norm_col], label=f'Emotiv {em_raw_norm_col}', color='darkcyan', alpha=0.6, linestyle=':')
-            ax1.set_title(f"{m_key.upper()}: EEG vs Raw Norm")
-            ax1.legend(loc='upper right', fontsize='xx-small')
+                                    nn_label = 'NN-Stress' if ds_for_metric == 'sam40' else 'NN-MWL'
+                                    ax_levels.step(xv, yv, where='post', linewidth=1.0, alpha=0.6,
+                                                   color='black', linestyle=':',
+                                                   label=f'{nn_label} ({m_key.upper()})')
+                                    all_x.append(xv)
+                                    plotted += 1
 
-            # Colonna 2: EEG vs Neural Net
-            ax2 = axes[i, 2]
-            if eeg_x is not None:
-                ax2.plot(eeg_x, eeg_y, label=f'EEG {m_key.upper()}', color='blue', linewidth=1.5)
+            # Baseline norm visibile solo se è selezionata la ratio associata.
+            baseline_ratio_col = f'ratio.{m_key}.avg'
+            if baseline_ratio_col in selected_ratios:
+                baseline_y = self._get_baseline_value(m_key)
+                if baseline_y is not None:
+                    ax.axhline(
+                        baseline_y,
+                        color='#6a1b9a',
+                        linestyle='dotted',
+                        linewidth=0.5,
+                        alpha=0.95,
+                        label=f'Baseline {m_key.upper()}'
+                    )
 
-            if net_level_x is not None and net_level_codes is not None and len(net_level_x) > 0:
-                nn_label = 'NN-Stress' if ds_for_metric == 'sam40' else ('NN-MWL' if ds_for_metric == 'stew' else 'NN-Class')
-                ax2_levels = ax2.twinx()
-                ax2_levels.step(net_level_x, net_level_codes, where='post',
-                                color='gray', linewidth=1.2, alpha=0.9,
-                                label=nn_label)
-                if net_level_labels:
-                    ax2_levels.set_yticks(range(len(net_level_labels)))
-                    ax2_levels.set_yticklabels(net_level_labels, fontsize=8)
-                    ax2_levels.set_ylim(-0.5, len(net_level_labels) - 0.5)
-                ax2_levels.set_ylabel('Rete Neurale — Classe')
+        if plotted == 0:
+            fig.clf()
+            print("[plotter] Nessuna curva selezionata o disponibile per il task.")
+            return
 
-                h1, l1 = ax2.get_legend_handles_labels()
-                h2, l2 = ax2_levels.get_legend_handles_labels()
-                ax2_levels.legend(h1 + h2, l1 + l2, loc='upper right', fontsize='xx-small')
-            else:
-                ax2.legend(loc='upper right', fontsize='xx-small')
-            ax2.set_title(f"{m_key.upper()}: EEG vs Rete")
+        if all_x:
+            x_concat = np.concatenate(all_x)
+            x_concat = x_concat[np.isfinite(x_concat)]
+            if len(x_concat) > 0:
+                x_min = float(np.min(x_concat))
+                x_max = float(np.max(x_concat))
+                x_span = x_max - x_min
+                x_pad = (x_span * 0.05) if x_span > 0 else 1.0
+                ax.set_xlim(x_min - x_pad, x_max + x_pad)
 
-            for ax in axes[i, :]:
-                ax.set_ylabel("Variation [0-1]")
-                ax.grid(True, alpha=0.2, linestyle='--')
-                ax.set_ylim(-0.3, 1.3)
-                ax.set_yticks(np.linspace(0.0, 1.0, 6))
-                ax.tick_params(axis='y', labelleft=True)
+        ax.set_xlabel("Time (MM:SS)")
+        ax.set_ylabel("Valore continuo [0-1]")
+        y_pad = 0.2
+        ax.set_ylim(0.0 - y_pad, 1.0 + y_pad)
+        ax.set_yticks(np.linspace(0.0, 1.0, 6))
 
-        for ax in axes[-1, :]:
-            ax.set_xlabel("Time (MM:SS)")
+        if ax_levels is not None and discrete_levels_labels:
+            ax_levels.set_ylabel('Livelli inferenza')
+            ax_levels.set_yticks(discrete_levels_y)
+            ax_levels.set_yticklabels(discrete_levels_labels, fontsize=8)
+            ax_levels.set_ylim(0.0 - y_pad, 1.0 + y_pad)
 
-        for row_axes in axes:
-            for ax in row_axes:
-                ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+        task_tokens = re.split(r'[^A-Za-z0-9]+', str(task_name))
+        task_title = ''.join(token[:1].upper() + token[1:].lower() for token in task_tokens if token)
 
-        fig.suptitle(f"{task_name} - Confronto", fontsize=14)
-        plt.tight_layout(rect=[0.01, 0.02, 0.99, 0.97])
-        plt.subplots_adjust(hspace=0.24, wspace=0.15)
-        plt.show()
+        current_task_norm = self._normalize_task_name(task_name)
+        if current_task_norm and has_any_selection_for_task:
+            df_task_res = self._load_task_results(current_task_norm)
+            self._plot_task_results_errors(ax, df_task_res, t_global_start)
+
+        ax.set_title(task_title or str(task_name))
+        ax.grid(True, alpha=0.25, linestyle='--')
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+
+        h1, l1 = ax.get_legend_handles_labels()
+        if ax_levels is not None:
+            h2, l2 = ax_levels.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, loc='best', fontsize='small')
+        else:
+            ax.legend(loc='best', fontsize='small')
+
+        plt.tight_layout(pad=1.2)
+        fig.canvas.draw_idle()
+        try:
+            fig.canvas.flush_events()
+        except Exception:
+            pass
+        plt.show(block=False)
+        plt.pause(0.001)
 
     @staticmethod
     def _plot_text_center(ax, text, color='black'):
@@ -435,3 +671,4 @@ class ComparisonPlotter:
         ax.grid(True, axis='y', alpha=0.25)
         ax.tick_params(axis='x', labelrotation=30)
         ax.legend(loc='upper right', fontsize='small')
+

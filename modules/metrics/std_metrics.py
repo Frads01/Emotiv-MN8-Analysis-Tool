@@ -3,6 +3,9 @@ from .emotiv_scaler import EmotivScaler
 from ..plotter import BasePlotter
 
 
+
+
+
 class StdMetrics:
     def __init__(self, bl_bp_stats, bl_ratio_stats):
         """
@@ -12,10 +15,10 @@ class StdMetrics:
             bl_bp_stats (dict): Statistiche della potenza di banda (BP) in baseline.
             bl_ratio_stats (dict): Statistiche dei ratio in baseline.
         """
-        self.baseline_bandpower_data = bl_bp_stats
-        self.baseline_ratio_data = bl_ratio_stats
+        self.baseline_bandpower_stats = bl_bp_stats
+        self.baseline_ratio_stats = bl_ratio_stats
 
-        self.emotivScaler = EmotivScaler()  # usato per compare_with_emotiv_metric
+        self.emotivScaler = EmotivScaler()
 
     def calculate_raw_metrics(self, task_vars):
         """
@@ -36,6 +39,9 @@ class StdMetrics:
             # 2) Smoothing
             self.smooth_variations(metric_data, bands_involved, ratios_involved)
 
+            # 3) Clipping
+            self.clip_variations(metric_data, bands_involved, ratios_involved)
+
             # 3) Output raw-only
             raw_list = []
             for data in metric_data:
@@ -44,7 +50,7 @@ class StdMetrics:
                     **info,
                     'variations': {
                         'bp': {
-                            band: {ch: data['variations']['bp'][band].get(ch) for ch in ['T7', 'T8']}
+                            band: {ch: data['variations']['bp'][band].get(ch) for ch in ['T7', 'T8', 'avg']}
                             for band in bands_involved
                         },
                         'ratio': {
@@ -82,9 +88,11 @@ class StdMetrics:
             for band in bands_involved:
                 t7_val = epoch_vars['bp']['T7'].get(band)
                 t8_val = epoch_vars['bp']['T8'].get(band)
+                avg_val = epoch_vars['bp']['avg'].get(band)
                 bp_vars_extracted[band] = {
                     'T7':       t7_val,
                     'T8':       t8_val,
+                    'avg':      avg_val,
                 }
 
             # B. Extract Ratio Variations + livello discreto z-baseline
@@ -144,7 +152,7 @@ class StdMetrics:
             apply_smoothing(
                 lambda e, k, c: e['variations']['bp'][k][c],
                 lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
-                bands_involved, ['T7', 'T8']
+                bands_involved, ['T7', 'T8', 'avg']
             )
 
             # 3.2 Smooth Ratio Variations
@@ -154,11 +162,41 @@ class StdMetrics:
                 ratios_involved, ['T7', 'T8', 'avg']
             )
 
+    def clip_variations(self, metric_data, bands_involved, ratios_involved):
+        if cst.CLIP_DATA and len(metric_data) > 0 and not cst.GET_LOG_POWER:
+            def apply_clipping(extract_path_func, assign_path_func, keys, channels):
+                for key in keys:
+                    for ch in channels:
+                        raw_vals = [extract_path_func(e, key, ch) for e in metric_data]
+
+                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals):
+                            continue
+
+                        clipped = self._clip_data(pd.Series(raw_vals))
+
+                        for idx, val in enumerate(clipped):
+                            final = float(val) if not pd.isna(val) else np.nan
+                            assign_path_func(metric_data[idx], key, ch, final)
+
+            # 3.1 Smooth BP Variations
+            apply_clipping(
+                lambda e, k, c: e['variations']['bp'][k][c],
+                lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
+                bands_involved, ['T7', 'T8', 'avg']
+            )
+
+            # 3.2 Smooth Ratio Variations
+            apply_clipping(
+                lambda e, k, c: e['variations']['ratio'][k][c],
+                lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
+                ratios_involved, ['T7', 'T8', 'avg']
+            )
+
 
     ### Helper Methods ###
 
-
-    def _smooth_data(self, data_series, window_size=cst.SMOOTH_WIN_LEN, smooth_mode=cst.SMOOTH_MODE):
+    @staticmethod
+    def _smooth_data(data_series, window_size=cst.SMOOTH_WIN_LEN_EPOCS, smooth_mode=cst.SMOOTH_MODE):
         """
         Metodo interno per l'applicazione dei filtri di smoothing su una serie temporale (Pandas Series).
         Gestisce i valori mancanti (NaN) tramite interpolazione temporanea per evitare
@@ -213,3 +251,14 @@ class StdMetrics:
         # Ripristino dei NaN nei segmenti originariamente vuoti
         smoothed.loc[nan_mask] = np.nan
         return smoothed
+
+
+    @staticmethod
+    def _clip_data(data_series, min=0, max=100):
+        """Clipping dei dati tra min e max."""
+
+        if getattr(cst, "USE_STD_FOR_VARIATION", False):
+            min = -cst.STD_LIM
+            max = +cst.STD_LIM
+
+        return data_series.clip(lower=min, upper=max)

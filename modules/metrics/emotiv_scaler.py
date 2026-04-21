@@ -212,3 +212,74 @@ class EmotivScaler:
                 f"min={self.min_value:.4f}, "
                 f"max={self.max_value:.4f}, "
                 f"n={self.count})")
+
+    # ------------------------------------------------------------------
+    # Nuovi metodi per integrazione con global_normalize_01
+    # ------------------------------------------------------------------
+
+    def fit(self, values) -> "EmotivScaler":
+        """
+        Stima media e std sull'intera sequenza di valori (offline).
+        Azzera lo stato interno e ricalcola da zero — utile per fittare
+        su un pool globale (task + baseline) prima di trasformare.
+
+        Returns self per concatenazione: scaler.fit(vals).transform(v)
+        """
+        self.count      = 0
+        self.mean       = 0.0
+        self.M2         = 0.0
+        self._std_dev   = self._MIN_STD
+        self._warmed_up = True   # salta warmup — i dati ci sono già tutti
+        self._warmup_buf = []
+
+        for v in values:
+            self._welford_update(float(v))
+        return self
+
+    def transform(self, v: float) -> float:
+        """Scala un singolo valore con i parametri già fittati."""
+        return self._sigmoid_scale(v, self.mean, self._std_dev)
+
+    def transform_series(self, arr) -> np.ndarray:
+        """Scala un array con i parametri già fittati."""
+        a = np.asarray(arr, dtype=float)
+        return np.array([
+            self._sigmoid_scale(float(v), self.mean, self._std_dev)
+            for v in a
+        ])
+
+    @staticmethod
+    def sigmoid(raw: float,
+                mean: float,
+                std: float,
+                n_std: float = 2.5,
+                k: float = -5.0) -> float:
+        """
+        Sigmoide Emotiv con parametri espliciti — usabile senza istanza.
+
+        Utile in _to01() dove mean e std arrivano da global_range
+        (che li salva come coppia al posto di min/max).
+
+        Parameters
+        ----------
+        raw   : valore da scalare
+        mean  : media stimata (da Welford sul pool globale)
+        std   : deviazione standard stimata
+        n_std : ampiezza del range in σ (default 2.5, come EmotivScaler)
+        k     : pendenza sigmoide (default -5.0, valore Emotiv)
+        """
+        _MIN_STD  = 1e-6
+        range_val = 2.0 * n_std * max(std, _MIN_STD)
+        z = k * (raw - mean) / range_val
+        z = max(-500.0, min(500.0, z))
+        return 1.0 / (1.0 + math.exp(z))
+
+    @property
+    def stats(self) -> tuple[float, float] | None:
+        """
+        Restituisce (mean, std) se lo scaler è fittato, altrimenti None.
+        Conveniente per salvare i parametri in global_range.
+        """
+        if self.count < 2:
+            return None
+        return (self.mean, self._std_dev)

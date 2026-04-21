@@ -1,5 +1,5 @@
 from . import *
-from .utils import _plot_line, _setup_ax, _variation_unit_label
+from .utils import plot_line, _setup_ax, _variation_unit_label
 
 
 class BasePlotter:
@@ -33,7 +33,7 @@ class BasePlotter:
             for band in bands_filter:
                 if band in results[0]['bandpower'][ch]:
                     y = np.array([e['bandpower'][ch][band] for e in results])
-                    l = _plot_line(ax, times, y, label=band)
+                    l = plot_line(ax, times, y, label=band)
                     lines.append(l)
             _setup_ax(ax, f'{ch} Bandpowers', 'Power (µV²/Hz)')
             mplcursors.cursor(lines, hover=True).connect("add", lambda sel: sel.annotation.set_text(
@@ -61,11 +61,11 @@ class BasePlotter:
             if not is_avg_only:
                 for i, ch in enumerate(['T7', 'T8']):
                     y = np.array([e['ratios'][ratio][ch] for e in results])
-                    _plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
-                               color='tab:blue' if i == 0 else 'tab:orange')
+                    plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
+                              color='tab:blue' if i == 0 else 'tab:orange')
                     _setup_ax(axes[i], f'{ch} - {ratio.upper()}', 'Ratio (linear)')
             y_avg = np.array([e['ratios'][ratio]['avg'] for e in results])
-            _plot_line(axes[-1], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red')
+            plot_line(axes[-1], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red')
             _setup_ax(axes[-1], f'Average - {ratio.upper()}', 'Ratio (linear)')
             fig.suptitle(f"{task_name} - {ratio.upper()}")
             plt.tight_layout()
@@ -113,7 +113,7 @@ class BasePlotter:
                     if band in bp_results[0]['bandpower'][ch]:
                         y = np.array([e['bandpower'][ch][band] for e in bp_results])
                         color = bp_colors[i % len(bp_colors)]
-                        l = _plot_line(ax, times, y, label=band.upper(), color=color)
+                        l = plot_line(ax, times, y, label=band.upper(), color=color)
                         lines.append(l)
                 ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
                 _setup_ax(ax, f'{ch} — Band Power Variations', unit_bp)
@@ -139,11 +139,11 @@ class BasePlotter:
                     has_channel = ratio_results[0]['ratios'][ratio].get(ch) is not None
                     if has_channel:
                         y = np.array([e['ratios'][ratio][ch] for e in ratio_results])
-                        l = _plot_line(ax, times, y, label=ratio.upper(), color=color)
+                        l = plot_line(ax, times, y, label=ratio.upper(), color=color)
                     else:
                         y = np.array([e['ratios'][ratio]['avg'] for e in ratio_results])
-                        l = _plot_line(ax, times, y, label=f'{ratio.upper()} (avg)',
-                                       color=color, style='--')
+                        l = plot_line(ax, times, y, label=f'{ratio.upper()} (avg)',
+                                      color=color, style='--')
                     lines.append(l)
 
                 ax.axhline(0, color='gray', linestyle=':', alpha=0.5)

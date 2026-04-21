@@ -1,5 +1,9 @@
 from . import *
 import shutil
+from typing import cast
+from sklearn.cluster import KMeans
+from sklearn_extra.cluster import KMedoids
+from matplotlib.axes import Axes
 
 #Y_LIM_MIN, Y_LIM_MAX = -0.3, 1.3
 
@@ -7,6 +11,7 @@ import shutil
 class MetricPlotter:
     Y_LABEL = 'Variazione [0-1]'
     Y_LIM_MIN, Y_LIM_MAX = -0.1, 1.1
+    _locked_task_name = ''
 
     @staticmethod
     def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
@@ -23,8 +28,8 @@ class MetricPlotter:
                 parts[i] = 'results'
                 mapped_tail = os.path.join(*parts) if parts else ''
                 if has_root:
-                    mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
-                return f"{drive}{mapped_tail}" if drive else mapped_tail
+                    mapped_tail = os.sep + str(mapped_tail) if mapped_tail else os.sep
+                return str(drive) + str(mapped_tail) if drive else str(mapped_tail)
 
         return records_session_dir
 
@@ -46,6 +51,9 @@ class MetricPlotter:
         self.base_dir = base_dir
         self._use_task_scoped_dir = True
         self._task_dir_reset_done = False
+        self._locked_task_name = ''
+        self._global_ratio_thresholds = None
+        self._baseline_reference_stats = None
 
         if save_dir and os.path.basename(os.path.normpath(save_dir)).lower() != 'metric_plots':
             self._use_task_scoped_dir = False
@@ -62,6 +70,111 @@ class MetricPlotter:
         if reset_dir and os.path.isdir(self.save_dir):
             shutil.rmtree(self.save_dir)
         os.makedirs(self.save_dir, exist_ok=True)
+
+        self._baseline_reference_stats = self._load_baseline_reference_stats()
+
+    def _load_baseline_reference_stats(self):
+        if not self.base_dir:
+            return None
+
+        results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+        baseline_ref_path = os.path.join(
+            results_base,
+            'ANALYSIS_RES',
+            'baseline_reference',
+            'baseline_reference_norm.json'
+        )
+
+        if not os.path.isfile(baseline_ref_path):
+            return None
+
+        try:
+            with open(baseline_ref_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[WARNING] Could not load baseline reference stats: {e}")
+            return None
+
+    @staticmethod
+    def _metric_type_to_metric_key(metric_type: str) -> str | None:
+        mapping = {
+            'att': 'att',
+            'attention': 'att',
+            'stress': 'stress',
+            'load': 'load',
+            'cognitive_load': 'load',
+        }
+        return mapping.get((metric_type or '').strip().lower())
+
+    @staticmethod
+    def _is_percentage_variation_mode() -> bool:
+        return not bool(cst.USE_STD_FOR_VARIATION) and not bool(cst.USE_LOG_FOR_VARIATION)
+
+    def _resolve_baseline_norm_value(self, metric_type: str) -> float | None:
+        # Regola 1: center normalization -> baseline fissata a 0.5
+        if cst.NORM_TYPE == 'center':
+            return 0.5
+
+        # Regola 2: variazione percentuale con clipping -> baseline a 0
+        if self._is_percentage_variation_mode() and cst.CLIP_DATA:
+            return 0.0
+
+        metric_key = self._metric_type_to_metric_key(metric_type)
+        if not metric_key:
+            print(f"[WARNING] Baseline norm not plotted: unsupported metric_type '{metric_type}'")
+            return None
+
+        ratios_cfg = cst.METRICS_CONFIG.get(metric_key, {}).get('ratios', [])
+        if not ratios_cfg:
+            print(f"[WARNING] Baseline norm not plotted: no ratio config for metric '{metric_key}'")
+            return None
+
+        ratio_name = ratios_cfg[0]
+        baseline_ref = self._baseline_reference_stats or {}
+        baseline_norm = (
+            baseline_ref
+            .get('ratio', {})
+            .get(metric_key, {})
+            .get(ratio_name, {})
+            .get('avg', {})
+            .get('baseline_norm')
+        )
+
+        if baseline_norm is None:
+            print(
+                f"[WARNING] Baseline norm not found for metric '{metric_key}' "
+                f"(ratio '{ratio_name}.avg')."
+            )
+            return None
+
+        baseline_norm = float(baseline_norm)
+        if not np.isfinite(baseline_norm):
+            print(
+                f"[WARNING] Baseline norm is not finite for metric '{metric_key}' "
+                f"(ratio '{ratio_name}.avg')."
+            )
+            return None
+
+        return baseline_norm
+
+    def _plot_baseline_norm_line(self, ax, metric_type: str, has_ratio_avg: bool = True):
+        if not has_ratio_avg:
+            print(f"[WARNING] Baseline norm not plotted: ratio avg column missing for '{metric_type}'")
+            return
+
+        baseline_norm_val = self._resolve_baseline_norm_value(metric_type)
+        if baseline_norm_val is None:
+            return
+
+        metric_label = self._metric_display_name(metric_type)
+        ax.axhline(
+            baseline_norm_val,
+            color='#6a1b9a',
+            linestyle='dotted',
+            linewidth=1.5,
+            alpha=0.95,
+            label=f"Baseline norm {metric_label}"
+        )
 
     @staticmethod
     def _normalize_task_name(task_name: str | None) -> str:
@@ -80,8 +193,9 @@ class MetricPlotter:
         if not self._use_task_scoped_dir:
             return
 
-        if getattr(self, '_locked_task_name', ''):
-            self.save_dir = os.path.join(self.plots_root, f"{self._locked_task_name}_plots")
+        locked_task_name = self.__dict__.get('_locked_task_name', '')
+        if locked_task_name:
+            self.save_dir = os.path.join(self.plots_root, f"{locked_task_name}_plots")
             os.makedirs(self.save_dir, exist_ok=True)
             return
 
@@ -112,11 +226,148 @@ class MetricPlotter:
 
     @staticmethod
     def _ratio_col(ratio_name: str) -> str:
-        return f"variations.ratio.{ratio_name}.avg"
+        return f"ratio.{ratio_name}.avg"
+
+    @staticmethod
+    def _ratio_channel_col(ratio_name: str, channel: str) -> str:
+        return f"ratio.{ratio_name}.{channel}"
 
     @staticmethod
     def _bp_col(band_name: str, channel: str) -> str:
-        return f"variations.bp.{band_name}.{channel}"
+        return f"band.{band_name}.{channel}"
+
+    @staticmethod
+    def _resolve_col(df, preferred_col: str) -> str | None:
+        return preferred_col if preferred_col in df.columns else None
+
+    @staticmethod
+    def _compute_kmeans_thresholds(series) -> tuple[float, float] | None:
+        """Calcola le due soglie tra cluster Low/Medium/High usando K-means (k=3)."""
+        values = pd.to_numeric(series, errors='coerce').to_numpy(dtype=float)
+        values = values[np.isfinite(values)]
+
+        if values.size < 3:
+            return None
+
+        unique_vals = np.unique(values)
+        if unique_vals.size < 3:
+            return None
+
+        value_span = float(np.max(values)) - float(np.min(values))
+        if value_span <= np.finfo(float).eps:
+            return None
+
+        try:
+            km = KMeans(n_clusters=3, random_state=42, n_init=20)
+            km.fit(values.reshape(-1, 1))
+            centers = np.sort(km.cluster_centers_.ravel())
+            thr_low_med = float((centers[0] + centers[1]) / 2.0)
+            thr_med_high = float((centers[1] + centers[2]) / 2.0)
+            return thr_low_med, thr_med_high
+        except Exception:
+            return None
+
+    def set_global_ratio_thresholds(self, thresholds_or_series) -> None:
+        """Imposta soglie globali già calcolate oppure le stima da una serie."""
+        if thresholds_or_series is None:
+            self._global_ratio_thresholds = None
+            return
+
+        if isinstance(thresholds_or_series, dict):
+            low_medium = thresholds_or_series.get('low_medium')
+            medium_high = thresholds_or_series.get('medium_high')
+            if low_medium is not None and medium_high is not None:
+                self._global_ratio_thresholds = (float(low_medium), float(medium_high))
+                return
+
+        if isinstance(thresholds_or_series, (tuple, list)) and len(thresholds_or_series) == 2:
+            low_medium, medium_high = thresholds_or_series
+            if low_medium is not None and medium_high is not None:
+                self._global_ratio_thresholds = (float(low_medium), float(medium_high))
+                return
+
+        self._global_ratio_thresholds = self._compute_kmeans_thresholds(thresholds_or_series)
+
+    @staticmethod
+    def _metric_display_name(metric_type: str) -> str:
+        metric_labels = {
+            'stress': 'Stress',
+            'att': 'Attention',
+            'attention': 'Attention',
+            'load': 'Cognitive Load',
+            'cognitive_load': 'Cognitive Load',
+        }
+        return metric_labels.get(metric_type, metric_type.upper())
+
+    def _plot_ratio_kmeans_thresholds(self, ax, series, metric_type: str):
+        thresholds = self._global_ratio_thresholds
+        if thresholds is None:
+            return
+
+        thr_low_med, thr_med_high = thresholds
+        metric_label = self._metric_display_name(metric_type)
+
+        ax.axhline(
+            thr_low_med,
+            color='red',
+            linestyle='--',
+            linewidth=1.0,
+            alpha=0.6,
+            label=f"Low/Medium {metric_label}"
+        )
+        ax.axhline(
+            thr_med_high,
+            color='red',
+            linestyle='--',
+            linewidth=1.0,
+            alpha=0.8,
+            label=f"Medium/High {metric_label}"
+        )
+
+    def _plot_ratio_level_overlay(self, ax, x, series, metric_type: str, ratio_name: str,
+                                  show_levels: bool = False):
+        if not show_levels:
+            return None
+
+        thresholds = self._global_ratio_thresholds
+        if thresholds is None:
+            return None
+
+        values = pd.to_numeric(series, errors='coerce').to_numpy(dtype=float)
+        valid_mask = np.isfinite(values)
+        if not valid_mask.any():
+            return None
+
+        low_thr, med_thr = thresholds
+        level_values = np.full(values.shape, np.nan, dtype=float)
+        level_values[valid_mask & (values <= low_thr)] = 0.0
+        level_values[valid_mask & (values > low_thr) & (values <= med_thr)] = 1.0
+        level_values[valid_mask & (values > med_thr)] = 2.0
+
+        ax_levels = ax.twinx()
+        ax_levels.patch.set_alpha(0)
+        ax_levels.set_zorder(ax.get_zorder() + 1)
+
+        metric_label = self._metric_display_name(metric_type)
+        ratio_label = ratio_name.upper() if ratio_name else 'RATIO'
+
+        ax_levels.step(
+            x,
+            level_values,
+            where='post',
+            color='#2f2f2f',
+            linewidth=1.2,
+            alpha=0.9,
+            label=f"{ratio_label} levels ({metric_label})"
+        )
+        ax_levels.set_xlim(ax.get_xlim())
+        ax_levels.set_ylim(-0.5, 2.5)
+        ax_levels.set_yticks([0, 1, 2])
+        ax_levels.set_yticklabels(['Low', 'Medium', 'High'])
+        ax_levels.set_ylabel(f"{metric_label} levels")
+        ax_levels.tick_params(axis='y', colors='#2f2f2f', labelsize=9)
+        ax_levels.grid(False)
+        return ax_levels
 
     @staticmethod
     def _nn_series_label(metric_type: str) -> str:
@@ -149,7 +400,7 @@ class MetricPlotter:
         emo_cols = {
             'att':    'PM.Attention.Scaled',
             'stress': 'PM.CognitiveStress.Scaled',
-            'load':   'PM.CognitiveStress.Scaled',
+            'load':   None,
         }
         cfg = metrics_setup.get(metric_type, {})
         return {
@@ -166,7 +417,8 @@ class MetricPlotter:
 
     def plot_metrics(self, algo_df, emo_df, metric_type,
                      deepattnet_df=None, prob_map=None, test_res=None,
-                     classifications=None, task_name=None, show_eq=False):
+                     classifications=None, task_name=None, show_eq=False,
+                     show_levels: bool = False):
         """
         Args:
             show_eq: Se True, mostra le box di qualità EEG. Default: False
@@ -186,8 +438,14 @@ class MetricPlotter:
         if emo_df is not None and not emo_df.empty:
             self._apply_overlays([ax1, ax2, ax3], emo_df, test_res, t_min, t_max, t_offset, show_eq=show_eq)
 
-        self._plot_ratio_variations(ax1, algo_df, x_calc, cfg)
+        self._plot_ratio_variations(ax1, algo_df, x_calc, cfg,
+                                    metric_type=metric_type, show_levels=show_levels)
         self._plot_band_variations(ax2, algo_df, x_calc, cfg)
+        ratio_name = cfg['ratios'][0] if cfg.get('ratios') else ""
+        col_ratio_avg = self._resolve_col(algo_df, self._ratio_col(ratio_name)) if ratio_name else None
+        self._plot_baseline_norm_line(ax1, metric_type, has_ratio_avg=bool(col_ratio_avg))
+        ax1.legend(loc='upper right', ncol=2, fontsize='small')
+        ax2.legend(loc='upper right', ncol=2, fontsize='small')
 
         ax1.set_title("Ratio Variations", loc='left')
         ax2.set_title("Band Variations", loc='left')
@@ -221,16 +479,32 @@ class MetricPlotter:
     # Ratio variations (ax1)
     # ------------------------------------------------------------------
 
-    def _plot_ratio_variations(self, ax, df, x, cfg):
+    def _plot_ratio_variations(self, ax, df, x, cfg, metric_type='', show_levels: bool = False):
         ratios = cfg.get('ratios', [])
         colors = ['seagreen', 'deepskyblue', 'coral', 'dodgerblue',
                   'mediumpurple', 'darkorange']
+        channel_colors = {'T7': '#1f77b4', 'T8': '#ff7f0e'}
 
         for i, ratio in enumerate(ratios):
-            col_avg = self._ratio_col(ratio)
-            if col_avg in df.columns:
-                ax.plot(x, df[col_avg], label=f"AVG {ratio.upper()}",
-                        color=colors[i % len(colors)], alpha=0.9, linewidth=2.0)
+            color = colors[i % len(colors)]
+            col_avg = self._resolve_col(df, self._ratio_col(ratio))
+            if col_avg:
+                avg_alpha = 0.35 if show_levels else 0.9
+                utils.plot_line(ax, x, df[col_avg], label=f"AVG {ratio.upper()}",
+                                color=color, alpha=avg_alpha)
+                if not show_levels:
+                    self._plot_ratio_kmeans_thresholds(ax, df[col_avg], metric_type)
+                level_ax = self._plot_ratio_level_overlay(
+                    ax, x, df[col_avg], metric_type, ratio, show_levels=show_levels)
+                if level_ax is not None:
+                    level_ax.legend(loc='lower right', fontsize='small')
+
+            # Rapporti per singola banda/canale
+            for ch in ['T7', 'T8']:
+                col_ch = self._resolve_col(df, self._ratio_channel_col(ratio, ch))
+                if col_ch:
+                    utils.plot_line(ax, x, df[col_ch], label=f"{ratio.upper()} {ch}",
+                                    color=channel_colors[ch], style='--', alpha=0.2)
 
         ax.set_ylabel(self.Y_LABEL)
         ax.set_ylim(self.Y_LIM_MIN, self.Y_LIM_MAX)
@@ -247,11 +521,11 @@ class MetricPlotter:
 
         for i, band in enumerate(bands):
             for j, ch in enumerate(['T7', 'T8']):
-                col_name = self._bp_col(band, ch)
-                if col_name in df.columns:
+                col_name = self._resolve_col(df, self._bp_col(band, ch))
+                if col_name:
                     color = colors[(i * 2 + j) % len(colors)]
-                    ax.plot(x, df[col_name], label=f"{band.upper()} {ch}",
-                            color=color, alpha=0.8)
+                    utils.plot_line(ax, x, df[col_name], label=f"{band.upper()} {ch}",
+                               color=color, alpha=0.8)
 
         ax.set_ylabel(self.Y_LABEL)
         ax.set_ylim(self.Y_LIM_MIN, self.Y_LIM_MAX)
@@ -262,7 +536,8 @@ class MetricPlotter:
     # Summary dashboard
     # ------------------------------------------------------------------
 
-    def plot_summary_dashboard(self, task_data_dict, emo_df, test_res=None, show_eq=False):
+    def plot_summary_dashboard(self, task_data_dict, emo_df, test_res=None, show_eq=False,
+                               show_levels: bool = False):
         fig, axes = plt.subplots(3, 2, figsize=(20, 15))
         title_pad = 8
 
@@ -290,42 +565,46 @@ class MetricPlotter:
             x_min_rel = x.min()
             x_max_rel = x.max()
 
-            self._plot_summary_ratios(ax_left, algo_df, x, cfg, info['color'], info['title'])
+            ax_left_t = cast(Axes, ax_left)
+            ax_right_t = cast(Axes, ax_right)
+
+            self._plot_summary_ratios(ax_left_t, algo_df, x, cfg, info['color'], info['title'],
+                                      show_levels=show_levels)
 
             if emo_df is not None and not emo_df.empty:
-                self._apply_overlays([ax_left, ax_right], emo_df, test_res,
+                self._apply_overlays([ax_left_t, ax_right_t], emo_df, test_res,
                                      t_min, t_max, t_offset, show_eq=show_eq)
 
-            ax_left.set_xlim(x_min_rel, x_max_rel)
+            ax_left_t.set_xlim(x_min_rel, x_max_rel)
 
             classifications = data.get('classifications')
             if classifications:
-                self._plot_cognitive_levels(ax_right, classifications, info['type'])
+                self._plot_cognitive_levels(ax_right_t, classifications, info['type'])
 
                 if emo_df is not None and not emo_df.empty:
                     col_emo = cfg.get('col_emo')
                     if col_emo and col_emo in emo_df.columns:
-                        ax_right_twin = ax_right.twinx()
+                        ax_right_twin = ax_right_t.twinx()
                         self._plot_emotiv_pred(ax_right_twin, emo_df, col_emo,
                                                t_min, t_max, t_offset)
                         ax_right_twin.set_ylabel("Emotiv Scaled [0–1]", color='black')
                         ax_right_twin.set_xlim(x_min_rel, x_max_rel)
             else:
                 self._populate_validation_axis(
-                    ax_right, data.get('network_df'), emo_df, data.get('prob_map'),
+                    ax_right_t, data.get('network_df'), emo_df, data.get('prob_map'),
                     cfg.get('col_emo'), x, t_min, t_max, t_offset,
                     metric_type=info['type'])
 
                 if data.get('network_df') is not None:
-                    deepattnet_axes.append((ax_right, len(data.get('prob_map', {})) or 3))
+                    deepattnet_axes.append((ax_right_t, len(data.get('prob_map', {})) or 3))
 
-            ax_right.set_xlim(x_min_rel, x_max_rel)
+            ax_right_t.set_xlim(x_min_rel, x_max_rel)
 
             # Titoli
-            ax_left.set_title(f"{info['title']} — Ratio & Band Variations",
-                              loc='left', fontsize=10, pad=title_pad)
-            ax_right.set_title(f"{info['title']} — Emotiv / Rete Neurale",
-                               loc='left', fontsize=10, pad=title_pad)
+            ax_left_t.set_title(f"{info['title']} — Ratio & Band Variations",
+                                loc='left', fontsize=10, pad=title_pad)
+            ax_right_t.set_title(f"{info['title']} — Emotiv / Rete Neurale",
+                                 loc='left', fontsize=10, pad=title_pad)
 
             # ============================================================
             # FORMATTAZIONE ASSI X: 8 tick
@@ -333,19 +612,20 @@ class MetricPlotter:
             # ============================================================
             show_label = (i == 2)  # True solo per ultima riga
 
-            for ax in [ax_left, ax_right]:
+            for ax in (ax_left_t, ax_right_t):
+                ax = cast(Axes, ax)
                 self._format_xaxis(ax, num_ticks=8, show_label=show_label)
-                ax.grid(True, alpha=0.2, linestyle='--')
+                ax.grid(True, alpha=0.1, linestyle='--')
 
                 # Range fisso per asse metriche algoritmiche; padding solo per validazione
-                if ax is ax_left:
-                    ax.set_ylim(self.Y_LIM_MIN, self.Y_LIM_MAX)
+                if ax is ax_left_t:
+                    ax.set_ylim(self.Y_LIM_MIN, self.Y_LIM_MAX)  # type: ignore[attr-defined]
                 else:
-                    y_min, y_max = ax.get_ylim()
+                    y_min, y_max = ax.get_ylim()  # type: ignore[attr-defined]
                     y_range = y_max - y_min
                     if y_range > 0:
                         y_margin = y_range * 0.1
-                        ax.set_ylim(y_min - y_margin, y_max + y_margin)
+                        ax.set_ylim(y_min - y_margin, y_max + y_margin)  # type: ignore[attr-defined]
 
                 x_min, x_max = ax.get_xlim()
                 x_range = x_max - x_min
@@ -361,14 +641,15 @@ class MetricPlotter:
         for ax, n_levels in deepattnet_axes:
             y_min_fixed = -0.5
             y_max_fixed = n_levels - 0.5
-            ax.set_ylim(y_min_fixed, y_max_fixed)
-            ax.autoscale(enable=False, axis='y')
-            ax.margins(y=0)
+            ax.set_ylim(y_min_fixed, y_max_fixed)  # type: ignore[attr-defined]
+            ax.autoscale(enable=False, axis='y')  # type: ignore[attr-defined]
+            ax.margins(y=0)  # type: ignore[attr-defined]
 
         plt.savefig(os.path.join(self.save_dir, "summary.png"), dpi=300)
         plt.show()
 
-    def _plot_summary_ratios(self, ax, df, x, cfg, main_color, metric_title):
+    def _plot_summary_ratios(self, ax, df, x, cfg, main_color, metric_title,
+                             show_levels: bool = False):
         """
         FIX #2 — ylabel con unità corretta, label bande visibili in legenda,
         titolo descrittivo con nome metrica.
@@ -377,22 +658,34 @@ class MetricPlotter:
         """
 
         ratio_name = cfg['ratios'][0] if cfg['ratios'] else ""
-        col_ratio = self._ratio_col(ratio_name)
+        col_ratio = self._resolve_col(df, self._ratio_col(ratio_name))
 
-        if col_ratio in df.columns:
-            ax.plot(x, df[col_ratio], color=main_color, linewidth=2,
-                    label=f"{ratio_name.upper()} avg")
+        if col_ratio:
+            avg_alpha = 0.35 if show_levels else 1.0
+            utils.plot_line(ax, x, df[col_ratio], label=f"{ratio_name.upper()} avg",
+                       color=main_color, alpha=avg_alpha)
+            if not show_levels:
+                self._plot_ratio_kmeans_thresholds(
+                    ax,
+                    df[col_ratio],
+                    cfg.get('fname', ''),
+                )
+            level_ax = self._plot_ratio_level_overlay(
+                ax, x, df[col_ratio], cfg.get('fname', ''), ratio_name, show_levels=show_levels)
+            if level_ax is not None:
+                level_ax.legend(loc='lower right', fontsize='small')
 
         # Bande: visibili con label e colori distinti
         band_colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71']
         for bi, band in enumerate(cfg.get('bands', [])):
             for ci, ch in enumerate(['T7', 'T8']):
-                col_band = self._bp_col(band, ch)
-                if col_band in df.columns:
+                col_band = self._resolve_col(df, self._bp_col(band, ch))
+                if col_band:
                     color = band_colors[(bi * 2 + ci) % len(band_colors)]
-                    ax.plot(x, df[col_band], color=color, linestyle='--',
-                            alpha=0.5, linewidth=0.9,
-                            label=f"{band.upper()} {ch}")
+                    utils.plot_line(ax, x, df[col_band], label=f"{band.upper()} {ch}",
+                               color=color, style='--', alpha=0.5)
+
+        self._plot_baseline_norm_line(ax, cfg.get('fname', ''), has_ratio_avg=bool(col_ratio))
 
 
         ax.set_ylabel(self.Y_LABEL)
@@ -589,9 +882,9 @@ class MetricPlotter:
         if has_prob_cols and avg_probs is not None:
             ax_probs = ax.twinx()
             for i, level in enumerate(level_order):
-                ax_probs.plot(t_axis, avg_probs[:, i],
-                              label=f'NN-{level}', color=colors[i % len(colors)],
-                              linewidth=1, alpha=0.3, linestyle='--')
+                utils.plot_line(ax_probs, t_axis, avg_probs[:, i],
+                           label=f'NN-{level}', color=colors[i % len(colors)],
+                           alpha=0.3, style='--')
 
         ax.step(t_axis, winning_class_idx,
                 where='post', color='gray',
@@ -639,8 +932,8 @@ class MetricPlotter:
 
             # Plot
             t_rel = raw_crop['Timestamp'] - t_offset
-            ax.plot(t_rel, raw_crop[col_emo],
-                    label=f"Emotiv: {col_emo}", color='black', linewidth=1.5)
+            utils.plot_line(ax, t_rel, raw_crop[col_emo],
+                       label=f"Emotiv: {col_emo}", color='black', alpha=1.0)
 
             if not ax.get_ylabel():
                 ax.set_ylabel("Emotiv Scaled [0–1]")
@@ -706,12 +999,11 @@ class MetricPlotter:
             return
 
         for _, row in df.iterrows():
-            # Skippa le risposte corrette
-            if row.get('isCorrect', False):
-                continue
 
             # Determina il colore in base al tipo di errore
-            if row.get('isTimeout', False):
+            if row.get('isCorrect', False):
+                color = 'white' # Corretto
+            elif row.get('isTimeout', False):
                 color = 'blue'  # Missato/Timeout
             else:
                 color = 'red'   # Sbagliato
@@ -720,8 +1012,12 @@ class MetricPlotter:
             onset_time = row.get('onsetTime', row.get('responseTime')) - t_offset
             response_time = row['responseTime'] - t_offset
 
-            # Disegna la box dall'onset al response
-            ax.axvspan(onset_time, response_time, alpha=0.2, color=color, zorder=0)
+            # Corretto: span vuoto (solo contorno). Errori/timeout: span pieno.
+            # if color == 'green':
+            #     ax.axvspan(onset_time, response_time,
+            #                facecolor='none', edgecolor='green', linewidth=1.2, zorder=0, alpha=0.3)
+            # else:
+            ax.axvspan(onset_time, response_time, alpha=0.1, color=color, zorder=0)
 
     def _plot_text_center(self, ax, text, color='black'):
         ax.text(0.5, 0.5, text, ha='center', va='center',
@@ -775,7 +1071,7 @@ class MetricPlotter:
 
         ax.callbacks.connect('xlim_changed', on_xlims_change)
 
-    def _finalize_and_save(self, fig, ax1, ax2, ax3, title, metric_type):
+    def _finalize_and_save(self, fig, ax1: Axes, ax2: Axes, ax3: Axes, title, metric_type):
         # ============================================================
         # FORMATTAZIONE ASSI X: 12 tick, label solo su ax3
         # ============================================================
@@ -810,7 +1106,7 @@ class MetricPlotter:
         # TIGHT_LAYOUT
         # ============================================================
         plt.suptitle(f"{title} Analysis", fontsize=16)
-        plt.tight_layout(rect=[0, 0.03, 1, 0.97])
+        plt.tight_layout(rect=(0, 0.03, 1, 0.97))
         plt.subplots_adjust(hspace=0.25)
 
         # ============================================================

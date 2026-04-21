@@ -48,8 +48,8 @@ import pandas as pd
 # COSTANTI — configurabili
 # ─────────────────────────────────────────────────────────────────────────────
 FS_ORIGINAL    = 128
-WINDOW_SEC     = 4.0   # Default, può essere sovrascritto da argparse
-STEP_SEC       = 0.5
+WINDOW_SEC     = 4.0
+STEP_SEC       = 4.0
 WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)
 STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
 INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
@@ -1030,6 +1030,12 @@ def save_inference_csv(results, eeg_path):
 def main():
     parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8")
     parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
+    parser.add_argument("--eeg-path", type=str, default=None, help="Percorso file EEG (.edf/.csv/.tsv)")
+    parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
+    parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew"], help="Dataset forzato")
+    parser.add_argument("--model", type=str, default=None, choices=["TSception", "EEGNet", "DeepConvNet", "SVM"], help="Modello forzato")
+    parser.add_argument("--norm", type=str, default=None, choices=["minmax", "standard", "robust"], help="Normalizzazione forzata")
+    parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
     args, unknown = parser.parse_known_args()
 
     configure_output()
@@ -1042,7 +1048,7 @@ def main():
     print("=" * 70)
 
     # 1 — Selezione file EEG
-    eeg_path = ask_eeg_file()
+    eeg_path = args.eeg_path if args.eeg_path else ask_eeg_file()
     if not eeg_path:
         print("[ABORT] Nessun file selezionato.")
         return
@@ -1054,12 +1060,13 @@ def main():
 
     marker_path = find_interval_marker_file(eeg_path)
     if not marker_path:
-        root = _make_root()
-        messagebox.showerror(
-            "Marker non trovato",
-            "Nessun file *_intervalMarker.csv trovato nella cartella della registrazione.",
-            parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror(
+                "Marker non trovato",
+                "Nessun file *_intervalMarker.csv trovato nella cartella della registrazione.",
+                parent=root)
+            root.destroy()
         print("[ABORT] File _intervalMarker.csv non trovato.")
         return
 
@@ -1071,18 +1078,20 @@ def main():
     try:
         tasks = load_valid_intervals(marker_path, eeg_path, total_samples=data.shape[1], fs=FS_ORIGINAL)
     except ValueError as exc:
-        root = _make_root()
-        messagebox.showerror("Marker non validi", str(exc), parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror("Marker non validi", str(exc), parent=root)
+            root.destroy()
         print(f"[ABORT] {exc}")
         return
     if not tasks:
-        root = _make_root()
-        messagebox.showerror(
-            "Dati insufficienti",
-            "Nessun task valido trovato nel file _intervalMarker.csv.",
-            parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror(
+                "Dati insufficienti",
+                "Nessun task valido trovato nel file _intervalMarker.csv.",
+                parent=root)
+            root.destroy()
         print("[ABORT] Nessun task valido per l'inferenza.")
         return
 
@@ -1097,18 +1106,19 @@ def main():
         raw_tasks.append({**task, 'segment': seg, 'n_samples': seg.shape[1]})
 
     if not raw_tasks:
-        root = _make_root()
-        messagebox.showerror(
-            "Dati insufficienti",
-            "Nessun segmento valido estratto dal file _intervalMarker.csv.",
-            parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror(
+                "Dati insufficienti",
+                "Nessun segmento valido estratto dal file _intervalMarker.csv.",
+                parent=root)
+            root.destroy()
         print("[ABORT] Nessun segmento valido per l'inferenza.")
         return
 
     # 3 — Selezione cartella checkpoint
     print("\n[STEP 2] Selezione cartella checkpoint …")
-    ckpt_dir = ask_checkpoint_dir()
+    ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
     if not ckpt_dir:
         print("[ABORT] Nessuna cartella selezionata.")
         return
@@ -1116,8 +1126,20 @@ def main():
 
     # --- DEDUZIONE PARAMETRI ---
     ds, mod, norm = deduce_params_from_path(ckpt_dir)
+    if args.dataset:
+        ds = args.dataset
+    if args.model:
+        mod = args.model
+    if args.norm:
+        norm = args.norm
     if not all([ds, mod, norm]):
-        ds, mod, norm = ask_missing_params(ds, mod, norm)
+        if args.non_interactive:
+            ds = ds or 'sam40'
+            mod = mod or 'TSception'
+            norm = norm or 'standard'
+            print(f"[INFO] Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}, norm={norm}")
+        else:
+            ds, mod, norm = ask_missing_params(ds, mod, norm)
     
     print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Norm: {norm}")
 
@@ -1148,24 +1170,26 @@ def main():
         valid_tasks.append({**task, 'segment': seg_pre})
 
     if not valid_tasks:
-        root = _make_root()
-        messagebox.showerror(
-            "Dati insufficienti",
-            "Nessun task ha durata sufficiente per creare almeno una finestra.",
-            parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror(
+                "Dati insufficienti",
+                "Nessun task ha durata sufficiente per creare almeno una finestra.",
+                parent=root)
+            root.destroy()
         print("[ABORT] Tutti i task sono troppo corti per l'inferenza.")
         return
 
     # 5 — Raccolta file
     pt_files, pkl_files = collect_checkpoints(ckpt_dir)
     if not pt_files and not pkl_files:
-        root = _make_root()
-        messagebox.showerror(
-            "Nessun checkpoint",
-            f"Nessun file .pt o .pkl trovato in:\n{ckpt_dir}",
-            parent=root)
-        root.destroy()
+        if not args.non_interactive:
+            root = _make_root()
+            messagebox.showerror(
+                "Nessun checkpoint",
+                f"Nessun file .pt o .pkl trovato in:\n{ckpt_dir}",
+                parent=root)
+            root.destroy()
         return
     print(f"  Trovati: {len(pt_files)} .pt  |  {len(pkl_files)} .pkl")
 
