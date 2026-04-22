@@ -26,9 +26,13 @@ CHANS_ENUM = {
 # PARAMETRI DI EPOCHING
 # =============================================================================
 
+# --- Bande pre-calcolate da Emotiv ---
+USE_EMOTIV_BANDS = True  # True: usa POW.* dal .pm.bp.csv invece di Welch
+EMOTIVE_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
+
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 0.5            # Scorrimento epoca (secondi)
+STEP_SEC = 0.5 if not USE_EMOTIV_BANDS else 1/EMOTIVE_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -44,7 +48,7 @@ REJECT_VOLT_V = 100e-6    # Soglia reiezione epoca (Volt)
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 15  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 20  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
@@ -65,6 +69,10 @@ BANDS = {
 
 # Range di frequenze per l'analisi
 FREQ_RANGE = (4, 25)  # Range per calcolo potenza totale (Hz)
+
+pbt7_heads = ['POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH']
+pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
+
 
 
 # =============================================================================
@@ -115,8 +123,8 @@ METRICS_CONFIG = {
 
 # Filtri passa-banda
 BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 4.0     # Frequenza taglio filtro passa-alto (Hz)
-LOWPASS_FREQ_HZ = 25.0     # Frequenza taglio filtro passa-basso (Hz)
+HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
+LOWPASS_FREQ_HZ = 30.0     # Frequenza taglio filtro passa-basso (Hz)
 NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
 
 # Coefficienti filtro EMOTIV (passa-alto)
@@ -132,6 +140,12 @@ FILTER_COEFFS = {
 
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
+
+# ---------------------------------------------------------------
+# Calcolo ratios
+#   True: ratio = ratio delle medie di banda per canale
+#   False: ratio = media dei ratios per canale
+USE_BAND_AVG = True
 
 # ---------------------------------------------------------------
 # Calcolo bandpower (potenza relativa)
@@ -159,8 +173,14 @@ USE_LOG_FOR_VARIATION = False
 # Statistiche baseline usate globalmente nel dominio variazioni:
 # - STD mode  -> center=mean,   scale=std
 # - %/LOG mode -> center=median, scale=iqr
-BASELINE_CENTER_STAT = 'mean' if USE_STD_FOR_VARIATION else 'median'
-BASELINE_SCALE_STAT = 'std' if USE_STD_FOR_VARIATION else 'iqr'
+BASELINE_CENTER_STAT = 'median'
+BASELINE_SCALE_STAT = 'iqr'
+
+# ---------------------------------------------------------------
+# Soglie Adattive
+#   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
+#   quartile: Calcola soglie usando quartili (Q25, Q50, Q75 per 4 livelli)
+THRESH_MODE = "quartile"
 
 # ---------------------------------------------------------------
 # Normalizzazione 0 - 100
@@ -168,26 +188,27 @@ BASELINE_SCALE_STAT = 'std' if USE_STD_FOR_VARIATION else 'iqr'
 #   center: Centrata sullo zero/mediana (= 0.5)
 NORM_TYPE = "minmax"
 
-# Pool dei range globali in normalizzazione:
-#   True  -> range per sola banda/ratio (pool canali T7/T8/avg)
-#   False -> range separato per metrica+banda/ratio+canale (comportamento legacy)
-NORM_POOL_CHANNELS_BY_BAND_RATIO = True
+# Pool dei range globali in normalizzazione e winsorization:
+#   True  -> pool canali (T7/T8/avg) SOLO per le bande (es. betaH)
+#   False -> range separati per ogni canale/metrica
+POOL_CHANNELS_BY_BAND = False
 
 # Inclusione baseline nel pool globale della normalizzazione:
 #   True  -> task + baseline_*
 #   False -> solo task
-NORM_INCLUDE_BASELINES = True
+INCLUDE_BASELINE = False
 
 # ---------------------------------------------------------------
-# Calcolo ratios
-#   True: ratio = ratio delle medie di banda per canale
-#   False: ratio = media dei ratios per canale
-USE_BAND_AVG = True
-
 # Clipping outlier nel robust scaling
 #   True:  clip 0-100 con percentuale
 #   False: nessun clip (valori estremi preservati)
 CLIP_DATA     = False
+
+# Winsorizzazione dei dati (limiti percentili globali)
+# Se True, CLIP_DATA viene ignorato.
+WINSORIZE      = True
+WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
+WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
 
 # =============================================================================
@@ -229,7 +250,7 @@ PLOT_VARIATIONS = False
 PLOT_CORRELATION = False
 
 # =============================================================================
-# ANALISI STATISTICA E SOGLIE ADATTIVE
+# ANALISI STATISTICA E SOGLIE
 # =============================================================================
 
 # Soglia di significatività per i test statistici (Wilcoxon, Shapiro, ecc.)

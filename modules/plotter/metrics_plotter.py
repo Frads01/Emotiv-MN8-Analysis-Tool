@@ -52,7 +52,7 @@ class MetricPlotter:
         self._use_task_scoped_dir = True
         self._task_dir_reset_done = False
         self._locked_task_name = ''
-        self._global_ratio_thresholds = None
+        self._global_thresholds = None
         self._baseline_reference_stats = None
 
         if save_dir and os.path.basename(os.path.normpath(save_dir)).lower() != 'metric_plots':
@@ -72,6 +72,24 @@ class MetricPlotter:
         os.makedirs(self.save_dir, exist_ok=True)
 
         self._baseline_reference_stats = self._load_baseline_reference_stats()
+        self._global_thresholds = self._load_global_thresholds()
+
+    def _load_global_thresholds(self):
+        if not self.base_dir:
+            return None
+
+        results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+        thresholds_path = os.path.join(results_base, 'ANALYSIS_RES', 'thresholds.json')
+
+        if not os.path.isfile(thresholds_path):
+            return None
+
+        try:
+            with open(thresholds_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[WARNING] Could not load global thresholds: {e}")
+            return None
 
     def _load_baseline_reference_stats(self):
         if not self.base_dir:
@@ -299,38 +317,38 @@ class MetricPlotter:
         }
         return metric_labels.get(metric_type, metric_type.upper())
 
-    def _plot_ratio_kmeans_thresholds(self, ax, series, metric_type: str):
-        thresholds = self._global_ratio_thresholds
-        if thresholds is None:
+    def _plot_ratio_thresholds(self, ax, metric_type: str, ratio_name: str, channel: str = 'avg'):
+        if not self._global_thresholds:
             return
 
-        thr_low_med, thr_med_high = thresholds
-        metric_label = self._metric_display_name(metric_type)
+        thr_map = self._global_thresholds.get('ratio', {}).get(ratio_name, {}).get(channel)
+        if not thr_map:
+            return
 
-        ax.axhline(
-            thr_low_med,
-            color='red',
-            linestyle='--',
-            linewidth=1.0,
-            alpha=0.6,
-            label=f"Low/Medium {metric_label}"
-        )
-        ax.axhline(
-            thr_med_high,
-            color='red',
-            linestyle='--',
-            linewidth=1.0,
-            alpha=0.8,
-            label=f"Medium/High {metric_label}"
-        )
+        low = thr_map.get('low')
+        normal = thr_map.get('normal')
+        medium = thr_map.get('medium')
+
+        metric_label = self._metric_display_name(metric_type)
+        ratio_label = ratio_name.upper()
+
+        if low is not None:
+            ax.axhline(low, color='red', linestyle='--', linewidth=0.8, alpha=0.4,
+                       label=f"Low/Normal {ratio_label}")
+        if normal is not None:
+            ax.axhline(normal, color='red', linestyle='--', linewidth=1.0, alpha=0.6,
+                       label=f"Normal/Medium {ratio_label}")
+        if medium is not None:
+            ax.axhline(medium, color='red', linestyle='--', linewidth=1.2, alpha=0.8,
+                       label=f"Medium/High {ratio_label}")
 
     def _plot_ratio_level_overlay(self, ax, x, series, metric_type: str, ratio_name: str,
-                                  show_levels: bool = False):
-        if not show_levels:
+                                  channel: str = 'avg', show_levels: bool = False):
+        if not show_levels or not self._global_thresholds:
             return None
 
-        thresholds = self._global_ratio_thresholds
-        if thresholds is None:
+        thr_map = self._global_thresholds.get('ratio', {}).get(ratio_name, {}).get(channel)
+        if not thr_map:
             return None
 
         values = pd.to_numeric(series, errors='coerce').to_numpy(dtype=float)
@@ -338,18 +356,23 @@ class MetricPlotter:
         if not valid_mask.any():
             return None
 
-        low_thr, med_thr = thresholds
+        low = thr_map.get('low')
+        normal = thr_map.get('normal')
+        medium = thr_map.get('medium')
+
         level_values = np.full(values.shape, np.nan, dtype=float)
-        level_values[valid_mask & (values <= low_thr)] = 0.0
-        level_values[valid_mask & (values > low_thr) & (values <= med_thr)] = 1.0
-        level_values[valid_mask & (values > med_thr)] = 2.0
+        # 0: Low, 1: Normal, 2: Medium, 3: High
+        level_values[valid_mask & (values <= low)] = 0.0
+        level_values[valid_mask & (values > low) & (values <= normal)] = 1.0
+        level_values[valid_mask & (values > normal) & (values <= medium)] = 2.0
+        level_values[valid_mask & (values > medium)] = 3.0
 
         ax_levels = ax.twinx()
         ax_levels.patch.set_alpha(0)
         ax_levels.set_zorder(ax.get_zorder() + 1)
 
         metric_label = self._metric_display_name(metric_type)
-        ratio_label = ratio_name.upper() if ratio_name else 'RATIO'
+        ratio_label = ratio_name.upper()
 
         ax_levels.step(
             x,
@@ -361,9 +384,9 @@ class MetricPlotter:
             label=f"{ratio_label} levels ({metric_label})"
         )
         ax_levels.set_xlim(ax.get_xlim())
-        ax_levels.set_ylim(-0.5, 2.5)
-        ax_levels.set_yticks([0, 1, 2])
-        ax_levels.set_yticklabels(['Low', 'Medium', 'High'])
+        ax_levels.set_ylim(-0.5, 3.5)
+        ax_levels.set_yticks([0, 1, 2, 3])
+        ax_levels.set_yticklabels(['Low', 'Normal', 'Medium', 'High'])
         ax_levels.set_ylabel(f"{metric_label} levels")
         ax_levels.tick_params(axis='y', colors='#2f2f2f', labelsize=9)
         ax_levels.grid(False)
@@ -493,9 +516,9 @@ class MetricPlotter:
                 utils.plot_line(ax, x, df[col_avg], label=f"AVG {ratio.upper()}",
                                 color=color, alpha=avg_alpha)
                 if not show_levels:
-                    self._plot_ratio_kmeans_thresholds(ax, df[col_avg], metric_type)
+                    self._plot_ratio_thresholds(ax, metric_type, ratio, channel='avg')
                 level_ax = self._plot_ratio_level_overlay(
-                    ax, x, df[col_avg], metric_type, ratio, show_levels=show_levels)
+                    ax, x, df[col_avg], metric_type, ratio, channel='avg', show_levels=show_levels)
                 if level_ax is not None:
                     level_ax.legend(loc='lower right', fontsize='small')
 
@@ -665,13 +688,14 @@ class MetricPlotter:
             utils.plot_line(ax, x, df[col_ratio], label=f"{ratio_name.upper()} avg",
                        color=main_color, alpha=avg_alpha)
             if not show_levels:
-                self._plot_ratio_kmeans_thresholds(
+                self._plot_ratio_thresholds(
                     ax,
-                    df[col_ratio],
                     cfg.get('fname', ''),
+                    ratio_name,
+                    channel='avg'
                 )
             level_ax = self._plot_ratio_level_overlay(
-                ax, x, df[col_ratio], cfg.get('fname', ''), ratio_name, show_levels=show_levels)
+                ax, x, df[col_ratio], cfg.get('fname', ''), ratio_name, channel='avg', show_levels=show_levels)
             if level_ax is not None:
                 level_ax.legend(loc='lower right', fontsize='small')
 

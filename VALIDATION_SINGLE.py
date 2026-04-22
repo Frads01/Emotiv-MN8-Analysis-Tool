@@ -114,8 +114,6 @@ METRIC_NETWORK_REF = {
     'load':   'stew',
 }
 
-THRESHOLD_PERCENTILES = (10, 25, 75, 90)
-
 # Configurazione metriche ratio per il plot aggregato per task (opzione 6)
 RATIO_METRIC_CFG = {
     'tli': {'file_glob': '1_*cognitive_load*_norm.csv', 'column': 'ratio.tli.avg', 'label': 'TLI (Cognitive Load)', 'color': '#4C72B0'},
@@ -123,10 +121,7 @@ RATIO_METRIC_CFG = {
     'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
 }
 
-ALL_TASKS_ORDERED = ['baseline_closed', 'baseline_open', 'arithmetic', 'sart', 'stroop']
-TASK_SHORT_LABELS  = {'baseline_closed': 'BL\nClosed', 'baseline_open': 'BL\nOpen',
-                      'arithmetic': 'Arith.', 'sart': 'SART', 'stroop': 'Stroop'}
-
+ALL_TASKS_ORDERED = [f'baseline_{cst.BASELINE_TYPE}', 'arithmetic', 'sart', 'stroop']
 
 # =============================================================================
 # UTILITIES
@@ -1232,6 +1227,77 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
         if not any_added:
             tk.Label(frame, text='Nessuna serie disponibile', fg='gray').grid(row=0, column=0, sticky='w')
 
+    # --- NUOVA SEZIONE SETTINGS ---
+    settings_tab = tk.Frame(notebook)
+    notebook.add(settings_tab, text="SETTINGS")
+
+    st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
+    st_frame.pack(fill='both', expand=True, padx=10, pady=10)
+
+    # Raggruppamento costanti per tipologia per maggiore chiarezza
+    groups = {
+        "ACQUISITION & CHANNELS": {
+            "Sampling Freq": f"{cst.SAMPLING_FREQ_HZ} Hz",
+            "Channels": ", ".join(cst.CHANS_ENUM.keys()),
+        },
+        "EPOCHING & ARTIFACTS": {
+            "Use Emotiv Bands": cst.USE_EMOTIV_BANDS,
+            "Epoch Length": f"{cst.EPOCH_SEC} s",
+            "Step Length": f"{cst.STEP_SEC:.3f} s",
+            "Artifact Reject": f"{cst.REJECT_VOLT_V*1e6:.1f} uV",
+            "Interp. Missing": cst.INTERPOLATE_MISSING_EPOCHS,
+        },
+        "BASELINE CONFIG": {
+            "Type": cst.BASELINE_TYPE,
+            "Start Offset": f"{cst.BASELINE_START_OFFSET} s",
+            "End Offset": f"{cst.BASELINE_END_OFFSET} s",
+        },
+        "PROCESSING & NORM": {
+            "Norm Type": cst.NORM_TYPE,
+            "Include Baseline": cst.INCLUDE_BASELINE,
+            "Pool Channels": cst.POOL_CHANNELS_BY_BAND,
+            "Use Band Avg": cst.USE_BAND_AVG,
+            "Relative Power": cst.GET_RELATIVE_POWER,
+            "Winsorize": cst.WINSORIZE,
+            "Winsor Limits": f"[{cst.WINSOR_LOWER_Q}, {cst.WINSOR_UPPER_Q}]" if cst.WINSORIZE else "OFF",
+        },
+        "SMOOTHING": {
+            "Enabled": cst.SMOOTH_DATA,
+            "Window": f"{cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)",
+            "Mode": cst.SMOOTH_MODE,
+        },
+        "FILTERING": {
+            "Highpass": f"{cst.HIGHPASS_FREQ_HZ} Hz",
+            "Lowpass": f"{cst.LOWPASS_FREQ_HZ} Hz",
+            "Notch": f"{cst.NOTCH_FREQ_HZ} Hz",
+            "Butter Order": cst.BUTTER_ORDER,
+        },
+        "STATISTICS": {
+            "Alpha (Signif.)": cst.STAT_ALPHA,
+        }
+    }
+
+    cst_text = ""
+    for gname, gdata in groups.items():
+        cst_text += f"[{gname}]\n"
+        for k, v in gdata.items():
+            cst_text += f"  {k:20} : {v}\n"
+        cst_text += "\n"
+
+    # Widget di testo con scrollbar
+    txt_frame = tk.Frame(st_frame)
+    txt_frame.pack(fill='both', expand=True)
+    
+    txt_widget = tk.Text(txt_frame, font=("Consolas", 10), bg="#f8f8f8", wrap="none", height=18)
+    scrollbar = tk.Scrollbar(txt_frame, command=txt_widget.yview)
+    txt_widget.configure(yscrollcommand=scrollbar.set)
+    
+    scrollbar.pack(side="right", fill="y")
+    txt_widget.pack(side="left", fill="both", expand=True)
+    
+    txt_widget.insert("1.0", cst_text.strip())
+    txt_widget.config(state="disabled") # Non modificabile
+
     action_frame = tk.Frame(root, padx=10, pady=6)
     action_frame.pack(fill='x')
 
@@ -1316,8 +1382,16 @@ def run_plot_ratio_by_task(base_dir, out_dir):
     Output: VALIDATION/ratio_metrics_by_task.png
     """
     search_root = _resolve_results_session_dir(base_dir)
-    tasks_found = [t for t in ALL_TASKS_ORDERED if os.path.isdir(os.path.join(search_root, 'ANALYSIS_RES', t))
-                   or glob.glob(os.path.join(search_root, '**', t), recursive=True)]
+    
+    # Caricamento soglie globali
+    thresholds_path = os.path.join(search_root, 'ANALYSIS_RES', 'thresholds.json')
+    global_thresholds = None
+    if os.path.isfile(thresholds_path):
+        try:
+            with open(thresholds_path, 'r', encoding='utf-8') as f:
+                global_thresholds = json.load(f)
+        except Exception as e:
+            print(f"  [WARN] caricamento thresholds.json fallito: {e}")
 
     collected = {mk: {} for mk in RATIO_METRIC_CFG}
     for task in ALL_TASKS_ORDERED:
@@ -1336,16 +1410,15 @@ def run_plot_ratio_by_task(base_dir, out_dir):
                 df = pd.read_csv(matches[0])
                 col_name = _resolve_metric_column(df, cfg['column'])
                 if not col_name:
-                    print(f"  [SKIP] colonna '{cfg['column']}' non trovata in {os.path.basename(matches[0])}")
                     continue
                 vals = pd.to_numeric(df[col_name], errors='coerce').dropna().values
                 if len(vals) > 0:
                     collected[mk][task] = vals
-            except Exception as e:
-                print(f"  [ERR] lettura {matches[0]}: {e}")
+            except Exception:
+                pass
 
     if all(not d for d in collected.values()):
-        print("  [WARN] Nessun dato ratio trovato. Controlla la struttura ANALYSIS_RES.")
+        print("  [WARN] Nessun dato ratio trovato.")
         return
 
     fig, axes = plt.subplots(1, 3, figsize=(13, 5))
@@ -1377,29 +1450,30 @@ def run_plot_ratio_by_task(base_dir, out_dir):
                    flierprops=dict(marker='o', markersize=3, markerfacecolor=color,
                                    alpha=0.4, markeredgewidth=0))
 
-        for i, vals in enumerate(all_vals):
-            ax.scatter(positions[i], np.mean(vals), marker='D', s=30, zorder=5,
-                       color='white', edgecolors=color, linewidths=1.2)
-
-        ax.axhline(np.median(np.concatenate(all_vals)), color=color, linewidth=0.8,
-                   linestyle='--', alpha=0.45, zorder=0)
+        # Aggiunta soglie
+        if global_thresholds:
+            thr_map = global_thresholds.get('ratio', {}).get(mk, {}).get('avg')
+            if thr_map:
+                l, n, m = thr_map.get('low'), thr_map.get('normal'), thr_map.get('medium')
+                if l is not None: ax.axhline(l, color='red', linestyle='--', alpha=0.3, linewidth=0.7)
+                if n is not None: ax.axhline(n, color='red', linestyle='--', alpha=0.5, linewidth=0.9)
+                if m is not None: ax.axhline(m, color='red', linestyle='--', alpha=0.7, linewidth=1.1)
 
         ax.set_title(cfg['label'], fontsize=11, fontweight='semibold', pad=8)
         ax.set_xticks(positions)
         ax.set_xticklabels([TASK_SHORT_LABELS.get(t, t) for t in present], fontsize=9)
         ax.set_ylabel('Valore normalizzato [0-1]', fontsize=8.5)
-        ax.set_ylim(-0.02, None); ax.set_xlim(0.35, len(present) + 0.65)
+        ax.set_ylim(-0.02, 1.05)
+        ax.set_xlim(0.35, len(present) + 0.65)
         ax.yaxis.grid(True, linestyle=':', linewidth=0.6, alpha=0.6)
         ax.set_axisbelow(True); ax.spines[['top', 'right']].set_visible(False)
 
     legend_elements = [
         mpatches.Patch(facecolor='#888', alpha=0.35, label='Densita (violin KDE)'),
         mpatches.Patch(facecolor='#888', alpha=0.85, label='Box IQR + notch 95% CI'),
-        Line2D([0], [0], marker='D', color='w', markerfacecolor='w',
-               markeredgecolor='#888', markersize=6, label='Media'),
-        Line2D([0], [0], color='#888', linewidth=1, linestyle='--', label='Mediana pooled'),
+        Line2D([0], [0], color='red', linewidth=1, linestyle='--', label='Soglie (Low/Normal/Medium/High)'),
     ]
-    fig.legend(handles=legend_elements, loc='lower center', ncol=4,
+    fig.legend(handles=legend_elements, loc='lower center', ncol=3,
                fontsize=8.5, frameon=False, bbox_to_anchor=(0.5, -0.08))
     plt.tight_layout()
 

@@ -165,20 +165,20 @@ class TestPmPipelineIntegrity(unittest.TestCase):
         all_task_metrics = {
             "task_a": {
                 "att": [
-                    {"pm": {"attention": {"_scaled_src": 100.0}}},
-                    {"pm": {"attention": {"_scaled_src": 101.0}}},
-                    {"pm": {"attention": {"_scaled_src": 102.0}}},
+                    {"pm": {"attention": {"raw_var": 100.0}}},
+                    {"pm": {"attention": {"raw_var": 101.0}}},
+                    {"pm": {"attention": {"raw_var": 102.0}}},
                 ],
                 "stress": [
-                    {"pm": {"stress": {"_scaled_src": 0.0}}},
-                    {"pm": {"stress": {"_scaled_src": 1.0}}},
-                    {"pm": {"stress": {"_scaled_src": 2.0}}},
+                    {"pm": {"stress": {"raw_var": 0.0}}},
+                    {"pm": {"stress": {"raw_var": 1.0}}},
+                    {"pm": {"stress": {"raw_var": 2.0}}},
                 ],
             }
         }
 
         with _override_constants(NORM_TYPE="minmax"):
-            metrics_utils.normalize_pm_scaled_global(all_task_metrics)
+            metrics_utils.normalize_pm_scaled_global(all_task_metrics, {"attention": (100.0, 102.0), "stress": (0.0, 2.0)})
 
         att_mid = all_task_metrics["task_a"]["att"][1]["pm"]["attention"]["scaled"]
         stress_mid = all_task_metrics["task_a"]["stress"][1]["pm"]["stress"]["scaled"]
@@ -204,10 +204,10 @@ class TestPmPipelineIntegrity(unittest.TestCase):
 
         with _override_constants(
             NORM_TYPE="minmax",
-            NORM_POOL_CHANNELS_BY_BAND_RATIO=True,
-            NORM_INCLUDE_BASELINES=True,
+            POOL_CHANNELS_BY_BAND=True,
+            INCLUDE_BASELINE=True,
         ):
-            out, global_range = metrics_utils.global_normalize_01(
+            out, global_range = metrics_utils.global_normalization(
                 all_task_metrics=all_task_metrics,
                 bands_by_metric=bands_by_metric,
                 ratios_by_metric=ratios_by_metric,
@@ -215,8 +215,12 @@ class TestPmPipelineIntegrity(unittest.TestCase):
                 source="raw",
             )
 
-            self.assertEqual(global_range[("bp", "theta")], (0.0, 20.0))
-            self.assertEqual(global_range[("ratio", "tli")], (1.0, 5.0))
+            # Bandpower pooled
+            self.assertEqual(global_range["eeg"][("bp", "theta")], (0.0, 20.0))
+            # Ratios NOT pooled
+            self.assertEqual(global_range["eeg"][("load", "ratio", "tli", "T7")], (1.0, 1.0))
+            self.assertEqual(global_range["eeg"][("load", "ratio", "tli", "avg")], (5.0, 5.0))
+            
             self.assertAlmostEqual(out["task_a"]["load"][0]["variations"]["bp"]["theta"]["T7_norm"], 0.0)
             self.assertAlmostEqual(out["task_a"]["load"][0]["variations"]["bp"]["theta"]["T8_norm"], 0.5)
             self.assertAlmostEqual(out["task_a"]["load"][0]["variations"]["bp"]["theta"]["avg_norm"], 1.0)
@@ -224,7 +228,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
             baseline_ref = metrics_utils.normalize_baseline_reference_01(
                 baseline_bp_stats={"T7": {"theta": {}}, "T8": {"theta": {}}, "avg": {"theta": {}}},
                 baseline_ratio_stats={"T7": {"tli": {}}, "T8": {"tli": {}}, "avg": {"tli": {}}},
-                global_range=global_range,
+                global_ranges=global_range,
                 bands_by_metric=bands_by_metric,
                 ratios_by_metric=ratios_by_metric,
             )
@@ -259,10 +263,10 @@ class TestPmPipelineIntegrity(unittest.TestCase):
 
         with _override_constants(
             NORM_TYPE="minmax",
-            NORM_POOL_CHANNELS_BY_BAND_RATIO=True,
-            NORM_INCLUDE_BASELINES=False,
+            POOL_CHANNELS_BY_BAND=True,
+            INCLUDE_BASELINE=False,
         ):
-            _, global_range = metrics_utils.global_normalize_01(
+            _, global_range = metrics_utils.global_normalization(
                 all_task_metrics=all_task_metrics,
                 bands_by_metric=bands_by_metric,
                 ratios_by_metric=ratios_by_metric,
@@ -271,7 +275,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
             )
 
             # Range calcolato solo sui task (1..3), non contaminato dalla baseline a 100.
-            self.assertEqual(global_range[("bp", "theta")], (1.0, 3.0))
+            self.assertEqual(global_range["eeg"][("bp", "theta")], (1.0, 3.0))
 
     def test_filters_and_export_columns(self):
         data = [
@@ -285,7 +289,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
                         "emo_scaled": 0.8,
                         "smooth": 0.75,
                         "scaled": 0.7,
-                        "_scaled_src": 0.11,
+                        "raw_var": 0.11,
                     }
                 },
             }
@@ -459,28 +463,41 @@ class TestEegMetricsPipelineIntegrity(unittest.TestCase):
             steps.append("smooth")
             return data_series + 1.0
 
-        def _fake_clip(data_series, *args, **kwargs):
-            steps.append("clip")
-            return data_series + 2.0
-
-        with _override_constants(SMOOTH_DATA=True, CLIP_DATA=True, GET_LOG_POWER=False):
+        with _override_constants(SMOOTH_DATA=True, WINSORIZE=True, GET_LOG_POWER=False):
             orig_smooth = StdMetrics._smooth_data
-            orig_clip = StdMetrics._clip_data
             StdMetrics._smooth_data = staticmethod(_fake_smooth)
-            StdMetrics._clip_data = staticmethod(_fake_clip)
             try:
-                out = StdMetrics({}, {}).calculate_raw_metrics(task_vars)
+                # 1) Calculate raw (only extraction)
+                out_raw = StdMetrics({}, {}).calculate_raw_metrics(task_vars)
+
+                bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
+                ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
+
+                # 2) Global Smoothing
+                out_smoothed_dict = metrics_utils.global_smoothing(
+                    {"task": out_raw}, bands_by_metric, ratios_by_metric
+                )
+
+                # 3) Global Winsorization (patchiamo np.clip per simulare il +2.0 del vecchio test)
+                with patch("numpy.clip", side_effect=lambda v, mi, ma: v + 2.0):
+                    out_clipped_dict = metrics_utils.global_winsorization(
+                        out_smoothed_dict, bands_by_metric, ratios_by_metric
+                    )
+                    out = out_clipped_dict["task"]
+                    steps.append("clip")
             finally:
                 StdMetrics._smooth_data = orig_smooth
-                StdMetrics._clip_data = orig_clip
 
         # Conferma pipeline chiamata
         self.assertIn("smooth", steps)
         self.assertIn("clip", steps)
 
-        # Verifica mapping metrica->dati pipeline elaborati (1 + 2)
+        # Verifica mapping metrica->dati pipeline elaborati (1 + 1 + 2)
+        # BP Load: 1.0 (orig) + 1.0 (smooth) + 2.0 (clip) = 4.0
         self.assertAlmostEqual(out["load"][0]["variations"]["bp"]["theta"]["T7"], 4.0)
+        # Ratio Att: 0.75 (avg orig) + 1.0 (smooth) + 2.0 (clip) = 3.75
         self.assertAlmostEqual(out["att"][0]["variations"]["ratio"]["ei"]["avg"], 3.75)
+        # Ratio Stress: 1.0 (T8 bar orig) + 1.0 (smooth) + 2.0 (clip) = 4.0
         self.assertAlmostEqual(out["stress"][0]["variations"]["ratio"]["bar"]["T8"], 4.0)
 
 

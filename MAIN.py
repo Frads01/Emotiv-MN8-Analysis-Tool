@@ -205,7 +205,7 @@ def main(raw_path_csv=None):
     raw_path_csv, markers_path = load_files(raw_path_csv=raw_path_csv)
     task_raw = processing.data_loader.DataManager.load_raw(raw_path_csv)
     markers = processing.data_loader.DataManager.load_markers(markers_path)
-    pm_df_valid = processing.data_loader.DataManager.load_pm_counter_context(raw_path_csv)
+    pm_df_valid = processing.data_loader.DataManager.load_emotiv_context(raw_path_csv)
 
     record_name = os.path.basename(os.path.dirname(raw_path_csv))
     save_path = os.path.join("results", record_name)
@@ -235,6 +235,7 @@ def main(raw_path_csv=None):
             'counter': pm_counter_arr,
             'timestamp': pm_timestamp_arr,
         }
+        info['pm_df'] = pm_df_valid
 
     if len(cleaned_raws_list) <= 2:
         raise ValueError("Insufficient segments. Required: Open Baseline, Closed Baseline, Tasks.")
@@ -365,28 +366,18 @@ def main(raw_path_csv=None):
     all_task_metrics["baseline_closed"] = blc_metrics
     baseline_metrics = None
 
-    # 5.1 robust scaling globale
-    # all_task_metrics, _ = metrics.global_robust_scaling(
-    #     all_task_metrics=all_task_metrics,
-    #     bands_by_metric=bands_by_metric,
-    #     ratios_by_metric=ratios_by_metric,
-    #     baseline_metrics=baseline_metrics,
-    # )
-
-    # 5.2 normalizzazione globale 0-1
-    all_task_metrics, global_range = metrics.global_normalize_01(
+    # 5.1 Pipeline di processamento globale: Winsorization -> Smoothing -> Normalizzazione
+    all_task_metrics, global_range = metrics.apply_global_processing_pipeline(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
         baseline_metrics=baseline_metrics,
-        source="raw",
     )
-    metrics.normalize_pm_scaled_global(all_task_metrics)
 
     baseline_reference_norm = metrics.normalize_baseline_reference_01(
         baseline_bp_stats=BL_BP_STATS,
         baseline_ratio_stats=BL_RATIO_STATS,
-        global_range=global_range,
+        global_ranges=global_range,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
     )
@@ -405,17 +396,18 @@ def main(raw_path_csv=None):
         "csv",
     )
 
-    global_ratio_thresholds = compute_global_ratio_thresholds(all_task_metrics)
-    if global_ratio_thresholds is not None:
-        thresholds_path = os.path.join(save_path, 'ANALYSIS_RES', 'global_ratio_thresholds.json')
+    # 5.3 soglie globali per-banda e per-ratio
+    global_thresholds = metrics.compute_global_thresholds(all_task_metrics)
+    if global_thresholds is not None:
+        thresholds_path = os.path.join(save_path, 'ANALYSIS_RES', 'thresholds.json')
         os.makedirs(os.path.dirname(thresholds_path), exist_ok=True)
         with open(thresholds_path, 'w', encoding='utf-8') as f:
-            json.dump(global_ratio_thresholds, f, indent=4)
-        print(f"Global ratio thresholds saved: {thresholds_path}")
+            json.dump(global_thresholds, f, indent=4)
+        print(f"Global thresholds saved: {thresholds_path}")
     else:
-        print("[WARNING] Global ratio thresholds not computed (not enough valid values).")
+        print("[WARNING] Global thresholds not computed (not enough valid values).")
 
-    # 5.3 salvataggio norm
+    # 5.4 salvataggio norm
     for name_task, t_metrics in all_task_metrics.items():
         metrics.save_norm_global(save_path, name_task, t_metrics)
         print(f"  norm saved: {name_task}")

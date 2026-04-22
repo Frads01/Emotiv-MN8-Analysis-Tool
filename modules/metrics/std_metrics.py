@@ -1,5 +1,4 @@
 from . import *
-from .emotiv_scaler import EmotivScaler
 from ..plotter import BasePlotter
 
 
@@ -18,8 +17,6 @@ class StdMetrics:
         self.baseline_bandpower_stats = bl_bp_stats
         self.baseline_ratio_stats = bl_ratio_stats
 
-        self.emotivScaler = EmotivScaler()
-
     def calculate_raw_metrics(self, task_vars):
         """
         Calcola le metriche cognitive finali per un task.
@@ -35,12 +32,6 @@ class StdMetrics:
 
             # 1) Estrazione raw variations
             self.extract_variations(metric_data, bands_involved, ratios_involved, task_vars)
-
-            # 2) Smoothing
-            self.smooth_variations(metric_data, bands_involved, ratios_involved)
-
-            # 3) Clipping
-            self.clip_variations(metric_data, bands_involved, ratios_involved)
 
             # 3) Output raw-only
             raw_list = []
@@ -109,16 +100,16 @@ class StdMetrics:
 
             metric_data.append({
                 'info': {
-                    'epoch_idx': epoch_vars['epoch_idx'],
-                    'start_timestamp': epoch_vars['start_timestamp'],
+                    'epoch_idx':           epoch_vars['epoch_idx'],
+                    'start_timestamp':     epoch_vars['start_timestamp'],
                     'start_timestamp_rel': epoch_vars['start_timestamp_rel'],
-                    'tmin': epoch_vars['tmin'],
-                    'tmax': epoch_vars['tmax'],
-                    **({'csv_counter': epoch_vars['csv_counter']} if 'csv_counter' in epoch_vars else {}),
+                    **({'tmin': epoch_vars['tmin']} if 'tmin' in epoch_vars else {}),
+                    **({'tmax': epoch_vars['tmax']} if 'tmax' in epoch_vars else {}),
+                    **({'csv_counter':   epoch_vars['csv_counter']}   if 'csv_counter'   in epoch_vars else {}),
                     **({'csv_timestamp': epoch_vars['csv_timestamp']} if 'csv_timestamp' in epoch_vars else {}),
                 },
                 'variations': {
-                    'bp': bp_vars_extracted,
+                    'bp':    bp_vars_extracted,
                     'ratio': ratio_vars_extracted
                 }
             })
@@ -161,37 +152,6 @@ class StdMetrics:
                 lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
                 ratios_involved, ['T7', 'T8', 'avg']
             )
-
-    def clip_variations(self, metric_data, bands_involved, ratios_involved):
-        if cst.CLIP_DATA and len(metric_data) > 0 and not cst.GET_LOG_POWER:
-            def apply_clipping(extract_path_func, assign_path_func, keys, channels):
-                for key in keys:
-                    for ch in channels:
-                        raw_vals = [extract_path_func(e, key, ch) for e in metric_data]
-
-                        if all(v is None for v in raw_vals) or all(pd.isna(v) for v in raw_vals):
-                            continue
-
-                        clipped = self._clip_data(pd.Series(raw_vals))
-
-                        for idx, val in enumerate(clipped):
-                            final = float(val) if not pd.isna(val) else np.nan
-                            assign_path_func(metric_data[idx], key, ch, final)
-
-            # 3.1 Smooth BP Variations
-            apply_clipping(
-                lambda e, k, c: e['variations']['bp'][k][c],
-                lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
-                bands_involved, ['T7', 'T8', 'avg']
-            )
-
-            # 3.2 Smooth Ratio Variations
-            apply_clipping(
-                lambda e, k, c: e['variations']['ratio'][k][c],
-                lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
-                ratios_involved, ['T7', 'T8', 'avg']
-            )
-
 
     ### Helper Methods ###
 
@@ -251,14 +211,3 @@ class StdMetrics:
         # Ripristino dei NaN nei segmenti originariamente vuoti
         smoothed.loc[nan_mask] = np.nan
         return smoothed
-
-
-    @staticmethod
-    def _clip_data(data_series, min=0, max=100):
-        """Clipping dei dati tra min e max."""
-
-        if getattr(cst, "USE_STD_FOR_VARIATION", False):
-            min = -cst.STD_LIM
-            max = +cst.STD_LIM
-
-        return data_series.clip(lower=min, upper=max)

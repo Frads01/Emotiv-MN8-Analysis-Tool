@@ -11,7 +11,6 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 from .. import CONSTANTS as cst
 
 from .std_metrics import StdMetrics
-from .emotiv_scaler import EmotivScaler
 from .utils import *
 
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))

@@ -73,8 +73,8 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
                     'epoch_idx': current_idx,
                     'start_timestamp': np.nan,
                     'start_timestamp_rel': np.nan,
-                    'tmin': np.nan,
-                    'tmax': np.nan,
+                    **({'tmin': np.nan, 'tmax': np.nan}
+                       if 'tmin' in data_list[0] else {}),
                     'bandpower': {
                         'T7': {b: np.nan for b in bands_present},
                         'T8': {b: np.nan for b in bands_present},
@@ -87,8 +87,8 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
                     'epoch_idx': current_idx,
                     'start_timestamp': np.nan,
                     'start_timestamp_rel': np.nan,
-                    'tmin': np.nan,
-                    'tmax': np.nan,
+                    **({'tmin': np.nan, 'tmax': np.nan}
+                       if 'tmin' in data_list[0] else {}),
                     'ratios': {
                         r: {'T7': np.nan, 'T8': np.nan, 'avg': np.nan}
                         for r in ratios_present
@@ -98,17 +98,21 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
             if nan_entry is not None:
                 complete_data.append(nan_entry)
 
-    # Interpola metadati temporali
+    # Interpola metadati temporali (tmin/tmax solo se presenti)
     timestamps     = pd.Series([e['start_timestamp']     for e in complete_data]).interpolate('linear')
     timestamps_rel = pd.Series([e['start_timestamp_rel'] for e in complete_data]).interpolate('linear')
-    tmin_vals      = pd.Series([e['tmin']                for e in complete_data]).interpolate('linear')
-    tmax_vals      = pd.Series([e['tmax']                for e in complete_data]).interpolate('linear')
+
+    has_tmin = 'tmin' in complete_data[0]
+    if has_tmin:
+        tmin_vals = pd.Series([e['tmin'] for e in complete_data]).interpolate('linear')
+        tmax_vals = pd.Series([e['tmax'] for e in complete_data]).interpolate('linear')
 
     for i, e in enumerate(complete_data):
         e['start_timestamp']     = round(float(timestamps.iloc[i]),     6)
         e['start_timestamp_rel'] = round(float(timestamps_rel.iloc[i]), 6)
-        e['tmin']                = round(float(tmin_vals.iloc[i]),      2)
-        e['tmax']                = round(float(tmax_vals.iloc[i]),      2)
+        if has_tmin:
+            e['tmin'] = round(float(tmin_vals.iloc[i]), 2)
+            e['tmax'] = round(float(tmax_vals.iloc[i]), 2)
 
     # Metadati PM passivi: indicizzazione per riga CSV dal primo indice del task.
     if isinstance(pm_row_ctx, dict):
@@ -180,6 +184,108 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
         timestamp_arr = pm_row_ctx.get('timestamp')
         if row0 is not None and counter_arr is not None and timestamp_arr is not None:
             max_len = min(len(counter_arr), len(timestamp_arr))
+
+    # ---------------------------------------------------------------
+    # RAMO USE_EMOTIV_BANDS
+    # ---------------------------------------------------------------
+    if cst.USE_EMOTIV_BANDS:
+        # Auto-disabilita relative/log power
+        if cst.GET_RELATIVE_POWER:
+            print("[WARNING] USE_EMOTIV_BANDS=True: GET_RELATIVE_POWER auto-disabilitato.")
+        if cst.GET_LOG_POWER:
+            print("[WARNING] USE_EMOTIV_BANDS=True: GET_LOG_POWER auto-disabilitato.")
+
+        pm_df = info.get('pm_df') if isinstance(info, dict) else None
+        if pm_df is None:
+            raise ValueError("USE_EMOTIV_BANDS=True ma 'pm_df' non trovato in info. "
+                             "Assicurarsi che MAIN.py aggiunga info['pm_df'] = pm_df_valid.")
+
+        POW_BAND_MAP = {
+            'theta': 'POW.{ch}.Theta',
+            'alpha': 'POW.{ch}.Alpha',
+            'betaL': 'POW.{ch}.BetaL',
+            'betaH': 'POW.{ch}.BetaH',
+        }
+        BANDS_EMOTIV = list(POW_BAND_MAP.keys())
+
+        # Verifica colonne
+        for band, col_tmpl in POW_BAND_MAP.items():
+            for ch in ['T7', 'T8']:
+                col = col_tmpl.format(ch=ch)
+                if col not in pm_df.columns:
+                    raise ValueError(f"USE_EMOTIV_BANDS=True: colonna '{col}' mancante nel pm_df.")
+
+        ts_all = pm_df['Timestamp'].to_numpy(dtype=float)
+
+        # Interpolazione globale NaN su ogni serie POW
+        import pandas as _pd
+        pow_interp = {}
+        for band, col_tmpl in POW_BAND_MAP.items():
+            for ch in ['T7', 'T8']:
+                col = col_tmpl.format(ch=ch)
+                s = _pd.to_numeric(pm_df[col], errors='coerce').interpolate(method='linear')
+                pow_interp[(ch, band)] = s.to_numpy(dtype=float)
+
+        # Ritaglia al segmento
+        t_start = float(info['start_timestamp'])
+        t_end   = t_start + float(info['duration'])
+        mask    = (ts_all >= t_start) & (ts_all <= t_end)
+        ts_seg  = ts_all[mask]
+        pow_seg = {k: v[mask] for k, v in pow_interp.items()}
+
+        if len(ts_seg) == 0:
+            raise ValueError(f"USE_EMOTIV_BANDS=True: nessun dato POW nel segmento "
+                             f"[{t_start:.3f}, {t_end:.3f}]")
+
+        t_start_global = t_start - float(info['tmin'])
+        step = int(round(cst.SAMPLING_FREQ_HZ/cst.EMOTIVE_BANDS_SFREQ_HZ))  # = 16
+        ts_seg = ts_seg[::step]
+        pow_seg = {k: v[::step] for k, v in pow_seg.items()}
+
+        idx_calc = Indexes()
+        _warned_beta = [False]
+
+        for epoch_idx, sample_idx in enumerate(range(len(ts_seg))):
+            t_abs = float(ts_seg[sample_idx])
+            t_rel = round(t_abs - t_start_global, 6)
+
+            meta = {
+                'epoch_idx':           epoch_idx,
+                'start_timestamp':     round(t_abs, 6),
+                'start_timestamp_rel': t_rel,
+            }
+
+            bp_all_data = {
+                'T7':  {b: round(float(pow_seg[('T7', b)][sample_idx]), 6) for b in BANDS_EMOTIV},
+                'T8':  {b: round(float(pow_seg[('T8', b)][sample_idx]), 6) for b in BANDS_EMOTIV},
+                'avg': {b: round((float(pow_seg[('T7', b)][sample_idx]) +
+                            float(pow_seg[('T8', b)][sample_idx])), 6) / 2.0
+                        for b in BANDS_EMOTIV},
+            }
+
+            bp.append({**meta, 'bandpower': bp_all_data})
+
+            _bp_for_ratios = {
+                b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
+                for b in BANDS_EMOTIV
+            }
+            ratio.append({**meta, 'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)})
+
+        # Statistiche BP (solo bande Emotiv disponibili)
+        bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+        for ch in ['T7', 'T8', 'avg']:
+            for b in BANDS_EMOTIV:
+                bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
+
+        # Statistiche Ratio (solo ratio calcolati, btr escluso)
+        ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+        available_ratios = list(ratio[0]['ratios'].keys()) if ratio else []
+        for ch in ['T7', 'T8', 'avg']:
+            for r in available_ratios:
+                vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
+                ratio_stats[ch][r] = _get_stats(vals) if vals else None
+
+        return bp, bp_stats, ratio, ratio_stats
 
     events = epochs.events
     sfreq  = epochs.info['sfreq']
@@ -276,6 +382,8 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
 
         for ch in ['T7', 'T8', 'avg']:
             for band in cst.BANDS.keys():
+                if band not in epoch_bp['bandpower']['T7']:
+                    continue
                 epoch_var['bp'][ch][band] = Variations().calculate_variation(
                     baseline_m=baseline_bp_stats[ch][band][bl_center_key],
                     current_value=epoch_bp['bandpower'][ch][band],
@@ -284,6 +392,9 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
 
         for ch in ['T7', 'T8', 'avg']:
             for r in cst.RATIOS.keys():
+                # Salta ratio non calcolati
+                if r not in epoch_ratio['ratios']:
+                    continue
                 if not (r == 'aa' and ch in ('T7', 'T8')):
                     epoch_var['ratio'][ch][r] = Variations().calculate_variation(
                         baseline_m=baseline_ratio_stats[ch][r][bl_center_key],
@@ -301,15 +412,17 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
 
     for ch in ['T7', 'T8', 'avg']:
         for band in cst.BANDS.keys():
-            if band in task_variations[0]['bp'][ch]:
-                vals = [e['bp'][ch][band] for e in task_variations]
-                task_variations_stats['bp'][ch][band] = _get_stats(vals)
+            if band not in task_variations[0]['bp'][ch]:
+                continue
+            vals = [e['bp'][ch][band] for e in task_variations]
+            task_variations_stats['bp'][ch][band] = _get_stats(vals)
 
     for ch in ['T7', 'T8', 'avg']:
         for r in cst.RATIOS.keys():
-            if r in task_variations[0]['ratio'][ch]:
-                vals = [e['ratio'][ch][r] for e in task_variations]
-                task_variations_stats['ratio'][ch][r] = _get_stats(vals)
+            if r not in task_variations[0]['ratio'][ch]:
+                continue
+            vals = [e['ratio'][ch][r] for e in task_variations]
+            task_variations_stats['ratio'][ch][r] = _get_stats(vals)
 
 
     return task_variations, task_variations_stats

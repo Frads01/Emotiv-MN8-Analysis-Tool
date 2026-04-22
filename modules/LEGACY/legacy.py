@@ -1,4 +1,10 @@
-from . import *
+import numpy as np
+import pandas as pd
+import math
+import os
+import json
+import modules.CONSTANTS as cst
+from typing import Optional
 
 class EmotivScaler:
     """
@@ -283,3 +289,50 @@ class EmotivScaler:
         if self.count < 2:
             return None
         return (self.mean, self._std_dev)
+
+
+def global_clipping(
+    all_task_metrics: dict,
+    bands_by_metric: dict,
+    ratios_by_metric: dict,
+) -> dict:
+    """
+    Applica il clipping globale ai valori raw di tutte le metriche (EEG e PM)
+    di tutti i task, prima della normalizzazione 0-1.
+    Il clipping avviene tra limiti FISSI (0-100 o +/- STD_LIM).
+    """
+    if not cst.CLIP_DATA or cst.GET_LOG_POWER:
+        return all_task_metrics
+
+    min_val, max_val = 0.0, 100.0
+    if getattr(cst, "USE_STD_FOR_VARIATION", False):
+        std_lim = float(getattr(cst, "STD_LIM", 3.0))
+        min_val = -std_lim
+        max_val = +std_lim
+
+    def _valid(v):
+        return v is not None and not np.isnan(v)
+
+    for _, t_metrics in all_task_metrics.items():
+        for metric_key, bands in bands_by_metric.items():
+            ratios = ratios_by_metric.get(metric_key, [])
+            metric_data = t_metrics.get(metric_key, [])
+            for epoch in metric_data:
+                var = epoch.get("variations", {})
+                # EEG
+                for band in bands:
+                    bp = var.get("bp", {}).get(band, {})
+                    for ch in ("T7", "T8", "avg"):
+                        if _valid(bp.get(ch)): bp[ch] = float(np.clip(bp[ch], min_val, max_val))
+                for ratio in ratios:
+                    rt = var.get("ratio", {}).get(ratio, {})
+                    for ch in ("T7", "T8", "avg"):
+                        if _valid(rt.get(ch)): rt[ch] = float(np.clip(rt[ch], min_val, max_val))
+                # PM
+                pm_pack = epoch.get("pm", {})
+                if isinstance(pm_pack, dict):
+                    for pm_name, pm_vals in pm_pack.items():
+                        src_val = pm_vals.get("_scaled_src")
+                        if _valid(src_val): pm_vals["_scaled_src"] = float(np.clip(src_val, min_val, max_val))
+
+    return all_task_metrics

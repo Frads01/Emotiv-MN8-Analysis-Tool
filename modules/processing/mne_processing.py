@@ -61,8 +61,8 @@ class MNEProcessing:
         cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
         cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
 
-        data = cleaned_raw.get_data()
-        cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(data, wavelet="db8", level=2)
+        cleaned_raw_data = cleaned_raw.get_data()
+        # cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data, wavelet="db8", level=2)
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
         return cleaned_raw
