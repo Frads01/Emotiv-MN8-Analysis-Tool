@@ -1,4 +1,4 @@
-"""Esegue MAIN.py -> network/inference.py -> VALIDATION_SINGLE.py su tutte le cartelle in records/."""
+"""Esegue MAIN.py -> network/inference.py -> VALIDATION_SINGLE.py su tutte le cartelle in RECORDS/."""
 
 import glob
 import os
@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import tkinter as tk
 from tkinter import filedialog
 
-RECORDS_DIR = os.path.join(os.getcwd(), "records")
-RESULTS_DIR = os.path.join(os.getcwd(), "results")
+RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
+RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "Pre-Trained Weights")
 MAX_WORKERS = 4
 
@@ -77,11 +77,11 @@ def _run_with_details(cmd):
 
 
 def _clean_results_dir(results_dir):
-    # Pulisce solo la cartella results senza toccare records.
+    # Pulisce solo la cartella RESULTS senza toccare RECORDS.
     if os.path.isdir(results_dir):
         shutil.rmtree(results_dir)
     os.makedirs(results_dir, exist_ok=True)
-    print(f"[INIT] Pulita cartella results: {results_dir}")
+    print(f"[INIT] Pulita cartella RESULTS: {results_dir}")
 
 
 def _ask_checkpoint_dir():
@@ -147,6 +147,7 @@ def run_validation_with_details(record_dir):
         "all",
         "--base-dir",
         record_dir,
+        "--non-interactive",
     ])
 
 
@@ -170,7 +171,7 @@ def main():
         print(f"[ABORT] Cartella checkpoint non valida: {checkpoint_dir}")
         return
 
-    print(f"Cartelle records trovate: {len(records)}")
+    print(f"Cartelle RECORDS trovate: {len(records)}")
     print(f"Checkpoint dir: {checkpoint_dir}")
 
     def _process_record(idx, total, record_dir, checkpoint_dir):
@@ -237,6 +238,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-

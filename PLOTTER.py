@@ -1,135 +1,129 @@
 import os
-import json
-import pandas as pd
-from modules.plotter import MetricPlotter, DataLoader
+import tkinter as tk
+from tkinter import ttk
 import modules.CONSTANTS as cst
+from modules.plotter import MetricPlotter, DataLoader
 
-
-def _detect_metric_label_schema(df):
-    cols = set(df.columns)
-    return any(c.startswith('ratio.') or c.startswith('band.') for c in cols)
-
-def main(show_levels=None):
+def main(y_range=None, show_levels=None):
+    if y_range:
+        cst.Y_PLOT_RANGE = y_range
     if show_levels is None:
-        show_levels = cst.SHOW_DISCRETE_PLOT
+        show_levels = (cst.Y_PLOT_RANGE == "discrete")
 
-    print("--- DATA LOADING ---")
+    print(f"--- EEG METRICS PLOTTER (Mode: {cst.Y_PLOT_RANGE}) ---")
 
-    (df_raw, metrics_map, df_test_res, df_mwl,
-     df_str, prob_map_mwl, prob_map_str, task_name, base_dir) = DataLoader.load_all()
-
-    if df_raw is None:
-        return
-    if not metrics_map:
-        print("No metrics loaded. Exiting...")
+    try:
+        # Caricamento dati per TUTTI i task
+        all_tasks_data, base_dir = DataLoader.load_all()
+    except ValueError as e:
+        print(f"Error: {e}")
         return
 
-    # Salva i plot nella cartella results/<registrazione>/PLOTS
-    save_base_dir = None
-    if base_dir:
-        save_base_dir = DataLoader._resolve_results_session_dir(base_dir) or base_dir
-        plots_dir = os.path.join(save_base_dir, 'PLOTS')
-        print(f"Plots will be saved in: {plots_dir}")
-    else:
-        plots_dir = 'PLOTS'
-        print(f"Using default plots directory: {plots_dir}")
+    # Inizializzazione UI Principale
+    recording_name = os.path.basename(base_dir)
+    root = tk.Tk()
+    root.title(f"EEG Analysis: {recording_name} (Mode: {cst.Y_PLOT_RANGE})")
+    root.geometry("1400x900")
 
-    # Mantiene PLOTS: la pulizia viene fatta solo nella cartella del task corrente.
+    # Notebook Principale (Livello Task)
+    main_notebook = ttk.Notebook(root)
+    main_notebook.pack(fill='both', expand=True, padx=10, pady=10)
+
+    # Risoluzione cartella PLOTS in RESULTS
+    results_base = DataLoader._resolve_results_session_dir(base_dir)
+    plots_dir = os.path.join(results_base, 'PLOTS')
     os.makedirs(plots_dir, exist_ok=True)
 
+    # Inizializzazione Plotter
     metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir)
-    thresholds_path = os.path.join(save_base_dir, 'ANALYSIS_RES', 'global_ratio_thresholds.json') if save_base_dir else None
-    if thresholds_path and os.path.isfile(thresholds_path):
-        try:
-            with open(thresholds_path, 'r', encoding='utf-8') as f:
-                thresholds_data = json.load(f)
-            metric_plotter.set_global_ratio_thresholds(
-                (
-                    thresholds_data.get('low_medium'),
-                    thresholds_data.get('medium_high'),
-                )
-            )
-            print(f"Global ratio thresholds loaded: {thresholds_path}")
-        except Exception as e:
-            print(f"[WARNING] Could not load global ratio thresholds: {e}")
-    else:
-        global_ratio_values = []
-        for df_metric in metrics_map.values():
-            if df_metric is None or df_metric.empty:
-                continue
-            for col in df_metric.columns:
-                if col.startswith('ratio.') and col.endswith('.avg'):
-                    global_ratio_values.append(pd.to_numeric(df_metric[col], errors='coerce'))
 
-        if global_ratio_values:
-            metric_plotter.set_global_ratio_thresholds(pd.concat(global_ratio_values, ignore_index=True))
-            print("Global ratio thresholds computed from loaded metrics (fallback).")
-        else:
-            print("[WARNING] No ratio.avg values available to compute fallback thresholds.")
-
-    task_data_dict = {}
-    selected_task = (task_name or '').strip().lower()
-
-    # Itera sulle chiavi base (load, stress, att) già caricate da file *_norm.csv
-    BASE_METRICS = ('load', 'stress', 'att')
-
-    for key in BASE_METRICS:
-        df = metrics_map.get(key)
-        if df is None or df.empty:
-            print(f"[SKIP] {key.upper()}: nessun dato disponibile")
+    # Ordine preferito per i task
+    task_order = ['arithmetic', 'stroop', 'sart']
+    
+    for task_name in task_order:
+        if task_name not in all_tasks_data:
             continue
+            
+        task_info = all_tasks_data[task_name]
+        metrics_map = task_info['metrics_map']
+        df_test_res = task_info['df_test_res']
+        df_net_mwl = task_info['df_net_mwl']
+        df_net_str = task_info['df_net_str']
 
-        has_new_labels = _detect_metric_label_schema(df)
-        if has_new_labels:
-            print(f"[INFO] {key.upper()}: schema label nuovo rilevato (ratio./band.).")
-        else:
-            print(f"[WARN] {key.upper()}: nessuna colonna metrica ratio./band. rilevata.")
+        # Creazione Scheda Task
+        task_tab = tk.Frame(main_notebook)
+        main_notebook.add(task_tab, text=task_name.upper())
 
-        print(f"Plotting {key.upper()}...")
+        # Notebook Interno (Livello Metriche)
+        metrics_notebook = ttk.Notebook(task_tab)
+        metrics_notebook.pack(fill='both', expand=True, padx=5, pady=5)
 
-        dan_df, dan_prob_map, task_assigned = None, None, None
+        task_data_dict = {}
 
-        if key == 'load':
-            task_assigned = 'arithmetic'
-            if df_mwl is not None:
-                dan_df, dan_prob_map = df_mwl, prob_map_mwl
-        elif key == 'stress':
-            task_assigned = 'stroop'
-            if df_str is not None:
-                dan_df, dan_prob_map = df_str, prob_map_str
-        elif key == 'att':
-            task_assigned = 'sart'
+        # Sottoschede per singole metriche
+        # Mappatura display name -> metric_key
+        metric_types = [
+            ("Cognitive Load", 'load'),
+            ("Attention", 'att'),
+            ("Stress", 'stress')
+        ]
 
-        if task_assigned:
-            task_data_dict[task_assigned] = {
-                'algo_df':    df,
-                'network_df': dan_df,
-                'prob_map':   dan_prob_map,
+        for display_name, m_key in metric_types:
+            df_metric = metrics_map.get(m_key)
+            if df_metric is None:
+                continue
+
+            # Registrazione dati per il summary
+            net_df = df_net_mwl if m_key == 'load' else (df_net_str if m_key == 'stress' else None)
+            task_data_dict[m_key] = {
+                'algo_df': df_metric,
+                'net_df':  net_df
             }
 
-        metric_plotter.plot_metrics(
-            df, df_raw, metric_type=key,
-            task_name=selected_task or task_assigned,
-            deepattnet_df=dan_df, prob_map=dan_prob_map,
-            test_res=df_test_res,
-            show_levels=show_levels,
-        )
+            # Creazione Sottoscheda Metrica
+            sub_tab = tk.Frame(metrics_notebook)
+            metrics_notebook.add(sub_tab, text=display_name)
 
-    if task_data_dict:
-        print("Plotting Summary Dashboard...")
-        metric_plotter.plot_summary_dashboard(
-            task_data_dict, df_raw, test_res=df_test_res, show_levels=show_levels
-        )
+            # Esecuzione Plot della metrica corrente nel frame della tab
+            metric_plotter.plot_metrics(
+                df_metric, 
+                metric_type=m_key,
+                net_df=net_df,
+                test_res=df_test_res,
+                task_name=task_name,
+                y_range=y_range,
+                parent_frame=sub_tab
+            )
+
+        # Sottoscheda Summary
+        if task_data_dict:
+            summary_tab = tk.Frame(metrics_notebook)
+            metrics_notebook.add(summary_tab, text="SUMMARY")
+            
+            metric_plotter.plot_summary_dashboard(
+                task_data_dict, 
+                task_name=task_name,
+                test_res=df_test_res,
+                y_range=y_range,
+                parent_frame=summary_tab
+            )
+
+    print("\nUI and plots generated successfully.")
+    root.mainloop()
 
 if __name__ == "__main__":
     import argparse
-
     parser = argparse.ArgumentParser(description="Plot EEG metrics")
     parser.add_argument(
+        "--y-range",
+        choices=["threshold", "01", "discrete"],
+        default=cst.Y_PLOT_RANGE,
+        help="Modalità rappresentazione asse Y: threshold, 01, discrete",
+    )
+    parser.add_argument(
         "--show-levels",
-        action=argparse.BooleanOptionalAction,
-        default=cst.SHOW_DISCRETE_PLOT,
-        help="Plot discrete Low/Medium/High overlays",
+        action="store_true",
+        help="Mostra overlay livelli discreti",
     )
     args = parser.parse_args()
-    main(show_levels=args.show_levels)
+    main(y_range=args.y_range, show_levels=args.show_levels)

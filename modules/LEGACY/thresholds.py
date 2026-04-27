@@ -85,14 +85,14 @@ class ThresholdCalculatorSingle:
             f"{idx}_{fname}",
             f"{idx}_{task}_{fname}.csv",
         )
-        # Se non esiste nella cartella dei risultati, cerchiamo in records (fallback per compatibilità)
+        # Se non esiste nella cartella dei risultati, cerchiamo in RECORDS (fallback per compatibilità)
         if not os.path.isfile(path):
-            # Prova a risalire dalla cartella results alla cartella records
-            # self.base_dir èresults/Sub49...
-            # records_base = results/Sub49... sostituendo results con records? 
+            # Prova a risalire dalla cartella RESULTS alla cartella RECORDS
+            # self.base_dir è RESULTS/Sub49...
+            # records_base = RESULTS/Sub49... sostituendo RESULTS con RECORDS? 
             # In realtà è meglio non complicare troppo se non serve, ma l'utente ha detto 
-            # "non più nella cartella della registrazione records... ma in results"
-            # quindi ThresholdCalculatorSingle che è inizializzato con save_path cercherà in results.
+            # "non più nella cartella della registrazione RECORDS... ma in RESULTS"
+            # quindi ThresholdCalculatorSingle che è inizializzato con save_path cercherà in RESULTS.
             pass
         return path if os.path.isfile(path) else None
 
@@ -211,15 +211,15 @@ class ThresholdCalculatorSingle:
         bp_stats_name = f"baseline_{bl_type}_bp_stats.csv"
         ratio_stats_name = f"baseline_{bl_type}_ratio_stats.csv"
 
-        # Cerca i file baseline nella cartella dei risultati (results/)
+        # Cerca i file baseline nella cartella dei risultati (RESULTS/)
         bp_matches = glob.glob(os.path.join(self.base_dir, "**", bp_stats_name), recursive=True)
         ratio_matches = glob.glob(os.path.join(self.base_dir, "**", ratio_stats_name), recursive=True)
 
-        # Se non trovati in results/, prova a cercarli nella cartella records originale
+        # Se non trovati in RESULTS/, prova a cercarli nella cartella RECORDS originale
         if not bp_matches:
-            # Ricostruisce il percorso verso records/
-            # Se self.base_dir è 'results/Sub49...' -> 'records/Sub49...'
-            records_dir = self.base_dir.replace("results", "records", 1)
+            # Ricostruisce il percorso verso RECORDS/
+            # Se self.base_dir è 'RESULTS/Sub49...' -> 'RECORDS/Sub49...'
+            records_dir = self.base_dir.replace("RESULTS", "RECORDS", 1)
             bp_matches = glob.glob(os.path.join(records_dir, "**", bp_stats_name), recursive=True)
             ratio_matches = glob.glob(os.path.join(records_dir, "**", ratio_stats_name), recursive=True)
 

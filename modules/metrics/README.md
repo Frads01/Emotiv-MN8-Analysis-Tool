@@ -39,6 +39,6 @@ The behavior of the metric calculations is heavily influenced by flags defined i
 
 ### Cognitive Metrics Configuration
 Defined in the `METRICS_CONFIG` dictionary in `CONSTANTS.py`:
-* **Cognitive Load**: Uses the `theta` band and the `tli` (Theta/Alpha Index) ratio.
+* **Cognitive Load**: Uses the `theta` and `alpha` bands and the `tli` (Theta/Alpha Index) ratio.
 * **Attention**: Uses the `betaL` band and the `ei` (Engagement Index: alpha, beta, theta) ratio.
 * **Stress**: Uses the `betaH` and `alpha` bands, and the `bar` (Beta High/Alpha Ratio).

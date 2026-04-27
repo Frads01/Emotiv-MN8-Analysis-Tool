@@ -26,5 +26,8 @@ class Variations:
             # print("Std Variation")
             return float((safe_current - safe_m) / safe_s)
 
-        # print("% Variation")
-        return float(((safe_current - safe_m) / safe_m) * 100)
+        # print("ERDS Variation")
+        # return float(((safe_current - safe_m) / safe_m) * 100)
+
+        # print("% Variation (= ERDS Variation?)")
+        return float((safe_current / safe_m) * 100) - 100

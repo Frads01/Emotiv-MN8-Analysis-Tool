@@ -71,9 +71,6 @@ def print_settings_summary():
     print("-" * 80)
     print(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
     print(f"  Robust scaling (IQR baseline): SÌ")
-    print(f"    → Clip: {'SÌ' if cst.CLIP_DATA else 'NO'}")
-    if cst.CLIP_DATA:
-        print(f"    → Clip 0-100%")
     print(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
     if cst.SMOOTH_DATA:
         print(f"    → Metodo: {cst.SMOOTH_MODE}")
@@ -134,6 +131,17 @@ def load_files(raw_path_csv=None):
         print(f"[WARNING] Multiple marker files found, using first: {marker_candidates[0]}")
     markers_path = marker_candidates[0]
     print(f"Markers auto-detected: {markers_path}")
+
+    # Rimuove la prima riga inutile e salva come .NOHEAD.csv
+    nohead_path = raw_path_csv.replace(".pm.bp.csv", ".pm.bp.NOHEAD.csv")
+    try:
+        with open(raw_path_csv, 'r', encoding='utf-8') as f_in:
+            lines = f_in.readlines()
+        with open(nohead_path, 'w', encoding='utf-8') as f_out:
+            f_out.writelines(lines[1:])
+        print(f"File Emotiv senza intestazione salvato in: {nohead_path}")
+    except Exception as e:
+        print(f"Avviso: Impossibile creare il file NOHEAD: {e}")
 
     return raw_path_csv, markers_path
 
@@ -208,14 +216,14 @@ def main(raw_path_csv=None):
     pm_df_valid = processing.data_loader.DataManager.load_emotiv_context(raw_path_csv)
 
     record_name = os.path.basename(os.path.dirname(raw_path_csv))
-    save_path = os.path.join("results", record_name)
+    save_path = os.path.join("RESULTS", record_name)
     
     # Cleanup all'inizio: rimuove i vecchi risultati se presenti
     analysis_res_path = os.path.join(save_path, 'ANALYSIS_RES')
     if os.path.exists(analysis_res_path):
         import shutil
         shutil.rmtree(analysis_res_path)
-        print(f"Cleanup: removed old results in {analysis_res_path}")
+        print(f"Cleanup: removed old RESULTS in {analysis_res_path}")
 
     # Filter and montage setup (includes EEG + Performance StdMetrics)
     cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
@@ -315,18 +323,6 @@ def main(raw_path_csv=None):
             metrics.save_data_to_file(save_path, subfolder, name, data, "json")
             metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
 
-        for metric_key, mcfg in cst.METRICS_CONFIG.items():
-            idx = mcfg['idx']
-            fname = mcfg['fname']
-            folder = f"{base_name}/{idx}_{fname}"
-
-            raw_data = base_metrics.get(metric_key)
-            if raw_data is not None:
-                vname = f"{idx}_{base_name}_{fname}"
-                raw_data_filtered = metrics.filter_metric_pm_fields_for_raw(raw_data)
-                metrics.save_data_to_file(save_path, folder, vname, raw_data_filtered, "json")
-                metrics.save_data_to_file(save_path, folder, vname, raw_data_filtered, "csv")
-
     # 3. Task Loop
        # { name_task: t_metrics } — usato per normalizzazione globale
 
@@ -374,9 +370,10 @@ def main(raw_path_csv=None):
         baseline_metrics=baseline_metrics,
     )
 
-    baseline_reference_norm = metrics.normalize_baseline_reference_01(
+    baseline_reference_norm = metrics.normalize_baseline_reference(
         baseline_bp_stats=BL_BP_STATS,
         baseline_ratio_stats=BL_RATIO_STATS,
+        baseline_pm_stats=PM_BL_STATS,
         global_ranges=global_range,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
@@ -397,7 +394,7 @@ def main(raw_path_csv=None):
     )
 
     # 5.3 soglie globali per-banda e per-ratio
-    global_thresholds = metrics.compute_global_thresholds(all_task_metrics)
+    global_thresholds = metrics.compute_global_thresholds(all_task_metrics, baseline_ref=baseline_reference_norm)
     if global_thresholds is not None:
         thresholds_path = os.path.join(save_path, 'ANALYSIS_RES', 'thresholds.json')
         os.makedirs(os.path.dirname(thresholds_path), exist_ok=True)
@@ -407,10 +404,11 @@ def main(raw_path_csv=None):
     else:
         print("[WARNING] Global thresholds not computed (not enough valid values).")
 
-    # 5.4 salvataggio norm
+    # 5.4 salvataggio processed e norm
     for name_task, t_metrics in all_task_metrics.items():
+        metrics.save_processed_global(save_path, name_task, t_metrics)
         metrics.save_norm_global(save_path, name_task, t_metrics)
-        print(f"  norm saved: {name_task}")
+        print(f"  processed and norm saved: {name_task}")
     # Stampa riepilogo settings alla fine
     print_settings_summary()
 

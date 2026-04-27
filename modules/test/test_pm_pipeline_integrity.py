@@ -225,7 +225,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
             self.assertAlmostEqual(out["task_a"]["load"][0]["variations"]["bp"]["theta"]["T8_norm"], 0.5)
             self.assertAlmostEqual(out["task_a"]["load"][0]["variations"]["bp"]["theta"]["avg_norm"], 1.0)
 
-            baseline_ref = metrics_utils.normalize_baseline_reference_01(
+            baseline_ref = metrics_utils.normalize_baseline_reference(
                 baseline_bp_stats={"T7": {"theta": {}}, "T8": {"theta": {}}, "avg": {"theta": {}}},
                 baseline_ratio_stats={"T7": {"tli": {}}, "T8": {"tli": {}}, "avg": {"tli": {}}},
                 global_ranges=global_range,
@@ -517,7 +517,7 @@ class TestInferenceDataIntegrity(unittest.TestCase):
             prev_cwd = os.getcwd()
             try:
                 os.chdir(tmpdir)
-                eeg_path = os.path.join(tmpdir, "records", "SessionA", "file.edf")
+                eeg_path = os.path.join(tmpdir, "RECORDS", "SessionA", "file.edf")
                 os.makedirs(os.path.dirname(eeg_path), exist_ok=True)
                 open(eeg_path, "a", encoding="utf-8").close()
 
@@ -525,7 +525,7 @@ class TestInferenceDataIntegrity(unittest.TestCase):
 
                 out_csv = os.path.join(
                     tmpdir,
-                    "results",
+                    "RESULTS",
                     "SessionA",
                     "INFERENCE",
                     "inference_results_sam40_TSception_stroop.csv",

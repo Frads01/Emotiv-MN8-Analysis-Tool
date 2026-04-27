@@ -27,7 +27,7 @@ CHANS_ENUM = {
 # =============================================================================
 
 # --- Bande pre-calcolate da Emotiv ---
-USE_EMOTIV_BANDS = True  # True: usa POW.* dal .pm.bp.csv invece di Welch
+USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di Welch
 EMOTIVE_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
@@ -48,7 +48,7 @@ REJECT_VOLT_V = 100e-6    # Soglia reiezione epoca (Volt)
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 20  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 60  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
@@ -94,7 +94,7 @@ METRICS_CONFIG = {
         "idx":    1,
         "folder": "1_cognitive_load",
         "fname":  "cognitive_load",
-        "bands":  ["theta"],
+        "bands":  ["theta", "alpha"],
         "ratios": ["tli"],
         "label":  "Cognitive Load"
     },
@@ -123,7 +123,7 @@ METRICS_CONFIG = {
 
 # Filtri passa-banda
 BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
+HIGHPASS_FREQ_HZ = 1.0     # Frequenza taglio filtro passa-alto (Hz)
 LOWPASS_FREQ_HZ = 30.0     # Frequenza taglio filtro passa-basso (Hz)
 NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
 
@@ -196,17 +196,20 @@ POOL_CHANNELS_BY_BAND = False
 # Inclusione baseline nel pool globale della normalizzazione:
 #   True  -> task + baseline_*
 #   False -> solo task
-INCLUDE_BASELINE = False
+INCLUDE_BASELINE = True
 
 # ---------------------------------------------------------------
-# Clipping outlier nel robust scaling
+# Clipping outlier nel robust scaling (LEGACY)
 #   True:  clip 0-100 con percentuale
 #   False: nessun clip (valori estremi preservati)
+# Se True, usa la mediana della baseline come soglia 'Low' e calcola le altre di conseguenza.
+CREATE_THRESHOLDS_WITH_BASELINE = True
+
 CLIP_DATA     = False
 
 # Winsorizzazione dei dati (limiti percentili globali)
 # Se True, CLIP_DATA viene ignorato.
-WINSORIZE      = True
+WINSORIZE      = False
 WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
@@ -216,7 +219,7 @@ WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 # =============================================================================
 
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_WIN_LEN_SECS = 20                             # Finestra smoothing (secondi)
+SMOOTH_WIN_LEN_SECS = 10                             # Finestra smoothing (secondi)
 SMOOTH_WIN_LEN_EPOCS = int(SMOOTH_WIN_LEN_SECS / STEP_SEC)   # Finestra smoothing (epoche)
 SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
@@ -235,7 +238,12 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 
 # Opzioni grafici generali
 INTERPOLATE_GRAPHS = True
-SHOW_DISCRETE_PLOT = False
+
+# Modalità rappresentazione asse Y:
+#   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
+#   "01":        Scala lineare standard 0-1
+#   "discrete":  Grafico a gradini basato sui livelli discreti
+Y_PLOT_RANGE = "threshold"
 
 # Plot dati grezzi e PSD
 PLOT_RAW = False

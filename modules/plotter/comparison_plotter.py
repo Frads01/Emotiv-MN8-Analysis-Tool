@@ -29,6 +29,64 @@ class ComparisonPlotter:
 
         os.makedirs(self.save_dir, exist_ok=True)
         self._baseline_reference_stats = self._load_baseline_reference_stats()
+        self._global_thresholds = self._load_global_thresholds()
+
+    def _load_global_thresholds(self):
+        if not self.base_dir:
+            return None
+        results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+        thresholds_path = os.path.join(results_base, 'ANALYSIS_RES', 'thresholds.json')
+        if not os.path.isfile(thresholds_path):
+            return None
+        try:
+            import json
+            with open(thresholds_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[WARNING] Could not load global thresholds: {e}")
+            return None
+
+    def _scale_semantically(self, values, thresholds):
+        """
+        Mappa i valori reali in uno spazio semantico equidistante [0.0..1.0] per N soglie.
+        """
+        if not thresholds or not isinstance(thresholds, dict):
+            return values
+            
+        items = sorted([(k, float(v)) for k, v in thresholds.items()], key=lambda x: x[1])
+        if not items:
+            return values
+            
+        xp = [it[1] for it in items]
+        fp = np.linspace(0.0, 1.0, len(items))
+        return np.interp(values, xp, fp)
+
+    def _metric_display_name(self, metric_key: str) -> str:
+        mapping = {
+            'bar': 'Stress',
+            'ei': 'Attention',
+            'tli': 'Load',
+            'stress': 'Stress',
+            'att': 'Attention',
+            'load': 'Load'
+        }
+        return mapping.get(metric_key, metric_key.upper())
+
+    def _discretize_semantically(self, values, thresholds):
+        """
+        Discretizza i valori in livelli [0.0, 0.33, 0.66, 1.0] basandosi sulle soglie.
+        """
+        if not thresholds or not isinstance(thresholds, dict):
+            return values
+        items = sorted([(k, float(v)) for k, v in thresholds.items()], key=lambda x: x[1])
+        if not items:
+            return values
+        xp = [it[1] for it in items]
+        fp = np.linspace(0.0, 1.0, len(items))
+        d_vals = np.full_like(values, fp[0])
+        for val_threshold, level in zip(xp, fp):
+            d_vals[values >= val_threshold] = level
+        return d_vals
 
     def _capture_window_geometry(self, fig):
         if fig is None:
@@ -251,7 +309,8 @@ class ComparisonPlotter:
     def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
-        Le serie sono filtrate per metrica coerente (tli/bar/ei) per evitare mix non validi.
+        Sincronizzazione tramite start_timestamp/start_timestamp_rel (algo_df) 
+        e timestamp/timestamp_rel (net_df).
         """
         import pandas as pd
         import matplotlib.pyplot as plt
@@ -262,6 +321,7 @@ class ComparisonPlotter:
         t_global_start = None
         task_name = "Task"
 
+        # 1. Caricamento EEG (algo_df) e sincronizzazione base
         for fpath in eeg_norm_global_files:
             try:
                 df = pd.read_csv(fpath)
@@ -272,6 +332,7 @@ class ComparisonPlotter:
             if df.empty or 'start_timestamp' not in df.columns:
                 continue
 
+            # Determinazione Task
             if task_name == "Task":
                 path_parts = fpath.split(os.sep)
                 if "ANALYSIS_RES" in path_parts:
@@ -287,6 +348,7 @@ class ComparisonPlotter:
 
             eeg_dfs[metric_key] = df
 
+            # Allineamento su start_timestamp/start_timestamp_rel
             if t_global_start is None and 'start_timestamp_rel' in df.columns:
                 t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
 
@@ -301,6 +363,7 @@ class ComparisonPlotter:
             print("[plotter] Nessun dato EEG valido trovato per il plot.")
             return
 
+        # 2. Caricamento Rete (net_df)
         net_frames = {}
         if isinstance(network_path, dict):
             for ds_key in ('sam40', 'stew'):
@@ -339,232 +402,186 @@ class ComparisonPlotter:
         else:
             fig.clf()
             ax = fig.add_subplot(1, 1, 1)
+
         task_start_rel = float(t0 - t_global_start)
         task_end_rel = float(t1 - t_global_start)
 
         plotted = 0
         all_x = []
-        ax_levels = None
-        discrete_levels_y = []
-        discrete_levels_labels = []
-
-        has_any_selection_for_task = False
-        for mk in ('tli', 'bar', 'ei'):
-            metric_selection = selection.get(mk, {})
-            metric_has_data = bool(metric_selection.get('network', False))
-            metric_has_data = metric_has_data or bool(metric_selection.get('bands', []))
-            metric_has_data = metric_has_data or bool(metric_selection.get('ratios', []))
-            metric_has_data = metric_has_data or bool(metric_selection.get('pm_fields', []))
-            if metric_has_data:
-                has_any_selection_for_task = True
-
+        ax_secondary = None
+        ax_secondary_mode = None
+        discrete_levels_y = [0.0, 0.33, 0.66, 1.0]
+        discrete_levels_labels = ['Low', 'Normal', 'Moderate', 'High']
+        last_discrete_thr = None
+        last_m_key = None
+        
         for m_key in ('tli', 'bar', 'ei'):
             metric_selection = selection.get(m_key, {})
             plot_network = bool(metric_selection.get('network', False))
-            selected_bands = metric_selection.get('bands', []) if isinstance(metric_selection, dict) else []
-            selected_ratios = metric_selection.get('ratios', []) if isinstance(metric_selection, dict) else []
-            selected_pm_fields = metric_selection.get('pm_fields', []) if isinstance(metric_selection, dict) else []
-            if not isinstance(selected_bands, list):
-                selected_bands = []
-            if not isinstance(selected_ratios, list):
-                selected_ratios = []
-            if not isinstance(selected_pm_fields, list):
-                selected_pm_fields = []
+            selected_bands = metric_selection.get('bands', [])
+            selected_ratios = metric_selection.get('ratios', [])
+            selected_pm_fields = metric_selection.get('pm_fields', [])
+            
+            # Recupero soglie per discretizzazione EEG
+            cur_thr = None
+            if m_key == 'tli': cur_thr = self._global_thresholds.get('ratio', {}).get('tli', {}).get('avg')
+            elif m_key == 'bar': cur_thr = self._global_thresholds.get('ratio', {}).get('bar', {}).get('avg')
+            elif m_key == 'ei': cur_thr = self._global_thresholds.get('ratio', {}).get('ei', {}).get('avg')
 
+            # EEG Ratios (start_timestamp_rel)
             if selected_ratios and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
-                ratio_cols_to_plot = [c for c in selected_ratios if c in df_m.columns]
-                if ratio_cols_to_plot and 'start_timestamp_rel' in df_m.columns:
+                ratio_cols = [c for c in selected_ratios if c in df_m.columns]
+                if ratio_cols and 'start_timestamp_rel' in df_m.columns:
                     eeg_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
-                    for ratio_col in ratio_cols_to_plot:
-                        eeg_y = pd.to_numeric(df_m[ratio_col], errors='coerce').to_numpy()
+                    for col in ratio_cols:
+                        eeg_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(eeg_x) & np.isfinite(eeg_y)
                         if mask.any():
-                            xv = eeg_x[mask]
-                            yv = eeg_y[mask]
-                            ax.plot(xv, yv, linewidth=1.0, label=f'EEG {ratio_col}')
-                            all_x.append(xv)
-                            plotted += 1
+                            y_vals = eeg_y[mask]
+                            
+                            # if plot_network and cur_thr:
+                            #     # Modalità DISCRETE: background continuo + foreground step
+                            #     ax.plot(eeg_x[mask], y_vals, linewidth=1.0, alpha=1, linestyle='--',
+                            #             label=f'EEG {col} (cont)')
+                            #     y_step = self._discretize_semantically(y_vals, cur_thr)
+                            #     ax.step(eeg_x[mask], y_step, where='post', linewidth=1.5,
+                            #             label=f'EEG {col} (step)')
+                            #     last_discrete_thr = cur_thr
+                            #     last_m_key = m_key
+                            # else:
+                            # Modalità CONTINUA standard
+                            ax.plot(eeg_x[mask], y_vals, linewidth=1.5, label=f'EEG {col}')
+                            
+                            all_x.append(eeg_x[mask]); plotted += 1
 
+            # EEG Bands (start_timestamp_rel)
             if selected_bands and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
                 if 'start_timestamp_rel' in df_m.columns:
                     band_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
-                    for band_col in selected_bands:
-                        if band_col not in df_m.columns:
-                            continue
-                        band_y = pd.to_numeric(df_m[band_col], errors='coerce').to_numpy()
+                    for col in selected_bands:
+                        if col not in df_m.columns: continue
+                        band_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(band_x) & np.isfinite(band_y)
                         if mask.any():
-                            xv = band_x[mask]
-                            yv = band_y[mask]
-                            ax.plot(xv, yv, linewidth=1.2, alpha=0.9, label=f'EEG {band_col}')
-                            all_x.append(xv)
-                            plotted += 1
+                            ax.plot(band_x[mask], band_y[mask], linewidth=1.0, alpha=0.8, label=f'EEG {col}')
+                            all_x.append(band_x[mask]); plotted += 1
 
-            if selected_pm_fields and m_key in eeg_dfs and m_key in ('bar', 'ei'):
+            # Emotiv PM (start_timestamp_rel)
+            if selected_pm_fields and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
-                if 'start_timestamp_rel' in df_m.columns:
-                    pm_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
-                    for pm_col in selected_pm_fields:
-                        if pm_col not in df_m.columns:
-                            continue
-                        pm_y = pd.to_numeric(df_m[pm_col], errors='coerce').to_numpy()
-                        mask = np.isfinite(pm_x) & np.isfinite(pm_y)
-                        if mask.any():
-                            xv = pm_x[mask]
-                            yv = pm_y[mask]
-                            ax.plot(xv, yv, linestyle='--', alpha=0.8, linewidth=1.2,
-                                    label=f'PM {pm_col}')
-                            all_x.append(xv)
-                            plotted += 1
+                pm_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                for col in selected_pm_fields:
+                    if col not in df_m.columns: continue
+                    pm_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
+                    mask = np.isfinite(pm_x) & np.isfinite(pm_y)
+                    if mask.any():
+                        if ax_secondary is None: ax_secondary = ax.twinx()
+                        ax_secondary_mode = 'pm'
+                        ax_secondary.plot(pm_x[mask], pm_y[mask], linestyle='--', alpha=0.7, 
+                                         linewidth=1.0, label=f'PM {col}', color='darkgreen')
+                        all_x.append(pm_x[mask]); plotted += 1
 
+            # Neural Network (timestamp/timestamp_rel)
             if plot_network:
-                ds_for_metric = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
-                df_net = net_frames.get(ds_for_metric) if ds_for_metric else None
-                y_scale = 0.25
+                ds_key = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
+                df_net = net_frames.get(ds_key)
                 if df_net is not None and not df_net.empty:
-                    level_source_col = None
-                    for candidate in ('PREDICTION', 'LABEL'):
-                        if candidate in df_net.columns:
-                            level_source_col = candidate
-                            break
+                    level_col = next((c for c in ('PREDICTION', 'LABEL') if c in df_net.columns), None)
+                    if level_col:
+                        net_x = pd.to_numeric(df_net['timestamp_rel'], errors='coerce') if 'timestamp_rel' in df_net.columns else \
+                                (pd.to_numeric(df_net.get('timestamp', df_net.get('timestamp')), errors='coerce') - t_global_start)
+                        
+                        xv = net_x.to_numpy(dtype=float)
+                        lv = df_net[level_col].astype(str).str.strip().to_numpy()
+                        if "baseline" in task_name.lower():
+                            range_mask = (xv >= task_start_rel) & (xv <= task_end_rel)
+                            xv, lv = xv[range_mask], lv[range_mask]
 
-                    if level_source_col:
-                        if 'timestamp_rel' in df_net.columns:
-                            net_x_rel = pd.to_numeric(df_net['timestamp_rel'], errors='coerce')
-                        else:
-                            net_t_col = 'timestamp' if 'timestamp' in df_net.columns else (
-                                'start_timestamp' if 'start_timestamp' in df_net.columns else None
-                            )
-                            net_x_rel = pd.to_numeric(df_net[net_t_col], errors='coerce') - t_global_start if net_t_col else None
+                        if len(xv) > 0:
+                            if ds_key == 'stew':
+                                discrete_levels_y = np.linspace(0.0, 1.0, 4)
+                                discrete_levels_labels = ['Relaxed', 'Normal', 'Moderate', 'High']
+                                level_order = [
+                                    (discrete_levels_y[0], {'0', 'relaxed'}), 
+                                    (discrete_levels_y[1], {'1', 'normalwl'}), 
+                                    (discrete_levels_y[2], {'2', 'moderatewl'}), 
+                                    (discrete_levels_y[3], {'3', 'highwl'})
+                                ]
+                            else:
+                                discrete_levels_y = np.linspace(0.0, 1.0, 2)
+                                discrete_levels_labels = ['Relax', 'Stress']
+                                level_order = [
+                                    (discrete_levels_y[0], {'0', 'relax'}), 
+                                    (discrete_levels_y[1], {'1', 'stress'})
+                                ]
 
-                        if net_x_rel is not None:
-                            level_vals = df_net[level_source_col].astype(str).str.strip()
-                            mask = net_x_rel.notna() & level_vals.notna() & (level_vals != '')
-                            xv = net_x_rel[mask].to_numpy(dtype=float)
-                            lv = level_vals[mask].to_numpy(dtype=str)
-                            if len(xv) > 0:
-                                range_mask = (xv >= task_start_rel) & (xv <= task_end_rel)
-                                xv = xv[range_mask]
-                                lv = lv[range_mask]
-                                if len(xv) > 0:
-                                    if ds_for_metric == 'stew':
-                                        # Ordine dal basso verso l'alto: Relaxed, NormalWL, HighWL.
-                                        level_order = [
-                                            (0.0 + y_scale, {'0', 'relaxed', 'relax'}),
-                                            (0.5, {'1', 'normalwl', 'normal'}),
-                                            (1.0 - y_scale, {'2', 'highwl', 'high'}),
-                                        ]
-                                        discrete_levels_y = [0.0 + y_scale, 0.5, 1.0 - y_scale]
-                                        discrete_levels_labels = ['Relaxed', 'NormalWL', 'HighWL']
-                                    else:
-                                        # Ordine dal basso verso l'alto: Relax, Stress.
-                                        level_order = [
-                                            (0.0 + y_scale, {'0', 'relax'}),
-                                            (1.0 - y_scale, {'1', 'stress'}),
-                                        ]
-                                        discrete_levels_y = [0.0 + y_scale, 1.0 - y_scale]
-                                        discrete_levels_labels = ['Relax', 'Stress']
+                            yv_list = []
+                            xv_list = []
+                            for xi, li in zip(xv, lv):
+                                token = li.lower().replace(' ', '')
+                                mapped_y = next((yl for yl, acc in level_order if token in acc), None)
+                                if mapped_y is not None: xv_list.append(xi); yv_list.append(mapped_y)
 
-                                    yv_list = []
-                                    xv_list = []
-                                    for x_i, label_i in zip(xv, lv):
-                                        token = str(label_i).strip().lower().replace(' ', '')
-                                        mapped_y = None
-                                        for y_level, accepted_values in level_order:
-                                            if token in accepted_values:
-                                                mapped_y = y_level
-                                                break
-                                        if mapped_y is None:
-                                            continue
-                                        xv_list.append(x_i)
-                                        yv_list.append(mapped_y)
+                            if xv_list:
+                                if ax_secondary is None: ax_secondary = ax.twinx()
+                                ax_secondary_mode = 'nn'
+                                ax_secondary.step(xv_list, yv_list, where='post', linewidth=1.0, alpha=0.5,
+                                                 color='black', label=f'TSCeption-{ds_key.upper()}')
+                                all_x.append(np.array(xv_list)); plotted += 1
 
-                                    if len(xv_list) == 0:
-                                        continue
-
-                                    xv = np.asarray(xv_list, dtype=float)
-                                    yv = np.asarray(yv_list, dtype=float)
-
-                                    if ax_levels is None:
-                                        ax_levels = ax.twinx()
-
-                                    nn_label = 'NN-Stress' if ds_for_metric == 'sam40' else 'NN-MWL'
-                                    ax_levels.step(xv, yv, where='post', linewidth=1.0, alpha=0.6,
-                                                   color='black', linestyle=':',
-                                                   label=f'{nn_label} ({m_key.upper()})')
-                                    all_x.append(xv)
-                                    plotted += 1
-
-            # Baseline norm visibile solo se è selezionata la ratio associata.
-            baseline_ratio_col = f'ratio.{m_key}.avg'
-            if baseline_ratio_col in selected_ratios:
-                baseline_y = self._get_baseline_value(m_key)
-                if baseline_y is not None:
-                    ax.axhline(
-                        baseline_y,
-                        color='#6a1b9a',
-                        linestyle='dotted',
-                        linewidth=0.5,
-                        alpha=0.95,
-                        label=f'Baseline {m_key.upper()}'
-                    )
+            # Baseline (Standard Scale)
+            if selected_bands or selected_ratios:
+                bl_y = self._get_baseline_value(m_key)
+                if bl_y is not None:
+                    ax.axhline(bl_y, color='#6a1b9a', linestyle='dotted', linewidth=1.2, alpha=0.9, label=f'Baseline {m_key.upper()}')
 
         if plotted == 0:
-            fig.clf()
-            print("[plotter] Nessuna curva selezionata o disponibile per il task.")
-            return
+            print("[plotter] Nessuna curva selezionata o disponibile."); return
 
-        if all_x:
-            x_concat = np.concatenate(all_x)
-            x_concat = x_concat[np.isfinite(x_concat)]
-            if len(x_concat) > 0:
-                x_min = float(np.min(x_concat))
-                x_max = float(np.max(x_concat))
-                x_span = x_max - x_min
-                x_pad = (x_span * 0.05) if x_span > 0 else 1.0
-                ax.set_xlim(x_min - x_pad, x_max + x_pad)
+        # Formattazione Assi
+        if last_discrete_thr:
+            it = sorted(last_discrete_thr.items(), key=lambda x: x[1])
+            ticks = np.linspace(0.0, 1.0, len(it))
+            ax.set_yticks(ticks)
+            ax.set_yticklabels([f'{k.capitalize()} {self._metric_display_name(last_m_key)}' for k, _ in it], fontsize=8)
+        else:
+            ax.set_yticks(np.linspace(0.0, 1.0, 6))
+            
+        ax.set_ylabel("")
+        ax.set_ylim(-0.1, 1.1)
+
+        if ax_secondary is not None:
+            ax_secondary.set_ylabel("")
+            if ax_secondary_mode == 'nn':
+                ax_secondary.set_yticks(discrete_levels_y)
+                ax_secondary.set_yticklabels(discrete_levels_labels, fontsize=8, color='blue')
+            else:
+                ax_secondary.set_yticks(np.linspace(0.0, 1.0, 6))
+            ax_secondary.set_ylim(-0.1, 1.1)
 
         ax.set_xlabel("Time (MM:SS)")
-        ax.set_ylabel("Valore continuo [0-1]")
-        y_pad = 0.2
-        ax.set_ylim(0.0 - y_pad, 1.0 + y_pad)
-        ax.set_yticks(np.linspace(0.0, 1.0, 6))
-
-        if ax_levels is not None and discrete_levels_labels:
-            ax_levels.set_ylabel('Livelli inferenza')
-            ax_levels.set_yticks(discrete_levels_y)
-            ax_levels.set_yticklabels(discrete_levels_labels, fontsize=8)
-            ax_levels.set_ylim(0.0 - y_pad, 1.0 + y_pad)
-
-        task_tokens = re.split(r'[^A-Za-z0-9]+', str(task_name))
-        task_title = ''.join(token[:1].upper() + token[1:].lower() for token in task_tokens if token)
-
-        current_task_norm = self._normalize_task_name(task_name)
-        if current_task_norm and has_any_selection_for_task:
-            df_task_res = self._load_task_results(current_task_norm)
-            self._plot_task_results_errors(ax, df_task_res, t_global_start)
-
-        ax.set_title(task_title or str(task_name))
-        ax.grid(True, alpha=0.25, linestyle='--')
         ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+        
+        current_task_norm = self._normalize_task_name(task_name)
+        if current_task_norm:
+            df_res = self._load_task_results(current_task_norm)
+            self._plot_task_results_errors(ax, df_res, t_global_start)
 
+        ax.set_title(f"{task_name.upper()}")
+        ax.grid(True, alpha=0.2, axis='x')
+        
         h1, l1 = ax.get_legend_handles_labels()
-        if ax_levels is not None:
-            h2, l2 = ax_levels.get_legend_handles_labels()
-            ax.legend(h1 + h2, l1 + l2, loc='best', fontsize='small')
+        if ax_secondary:
+            h2, l2 = ax_secondary.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, loc='lower left', fontsize='x-small', ncol=3, framealpha=0.5)
         else:
-            ax.legend(loc='best', fontsize='small')
+            ax.legend(loc='lower left', fontsize='x-small', ncol=2, framealpha=0.5)
 
-        plt.tight_layout(pad=1.2)
-        fig.canvas.draw_idle()
-        try:
-            fig.canvas.flush_events()
-        except Exception:
-            pass
+        plt.tight_layout()
         plt.show(block=False)
-        plt.pause(0.001)
+        plt.pause(0.1)
 
     @staticmethod
     def _plot_text_center(ax, text, color='black'):
@@ -671,4 +688,3 @@ class ComparisonPlotter:
         ax.grid(True, axis='y', alpha=0.25)
         ax.tick_params(axis='x', labelrotation=30)
         ax.legend(loc='upper right', fontsize='small')
-

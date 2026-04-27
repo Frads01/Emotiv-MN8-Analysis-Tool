@@ -10,23 +10,33 @@ Operazioni disponibili (menu interattivo):
   4 - Confronto task vs inferenza rete neurale
   5 - Visualizza curve di confronto
   6 - Plot metriche ratio per task (violin + boxplot aggregato)
-  7 - Esegui tutto (1 → 2 → 3 → 4) con FDR globale
-  8 - Visualizza curve di regression confronto
+  7 - Esegui tutto (1 -> 2 -> 3 -> 4) con FDR globale
 
 Output:
   VALIDATION/
-      statistical_comparison_results.csv   ← (1)
-      comparison_emotiv.csv                ← (2)
-      comparison_emotiv_raw.csv            ← (3)
-      comparison_network.csv               ← (4)
-      ratio_metrics_by_task.png            ← (6)
-      all_results_fdr_global.csv           ← (7) FDR ricalcolato globalmente
+      statistical_comparison_results.csv   <- (1)
+      comparison_emotiv.csv                <- (2)
+      comparison_emotiv_raw.csv            <- (3)
+      comparison_network.csv               <- (4)
+      ratio_metrics_by_task.png            <- (6)
+      all_results_fdr_global.csv           <- (7) FDR ricalcolato globalmente
 
 Metodi:
-  Baseline vs task        → Wilcoxon one-sample rispetto a mediana baseline + FDR
-  Metrica vs Emotiv scaled → Spearman + phase-randomization permutation test + FDR
-  Metrica vs Emotiv raw   → Spearman + phase-randomization permutation test + FDR
-  Metrica vs rete neurale → Kruskal-Wallis + Dunn post-hoc (FDR) + eta²
+  Baseline vs task        -> t-test one-sample rispetto a media baseline + FDR (Cohen's d)
+  Metrica vs Emotiv       -> Spearman rho [principale, FDR] + Pearson r [secondario]
+                             + Bland-Altman (bias, LoA 95%) [descrittivo: offset pipeline]
+                             + Directional Agreement [descrittivo: covariazione temporale]
+                             + Cross-correlazione + lag ottimale [descrittivo: sfasamento]
+                             + DTW distance [descrittivo: similarita' di forma]
+  Metrica vs rete neurale -> MAE + RMSE + Pearson r + FDR
+
+Nota su Spearman vs Pearson per il confronto EEG-Emotiv:
+  Le due serie hanno origini di scala diverse (una e' min-max sulla sessione,
+  l'altra e' output di una pipeline blackbox). Pearson misura covariazione
+  lineare ed e' sensibile all'offset di scala. Spearman misura solo la
+  concordanza monotonica (si muovono nella stessa direzione?) ed e' robusta
+  agli outlier EEG -- e' la metrica corretta per validare che le due curve
+  traccino lo stesso stato mentale indipendentemente dalla scala assoluta.
 """
 
 import os
@@ -44,8 +54,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from scipy.signal import correlate, correlation_lags
-from scipy.stats import spearmanr, wilcoxon, kruskal
-import scikit_posthocs as sp
+from scipy.stats import ttest_1samp, pearsonr, spearmanr
 from statsmodels.stats.multitest import multipletests
 from fastdtw import fastdtw
 
@@ -105,8 +114,6 @@ METRIC_NETWORK_REF = {
     'load':   'stew',
 }
 
-THRESHOLD_PERCENTILES = (10, 25, 75, 90)
-
 # Configurazione metriche ratio per il plot aggregato per task (opzione 6)
 RATIO_METRIC_CFG = {
     'tli': {'file_glob': '1_*cognitive_load*_norm.csv', 'column': 'ratio.tli.avg', 'label': 'TLI (Cognitive Load)', 'color': '#4C72B0'},
@@ -114,37 +121,15 @@ RATIO_METRIC_CFG = {
     'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
 }
 
-ALL_TASKS_ORDERED = ['baseline_closed', 'baseline_open', 'arithmetic', 'sart', 'stroop']
-TASK_SHORT_LABELS  = {'baseline_closed': 'BL\nClosed', 'baseline_open': 'BL\nOpen',
-                      'arithmetic': 'Arith.', 'sart': 'SART', 'stroop': 'Stroop'}
+TASK_SHORT_LABELS = {
+    'baseline_open': 'BL Open',
+    'baseline_closed': 'BL Closed',
+    'stroop': 'Stroop',
+    'sart': 'SART',
+    'arithmetic': 'Arithm'
+}
 
-
-# =============================================================================
-# PHASE RANDOMIZATION TEST — a livello modulo, non dentro il loop
-# =============================================================================
-
-def phase_randomization_test(x, y, n_permutations=1000):
-    """
-    Testa la correlazione di Spearman tra x e y correggendo per
-    autocorrelazione tramite phase-randomization (Theiler et al. 1992).
-    Permuta le fasi FFT di x preservando l'ampiezza spettrale (e quindi
-    l'autocorrelazione), distruggendo solo la relazione temporale con y.
-
-    Returns:
-        observed_r (float): Spearman rho osservato
-        p_value (float): p-value corretto per autocorrelazione
-    """
-    observed_r, _ = spearmanr(x, y)
-    null_dist = []
-    for _ in range(n_permutations):
-        fft_x = np.fft.rfft(x)
-        phases = np.exp(1j * np.random.uniform(0, 2 * np.pi, len(fft_x)))
-        x_perm = np.fft.irfft(np.abs(fft_x) * phases, n=len(x))
-        r_perm, _ = spearmanr(x_perm, y)
-        null_dist.append(r_perm)
-    p_value = np.mean(np.abs(null_dist) >= np.abs(observed_r))
-    return observed_r, p_value
-
+ALL_TASKS_ORDERED = [f'baseline_{cst.BASELINE_TYPE}', 'arithmetic', 'sart', 'stroop']
 
 # =============================================================================
 # UTILITIES
@@ -153,7 +138,7 @@ def phase_randomization_test(x, y, n_permutations=1000):
 def _select_folder(title="Seleziona cartella soggetto"):
     root = tk.Tk(); root.withdraw()
     root.attributes('-topmost', True)
-    path = filedialog.askdirectory(title=title, initialdir=os.path.join(os.getcwd(), 'records'))
+    path = filedialog.askdirectory(title=title, initialdir=os.path.join(os.getcwd(), 'RECORDS'))
     root.destroy()
     return path or None
 
@@ -173,8 +158,8 @@ def _find(folder, filename):
 
 
 def _find_analysis_res(base_dir, task, subfolder, filename):
-    if 'records' in base_dir:
-        results_dir = base_dir.replace('records', 'results', 1)
+    if 'RECORDS' in base_dir:
+        results_dir = base_dir.replace('RECORDS', 'RESULTS', 1)
         path_res = os.path.join(results_dir, 'ANALYSIS_RES', task, subfolder, filename)
         if os.path.isfile(path_res):
             return path_res
@@ -212,16 +197,16 @@ def _swap_root_dir(path, src_root, dst_root):
 
 
 def _resolve_results_session_dir(base_dir):
-    if 'results' in os.path.normpath(base_dir).lower().split(os.sep):
+    if 'RESULTS' in os.path.normpath(base_dir).lower().split(os.sep):
         return base_dir
-    mapped = _swap_root_dir(base_dir, 'records', 'results')
+    mapped = _swap_root_dir(base_dir, 'RECORDS', 'RESULTS')
     return mapped if mapped and os.path.isdir(mapped) else base_dir
 
 
 def _resolve_records_session_dir(base_dir):
-    if 'records' in os.path.normpath(base_dir).lower().split(os.sep):
+    if 'RECORDS' in os.path.normpath(base_dir).lower().split(os.sep):
         return base_dir
-    mapped = _swap_root_dir(base_dir, 'results', 'records')
+    mapped = _swap_root_dir(base_dir, 'RESULTS', 'RECORDS')
     return mapped if mapped and os.path.isdir(mapped) else base_dir
 
 
@@ -269,7 +254,7 @@ def _collect_task_plot_payloads(base_dir):
     inf_dir = os.path.join(results_session, 'INFERENCE') if results_session else None
     task_payloads = []
 
-    for task in TASKS:
+    for task in ALL_TASKS_ORDERED:
         eeg_files = _find_task_norm_files(results_session, task)
         if not eeg_files:
             print(f"  [SKIP] {task}: nessun file _norm trovato")
@@ -380,7 +365,7 @@ def interpret_auc(auc):
 
 
 # =============================================================================
-# CORE: allineamento temporale EEG ↔ Emotiv
+# CORE: allineamento temporale EEG <-> Emotiv
 # =============================================================================
 
 def _align_eeg_emotiv(df_m, df_emotiv, emotiv_ref_col, task, metric_key):
@@ -438,7 +423,7 @@ def _align_eeg_emotiv(df_m, df_emotiv, emotiv_ref_col, task, metric_key):
 
 
 # =============================================================================
-# 1 — CONFRONTO BASELINE VS TASK
+# 1 -- CONFRONTO BASELINE VS TASK
 # =============================================================================
 
 def _find_stats_csv(data_csv_path):
@@ -451,10 +436,11 @@ def _find_stats_csv(data_csv_path):
 
 def run_baseline_vs_task(base_dir, out_dir):
     """
-    Wilcoxon signed-rank one-sample rispetto alla mediana baseline.
+    T-test one-sample rispetto alla media baseline.
     Per ogni metrica e ogni task, testa se la distribuzione delle finestre
-    del task si discosta significativamente dalla mediana della baseline
+    del task si discosta significativamente dalla media della baseline
     (open e closed separatamente).
+    Effect size: Cohen's d.
     FDR Benjamini-Hochberg applicato su tutti i p-value dell'analisi.
     """
     alpha = getattr(cst, 'STAT_ALPHA', 0.05)
@@ -505,85 +491,188 @@ def run_baseline_vs_task(base_dir, out_dir):
                 if len(t) < 3:
                     continue
 
-                baseline_median = pd.to_numeric(df_stats.iloc[0][stats_median_col], errors='coerce')
-                if pd.isna(baseline_median):
+                baseline_mean = pd.to_numeric(df_stats.iloc[0][stats_median_col], errors='coerce')
+                if pd.isna(baseline_mean):
                     continue
 
-                d = t - float(baseline_median)
-                d = d[np.isfinite(d)]
-                if len(d) < 3:
+                t_finite = t[np.isfinite(t)]
+                if len(t_finite) < 3:
                     continue
 
-                # FIX: gestisce d tutti uguali (d==0) oltre al ValueError generico
+                # T-test one-sample rispetto alla media della baseline
                 try:
-                    stat_val, p_val = wilcoxon(d)
-                except ValueError:
+                    t_stat, p_val = ttest_1samp(t_finite, float(baseline_mean))
+                except Exception:
                     continue
 
-                # rank-biserial r come effect size
-                n = len(d)
-                r_rb = 1 - (2 * stat_val) / (n * (n + 1) / 2)
+                # Cohen's d come effect size
+                cohen_d = (np.mean(t_finite) - float(baseline_mean)) / (np.std(t_finite, ddof=1) + 1e-10)
 
                 results.append({
-                    'analysis':         'wilcoxon_baseline_vs_task',
-                    'Comparison':       f'{bl} vs {task}',
-                    'Type':             dtype,
-                    'Metric':           metric,
-                    'wilcoxon_stat':    stat_val,
-                    'p_value':          p_val,
-                    'effect_size_r':    round(r_rb, 4),
-                    'baseline_median':  float(baseline_median),
-                    'task_median':      float(np.median(t)),
+                    'analysis':      'ttest_baseline_vs_task',
+                    'Comparison':    f'{bl} vs {task}',
+                    'Type':          dtype,
+                    'Metric':        metric,
+                    't_stat':        round(float(t_stat), 4),
+                    'p_value':       p_val,
+                    'effect_size_d': round(cohen_d, 4),
+                    'baseline_mean': float(baseline_mean),
+                    'task_mean':     float(np.mean(t_finite)),
                 })
 
     df = pd.DataFrame(results)
     if df.empty:
-        print("  Nessun risultato Wilcoxon.")
+        print("  Nessun risultato t-test.")
         return df
 
     _, df['p_fdr'], _, _ = multipletests(df['p_value'], method='fdr_bh')
 
-    # FIX: summary usa p_fdr, non p_value raw
     sig = df[df['p_fdr'] < alpha]
     print(f"  Confronti totali: {len(df)} | Significativi (p_fdr<{alpha}): {len(sig)}")
 
     df_export = _format_csv_numeric_columns(
-        df, ['wilcoxon_stat', 'p_value', 'p_fdr', 'effect_size_r', 'baseline_median', 'task_median']
+        df, ['t_stat', 'p_value', 'p_fdr', 'effect_size_d', 'baseline_mean', 'task_mean']
     )
     _save_csv(df_export, out_dir, 'statistical_comparison_results.csv')
     return df
 
 
 # =============================================================================
-# 2 — CONFRONTO TASK VS EMOTIV PM SCALED
+# 2 -- CONFRONTO TASK VS EMOTIV PM SCALED
 # =============================================================================
 
-def _compute_emotiv_correlations(df_m, df_emotiv, emotiv_ref_col, task, metric_key, suffix=""):
+def _compute_emotiv_vs_eeg(df_m, df_emotiv, emotiv_ref_col, task, metric_key,
+                            suffix="", smooth_window=10):
     """
-    Spearman + phase-randomization permutation test (Theiler et al. 1992)
-    per correggere il p-value rispetto all'autocorrelazione delle serie EEG.
+    Analisi completa EEG vs Emotiv su serie temporali allineate.
+
+    INFERENZIALE (con p-value, usato per FDR):
+      - Spearman rho : correlazione monotonica tra ranghi -- non assume linearita'
+                       ne' distribuzioni gaussiane, robusta agli outlier EEG.
+                       PREFERITA su Pearson perche' le due scale hanno origini diverse.
+      - Pearson r    : correlazione lineare, mantenuta per confronto e reporting.
+
+    DESCRITTIVO (no p-value, complementare):
+      - Bland-Altman : bias sistematico (EEG - Emotiv) e LoA 95%.
+                       Nota: B-A e' formalmente corretto solo se le due misure
+                       sono sulla stessa scala; qui va inteso come misura
+                       dell'offset strutturale tra le due pipeline, NON come
+                       misura di accordo clinico.
+      - Dir Agreement: % campioni in cui le derivate hanno lo stesso segno
+                       (entrambe salgono o scendono). Misura la covariazione
+                       temporale indipendentemente dalla scala.
+      - Cross-corr   : correlazione massima e lag ottimale (in campioni).
+                       Lag > 0 = EEG anticipa Emotiv; Lag < 0 = Emotiv anticipa.
+      - DTW distance : Dynamic Time Warping su segnali z-scored e smoothed.
+                       Misura la similarita' della forma ignorando sfasamenti locali.
+
+    Perche' Spearman e not solo Pearson:
+      Le due curve hanno scale con origini e range diversi (una e' min-max
+      sulla sessione, l'altra e' output di una pipeline blackbox). Pearson
+      misura la covariazione LINEARE e risente dell'offset di scala.
+      Spearman misura solo se le due serie si muovono nella stessa direzione
+      (concordanza monotonica) -- esattamente quello che vuoi validare.
     """
     aligned = _align_eeg_emotiv(df_m, df_emotiv, emotiv_ref_col, task, metric_key)
     results = []
+
     for col, eeg_s, emotiv_s in aligned:
-        rho, p_perm = phase_randomization_test(eeg_s, emotiv_s, n_permutations=1000)
+        n = len(eeg_s)
+        if n < 5:
+            continue
+
+        # ------------------------------------------------------------------
+        # SPEARMAN (principale, per FDR)
+        # ------------------------------------------------------------------
+        try:
+            rho, p_spearman = spearmanr(eeg_s, emotiv_s)
+        except Exception:
+            rho, p_spearman = np.nan, np.nan
+
+        # ------------------------------------------------------------------
+        # PEARSON (secondario, per confronto)
+        # ------------------------------------------------------------------
+        try:
+            r_pearson, p_pearson = pearsonr(eeg_s, emotiv_s)
+        except Exception:
+            r_pearson, p_pearson = np.nan, np.nan
+
+        # ------------------------------------------------------------------
+        # BLAND-ALTMAN (descrittivo -- offset strutturale tra pipeline)
+        # ------------------------------------------------------------------
+        diff      = eeg_s - emotiv_s
+        ba_bias   = float(np.mean(diff))
+        loa_std   = float(np.std(diff, ddof=1))
+        loa_lower = ba_bias - 1.96 * loa_std
+        loa_upper = ba_bias + 1.96 * loa_std
+
+        # ------------------------------------------------------------------
+        # DIRECTIONAL AGREEMENT su segnale smoothed z-scored (descrittivo)
+        # ------------------------------------------------------------------
+        eeg_z = (eeg_s  - np.mean(eeg_s))  / (np.std(eeg_s)  + 1e-8)
+        em_z  = (emotiv_s - np.mean(emotiv_s)) / (np.std(emotiv_s) + 1e-8)
+        win   = min(smooth_window, max(1, n // 10))
+        eeg_sm = pd.Series(eeg_z).rolling(window=win, min_periods=1, center=True).mean().values
+        em_sm  = pd.Series(em_z).rolling(window=win,  min_periods=1, center=True).mean().values
+        dir_agreement = float(np.mean(np.sign(np.diff(eeg_sm)) == np.sign(np.diff(em_sm))))
+
+        # ------------------------------------------------------------------
+        # CROSS-CORRELAZIONE e LAG OTTIMALE (descrittivo)
+        # ------------------------------------------------------------------
+        lags = correlation_lags(len(eeg_sm), len(em_sm), mode='full')
+        cc   = correlate(eeg_sm, em_sm, mode='full') / (n + 1e-8)
+        idx_max    = int(np.argmax(np.abs(cc)))
+        max_xcorr  = float(cc[idx_max])
+        lag_samples = int(lags[idx_max])
+
+        # ------------------------------------------------------------------
+        # DTW (descrittivo)
+        # ------------------------------------------------------------------
+        try:
+            dtw_dist, _ = fastdtw(eeg_sm, em_sm, dist=lambda a, b: abs(a - b))
+            dtw_dist = round(float(dtw_dist), 4)
+        except Exception:
+            dtw_dist = np.nan
+
         results.append({
-            'analysis':    'spearman_vs_emotiv',
-            'Task':        task,
-            'Metric':      f"{metric_key}{suffix}",
-            'Column':      col,
-            'Emotiv_ref':  emotiv_ref_col,
-            'spearman_rho': rho,
-            'spearman_p':  p_perm,
+            'analysis':       'vs_emotiv',
+            'Task':           task,
+            'Metric':         f"{metric_key}{suffix}",
+            'Column':         col,
+            'Emotiv_ref':     emotiv_ref_col,
+            'n_samples':      n,
+            # -- inferenziale (usato per FDR) --
+            'spearman_rho':   round(float(rho), 4),
+            'spearman_p':     p_spearman,
+            'spearman_interp': interpret_correlation(rho),
+            'pearson_r':      round(float(r_pearson), 4),
+            'pearson_p':      p_pearson,
+            'pearson_interp': interpret_correlation(r_pearson),
+            # -- Bland-Altman (descrittivo) --
+            'ba_bias':        round(ba_bias, 4),
+            'ba_loa_lower':   round(loa_lower, 4),
+            'ba_loa_upper':   round(loa_upper, 4),
+            # -- shape similarity (descrittivo) --
+            'dir_agreement':  round(dir_agreement, 4),
+            'max_xcorr':      round(max_xcorr, 4),
+            'lag_samples':    lag_samples,
+            'dtw_distance':   dtw_dist,
         })
+
     return results
 
 
 def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
     """
-    Correlazione Spearman + phase-randomization tra metriche EEG e
-    PM.Attention.Scaled / PM.CognitiveStress.Scaled di Emotiv.
-    FDR applicato su tutti i p-value dell'analisi.
+    Confronto EEG vs PM.Attention.Scaled / PM.CognitiveStress.Scaled di Emotiv.
+
+    Metriche calcolate per ogni coppia (colonna EEG, colonna Emotiv) allineata:
+      - Spearman rho + p  [PRINCIPALE -- FDR applicato qui]
+      - Pearson r + p     [secondario, per confronto]
+      - Bland-Altman bias + LoA 95%  [descrittivo: offset strutturale]
+      - Directional Agreement        [descrittivo: covariazione temporale]
+      - Cross-correlazione + lag     [descrittivo: sfasamento temporale]
+      - DTW distance                 [descrittivo: similarita' di forma]
     """
     df_emotiv, _ = _load_emotiv_dataframe(base_dir, emotiv_path)
     if df_emotiv is None:
@@ -604,24 +693,39 @@ def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
                 print(f"  [SKIP] {task}/{metric_key}: '{emotiv_ref_col}' non in Emotiv")
                 continue
             df_m = pd.read_csv(fpath)
-            results.extend(_compute_emotiv_correlations(df_m, df_emotiv, emotiv_ref_col, task, metric_key))
+            results.extend(_compute_emotiv_vs_eeg(df_m, df_emotiv, emotiv_ref_col, task, metric_key))
 
     df = pd.DataFrame(results)
     if df.empty:
         return df
-    _, df['p_fdr'], _, _ = multipletests(df['spearman_p'], method='fdr_bh')
-    _save_csv(_format_csv_numeric_columns(df, ['spearman_rho', 'spearman_p', 'p_fdr']),
-              out_dir, 'comparison_emotiv.csv')
+
+    valid_sp = df['spearman_p'].notna()
+    df['p_fdr'] = np.nan
+    if valid_sp.sum() > 0:
+        _, p_fdr_vals, _, _ = multipletests(df.loc[valid_sp, 'spearman_p'], method='fdr_bh')
+        df.loc[valid_sp, 'p_fdr'] = p_fdr_vals
+
+    numeric_cols = ['spearman_rho', 'spearman_p', 'p_fdr',
+                    'pearson_r', 'pearson_p',
+                    'ba_bias', 'ba_loa_lower', 'ba_loa_upper',
+                    'dir_agreement', 'max_xcorr', 'dtw_distance']
+    _save_csv(_format_csv_numeric_columns(df, numeric_cols), out_dir, 'comparison_emotiv.csv')
+
+    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
+    sig = df[df['p_fdr'] < alpha]
+    print(f"  Totali: {len(df)} | Spearman sign. (p_fdr<{alpha}): {len(sig)}")
     return df
 
 
 # =============================================================================
-# 3 — CONFRONTO TASK VS EMOTIV PM RAW (norm 0-1)
+# 3 -- CONFRONTO TASK VS EMOTIV PM RAW (norm 0-1)
 # =============================================================================
 
 def run_vs_emotiv_raw(base_dir, out_dir, emotiv_path=None):
     """
-    Come run_vs_emotiv_scaled ma usa le colonne RAW normalizzate [0,1].
+    Come run_vs_emotiv_scaled ma usa le colonne RAW normalizzate [0,1] min-max.
+    Stesse metriche: Spearman (principale, FDR), Pearson, B-A, Dir Agreement,
+    Cross-corr, DTW.
     """
     df_emotiv, _ = _load_emotiv_dataframe(base_dir, emotiv_path)
     if df_emotiv is None:
@@ -644,28 +748,42 @@ def run_vs_emotiv_raw(base_dir, out_dir, emotiv_path=None):
                 print(f"  [SKIP] {task}/{metric_key}: colonna RAW norm non trovata")
                 continue
             df_m = pd.read_csv(fpath)
-            results.extend(_compute_emotiv_correlations(df_m, df_emotiv, emotiv_ref_col, task, metric_key))
+            results.extend(_compute_emotiv_vs_eeg(df_m, df_emotiv, emotiv_ref_col, task, metric_key))
 
     df = pd.DataFrame(results)
     if df.empty:
         return df
-    _, df['p_fdr'], _, _ = multipletests(df['spearman_p'], method='fdr_bh')
-    _save_csv(_format_csv_numeric_columns(df, ['spearman_rho', 'spearman_p', 'p_fdr']),
-              out_dir, 'comparison_emotiv_raw.csv')
+
+    valid_sp = df['spearman_p'].notna()
+    df['p_fdr'] = np.nan
+    if valid_sp.sum() > 0:
+        _, p_fdr_vals, _, _ = multipletests(df.loc[valid_sp, 'spearman_p'], method='fdr_bh')
+        df.loc[valid_sp, 'p_fdr'] = p_fdr_vals
+
+    numeric_cols = ['spearman_rho', 'spearman_p', 'p_fdr',
+                    'pearson_r', 'pearson_p',
+                    'ba_bias', 'ba_loa_lower', 'ba_loa_upper',
+                    'dir_agreement', 'max_xcorr', 'dtw_distance']
+    _save_csv(_format_csv_numeric_columns(df, numeric_cols), out_dir, 'comparison_emotiv_raw.csv')
+
+    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
+    sig = df[df['p_fdr'] < alpha]
+    print(f"  Totali: {len(df)} | Spearman sign. (p_fdr<{alpha}): {len(sig)}")
     return df
 
 
 # =============================================================================
-# 4 — CONFRONTO TASK VS INFERENZA RETE NEURALE
+# 4 -- CONFRONTO TASK VS INFERENZA RETE NEURALE
 # =============================================================================
 
 def run_vs_network(base_dir, out_dir, network_paths=None):
     """
-    Kruskal-Wallis per testare se la distribuzione delle metriche EEG
-    differisce tra i livelli predetti dalla rete neurale (variabile ordinale).
-    Post-hoc Dunn con FDR se KW significativo.
-    Effect size: eta-squared su ranghi.
-    FDR applicato su tutti i p-value Kruskal dell'analisi.
+    MAE, RMSE e Pearson r tra metriche EEG e labels predette dalla rete neurale
+    (trattate come valori numerici ordinali).
+    - MAE: errore assoluto medio, stessa unita' della metrica
+    - RMSE: penalizza piu' gli errori grandi rispetto al MAE
+    - Pearson r: concordanza lineare tra andamento EEG e predizioni
+    FDR applicato su tutti i p-value Pearson dell'analisi.
     """
     if network_paths is None:
         network_paths = {}
@@ -681,7 +799,7 @@ def run_vs_network(base_dir, out_dir, network_paths=None):
                 print(f"  [WARN] {task}: rete '{net_key}' non trovata")
                 continue
             df_net = pd.read_csv(path)
-            label_col = next((c for c in ('LABEL', 'label', 'PREDICTION', 'prediction')
+            label_col = next((c for c in ('PREDICTION', 'prediction', 'LABEL', 'label')
                               if c in df_net.columns), None)
             if not label_col:
                 print(f"  [WARN] {os.path.basename(path)}: colonna label assente")
@@ -710,121 +828,438 @@ def run_vs_network(base_dir, out_dir, network_paths=None):
                 if n < 5:
                     continue
                 eeg_s = eeg_vals[:n]
-                nn_s  = nn_labels[:n]
-                classes = np.unique(nn_s)
-                if len(classes) < 2:
+                nn_s  = nn_labels[:n].astype(float)
+
+                # Salta se una delle due serie e' costante (Pearson indefinita)
+                if np.std(eeg_s) < 1e-10 or np.std(nn_s) < 1e-10:
                     continue
 
-                groups = [eeg_s[nn_s == c] for c in classes]
-                if any(len(g) < 2 for g in groups):
-                    continue
+                mae  = float(np.mean(np.abs(eeg_s - nn_s)))
+                rmse = float(np.sqrt(np.mean((eeg_s - nn_s) ** 2)))
 
                 try:
-                    h_stat, p_kw = kruskal(*groups)
+                    r, p_r = pearsonr(eeg_s, nn_s)
                 except Exception:
                     continue
 
-                k    = len(classes)
-                eta2 = (h_stat - k + 1) / (n - k) if n > k else np.nan
-
-                # Dunn post-hoc con FDR (solo se KW significativo a livello nominale)
-                dunn_results = {}
-                if p_kw < 0.05:
-                    df_dunn = pd.DataFrame({'val': eeg_s, 'group': nn_s})
-                    dunn_matrix = sp.posthoc_dunn(
-                        df_dunn, val_col='val', group_col='group', p_adjust='fdr_bh'
-                    )
-                    for i, c1 in enumerate(classes):
-                        for c2 in classes[i + 1:]:
-                            dunn_results[f'p_{c1}_vs_{c2}'] = dunn_matrix.loc[c1, c2]
-
                 results.append({
-                    'analysis':  'kruskal_vs_network',
+                    'analysis':  'mae_rmse_pearson_vs_network',
                     'Task':      task,
                     'Metric':    metric_key,
                     'Column':    col,
                     'Network':   net_key,
-                    'H_stat':    round(h_stat, 4),
-                    'p_kruskal': round(p_kw, 4),
-                    'eta2':      round(eta2, 4) if not np.isnan(eta2) else np.nan,
-                    **dunn_results
+                    'mae':       round(mae, 4),
+                    'rmse':      round(rmse, 4),
+                    'pearson_r': round(r, 4),
+                    'pearson_p': p_r,
                 })
 
     df = pd.DataFrame(results)
     if df.empty:
         return df
-    _, df['p_fdr'], _, _ = multipletests(df['p_kruskal'], method='fdr_bh')
-    _save_csv(_format_csv_numeric_columns(df, ['H_stat', 'p_kruskal', 'p_fdr', 'eta2']),
-              out_dir, 'comparison_network.csv')
+    _, df['p_fdr'], _, _ = multipletests(df['pearson_p'], method='fdr_bh')
+    _save_csv(
+        _format_csv_numeric_columns(df, ['mae', 'rmse', 'pearson_r', 'pearson_p', 'p_fdr']),
+        out_dir, 'comparison_network.csv'
+    )
     return df
-
-
-# =============================================================================
-# DESCRITTIVA: similarità curve (non inferenziale)
-# =============================================================================
-
-def _compute_emotiv_similarity(df_m, df_emotiv, emotiv_ref_col, task, metric_key,
-                                suffix="", smooth_window=10):
-    """
-    Misure descrittive di similarità tra curve EEG ed Emotiv:
-    - Directional Agreement: concordanza del segno delle derivate
-    - Cross-correlazione e lag ottimale
-    - DTW distance
-    Non produce p-value — è complementare all'analisi inferenziale.
-    """
-    aligned = _align_eeg_emotiv(df_m, df_emotiv, emotiv_ref_col, task, metric_key)
-    results = []
-
-    for col, eeg_s, emotiv_s in aligned:
-        if len(eeg_s) < smooth_window:
-            continue
-
-        eeg_z  = (eeg_s    - np.mean(eeg_s))    / (np.std(eeg_s)    + 1e-8)
-        em_z   = (emotiv_s - np.mean(emotiv_s)) / (np.std(emotiv_s) + 1e-8)
-
-        eeg_sm = pd.Series(eeg_z).rolling(window=smooth_window, min_periods=1, center=True).mean().values
-        em_sm  = pd.Series(em_z).rolling(window=smooth_window,  min_periods=1, center=True).mean().values
-
-        dir_agreement = float(np.mean(np.sign(np.diff(eeg_sm)) == np.sign(np.diff(em_sm))))
-
-        lags = correlation_lags(len(eeg_sm), len(em_sm), mode='full')
-        cc   = correlate(eeg_sm, em_sm, mode='full') / len(eeg_sm)
-        idx_max = np.argmax(np.abs(cc))
-
-        distance, _ = fastdtw(eeg_sm, em_sm, dist=lambda a, b: abs(a - b))
-
-        results.append({
-            'Task':           task,
-            'Metric':         f"{metric_key}{suffix}",
-            'Column':         col,
-            'Emotiv_ref':     emotiv_ref_col,
-            'Dir_Agreement':  round(dir_agreement, 4),
-            'Max_CrossCorr':  round(float(cc[idx_max]), 4),
-            'Lag_Seconds':    int(lags[idx_max]),
-            'DTW_Distance':   round(distance, 4),
-            'n_samples':      len(eeg_s),
-        })
-
-    return results
 
 
 # =============================================================================
 # VISUALIZZAZIONE CURVE
 # =============================================================================
 
+def _curve_metric_from_filename(filename):
+    fname = os.path.basename(filename).lower()
+    if 'load' in fname:
+        return 'tli'
+    if 'stress' in fname:
+        return 'bar'
+    if 'attention' in fname:
+        return 'ei'
+    return None
+
+
+def _build_curve_selection_availability(task_payloads):
+    availability = {
+        task: {
+            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+        }
+        for task in ALL_TASKS_ORDERED
+    }
+
+    task_map = {task: (eeg_files, network_paths) for task, eeg_files, network_paths in task_payloads}
+    for task in ALL_TASKS_ORDERED:
+        eeg_files, network_paths = task_map.get(task, ([], None))
+
+        for fpath in eeg_files:
+            metric_key = _curve_metric_from_filename(fpath)
+            if metric_key:
+                try:
+                    df_head = pd.read_csv(fpath, nrows=1)
+                    ratio_cols = [
+                        c for c in df_head.columns
+                        if str(c).lower().startswith(f'ratio.{metric_key}.')
+                    ]
+                    band_cols = [c for c in df_head.columns if str(c).startswith('band.')]
+                    pm_prefix = 'pm.stress.' if metric_key == 'bar' else ('pm.attention.' if metric_key == 'ei' else None)
+                    pm_cols = [
+                        c for c in df_head.columns
+                        if pm_prefix and str(c).lower().startswith(pm_prefix)
+                        and str(c).lower().endswith(('.emo_scaled', '.smooth', '.scaled'))
+                    ]
+                    for col in ratio_cols:
+                        if col not in availability[task][metric_key]['ratios']:
+                            availability[task][metric_key]['ratios'].append(col)
+                    for col in band_cols:
+                        if col not in availability[task][metric_key]['bands']:
+                            availability[task][metric_key]['bands'].append(col)
+                    for col in pm_cols:
+                        if col not in availability[task][metric_key]['pm_fields']:
+                            availability[task][metric_key]['pm_fields'].append(col)
+                except Exception:
+                    pass
+
+        if network_paths:
+            if network_paths.get('stew'):
+                availability[task]['tli']['network'] = True
+            if network_paths.get('sam40'):
+                availability[task]['bar']['network'] = True
+
+
+    return availability
+
+
+def _show_curve_selection_ui(task_payloads, on_confirm=None):
+    availability = _build_curve_selection_availability(task_payloads)
+
+    section_specs = [
+        (
+            'Load',
+            'tli',
+            [
+                ('tli', 'network', 'Rete STEW (Load/MWL)'),
+            ],
+        ),
+        (
+            'Stress',
+            'bar',
+            [
+                ('bar', 'network', 'Rete SAM40 (Stress)'),
+            ],
+        ),
+        (
+            'Attention',
+            'ei',
+            [],
+        ),
+    ]
+
+    root = tk.Tk()
+    root.title("Selezione curve di confronto")
+    root.attributes('-topmost', True)
+
+    from tkinter import ttk
+
+    container = tk.Frame(root, padx=10, pady=10)
+    container.pack(fill='both', expand=True)
+
+    notebook = ttk.Notebook(container)
+    notebook.pack(fill='both', expand=True)
+
+    vars_map = {}
+    section_vars_by_task = {}
+    _section_guard = {'busy': False}
+    _debounce_ms = 150
+    _pending_after = {'id': None}
+
+    def _set_var_safely(var_obj, value):
+        if bool(var_obj.get()) != bool(value):
+            var_obj.set(bool(value))
+
+    def _register_section_var(task_name, section_name, var_obj):
+        if task_name not in section_vars_by_task:
+            section_vars_by_task[task_name] = {}
+        if section_name not in section_vars_by_task[task_name]:
+            section_vars_by_task[task_name][section_name] = []
+        section_vars_by_task[task_name][section_name].append(var_obj)
+
+        def _on_select(*_):
+            if _section_guard['busy']:
+                return
+            if not bool(var_obj.get()):
+                return
+            _section_guard['busy'] = True
+            try:
+                for other_section_name, other_vars in section_vars_by_task.get(task_name, {}).items():
+                    if other_section_name == section_name:
+                        continue
+                    for other_var in other_vars:
+                        _set_var_safely(other_var, False)
+            finally:
+                _section_guard['busy'] = False
+
+        var_obj.trace_add('write', _on_select)
+
+    def _schedule_refresh(*_):
+        if not callable(on_confirm):
+            return
+        pending_id = _pending_after.get('id')
+        if pending_id:
+            try:
+                root.after_cancel(pending_id)
+            except Exception:
+                pass
+        _pending_after['id'] = root.after(_debounce_ms, _emit_selection)
+
+    def _register_refresh_trace(var_obj):
+        var_obj.trace_add('write', _schedule_refresh)
+
+    def _clear_all_checks(*_):
+        _section_guard['busy'] = True
+        try:
+            for var_obj in vars_map.values():
+                _set_var_safely(var_obj, False)
+        finally:
+            _section_guard['busy'] = False
+        _schedule_refresh()
+
+    notebook.bind('<<NotebookTabChanged>>', _clear_all_checks)
+
+    def _collect_selection():
+        selection = {
+            task: {
+                'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+                'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+                'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            }
+            for task in ALL_TASKS_ORDERED
+        }
+
+        for key, var in vars_map.items():
+            if not bool(var.get()):
+                continue
+            if len(key) == 3:
+                task, metric_key, source_key = key
+                selection[task][metric_key][source_key] = True
+            elif len(key) == 4 and key[2] == 'band':
+                task, metric_key, _, band_col = key
+                selection[task][metric_key]['bands'].append(band_col)
+            elif len(key) == 4 and key[2] == 'ratio':
+                task, metric_key, _, ratio_col = key
+                selection[task][metric_key]['ratios'].append(ratio_col)
+            elif len(key) == 4 and key[2] == 'pm':
+                task, metric_key, _, pm_col = key
+                selection[task][metric_key]['pm_fields'].append(pm_col)
+
+        return selection
+
+    def _has_any_selection(selection):
+        return any(
+            selection[task][mk]['network']
+            for task in ALL_TASKS_ORDERED
+            for mk in ('tli', 'bar', 'ei')
+        ) or any(
+            len(selection[task][mk]['bands']) > 0
+            for task in ALL_TASKS_ORDERED
+            for mk in ('tli', 'bar', 'ei')
+        ) or any(
+            len(selection[task][mk]['ratios']) > 0
+            for task in ALL_TASKS_ORDERED
+            for mk in ('tli', 'bar', 'ei')
+        ) or any(
+            len(selection[task][mk]['pm_fields']) > 0
+            for task in ALL_TASKS_ORDERED
+            for mk in ('tli', 'bar', 'ei')
+        )
+
+    def _emit_selection():
+        _pending_after['id'] = None
+        selection = _collect_selection()
+        if not _has_any_selection(selection):
+            return
+        if callable(on_confirm):
+            on_confirm(selection)
+
+    for task in ALL_TASKS_ORDERED:
+        task_tab = tk.Frame(notebook)
+        notebook.add(task_tab, text=task.upper())
+
+        frame = tk.LabelFrame(task_tab, text=task.upper(), padx=8, pady=8)
+        frame.pack(fill='both', expand=True, padx=6, pady=4)
+        any_added = False
+        for sec_idx, (section_name, eeg_metric_key, option_specs) in enumerate(section_specs):
+            frame.grid_columnconfigure(sec_idx, weight=1)
+            section_frame = tk.LabelFrame(frame, text=section_name, padx=6, pady=6)
+            section_frame.grid(row=0, column=sec_idx, sticky='nsew', padx=4, pady=2)
+
+            section_has_options = False
+            section_group_vars = []
+            row_idx = 0
+
+            if availability[task][eeg_metric_key]['bands'] or availability[task][eeg_metric_key]['ratios']:
+                ratio_cols_all = availability[task][eeg_metric_key]['ratios']
+                ratio_prefix = f'ratio.{eeg_metric_key}.'
+                ratio_avg = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}avg'), None)
+                ratio_t7 = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}t7'), None)
+                ratio_t8 = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}t8'), None)
+
+                band_groups = {}
+                for band_col in availability[task][eeg_metric_key]['bands']:
+                    tok = str(band_col).split('.')
+                    if len(tok) != 3:
+                        continue
+                    _, band_name, band_ch = tok
+                    ch_l = band_ch.lower()
+                    if ch_l not in ('avg', 't7', 't8'):
+                        continue
+                    if band_name not in band_groups:
+                        band_groups[band_name] = {}
+                    band_groups[band_name][ch_l] = band_col
+
+                for band_name in sorted(band_groups.keys()):
+                    grp = band_groups[band_name]
+                    if 'avg' not in grp:
+                        continue
+                    parent_var = tk.BooleanVar(value=False)
+                    parent_col = grp['avg']
+                    parent_cb = tk.Checkbutton(section_frame, text=parent_col, variable=parent_var, anchor='w', justify='left')
+                    parent_cb.grid(row=row_idx, column=0, sticky='w')
+                    vars_map[(task, eeg_metric_key, 'band', parent_col)] = parent_var
+                    _register_section_var(task, section_name, parent_var)
+                    _register_refresh_trace(parent_var)
+                    row_idx += 1
+                    any_added = True
+                    section_has_options = True
+
+                    child_vars = []
+                    if 't7' in grp:
+                        var_t7 = tk.BooleanVar(value=False)
+                        cb_t7 = tk.Checkbutton(section_frame, text=grp['t7'], variable=var_t7, anchor='w', justify='left')
+                        cb_t7.grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
+                        vars_map[(task, eeg_metric_key, 'band', grp['t7'])] = var_t7
+                        _register_section_var(task, section_name, var_t7)
+                        _register_refresh_trace(var_t7)
+                        row_idx += 1
+                        any_added = True
+                        section_has_options = True
+                        child_vars.append(var_t7)
+                    if 't8' in grp:
+                        var_t8 = tk.BooleanVar(value=False)
+                        cb_t8 = tk.Checkbutton(section_frame, text=grp['t8'], variable=var_t8, anchor='w', justify='left')
+                        cb_t8.grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
+                        vars_map[(task, eeg_metric_key, 'band', grp['t8'])] = var_t8
+                        _register_section_var(task, section_name, var_t8)
+                        _register_refresh_trace(var_t8)
+                        row_idx += 1
+                        any_added = True
+                        section_has_options = True
+                        child_vars.append(var_t8)
+
+                    section_group_vars.append((parent_var, child_vars))
+
+                if ratio_avg:
+                    ratio_parent_var = tk.BooleanVar(value=False)
+                    ratio_parent_cb = tk.Checkbutton(section_frame, text=ratio_avg, variable=ratio_parent_var, anchor='w', justify='left')
+                    ratio_parent_cb.grid(row=row_idx, column=0, sticky='w')
+                    vars_map[(task, eeg_metric_key, 'ratio', ratio_avg)] = ratio_parent_var
+                    _register_section_var(task, section_name, ratio_parent_var)
+                    _register_refresh_trace(ratio_parent_var)
+                    row_idx += 1
+                    any_added = True
+                    section_has_options = True
+
+                    ratio_child_vars = []
+                    if ratio_t7:
+                        ratio_t7_var = tk.BooleanVar(value=False)
+                        ratio_t7_cb = tk.Checkbutton(section_frame, text=ratio_t7, variable=ratio_t7_var, anchor='w', justify='left')
+                        ratio_t7_cb.grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
+                        vars_map[(task, eeg_metric_key, 'ratio', ratio_t7)] = ratio_t7_var
+                        _register_section_var(task, section_name, ratio_t7_var)
+                        _register_refresh_trace(ratio_t7_var)
+                        row_idx += 1
+                        any_added = True
+                        section_has_options = True
+                        ratio_child_vars.append(ratio_t7_var)
+                    if ratio_t8:
+                        ratio_t8_var = tk.BooleanVar(value=False)
+                        ratio_t8_cb = tk.Checkbutton(section_frame, text=ratio_t8, variable=ratio_t8_var, anchor='w', justify='left')
+                        ratio_t8_cb.grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
+                        vars_map[(task, eeg_metric_key, 'ratio', ratio_t8)] = ratio_t8_var
+                        _register_section_var(task, section_name, ratio_t8_var)
+                        _register_refresh_trace(ratio_t8_var)
+                        row_idx += 1
+                        any_added = True
+                        section_has_options = True
+                        ratio_child_vars.append(ratio_t8_var)
+
+                    section_group_vars.append((ratio_parent_var, ratio_child_vars))
+
+            for pm_col in sorted(availability[task][eeg_metric_key]['pm_fields']):
+                var_pm = tk.BooleanVar(value=False)
+                cb_pm = tk.Checkbutton(section_frame, text=pm_col, variable=var_pm, anchor='w', justify='left')
+                cb_pm.grid(row=row_idx, column=0, sticky='w')
+                vars_map[(task, eeg_metric_key, 'pm', pm_col)] = var_pm
+                _register_section_var(task, section_name, var_pm)
+                _register_refresh_trace(var_pm)
+                row_idx += 1
+                any_added = True
+                section_has_options = True
+
+            for metric_key, source_key, label in option_specs:
+                if not availability[task][metric_key][source_key]:
+                    continue
+                var = tk.BooleanVar(value=False)
+                cb = tk.Checkbutton(section_frame, text=label, variable=var, anchor='w', justify='left')
+                cb.grid(row=row_idx, column=0, sticky='w')
+                vars_map[(task, metric_key, source_key)] = var
+                _register_section_var(task, section_name, var)
+                _register_refresh_trace(var)
+                row_idx += 1
+                any_added = True
+                section_has_options = True
+
+            for parent_var, child_vars in section_group_vars:
+                def _toggle_children(*_, _parent_var=parent_var, _child_vars=child_vars):
+                    if not bool(_parent_var.get()):
+                        for _child_var in _child_vars:
+                            _child_var.set(False)
+                parent_var.trace_add('write', _toggle_children)
+
+            if not section_has_options:
+                tk.Label(section_frame, text='Nessuna serie disponibile', fg='gray').grid(row=row_idx, column=0, sticky='w')
+                row_idx += 1
+
+        if not any_added:
+            tk.Label(frame, text='Nessuna serie disponibile', fg='gray').grid(row=0, column=0, sticky='w')
+
+    action_frame = tk.Frame(root, padx=10, pady=6)
+    action_frame.pack(fill='x')
+
+    def _cancel():
+        pending_id = _pending_after.get('id')
+        if pending_id:
+            try:
+                root.after_cancel(pending_id)
+            except Exception:
+                pass
+        root.destroy()
+
+    tk.Button(action_frame, text='Chiudi', command=_cancel).pack(side='right', padx=4)
+
+    root.mainloop()
+    return None
+
+
 def run_plot_curve_comparison():
-     root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
+     print("\n[1/1] Seleziona cartella sessione (RECORDS/<sessione>)...")
+     session_dir = _select_folder("Seleziona cartella sessione (RECORDS/<sessione>)")
+     if not session_dir:
+         print("Annullato.")
+         return
 
-     print("\n[1/1] Seleziona il file Emotiv (.pm.bp.csv)...")
-     emotiv_path = filedialog.askopenfilename(
-         title="Seleziona file Emotiv",
-         filetypes=[("CSV Emotiv", "*.pm.bp.csv"), ("All Files", "*.*")]
-     )
-     if not emotiv_path:
-         print("Annullato."); root.destroy(); return
-     root.destroy()
-
-     session_dir   = os.path.dirname(emotiv_path)
      plotter = ComparisonPlotter(base_dir=session_dir, reset_dir=True)
      results_session, task_payloads = _collect_task_plot_payloads(session_dir)
 
@@ -832,47 +1267,46 @@ def run_plot_curve_comparison():
          print("[plotter] Nessun task valido trovato per il plot.")
          return
 
-     for idx, (task, eeg_files, network_paths) in enumerate(task_payloads, start=1):
-         print(f"\n► Finestra {idx}/{len(task_payloads)}: {task}")
-         plotter.plot_curve_comparison(
-             eeg_norm_global_files=eeg_files,
-             emotiv_path=emotiv_path,
-             network_path=network_paths
-         )
+     def _plot_from_selection(selected_by_task):
+         selected_payloads = []
+         for task, eeg_files, network_paths in task_payloads:
+             task_selection = selected_by_task.get(task)
+             if not task_selection:
+                 continue
+             has_task_selection = any(
+                 task_selection[mk][src]
+                 for mk in ('tli', 'bar', 'ei')
+                 for src in ('network',)
+             ) or any(
+                 len(task_selection[mk]['bands']) > 0
+                 for mk in ('tli', 'bar', 'ei')
+             ) or any(
+                 len(task_selection[mk]['ratios']) > 0
+                 for mk in ('tli', 'bar', 'ei')
+             ) or any(
+                 len(task_selection[mk]['pm_fields']) > 0
+                 for mk in ('tli', 'bar', 'ei')
+             )
+             if has_task_selection:
+                 selected_payloads.append((task, eeg_files, network_paths, task_selection))
 
+         if not selected_payloads:
+             print("[plotter] Nessuna curva selezionata per i task disponibili.")
+             return
 
-def run_plot_regression_comparison():
-     root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
+         for idx, (task, eeg_files, network_paths, task_selection) in enumerate(selected_payloads, start=1):
+             print(f"\n> Finestra {idx}/{len(selected_payloads)}: {task}")
+             plotter.plot_curve_comparison(
+                 eeg_norm_global_files=eeg_files,
+                 network_path=network_paths,
+                 selected_series=task_selection,
+             )
 
-     print("\n[1/1] Seleziona il file Emotiv (.pm.bp.csv)...")
-     emotiv_path = filedialog.askopenfilename(
-         title="Seleziona file Emotiv",
-         filetypes=[("CSV Emotiv", "*.pm.bp.csv"), ("All Files", "*.*")]
-     )
-     if not emotiv_path:
-         print("Annullato."); root.destroy(); return
-     root.destroy()
-
-     session_dir = os.path.dirname(emotiv_path)
-     plotter = ComparisonPlotter(base_dir=session_dir, reset_dir=True)
-     results_session, task_payloads = _collect_task_plot_payloads(session_dir)
-
-     if not task_payloads:
-         print("[plotter] Nessun task valido trovato per il plot.")
-         return
-
-     for idx, (task, eeg_files, network_paths) in enumerate(task_payloads, start=1):
-         print(f"\n► Finestra {idx}/{len(task_payloads)}: {task} (regressione)")
-         plotter.plot_regression_comparison(
-             eeg_norm_global_files=eeg_files,
-             emotiv_path=emotiv_path,
-             network_path=network_paths,
-             polyfit_degree=10
-         )
+     _show_curve_selection_ui(task_payloads, on_confirm=_plot_from_selection)
 
 
 # =============================================================================
-# 6 — PLOT METRICHE RATIO PER TASK (violin + boxplot aggregato)
+# 6 -- PLOT METRICHE RATIO PER TASK (violin + boxplot aggregato)
 # =============================================================================
 
 def run_plot_ratio_by_task(base_dir, out_dir):
@@ -885,19 +1319,24 @@ def run_plot_ratio_by_task(base_dir, out_dir):
     Output: VALIDATION/ratio_metrics_by_task.png
     """
     search_root = _resolve_results_session_dir(base_dir)
-    tasks_found = [t for t in ALL_TASKS_ORDERED if os.path.isdir(os.path.join(search_root, 'ANALYSIS_RES', t))
-                   or glob.glob(os.path.join(search_root, '**', t), recursive=True)]
+    
+    # Caricamento soglie globali
+    thresholds_path = os.path.join(search_root, 'ANALYSIS_RES', 'thresholds.json')
+    global_thresholds = None
+    if os.path.isfile(thresholds_path):
+        try:
+            with open(thresholds_path, 'r', encoding='utf-8') as f:
+                global_thresholds = json.load(f)
+        except Exception as e:
+            print(f"  [WARN] caricamento thresholds.json fallito: {e}")
 
-    # Raccolta dati: per ogni metrica, per ogni task, legge la colonna _norm
     collected = {mk: {} for mk in RATIO_METRIC_CFG}
     for task in ALL_TASKS_ORDERED:
         for mk, cfg in RATIO_METRIC_CFG.items():
-            # Cerca il file _norm.csv nella struttura ANALYSIS_RES/<task>/
             pattern = os.path.join(search_root, 'ANALYSIS_RES', task, '**', cfg['file_glob'])
             matches = [p for p in glob.glob(pattern, recursive=True)
                        if not p.lower().endswith('_norm_global.csv')]
             if not matches:
-                # fallback: ricerca ricorsiva da search_root
                 pattern2 = os.path.join(search_root, '**', cfg['file_glob'])
                 matches = [p for p in glob.glob(pattern2, recursive=True)
                            if task in os.path.normpath(p).split(os.sep)
@@ -908,20 +1347,19 @@ def run_plot_ratio_by_task(base_dir, out_dir):
                 df = pd.read_csv(matches[0])
                 col_name = _resolve_metric_column(df, cfg['column'])
                 if not col_name:
-                    print(f"  [SKIP] colonna '{cfg['column']}' non trovata in {os.path.basename(matches[0])}")
                     continue
                 vals = pd.to_numeric(df[col_name], errors='coerce').dropna().values
                 if len(vals) > 0:
                     collected[mk][task] = vals
-            except Exception as e:
-                print(f"  [ERR] lettura {matches[0]}: {e}")
+            except Exception:
+                pass
 
     if all(not d for d in collected.values()):
-        print("  [WARN] Nessun dato ratio trovato. Controlla la struttura ANALYSIS_RES.")
+        print("  [WARN] Nessun dato ratio trovato.")
         return
 
     fig, axes = plt.subplots(1, 3, figsize=(13, 5))
-    fig.suptitle("Metriche ratio per task  —  distribuzioni aggregate (epoche normalizzate [0–1])",
+    fig.suptitle("Metriche ratio per task  --  distribuzioni aggregate (epoche normalizzate [0-1])",
                  fontsize=12, fontweight='bold', y=1.02)
 
     for ax, (mk, cfg) in zip(axes, RATIO_METRIC_CFG.items()):
@@ -935,13 +1373,11 @@ def run_plot_ratio_by_task(base_dir, out_dir):
         all_vals  = [task_data[t] for t in present]
         color     = cfg['color']
 
-        # Violin
         vp = ax.violinplot(all_vals, positions=positions, showmedians=False, showextrema=False, widths=0.65)
         for body in vp['bodies']:
             body.set_facecolor(color); body.set_alpha(0.35)
             body.set_edgecolor(color); body.set_linewidth(0.8)
 
-        # Boxplot con notch bootstrappato
         ax.boxplot(all_vals, positions=positions, widths=0.22, notch=True, bootstrap=1000,
                    patch_artist=True,
                    medianprops=dict(color='white', linewidth=2.0),
@@ -951,36 +1387,30 @@ def run_plot_ratio_by_task(base_dir, out_dir):
                    flierprops=dict(marker='o', markersize=3, markerfacecolor=color,
                                    alpha=0.4, markeredgewidth=0))
 
-        # Media (diamante)
-        for i, vals in enumerate(all_vals):
-            ax.scatter(positions[i], np.mean(vals), marker='D', s=30, zorder=5,
-                       color='white', edgecolors=color, linewidths=1.2)
-
-        # n epoche per task
-        # for i, vals in enumerate(all_vals):
-        #     ax.text(positions[i], -0.04, f'n={len(vals)}', ha='center', va='top',
-        #             fontsize=7.5, color='#555555', transform=ax.get_xaxis_transform())
-
-        # Mediana pooled di riferimento
-        ax.axhline(np.median(np.concatenate(all_vals)), color=color, linewidth=0.8,
-                   linestyle='--', alpha=0.45, zorder=0)
+        # Aggiunta soglie
+        if global_thresholds:
+            thr_map = global_thresholds.get('ratio', {}).get(mk, {}).get('avg')
+            if thr_map:
+                l, n, m = thr_map.get('low_normal'), thr_map.get('normal_moderate'), thr_map.get('moderate_high')
+                if l is not None: ax.axhline(l, color='red', linestyle='--', alpha=0.3, linewidth=0.7)
+                if n is not None: ax.axhline(n, color='red', linestyle='--', alpha=0.5, linewidth=0.9)
+                if m is not None: ax.axhline(m, color='red', linestyle='--', alpha=0.7, linewidth=1.1)
 
         ax.set_title(cfg['label'], fontsize=11, fontweight='semibold', pad=8)
         ax.set_xticks(positions)
         ax.set_xticklabels([TASK_SHORT_LABELS.get(t, t) for t in present], fontsize=9)
-        ax.set_ylabel('Valore normalizzato [0–1]', fontsize=8.5)
-        ax.set_ylim(-0.02, None); ax.set_xlim(0.35, len(present) + 0.65)
+        ax.set_ylabel('Valore normalizzato [0-1]', fontsize=8.5)
+        ax.set_ylim(-0.02, 1.05)
+        ax.set_xlim(0.35, len(present) + 0.65)
         ax.yaxis.grid(True, linestyle=':', linewidth=0.6, alpha=0.6)
         ax.set_axisbelow(True); ax.spines[['top', 'right']].set_visible(False)
 
     legend_elements = [
-        mpatches.Patch(facecolor='#888', alpha=0.35, label='Densità (violin KDE)'),
+        mpatches.Patch(facecolor='#888', alpha=0.35, label='Densita (violin KDE)'),
         mpatches.Patch(facecolor='#888', alpha=0.85, label='Box IQR + notch 95% CI'),
-        Line2D([0], [0], marker='D', color='w', markerfacecolor='w',
-               markeredgecolor='#888', markersize=6, label='Media'),
-        Line2D([0], [0], color='#888', linewidth=1, linestyle='--', label='Mediana pooled'),
+        Line2D([0], [0], color='red', linewidth=1, linestyle='--', label='Soglie (Low/Normal/Medium/High)'),
     ]
-    fig.legend(handles=legend_elements, loc='lower center', ncol=4,
+    fig.legend(handles=legend_elements, loc='lower center', ncol=3,
                fontsize=8.5, frameon=False, bbox_to_anchor=(0.5, -0.08))
     plt.tight_layout()
 
@@ -1000,24 +1430,23 @@ def main():
     parser.add_argument(
         "--mode",
         default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8", "all", "baseline", "emotiv_scaled", "emotiv_raw", "network", "plot", "ratio_plot", "regression_plot"],
-        help="Modalita automatica (alias: all=7, baseline=1, emotiv_scaled=2, emotiv_raw=3, network=4, plot=5, ratio_plot=6, regression_plot=8)"
+        choices=["1", "2", "3", "4", "5", "6", "7", "all", "baseline", "emotiv_scaled", "emotiv_raw", "network", "plot", "ratio_plot"],
+        help="Modalita automatica (alias: all=7, baseline=1, emotiv_scaled=2, emotiv_raw=3, network=4, plot=5, ratio_plot=6)"
     )
-    parser.add_argument("--base-dir", default=None, help="Cartella sessione (tipicamente records/<sessione>)")
+    parser.add_argument("--base-dir", default=None, help="Cartella sessione (tipicamente RECORDS/<sessione>)")
     args = parser.parse_args()
 
     print("=" * 60)
-    print("  ANALISI STATISTICA — SINGOLO SOGGETTO")
+    print("  ANALISI STATISTICA -- SINGOLO SOGGETTO")
     print("=" * 60)
     print("\nOperazioni disponibili:")
-    print("  1 — Confronto baseline vs task")
-    print("  2 — Confronto task vs Emotiv PM Scaled")
-    print("  3 — Confronto task vs Emotiv PM Raw (norm 0-1)")
-    print("  4 — Confronto task vs inferenza rete neurale")
-    print("  5 — Visualizza curve di confronto")
-    print("  6 — Plot metriche ratio per task (violin + boxplot aggregato)")
-    print("  7 — Esegui tutto (1→2→3→4) con FDR globale")
-    print("  8 — Visualizza curve di regression confronto")
+    print("  1 -- Confronto baseline vs task")
+    print("  2 -- Confronto task vs Emotiv PM Scaled")
+    print("  3 -- Confronto task vs Emotiv PM Raw (norm 0-1)")
+    print("  4 -- Confronto task vs inferenza rete neurale")
+    print("  5 -- Visualizza curve di confronto")
+    print("  6 -- Plot metriche ratio per task (violin + boxplot aggregato)")
+    print("  7 -- Esegui tutto (1->2->3->4) con FDR globale")
     print()
 
     mode_alias = {
@@ -1028,19 +1457,14 @@ def main():
         "network": "4",
         "plot": "5",
         "ratio_plot": "6",
-        "regression_plot": "8",
     }
     scelta = args.mode.strip() if args.mode else input("Scelta: ").strip()
     scelta = mode_alias.get(scelta, scelta)
-    if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8'):
+    if scelta not in ('1', '2', '3', '4', '5', '6', '7'):
         print("Scelta non valida."); return
 
     if scelta == '5':
         run_plot_curve_comparison()
-        return
-
-    if scelta == '8':
-        run_plot_regression_comparison()
         return
 
     base_dir = args.base_dir if args.base_dir else _select_folder("Seleziona cartella soggetto")
@@ -1053,27 +1477,27 @@ def main():
     print(f"  Output   : {out_dir}\n")
 
     if scelta == '1':
-        print("── 1. Confronto baseline vs task ──")
+        print("-- 1. Confronto baseline vs task --")
         run_baseline_vs_task(base_dir, out_dir)
 
     elif scelta == '2':
-        print("── 2. Confronto vs Emotiv PM Scaled ──")
+        print("-- 2. Confronto vs Emotiv PM Scaled --")
         run_vs_emotiv_scaled(base_dir, out_dir)
 
     elif scelta == '3':
-        print("── 3. Confronto vs Emotiv PM Raw ──")
+        print("-- 3. Confronto vs Emotiv PM Raw --")
         run_vs_emotiv_raw(base_dir, out_dir)
 
     elif scelta == '4':
-        print("── 4. Confronto vs inferenza rete ──")
+        print("-- 4. Confronto vs inferenza rete --")
         run_vs_network(base_dir, out_dir)
 
     elif scelta == '6':
-        print("── 6. Plot metriche ratio per task ──")
+        print("-- 6. Plot metriche ratio per task --")
         run_plot_ratio_by_task(base_dir, out_dir)
 
     elif scelta == '7':
-        print("── Esecuzione completa con FDR globale ──")
+        print("-- Esecuzione completa con FDR globale --")
         print("\n[1/4] Baseline vs task")
         df1 = run_baseline_vs_task(base_dir, out_dir)
         print("\n[2/4] vs Emotiv Scaled")
@@ -1086,9 +1510,9 @@ def main():
         # FDR globale: raccogli p-value da tutte le analisi eseguite
         # e ricalcola la correzione su tutto il set insieme.
         p_col_map = {
-            'wilcoxon_baseline_vs_task': 'p_value',
-            'spearman_vs_emotiv':        'spearman_p',
-            'kruskal_vs_network':        'p_kruskal',
+            'ttest_baseline_vs_task':  'p_value',
+            'vs_emotiv':               'spearman_p',   # Spearman e' la metrica principale
+            'mae_rmse_pearson_vs_network': 'pearson_p',
         }
         frames = [d for d in (df1, df2, df3, df4) if d is not None and not d.empty]
         if frames:
@@ -1106,7 +1530,7 @@ def main():
             df_all['p_fdr_global'] = p_fdr_global
             _save_csv(df_all, out_dir, 'all_results_fdr_global.csv')
             alpha = getattr(cst, 'STAT_ALPHA', 0.05)
-            print(f"\n  FDR globale — test totali: {valid_mask.sum()} | Significativi: {int((p_fdr_global[valid_mask] < alpha).sum())}")
+            print(f"\n  FDR globale -- test totali: {valid_mask.sum()} | Significativi: {int((p_fdr_global[valid_mask] < alpha).sum())}")
 
     print("\nFatto.")
 

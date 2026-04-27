@@ -2,9 +2,6 @@ from . import *
 from ..plotter import BasePlotter
 
 
-
-
-
 class StdMetrics:
     def __init__(self, bl_bp_stats, bl_ratio_stats):
         """
@@ -21,7 +18,6 @@ class StdMetrics:
         """
         Calcola le metriche cognitive finali per un task.
         In questa fase produce SOLO variazioni raw (eventualmente smoothate).
-        Robust scaling e normalizzazione [0,1] vengono applicate globalmente dopo.
         """
         results = {}
 
@@ -178,8 +174,7 @@ class StdMetrics:
 
         # Interpolazione temporanea per il calcolo dei filtri Scipy/Statsmodels
         if nan_mask.any():
-            # bfill e ffill gestiscono eventuali NaN ai bordi della serie
-            data_to_smooth = data_series.interpolate(method='linear').bfill().ffill()
+            data_to_smooth = data_series.interpolate(method='linear').fillna(0.0)
             if data_to_smooth.isna().all():
                 return data_series
         else:
@@ -196,10 +191,10 @@ class StdMetrics:
             case "ema":  # Exponential Moving Average
                 smoothed = data_to_smooth.ewm(span=window_size, adjust=False).mean()
             case "median":  # Median Filter
-                smoothed_arr = medfilt(data_to_smooth.values, window_size)
-                smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
+                smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).median()
             case "savgol":  # Savitzky-Golay
-                smoothed_arr = savgol_filter(data_to_smooth.values, window_size, getattr(cst, "SAVGOL_DEGREE", 2))
+                smoothed_arr = savgol_filter(data_to_smooth.values, window_size, getattr(cst, "SAVGOL_DEGREE", 2),
+                                             mode='constant', cval=0.0)
                 smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
             case "lowess":  # LOWESS
                 smoothed_arr = lowess(data_to_smooth.values, np.arange(len(data_to_smooth)),

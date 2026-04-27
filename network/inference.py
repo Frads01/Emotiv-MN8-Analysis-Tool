@@ -7,7 +7,7 @@ Flusso operativo:
 3) concatena i task, applica filtro+normalizzazione una sola volta,
    poi risplitta nei singoli task preprocessati;
 4) esegue inferenza per task con checkpoint PyTorch (.pt) e/o SVM (.pkl);
-5) salva i risultati per task in results/<registrazione>/INFERENCE.
+5) salva i risultati per task in RESULTS/<registrazione>/INFERENCE.
 
 Formato atteso del segnale:
 - Emotiv MN8 con due canali ear-EEG (T7/T8);
@@ -62,8 +62,16 @@ def update_constants(win_sec):
     INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
     print(f"[CONFIG] Finestra impostata a {WINDOW_SEC}s ({WINDOW_SAMPLES} campioni)")
 
-STEW_LABELS  = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
+STEW_LABELS_3 = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
+STEW_LABELS_4 = {0: 'Relaxed', 1: 'NormalWL', 2: 'ModerateWL', 3: 'HighWL'}
 SAM40_LABELS = {0: 'Relax',   1: 'Stress'}
+
+def get_label_map(dataset, num_classes):
+    if dataset == 'sam40':
+        return SAM40_LABELS
+    if dataset == 'stew':
+        return STEW_LABELS_4 if num_classes == 4 else STEW_LABELS_3
+    return {i: f"Class_{i}" for i in range(num_classes)}
 
 BANDS = {
     'theta': (4,   8),
@@ -647,7 +655,14 @@ def load_pytorch_checkpoint(ckpt_path: str):
     model_name  = ckpt.get('model_name',  _model_from_path(ckpt_path))
     hp          = ckpt.get('hp',          {})
     dataset     = _dataset_from_path(ckpt_path)
+    
+    # Prova a dedurre num_classes dal peso dell'ultimo layer se presente
+    state_dict = ckpt['model_state']
     num_classes = 2 if dataset == 'sam40' else 3
+    for k in reversed(list(state_dict.keys())):
+        if 'weight' in k and state_dict[k].ndim == 2:
+            num_classes = state_dict[k].shape[0]
+            break
 
     model = get_model(model_name, num_classes, INPUT_SIZE, hp)
     model.load_state_dict(ckpt['model_state'])
@@ -673,7 +688,8 @@ def load_svm_checkpoint(ckpt_path: str):
     """
     data        = joblib.load(ckpt_path)
     dataset     = _dataset_from_path(ckpt_path)
-    num_classes = 2 if dataset == 'sam40' else 3
+    clf = data['clf']
+    num_classes = len(clf.classes_) if hasattr(clf, 'classes_') else (2 if dataset == 'sam40' else 3)
     meta = {
         'model_name':  'SVM',
         'dataset':     dataset,
@@ -730,8 +746,8 @@ def majority_vote(preds: np.ndarray) -> int:
 
 def print_result(meta: dict, preds: np.ndarray):
     """Stampa il risultato dell'inferenza in modo leggibile."""
-    label_map = SAM40_LABELS if meta['dataset'] == 'sam40' else STEW_LABELS
     num_classes = meta['num_classes']
+    label_map = get_label_map(meta['dataset'], num_classes)
 
     # Distribuzione predizioni
     counts = np.bincount(preds, minlength=num_classes)
@@ -966,7 +982,7 @@ def ask_checkpoint_dir() -> str:
 
 def save_inference_csv(results, eeg_path):
     """
-    Salva un CSV per risultato task/modello in results/<registrazione>/INFERENCE.
+    Salva un CSV per risultato task/modello in RESULTS/<registrazione>/INFERENCE.
 
     Filename: inference_results_<dataset>_<model>_<task_label>.csv
     """
@@ -974,11 +990,11 @@ def save_inference_csv(results, eeg_path):
         return
 
     # Ricaviamo il nome della registrazione dalla cartella eeg_path
-    # eeg_path è solitamente C:/.../records/Sub49_.../file.edf
+    # eeg_path è solitamente C:/.../RECORDS/Sub49_.../file.edf
     record_name = os.path.basename(os.path.dirname(eeg_path))
     
-    # Nuova destinazione: results/{nome_registrazione}/INFERENCE
-    base_results_dir = os.path.join(os.getcwd(), "results", record_name)
+    # Nuova destinazione: RESULTS/{nome_registrazione}/INFERENCE
+    base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
     out_dir = os.path.join(base_results_dir, "INFERENCE")
     
     # Non puliamo la cartella: eventuali file con lo stesso nome verranno sovrascritti.
@@ -987,6 +1003,7 @@ def save_inference_csv(results, eeg_path):
     for entry in results:
         dataset = entry['dataset']
         model   = entry['model_name']
+        num_classes = entry['num_classes']
         task_idx = entry.get('task_index', 'na')
         task_label_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
         task_label = re.sub(r'[^A-Za-z0-9_-]+', '_', task_label_raw).strip('_') or 'task'
@@ -996,7 +1013,7 @@ def save_inference_csv(results, eeg_path):
 
         # Preparazione dati
         preds = entry['preds']
-        label_map = SAM40_LABELS if dataset == 'sam40' else STEW_LABELS
+        label_map = get_label_map(dataset, num_classes)
         pred_labels = [label_map.get(int(p), str(p)) for p in preds]
         local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
         timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
@@ -1220,7 +1237,8 @@ def main():
         pkl_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
 
     def build_entry(ensemble_meta, ds_name, ensemble_preds, task_info):
-        label_map = SAM40_LABELS if ds_name == 'sam40' else STEW_LABELS
+        num_classes = ensemble_meta['num_classes']
+        label_map = get_label_map(ds_name, num_classes)
         vote = majority_vote(ensemble_preds)
         local_ts = np.arange(len(ensemble_preds), dtype=np.float64) * STEP_SEC
         global_ts = task_info['start_sec'] + local_ts
@@ -1319,7 +1337,7 @@ def main():
     print("  RIEPILOGO FINALE")
     print("═" * 70)
 
-    def print_summary(results, dataset_name, label_map):
+    def print_summary(results, dataset_name):
         if not results:
             return
         print(f"\n  [{dataset_name.upper()}]")
@@ -1331,6 +1349,11 @@ def main():
             task_label = task_rows[0].get('task_label', f'task{task_id}')
             all_preds = np.concatenate([r['preds'] for r in task_rows])
             ensemble_vote = majority_vote(all_preds)
+            
+            # Prendi la mappa dal primo modello del gruppo
+            first_entry = task_rows[0]
+            label_map = get_label_map(dataset_name, first_entry['num_classes'])
+            
             ensemble_label = label_map.get(ensemble_vote, str(ensemble_vote))
             print(f"\n    Task {task_id} ({task_label}):")
             for r in task_rows:
@@ -1338,8 +1361,8 @@ def main():
             print(f"      ★ Combinazione ({len(task_rows)} modelli): "
                   f"[{ensemble_vote}] {ensemble_label.upper()}")
 
-    print_summary(results_sam40, 'sam40', SAM40_LABELS)
-    print_summary(results_stew,  'stew',  STEW_LABELS)
+    print_summary(results_sam40, 'sam40')
+    print_summary(results_stew,  'stew')
     print("\n" + "═" * 70)
 
     # 9 — Salvataggio CSV
