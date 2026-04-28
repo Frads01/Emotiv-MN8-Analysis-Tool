@@ -387,11 +387,11 @@ def global_winsorization(
                         if _valid(rt.get(ch)):
                             pool[_get_pool_key(metric_key, "ratio", ratio, ch)].append(rt[ch])
 
-                # PM (Winsorizzazione su RAW)
+                # PM (Winsorizzazione su raw_var)
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
-                        rv = pm_vals.get("raw")
+                        rv = pm_vals.get("raw_var")
                         if _valid(rv):
                             pool[("pm", pm_name)].append(rv)
 
@@ -421,13 +421,14 @@ def global_winsorization(
                         if lim is not None and _valid(rt.get(ch)):
                             rt[ch] = float(np.clip(rt[ch], lim[0], lim[1]))
 
-                # PM (Clipping su RAW)
+                # PM (Clipping su raw_var)
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         lim = limits.get(("pm", pm_name))
-                        if lim is not None and _valid(pm_vals.get("raw")):
-                            pm_vals["raw"] = float(np.clip(pm_vals["raw"], lim[0], lim[1]))
+                        rv = pm_vals.get("raw_var")
+                        if lim is not None and _valid(rv):
+                            pm_vals["raw_var"] = float(np.clip(rv, lim[0], lim[1]))
 
     return all_task_metrics
 
@@ -467,23 +468,67 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
                         for i, v in enumerate(smoothed):
                             metric_data[i]['variations']['ratio'][ratio][ch] = float(v) if pd.notna(v) else np.nan
 
-            # PM Smoothing (Unificato)
+            # PM Smoothing
             for pm_name in ('stress', 'attention'):
-                # 1. Smooth RAW (Input per Normalizzazione)
-                vals_r = [e.get('pm', {}).get(pm_name, {}).get('raw') for e in metric_data]
-                if any(v is not None and not np.isnan(v) for v in vals_r):
-                    smoothed_r = StdMetrics._smooth_data(pd.Series(vals_r))
-                    for i, v in enumerate(smoothed_r):
+                # 1. Smooth raw_var (Invece di raw)
+                vals_rv = [e.get('pm', {}).get(pm_name, {}).get('raw_var') for e in metric_data]
+                if any(v is not None and not np.isnan(v) for v in vals_rv):
+                    smoothed_rv = StdMetrics._smooth_data(pd.Series(vals_rv))
+                    for i, v in enumerate(smoothed_rv):
                         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
-                            metric_data[i]['pm'][pm_name]['raw'] = float(v) if pd.notna(v) else np.nan
+                            metric_data[i]['pm'][pm_name]['raw_var'] = float(v) if pd.notna(v) else np.nan
 
-                # 2. Smooth emo_scaled -> smooth (Per visualizzazione dato originale)
+                # 2. Smooth emo_scaled -> smooth (Invariato)
                 vals_emo = [e.get('pm', {}).get(pm_name, {}).get('emo_scaled') for e in metric_data]
                 if any(v is not None and not np.isnan(v) for v in vals_emo):
                     smoothed_emo = StdMetrics._smooth_data(pd.Series(vals_emo))
                     for i, v in enumerate(smoothed_emo):
                         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
                             metric_data[i]['pm'][pm_name]['smooth'] = float(v) if pd.notna(v) else np.nan
+
+    return all_task_metrics
+
+
+def global_baseline_clipping(
+        all_task_metrics: dict,
+        bands_by_metric: dict,
+        ratios_by_metric: dict,
+) -> dict:
+    """
+    Applica il clipping a 0.0 per tutte le variazioni (EEG e PM raw_var).
+    Assicura che non ci siano valori negativi prima dello smoothing.
+    """
+    def _valid(v):
+        return v is not None and not np.isnan(v)
+
+    for task_name, t_metrics in all_task_metrics.items():
+        for metric_key, bands in bands_by_metric.items():
+            ratios = ratios_by_metric.get(metric_key, [])
+            metric_data = t_metrics.get(metric_key, [])
+            for epoch in metric_data:
+                var = epoch.get("variations", {})
+
+                # EEG Bandpowers
+                for band in bands:
+                    bp = var.get("bp", {}).get(band, {})
+                    for ch in ("T7", "T8", "avg"):
+                        if _valid(bp.get(ch)):
+                            bp[ch] = float(max(bp[ch], 0.0))
+
+                # EEG Ratios
+                for ratio in ratios:
+                    rt = var.get("ratio", {}).get(ratio, {})
+                    for ch in ("T7", "T8", "avg"):
+                        if _valid(rt.get(ch)):
+                            rt[ch] = float(max(rt[ch], 0.0))
+
+                # PM (raw_var)
+                pm_pack = epoch.get("pm", {})
+                if isinstance(pm_pack, dict):
+                    for pm_name, pm_vals in pm_pack.items():
+                        rv = pm_vals.get("raw_var")
+                        if _valid(rv):
+                            pm_vals["raw_var"] = float(max(rv, 0.0))
 
     return all_task_metrics
 
@@ -496,134 +541,43 @@ def apply_global_processing_pipeline(
 ):
     """
     Esegue la pipeline di processamento globale:
-    1. Global Winsorization
+    1. Preprocessing (Clipping OR Winsorization)
     2. Smoothing
     3. Global Normalization
     """
-    all_task_metrics = global_winsorization(
-        all_task_metrics=all_task_metrics,
-        bands_by_metric=bands_by_metric,
-        ratios_by_metric=ratios_by_metric
-    )
+    # 1. Preprocessing
+    if getattr(cst, "CLIP_DATA", False):
+        all_task_metrics = global_baseline_clipping(
+            all_task_metrics=all_task_metrics,
+            bands_by_metric=bands_by_metric,
+            ratios_by_metric=ratios_by_metric
+        )
+    elif getattr(cst, "WINSORIZE", False):
+        all_task_metrics = global_winsorization(
+            all_task_metrics=all_task_metrics,
+            bands_by_metric=bands_by_metric,
+            ratios_by_metric=ratios_by_metric
+        )
 
+    # 2. Smoothing
     all_task_metrics = global_smoothing(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric
     )
 
+    # 3. Normalization
     all_task_metrics, global_ranges = global_normalization(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
-        baseline_metrics=baseline_metrics,
-        source="raw"
+        baseline_metrics=baseline_metrics
     )
 
     return all_task_metrics, global_ranges
 
 
-def global_robust_scaling(
-        all_task_metrics: dict,
-        bands_by_metric: dict,
-        ratios_by_metric: dict,
-        baseline_metrics: dict | None = None,
-) -> tuple[dict, dict]:
-    """
-    Applica robust scaling globale: (x - median_global) / IQR_global.
-    """
-    from collections import defaultdict
 
-    do_clip = bool(getattr(cst, "CLIP_OUTLIERS", False))
-    clip_val = float(getattr(cst, "ROBUST_CLIP_IQR", 3.0))
-
-    def _valid(v):
-        return v is not None and not np.isnan(v)
-
-    def _push_metric_values(container, metric_pack):
-        for metric_key, bands in bands_by_metric.items():
-            ratios = ratios_by_metric.get(metric_key, [])
-            metric_data = metric_pack.get(metric_key, [])
-            if not metric_data:
-                continue
-
-            for epoch in metric_data:
-                var = epoch.get("variations", {})
-
-                for band in bands:
-                    bp = var.get("bp", {}).get(band, {})
-                    for ch in ("T7", "T8", "avg"):
-                        k = (metric_key, "bp", band, ch)
-                        v = bp.get(ch)
-                        if _valid(v):
-                            container[k].append(float(v))
-
-                for ratio in ratios:
-                    rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in ("T7", "T8", "avg"):
-                        k = (metric_key, "ratio", ratio, ch)
-                        v = rt.get(ch)
-                        if _valid(v):
-                            container[k].append(float(v))
-
-    def _is_baseline_name(name):
-        return str(name).startswith("baseline_")
-
-    include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
-    chosen_baseline = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed')}"
-
-    global_raw_vals = defaultdict(list)
-    for task_name, t_metrics in all_task_metrics.items():
-        if _is_baseline_name(task_name):
-            if not include_baseline or task_name != chosen_baseline:
-                continue
-        _push_metric_values(global_raw_vals, t_metrics)
-
-    if include_baseline and baseline_metrics:
-        _push_metric_values(global_raw_vals, baseline_metrics)
-
-    scaled_stats = {}
-    for k, vals in global_raw_vals.items():
-        if not vals:
-            continue
-        arr = np.asarray(vals, dtype=float)
-        q25, med, q75 = np.percentile(arr, [25, 50, 75])
-        iqr = float(q75 - q25)
-        if iqr < 1e-9:
-            iqr = 1.0
-        scaled_stats[k] = {"median": float(med), "iqr": iqr}
-
-    def _scale(v, st):
-        if not _valid(v):
-            return np.nan
-        out = (float(v) - st["median"]) / st["iqr"]
-        if do_clip:
-            out = float(np.clip(out, -clip_val, clip_val))
-        return float(out)
-
-    for _, t_metrics in all_task_metrics.items():
-        for metric_key, bands in bands_by_metric.items():
-            ratios = ratios_by_metric.get(metric_key, [])
-            metric_data = t_metrics.get(metric_key, [])
-            if not metric_data:
-                continue
-
-            for epoch in metric_data:
-                var = epoch.get("variations", {})
-
-                for band in bands:
-                    bp = var.get("bp", {}).get(band, {})
-                    for ch in ("T7", "T8", "avg"):
-                        st = scaled_stats.get((metric_key, "bp", band, ch))
-                        bp[f"{ch}_scaled"] = _scale(bp.get(ch), st) if st else np.nan
-
-                for ratio in ratios:
-                    rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in ("T7", "T8", "avg"):
-                        st = scaled_stats.get((metric_key, "ratio", ratio, ch))
-                        rt[f"{ch}_scaled"] = _scale(rt.get(ch), st) if st else np.nan
-
-    return all_task_metrics, scaled_stats
 
 
 def global_normalization(
@@ -631,17 +585,11 @@ def global_normalization(
         bands_by_metric: dict,
         ratios_by_metric: dict,
         baseline_metrics: dict | None = None,
-        source: str = "scaled",
 ) -> tuple[dict, dict]:
     """
     Normalizzazione 0-1 globale unificata per EEG e PM.
     """
     from collections import defaultdict
-
-    if source not in ("scaled", "raw"):
-        raise ValueError("source must be 'scaled' or 'raw'")
-
-    suffix = "_scaled" if source == "scaled" else ""
 
     def _valid(v):
         return v is not None and not np.isnan(v)
@@ -666,21 +614,24 @@ def global_normalization(
                     bp = var.get("bp", {}).get(band, {})
                     for ch in ("T7", "T8", "avg"):
                         k = _get_range_key(metric_key, "bp", band, ch)
-                        v = bp.get(f"{ch}{suffix}" if suffix else ch)
+                        v = bp.get(ch)
                         if _valid(v): container[k].append(float(v))
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
                     for ch in ("T7", "T8", "avg"):
                         k = _get_range_key(metric_key, "ratio", ratio, ch)
-                        v = rt.get(f"{ch}{suffix}" if suffix else ch)
+                        v = rt.get(ch)
                         if _valid(v): container[k].append(float(v))
 
-                # PM (Normalizzazione su RAW)
+                # PM (Normalizzazione su raw_var e su smooth)
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
-                        v = pm_vals.get("raw")
+                        v = pm_vals.get("raw_var")
                         if _valid(v): container[("pm", pm_name)].append(float(v))
+                        
+                        v_sm = pm_vals.get("smooth")
+                        if _valid(v_sm): container[("pm_smooth", pm_name)].append(float(v_sm))
 
     # 1) Pool globale
     global_vals = defaultdict(list)
@@ -695,6 +646,10 @@ def global_normalization(
 
     if include_baseline and baseline_metrics:
         _push_values(global_vals, baseline_metrics)
+
+    # Assicuriamoci che lo 0.0 (baseline) sia incluso nel pool per mappare correttamente
+    for k in global_vals:
+        global_vals[k].append(0.0)
 
     # 2) Ranges globali
     global_range = {}
@@ -729,19 +684,22 @@ def global_normalization(
                     bp = var.get("bp", {}).get(band, {})
                     for ch in ("T7", "T8", "avg"):
                         rng = global_range.get(_get_range_key(metric_key, "bp", band, ch))
-                        bp[f"{ch}_norm"] = _to01(bp.get(f"{ch}{suffix}" if suffix else ch), *rng) if rng else np.nan
+                        bp[f"{ch}_norm"] = _to01(bp.get(ch), *rng) if rng else np.nan
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
                     for ch in ("T7", "T8", "avg"):
                         rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch))
-                        rt[f"{ch}_norm"] = _to01(rt.get(f"{ch}{suffix}" if suffix else ch), *rng) if rng else np.nan
+                        rt[f"{ch}_norm"] = _to01(rt.get(ch), *rng) if rng else np.nan
 
-                # PM -> scaled (Normalizzazione su RAW)
+                # PM -> scaled (Normalizzazione su raw_var) e normalizzazione diretta su smooth
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         rng = global_range.get(("pm", pm_name))
-                        pm_vals["scaled"] = _to01(pm_vals.get("raw"), *rng) if rng else np.nan
+                        pm_vals["scaled"] = _to01(pm_vals.get("raw_var"), *rng) if rng else np.nan
+                        
+                        rng_sm = global_range.get(("pm_smooth", pm_name))
+                        pm_vals["smooth"] = _to01(pm_vals.get("smooth"), *rng_sm) if rng_sm else np.nan
 
     return all_task_metrics, global_range
 
@@ -835,132 +793,15 @@ def normalize_baseline_reference(
                     "baseline_norm": baseline_norm,
                 }
 
-    # 3. PM (Normalizzazione su RAW)
+    # 3. PM (Normalizzazione su 0.0 come per EEG)
     for pm_name in ('stress', 'attention'):
         rng = global_range_eeg.get(("pm", pm_name))
 
         stats = baseline_pm_stats.get(pm_name)
         raw_bl = stats.get(bl_center_key, 0.0) if isinstance(stats, dict) else 0.0
 
-        # Mappa il valore raw della baseline nello spazio [0, 1]
-        baseline_norm = _to01(raw_bl, *rng) if rng else np.nan
-
-        out["pm"][pm_name] = {
-            "baseline": float(raw_bl) if _valid(raw_bl) else 0.0,
-            "baseline_norm": baseline_norm,
-        }
-
-    return out
-    """
-    Costruisce un riferimento baseline comune nello stesso spazio [0,1] delle metriche.
-    Il campo 'baseline' contiene il valore grezzo originale (pre-variazione),
-    mentre 'baseline_norm' è il valore 0.0 (baseline nel dominio variazioni) 
-    normalizzato nel range globale [0,1].
-    """
-    global_range_eeg = global_ranges.get("eeg", {})
-    global_range_pm = global_ranges.get("pm", {})
-
-    bl_center_key = getattr(cst, 'BASELINE_CENTER_STAT', 'median')
-
-    def _valid(v):
-        return v is not None and not np.isnan(v)
-
-    def _get_range_key(metric_key, kind, name, ch):
-        if kind == "bp" and getattr(cst, "POOL_CHANNELS_BY_BAND", False):
-            return ("bp", name)
-        return (metric_key, kind, name, ch)
-
-    def _to01(v, vmin, vmax):
-        if not _valid(v):
-            return np.nan
-
-        match cst.NORM_TYPE:
-            case "minmax":
-                if abs(vmax - vmin) < 1e-12:
-                    return 0.5
-                return float(np.clip((float(v) - vmin) / (vmax - vmin), 0.0, 1.0))
-            case "center":
-                bound = max(abs(vmin), abs(vmax))
-                if bound < 1e-12:
-                    return 0.5
-                return float(np.clip((float(v) + bound) / (2 * bound), 0.0, 1.0))
-            case _:
-                raise ValueError(f"Unknown normalization: {cst.NORM_TYPE}")
-
-    out = {
-        "norm_type": cst.NORM_TYPE,
-        "bp": {},
-        "ratio": {},
-        "pm": {}
-    }
-
-    # 1. Bandpower
-    for metric_key, bands in bands_by_metric.items():
-        out["bp"].setdefault(metric_key, {})
-        for band in bands:
-            out["bp"][metric_key].setdefault(band, {})
-            for ch in ("T7", "T8", "avg"):
-                rng_key = _get_range_key(metric_key, "bp", band, ch)
-                rng = global_range_eeg.get(rng_key)
-
-                # Valore grezzo originale (per debug/info)
-                stats = baseline_bp_stats.get(ch, {}).get(band)
-                if isinstance(stats, dict):
-                    raw_bl = stats.get(bl_center_key, 0.0)
-                    raw_rng = [stats.get('min_val', np.nan), stats.get('max_val', np.nan)]
-                else:
-                    raw_bl = 0.0
-                    raw_rng = [np.nan, np.nan]
-
-                # In dominio variazioni, la baseline è 0.0
-                baseline_var = 0.0
-                baseline_norm = _to01(baseline_var, *rng) if rng else np.nan
-
-                out["bp"][metric_key][band][ch] = {
-                    "baseline": float(raw_bl) if _valid(raw_bl) else 0.0,
-                    "baseline_norm": baseline_norm,
-                }
-
-    # 2. Ratios
-    for metric_key, ratios in ratios_by_metric.items():
-        out["ratio"].setdefault(metric_key, {})
-        for ratio in ratios:
-            out["ratio"][metric_key].setdefault(ratio, {})
-            for ch in ("T7", "T8", "avg"):
-                rng = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, ch))
-
-                # Valore grezzo originale
-                stats = baseline_ratio_stats.get(ch, {}).get(ratio)
-                if isinstance(stats, dict):
-                    raw_bl = stats.get(bl_center_key, 0.0)
-                    raw_rng = [stats.get('min_val', np.nan), stats.get('max_val', np.nan)]
-                else:
-                    raw_bl = 0.0
-                    raw_rng = [np.nan, np.nan]
-
-                baseline_var = 0.0
-                baseline_norm = _to01(baseline_var, *rng) if rng else np.nan
-
-                out["ratio"][metric_key][ratio][ch] = {
-                    "baseline": float(raw_bl) if _valid(raw_bl) else 0.0,
-                    "baseline_norm": baseline_norm,
-                }
-
-    # 3. PM
-    for pm_name in ('stress', 'attention'):
-        rng = global_range_pm.get(pm_name)
-
-        # Valore grezzo originale
-        stats = baseline_pm_stats.get(pm_name)
-        if isinstance(stats, dict):
-            raw_bl = stats.get(bl_center_key, 0.0)
-            raw_rng = [stats.get('min_val', np.nan), stats.get('max_val', np.nan)]
-        else:
-            raw_bl = 0.0
-            raw_rng = [np.nan, np.nan]
-
-        baseline_var = 0.0
-        baseline_norm = _to01(baseline_var, *rng) if rng else np.nan
+        # PM usa variazioni (raw_var), quindi baseline_var = 0.0
+        baseline_norm = _to01(0.0, *rng) if rng else np.nan
 
         out["pm"][pm_name] = {
             "baseline": float(raw_bl) if _valid(raw_bl) else 0.0,
@@ -974,10 +815,6 @@ def compute_global_thresholds(all_task_metrics, baseline_ref=None):
     """
     Calcola le soglie globali per ogni metrica (banda/ratio) e canale (T7, T8, avg).
     Produce 4 punti di split per definire 4 livelli: Low, Normal, Moderate, High.
-
-    Se cst.CREATE_THRESHOLDS_WITH_BASELINE è True, il punto 'Low' viene forzato
-    al valore della mediana della baseline (normalizzata) e le restanti soglie
-    venogno calcolate sui valori superiori ad essa.
     """
     from collections import defaultdict
     from sklearn.cluster import KMeans
@@ -1025,32 +862,11 @@ def compute_global_thresholds(all_task_metrics, baseline_ref=None):
         "ratio": {}
     }
 
-    use_bl = getattr(cst, "CREATE_THRESHOLDS_WITH_BASELINE", False) and baseline_ref is not None
-
     for (kind, name, ch), values in data_pool.items():
         if len(values) < 4:  # Minimo campioni per avere senso
             continue
 
-        # Estrazione riferimento baseline se richiesto
-        bl_val = None
-        if use_bl:
-            # Cerchiamo il valore corretto nel dizionario nidificato
-            # baseline_ref[kind][metric_key][name][ch]['baseline_norm']
-            for m_key in baseline_ref.get(kind, {}):
-                possible_val = baseline_ref[kind][m_key].get(name, {}).get(ch, {}).get("baseline_norm")
-                if possible_val is not None:
-                    bl_val = float(possible_val)
-                    break
-
-        # Se usiamo la baseline, filtriamo i valori per il calcolo degli step successivi
         calc_values = values
-        use_bl_effective = False
-        if use_bl and bl_val is not None:
-            above_bl = [v for v in values if v > bl_val]
-            if len(above_bl) >= 3:
-                calc_values = above_bl
-                use_bl_effective = True
-
         arr = np.asarray(calc_values).reshape(-1, 1)
         unique_vals = np.unique(calc_values)
 
@@ -1058,20 +874,16 @@ def compute_global_thresholds(all_task_metrics, baseline_ref=None):
             continue
 
         split_points = []
-        # Calcoliamo 3 o 4 punti a seconda se abbiamo già il primo (baseline)
-        n_clusters = 3 if use_bl_effective else 4
-        percentiles = [33.3, 66.6, 100.0] if use_bl_effective else [12.5, 37.5, 62.5, 87.5]
+        n_clusters = 4
+        percentiles = [0.0, 33.33, 66.66, 100.0]
 
         if cst.THRESH_MODE == "kmeans":
             km = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
             km.fit(arr)
             split_points = np.sort(km.cluster_centers_.ravel()).tolist()
-        else:  # quartile/percentile
+        else:  # tertile/percentile
             pts = np.percentile(calc_values, percentiles)
             split_points = [float(p) for p in pts]
-
-        if use_bl_effective:
-            split_points = [bl_val] + split_points[:3]
 
         # Organizzazione risultati
         target_dict = thresholds[kind].setdefault(name, {})
@@ -1191,7 +1003,7 @@ def save_norm_global(save_path, name_task, t_metrics):
                     if not isinstance(pm_vals, dict):
                         continue
                     entry = {}
-                    for f in ('emo_scaled', 'smooth', 'scaled'):
+                    for f in ('emo_scaled', 'smooth', 'scaled', 'raw', 'raw_var'):
                         if f in pm_vals:
                             entry[f] = pm_vals[f]
                     if entry:

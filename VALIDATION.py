@@ -145,13 +145,7 @@ def _select_folder(title="Seleziona cartella soggetto"):
     return path or None
 
 
-def _select_file(title, filetypes=None):
-    root = tk.Tk(); root.withdraw()
-    root.attributes('-topmost', True)
-    ft = filetypes or [("CSV", "*.csv"), ("Tutti", "*.*")]
-    path = filedialog.askopenfilename(title=title, filetypes=ft)
-    root.destroy()
-    return path or None
+
 
 
 def _find(folder, filename):
@@ -205,11 +199,7 @@ def _resolve_results_session_dir(base_dir):
     return mapped if mapped and os.path.isdir(mapped) else base_dir
 
 
-def _resolve_records_session_dir(base_dir):
-    if 'RECORDS' in os.path.normpath(base_dir).lower().split(os.sep):
-        return base_dir
-    mapped = _swap_root_dir(base_dir, 'RESULTS', 'RECORDS')
-    return mapped if mapped and os.path.isdir(mapped) else base_dir
+
 
 
 def _find_inference_csv(base_dir, dataset_key, task):
@@ -1346,16 +1336,20 @@ def run_plot_ratio_by_task(base_dir, out_dir):
                            and not p.lower().endswith('_norm_global.csv')]
             if not matches:
                 continue
-            try:
-                df = pd.read_csv(matches[0])
-                col_name = _resolve_metric_column(df, cfg['column'])
-                if not col_name:
-                    continue
-                vals = pd.to_numeric(df[col_name], errors='coerce').dropna().values
-                if len(vals) > 0:
-                    collected[mk][task] = vals
-            except Exception:
-                pass
+            
+            all_vals = []
+            for m in matches:
+                try:
+                    df = pd.read_csv(m)
+                    col_name = _resolve_metric_column(df, cfg['column'])
+                    if col_name:
+                        vals = pd.to_numeric(df[col_name], errors='coerce').dropna().values
+                        all_vals.extend(vals)
+                except Exception:
+                    pass
+            
+            if all_vals:
+                collected[mk][task] = np.array(all_vals)
 
     if all(not d for d in collected.values()):
         print("  [WARN] Nessun dato ratio trovato.")
@@ -1427,7 +1421,9 @@ def run_plot_ratio_by_task(base_dir, out_dir):
     save_path = os.path.join(out_dir, 'ratio_metrics_by_task.png')
     fig.savefig(save_path, dpi=180, bbox_inches='tight')
     print(f"  Salvato: {save_path}")
-    plt.show()
+    if "--non-interactive" not in sys.argv:
+        plt.show()
+    plt.close(fig)
     return fig
 
 
@@ -1467,27 +1463,36 @@ def run_plot_bands_by_task(base_dir, out_dir):
             if not mcfg: continue
             
             fpath = _find_metric_norm(base_dir, task, mcfg['idx'], mcfg['fname'])
-            if not fpath:
+            fpaths = []
+            if fpath:
+                fpaths.append(fpath)
+            else:
                 pattern = os.path.join(search_root, 'ANALYSIS_RES', task, '**', f"*{mcfg['fname']}*_norm.csv")
                 matches = [p for p in glob.glob(pattern, recursive=True) if not p.lower().endswith('_norm_global.csv')]
-                if matches: fpath = matches[0]
+                if not matches:
+                    pattern2 = os.path.join(search_root, '**', f"*{mcfg['fname']}*_norm.csv")
+                    matches = [p for p in glob.glob(pattern2, recursive=True) if task in os.path.normpath(p).split(os.sep) and not p.lower().endswith('_norm_global.csv')]
+                fpaths.extend(matches)
             
-            if not fpath: continue
+            if not fpaths: continue
             
-            try:
-                df = pd.read_csv(fpath)
-                if m_key not in collected: collected[m_key] = {}
-                for ch in ['T7', 'T8']:
-                    if ch not in collected[m_key]: collected[m_key][ch] = {}
-                    for b in bands:
-                        if b not in collected[m_key][ch]: collected[m_key][ch][b] = {}
-                        col = f'band.{b}.{ch}'
-                        if col in df.columns:
-                            vals = pd.to_numeric(df[col], errors='coerce').dropna().values
-                            if len(vals) > 0:
-                                collected[m_key][ch][b][task] = vals
-            except Exception:
-                pass
+            for fp in fpaths:
+                try:
+                    df = pd.read_csv(fp)
+                    if m_key not in collected: collected[m_key] = {}
+                    for ch in ['T7', 'T8']:
+                        if ch not in collected[m_key]: collected[m_key][ch] = {}
+                        for b in bands:
+                            if b not in collected[m_key][ch]: collected[m_key][ch][b] = {}
+                            col = f'band.{b}.{ch}'
+                            if col in df.columns:
+                                vals = pd.to_numeric(df[col], errors='coerce').dropna().values
+                                if len(vals) > 0:
+                                    if task not in collected[m_key][ch][b]:
+                                        collected[m_key][ch][b][task] = []
+                                    collected[m_key][ch][b][task].extend(vals)
+                except Exception:
+                    pass
 
     if not collected:
         print("  [WARN] Nessun dato banda trovato.")
@@ -1545,8 +1550,109 @@ def run_plot_bands_by_task(base_dir, out_dir):
     save_path = os.path.join(out_dir, 'band_metrics_by_task.png')
     fig.savefig(save_path, dpi=180, bbox_inches='tight')
     print(f"  Salvato: {save_path}")
-    plt.show()
+    if "--non-interactive" not in sys.argv:
+        plt.show()
+    plt.close(fig)
     return fig
+
+
+# =============================================================================
+# WRAPPER METHODS & GLOBAL STATS
+# =============================================================================
+
+def run_band_and_ratio_task_comparison(base_dir, out_dir):
+    print("\n--- Esecuzione: Baseline vs Task & Plot Ratio/Bande ---")
+    run_baseline_vs_task(base_dir, out_dir)
+    run_plot_ratio_by_task(base_dir, out_dir)
+    run_plot_bands_by_task(base_dir, out_dir)
+
+
+def run_dataserie_comparison(base_dir, out_dir):
+    print("\n--- Esecuzione: Confronto Emotiv (Scaled/Raw) e Reti Neurali ---")
+    run_vs_emotiv_scaled(base_dir, out_dir)
+    run_vs_emotiv_raw(base_dir, out_dir)
+    run_vs_network(base_dir, out_dir)
+
+
+def run_global_aggregate_stats(base_dir):
+    results_session = _resolve_results_session_dir(base_dir)
+    if not results_session:
+        print("Impossibile risolvere RESULTS.")
+        return
+    results_root = os.path.dirname(results_session)
+    global_out_dir = _ensure_dir(os.path.join(results_root, 'GLOBAL_VALIDATION'))
+    print(f"\n=== CALCOLO STATISTICHE AGGREGATE (TUTTE LE SESSIONI) ===")
+    print(f"Cartella di output globale: {global_out_dir}")
+
+    print("\n--- Generazione Plot Globali (Band & Ratio) ---")
+    run_plot_ratio_by_task(results_root, global_out_dir)
+    run_plot_bands_by_task(results_root, global_out_dir)
+
+    print("\n--- Aggregazione Statistiche (CSV) ---")
+    csv_types = [
+        'statistical_comparison_results.csv',
+        'comparison_emotiv.csv',
+        'comparison_emotiv_raw.csv',
+        'comparison_network.csv'
+    ]
+
+    for csv_file in csv_types:
+        pattern = os.path.join(results_root, '**', 'VALIDATION', csv_file)
+        matches = glob.glob(pattern, recursive=True)
+        if not matches:
+            continue
+        
+        all_dfs = []
+        for m in matches:
+            try:
+                df = pd.read_csv(m)
+                if not df.empty:
+                    all_dfs.append(df)
+            except Exception:
+                pass
+        
+        if not all_dfs:
+            continue
+        
+        merged = pd.concat(all_dfs, ignore_index=True)
+        
+        group_cols = [c for c in merged.columns if merged[c].dtype == object and c not in ['spearman_interp', 'analysis']]
+        num_cols = [c for c in merged.columns if c not in group_cols and c not in ['spearman_interp', 'analysis']]
+        
+        agg_funcs = {}
+        for c in num_cols:
+            if c.startswith('p_'):
+                agg_funcs[c] = lambda x: (x < 0.05).mean() * 100
+            elif c in ['n_samples', 'n_eff']:
+                agg_funcs[c] = 'sum'
+            else:
+                agg_funcs[c] = ['mean', 'median']
+        
+        try:
+            grouped = merged.groupby(group_cols).agg(agg_funcs)
+            
+            new_cols = []
+            for c in grouped.columns:
+                if isinstance(c, tuple):
+                    if c[1] == '<lambda>':
+                        new_cols.append(f"{c[0]}_pct_sig_05")
+                    elif c[1] == 'sum':
+                        new_cols.append(f"{c[0]}_total")
+                    else:
+                        new_cols.append(f"{c[0]}_{c[1]}")
+                else:
+                    new_cols.append(c)
+            grouped.columns = new_cols
+            grouped = grouped.reset_index()
+            
+            n_subj = merged.groupby(group_cols).size().reset_index(name='N_sessions')
+            grouped = pd.merge(grouped, n_subj, on=group_cols)
+            
+            _save_csv(grouped, global_out_dir, f'global_{csv_file}')
+        except Exception as e:
+            print(f"  [Errore] aggregazione {csv_file}: {e}")
+
+    print(f"  [OK] Statistiche globali salvate in {global_out_dir}")
 
 
 # =============================================================================
@@ -1557,34 +1663,27 @@ def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","3","4","5","6","7","8","all","baseline","emotiv_scaled","emotiv_raw","network","plot","ratio_plot","bands_plot"],
+        choices=["1","2","3","4","all"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
 
     print("=" * 60)
-    print("  ANALISI STATISTICA -- SINGOLO SOGGETTO")
+    print("  ANALISI STATISTICA E VALIDAZIONE")
     print("=" * 60)
 
     mode_alias = {
-        "exit": "0", "all": "7", "baseline": "1",
-        "emotiv_scaled": "2", "emotiv_raw": "3",
-        "network": "4", "plot": "5", "ratio_plot": "6",
-        "bands_plot": "8",
+        "exit": "0"
     }
 
     while True:
         if not args.non_interactive:
             print("\nOperazioni disponibili:")
-            print("  1 -- Confronto baseline vs task")
-            print("  2 -- Confronto task vs Emotiv PM Scaled")
-            print("  3 -- Confronto task vs Emotiv PM Raw (norm 0-1)")
-            print("  4 -- Confronto task vs inferenza rete neurale")
-            print("  5 -- Visualizza curve di confronto")
-            print("  6 -- Plot metriche ratio per task")
-            print("  7 -- Esegui tutto (1->2->3->4)")
-            print("  8 -- Plot metriche bandpower per task")
+            print("  1 -- Analisi ed esplorazione base (Baseline vs Task + Plot Ratio/Bande)")
+            print("  2 -- Confronto validazione (Emotiv Scaled/Raw + Reti Neurali)")
+            print("  3 -- Visualizza curve di confronto")
+            print("  4 -- Calcola statistiche aggregate e plot su TUTTE le sessioni")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -1592,20 +1691,20 @@ def main():
             args.mode = None
         else:
             if args.non_interactive: break
-            scelta = input("Scegli operazione: ").strip().lower() or "5"
+            scelta = input("Scegli operazione: ").strip().lower() or "3"
 
         scelta = mode_alias.get(scelta, scelta)
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8'):
+        if scelta not in ('1', '2', '3', '4'):
             print("Scelta non valida."); continue
 
         # SELEZIONE CARTELLA DOPO LA MODALITA
         base_dir = args.base_dir
         if not base_dir:
-            print(f"\n[OPZIONE {scelta}] Seleziona la cartella del soggetto in RECORDS...")
-            base_dir = _select_folder("Seleziona cartella soggetto (RECORDS)")
+            print(f"\n[OPZIONE {scelta}] Seleziona la cartella di una sessione in RECORDS (es. RECORDS/Subject1)...")
+            base_dir = _select_folder("Seleziona cartella sessione (RECORDS)")
         
         if not base_dir:
             print("Selezione annullata, ritorno al menu."); continue
@@ -1615,23 +1714,15 @@ def main():
         print(f"  Analisi sessione : {os.path.basename(base_dir)}")
         print(f"  Cartella RESULTS : {results_session_dir}\n")
 
-        if   scelta == '1': run_baseline_vs_task(base_dir, out_dir)
-        elif scelta == '2': run_vs_emotiv_scaled(base_dir, out_dir)
-        elif scelta == '3': run_vs_emotiv_raw(base_dir, out_dir)
-        elif scelta == '4': run_vs_network(base_dir, out_dir)
-        elif scelta == '5':
+        if   scelta == '1': run_band_and_ratio_task_comparison(base_dir, out_dir)
+        elif scelta == '2': run_dataserie_comparison(base_dir, out_dir)
+        elif scelta == '3':
             if args.non_interactive:
-                print("  [SKIP] Opzione 5 non supportata in --non-interactive")
+                print("  [SKIP] Opzione 3 non supportata in --non-interactive")
             else:
                 run_plot_curve_comparison(base_dir)
-        elif scelta == '6': run_plot_ratio_by_task(base_dir, out_dir)
-        elif scelta == '7':
-            print("-- Esecuzione completa --")
-            run_baseline_vs_task(base_dir, out_dir)
-            run_vs_emotiv_scaled(base_dir, out_dir)
-            run_vs_emotiv_raw(base_dir, out_dir)
-            run_vs_network(base_dir, out_dir)
-        elif scelta == '8': run_plot_bands_by_task(base_dir, out_dir)
+        elif scelta == '4':
+            run_global_aggregate_stats(base_dir)
 
         if args.non_interactive:
             break

@@ -298,15 +298,40 @@ def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
     return filtered
 
 
-def sliding_window(data: np.ndarray) -> np.ndarray:
-    """data: (n_chan, n_samples) → (n_windows, 1, n_chan, WINDOW_SAMPLES)"""
+def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """
+    data: (n_chan, n_samples) → (n_windows, 1, n_chan, WINDOW_SAMPLES)
+    Ritorna anche una maschera booleana: True = finestra completa, False = paddato.
+    """
     windows, start = [], 0
     while start + WINDOW_SAMPLES <= data.shape[1]:
         windows.append(data[:, start:start + WINDOW_SAMPLES])
         start += STEP_SAMPLES
+
+    is_partial = []
+    for _ in windows:
+        is_partial.append(False)
+
+    # ── Frammento finale parziale ──────────────────────────────────────────────
+    if pad_last and start < data.shape[1]:
+        partial = data[:, start:]
+        n_pad   = WINDOW_SAMPLES - partial.shape[1]
+
+        # 'reflect' se ho abbastanza campioni, altrimenti replica l'ultimo ('edge')
+        mode   = 'reflect' if partial.shape[1] > 1 else 'edge'
+        padded = np.pad(partial, ((0, 0), (0, n_pad)), mode=mode)
+
+        windows.append(padded)
+        is_partial.append(True)
+
     if not windows:
-        return np.empty((0, 1, 2, WINDOW_SAMPLES), dtype=np.float32)
-    return np.array(windows)[:, np.newaxis, :, :]   # (W, 1, C, T)
+        empty_w    = np.empty((0, 1, 2, WINDOW_SAMPLES), dtype=np.float32)
+        empty_mask = np.empty((0,), dtype=bool)
+        return empty_w, empty_mask
+
+    arr  = np.array(windows, dtype=np.float32)[:, np.newaxis, :, :]
+    mask = np.array(is_partial, dtype=bool)
+    return arr, mask
 
 
 def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
@@ -989,12 +1014,30 @@ def save_inference_csv(results, eeg_path):
     if not results:
         return
 
-    # Ricaviamo il nome della registrazione dalla cartella eeg_path
-    # eeg_path è solitamente C:/.../RECORDS/Sub49_.../file.edf
-    record_name = os.path.basename(os.path.dirname(eeg_path))
+    # Ricaviamo la directory di base del file EEG
+    session_dir = os.path.dirname(eeg_path)
     
-    # Nuova destinazione: RESULTS/{nome_registrazione}/INFERENCE
-    base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+    # Sostituiamo RECORDS con RESULTS se presente nel path
+    norm_path = os.path.normpath(session_dir)
+    drive, tail = os.path.splitdrive(norm_path)
+    has_root = tail.startswith(os.sep)
+    parts = [p for p in tail.split(os.sep) if p]
+    
+    base_results_dir = None
+    for i, part in enumerate(parts):
+        if part.lower() == 'records':
+            parts[i] = 'RESULTS'
+            mapped_tail = os.path.join(*parts) if parts else ''
+            if has_root:
+                mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
+            base_results_dir = f"{drive}{mapped_tail}" if drive else mapped_tail
+            break
+            
+    if base_results_dir is None:
+        # Fallback
+        record_name = os.path.basename(session_dir)
+        base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+
     out_dir = os.path.join(base_results_dir, "INFERENCE")
     
     # Non puliamo la cartella: eventuali file con lo stesso nome verranno sovrascritti.
@@ -1264,7 +1307,7 @@ def main():
         )
 
         task_data = task['segment']
-        windows = sliding_window(task_data)
+        windows, mask = sliding_window(task_data)
 
         if len(windows) == 0:
             print("  [WARN] Nessuna finestra disponibile dopo il preprocessing. Task skippato.")

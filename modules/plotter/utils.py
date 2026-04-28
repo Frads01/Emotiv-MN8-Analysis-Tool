@@ -85,3 +85,54 @@ def _variation_unit_label(data_type='bp'):
             return f'Robust scale [+-{clip_val:.0f} IQR task]'
         return 'Robust scale (IQR units, task)'
     return 'Variation (% vs baseline)'
+
+
+def add_plot_tooltips(lines, unit='', t_global_start=None):
+    """
+    Abilita i tooltip interattivi per una lista di linee Matplotlib
+    usando mplcursors, se PLOT_TOOLTIPS è True.
+
+    Args:
+        lines: Lista di linee Matplotlib
+        unit: Unità di misura per il valore
+        t_global_start: Timestamp globale di inizio per convertire timestamp assoluti in relativi (MM:SS)
+    """
+    if not getattr(cst, 'PLOT_TOOLTIPS', True) or not lines:
+        return None
+
+    import mplcursors
+    cursor = mplcursors.cursor(lines, hover=True)
+
+    @cursor.connect("add")
+    def on_add(sel):
+        label = sel.artist.get_label()
+        t_abs = sel.target[0]  # Timestamp assoluto dall'asse X
+        v = sel.target[1]
+
+        # Formattazione unità di misura
+        unit_str = f" {unit}" if unit else ""
+
+        # Conversione timestamp in formato relativo MM:SS
+        if t_global_start is not None:
+            t_rel = t_abs - t_global_start
+            mins = int(t_rel // 60)
+            secs = int(t_rel % 60)
+            time_str = f"{mins:02d}:{secs:02d}"
+        else:
+            time_str = f"{t_abs:.1f}s"
+
+        sel.annotation.set_text(
+            f"{label}\nt: {time_str}\nval: {v:.2f}{unit_str}"
+        )
+
+    return cursor
+
+
+def _extend_step(x, y):
+    """Aggiunge un punto finale per stampare l'ultimo intervallo di ax.step."""
+    x = np.asarray(x)
+    y = np.asarray(y)
+    if len(x) < 2:
+        return x, y
+    dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
+    return np.append(x, x[-1] + dt), np.append(y, y[-1])

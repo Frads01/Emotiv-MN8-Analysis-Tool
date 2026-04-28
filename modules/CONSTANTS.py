@@ -123,7 +123,7 @@ METRICS_CONFIG = {
 
 # Filtri passa-banda
 BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 1.0     # Frequenza taglio filtro passa-alto (Hz)
+HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
 LOWPASS_FREQ_HZ = 30.0     # Frequenza taglio filtro passa-basso (Hz)
 NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
 
@@ -179,8 +179,8 @@ BASELINE_SCALE_STAT = 'iqr'
 # ---------------------------------------------------------------
 # Soglie Adattive
 #   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
-#   quartile: Calcola soglie usando quartili (Q25, Q50, Q75 per 4 livelli)
-THRESH_MODE = "quartile"
+#   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
+THRESH_MODE = "tertile"
 
 # ---------------------------------------------------------------
 # Normalizzazione 0 - 100
@@ -199,17 +199,17 @@ POOL_CHANNELS_BY_BAND = False
 INCLUDE_BASELINE = True
 
 # ---------------------------------------------------------------
-# Clipping outlier nel robust scaling (LEGACY)
-#   True:  clip 0-100 con percentuale
-#   False: nessun clip (valori estremi preservati)
-# Se True, usa la mediana della baseline come soglia 'Low' e calcola le altre di conseguenza.
-CREATE_THRESHOLDS_WITH_BASELINE = True
 
+# Clipping delle variazioni a 0.0 (baseline level)
+#   True:  clippa variazioni EEG e PM (raw_var) a 0.0; ignora WINSORIZE.
+#   False: nessun clip (valori negativi preservati)
 CLIP_DATA     = False
 
-# Winsorizzazione dei dati (limiti percentili globali)
-# Se True, CLIP_DATA viene ignorato.
-WINSORIZE      = False
+
+
+# Winsorizzazione delle variazioni (limiti percentili globali)
+# Se CLIP_DATA=True, WINSORIZE viene ignorato.
+WINSORIZE      = False if CLIP_DATA else False
 WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
@@ -256,6 +256,9 @@ PLOT_VARIATIONS = False
 
 # Plot analisi statistiche
 PLOT_CORRELATION = False
+
+# Abilita/disabilita tooltips interattivi nei grafici
+PLOT_TOOLTIPS = True
 
 # =============================================================================
 # ANALISI STATISTICA E SOGLIE

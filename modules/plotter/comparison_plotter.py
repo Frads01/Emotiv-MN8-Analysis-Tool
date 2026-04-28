@@ -3,6 +3,8 @@ from .utils import *
 import shutil
 import re
 
+from .utils import _extend_step
+
 
 class ComparisonPlotter:
     def __init__(self, save_dir=None, analysis_corr_dir=None, base_dir=None, reset_dir=False):
@@ -202,18 +204,16 @@ class ComparisonPlotter:
                 return None
 
             row = df_ref.iloc[0].to_dict()
-            return {
-                'tli': pd.to_numeric(row.get('ratio.load.tli.avg.baseline_norm'), errors='coerce'),
-                'bar': pd.to_numeric(row.get('ratio.stress.bar.avg.baseline_norm'), errors='coerce'),
-                'ei': pd.to_numeric(row.get('ratio.att.ei.avg.baseline_norm'), errors='coerce'),
-            }
+            # Carichiamo tutte le colonne che finiscono per .baseline_norm
+            return {k: pd.to_numeric(v, errors='coerce') for k, v in row.items() if k.endswith('.baseline_norm')}
         except Exception as e:
             print(f"[WARNING] Could not load baseline reference stats: {e}")
             return None
 
-    def _get_baseline_value(self, metric_key: str) -> float | None:
+    def _get_baseline_value(self, key: str) -> float | None:
+        """Recupera il valore di baseline per una data chiave (es. 'ratio.load.tli.avg.baseline_norm')."""
         baseline_ref = self._baseline_reference_stats or {}
-        value = baseline_ref.get(metric_key)
+        value = baseline_ref.get(key)
         if value is None or not np.isfinite(float(value)):
             return None
         return float(value)
@@ -246,7 +246,11 @@ class ComparisonPlotter:
         return df
 
     @staticmethod
-    def _plot_task_results_errors(ax, df, t_offset):
+    def _plot_task_results_errors(ax, df, t_global_start):
+        """
+        Visualizza gli errori dei task results come overlay.
+        Usa timestamp assoluti direttamente (onsetTime, responseTime).
+        """
         if df is None or df.empty:
             return
 
@@ -263,8 +267,12 @@ class ComparisonPlotter:
             if not np.isfinite(onset) or not np.isfinite(response):
                 continue
 
+            if t_global_start is not None:
+                onset -= t_global_start
+                response -= t_global_start
+
             color = 'blue' if is_timeout else 'red'
-            ax.axvspan(float(onset - t_offset), float(response - t_offset), alpha=0.1, color=color, zorder=0)
+            ax.axvspan(float(onset), float(response), alpha=0.1, color=color, zorder=0)
 
     def _resolve_analysis_corr_dir(self):
         if self.analysis_corr_dir and os.path.isdir(self.analysis_corr_dir):
@@ -309,8 +317,8 @@ class ComparisonPlotter:
     def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
-        Sincronizzazione tramite start_timestamp/start_timestamp_rel (algo_df) 
-        e timestamp/timestamp_rel (net_df).
+        Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
+        Label asse X in formato MM:SS calcolato tramite t_global_start.
         """
         import pandas as pd
         import matplotlib.pyplot as plt
@@ -321,7 +329,7 @@ class ComparisonPlotter:
         t_global_start = None
         task_name = "Task"
 
-        # 1. Caricamento EEG (algo_df) e sincronizzazione base
+        # 1. Caricamento EEG (algo_df) - usa start_timestamp assoluto
         for fpath in eeg_norm_global_files:
             try:
                 df = pd.read_csv(fpath)
@@ -348,12 +356,15 @@ class ComparisonPlotter:
 
             eeg_dfs[metric_key] = df
 
-            # Allineamento su start_timestamp/start_timestamp_rel
+            # Calcolo t_global_start per label MM:SS
             if t_global_start is None and 'start_timestamp_rel' in df.columns:
                 t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
 
             cur_t0 = pd.to_numeric(df['start_timestamp'], errors='coerce').min()
             cur_t1 = pd.to_numeric(df['start_timestamp'], errors='coerce').max()
+            if t_global_start is not None:
+                cur_t0 -= t_global_start
+                cur_t1 -= t_global_start
             if pd.notna(cur_t0) and (t0 is None or cur_t0 < t0):
                 t0 = cur_t0
             if pd.notna(cur_t1) and (t1 is None or cur_t1 > t1):
@@ -382,8 +393,10 @@ class ComparisonPlotter:
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
         def _time_formatter(val, pos):
-            mins = int(val // 60)
-            secs = int(val % 60)
+            # val è già relativo
+            rel_time = val
+            mins = int(rel_time // 60)
+            secs = int(rel_time % 60)
             return f"{mins:02d}:{secs:02d}"
 
         fig = None
@@ -403,9 +416,6 @@ class ComparisonPlotter:
             fig.clf()
             ax = fig.add_subplot(1, 1, 1)
 
-        task_start_rel = float(t0 - t_global_start)
-        task_end_rel = float(t1 - t_global_start)
-
         plotted = 0
         all_x = []
         ax_secondary = None
@@ -414,64 +424,87 @@ class ComparisonPlotter:
         discrete_levels_labels = ['Low', 'Normal', 'Moderate', 'High']
         last_discrete_thr = None
         last_m_key = None
-        
+
+        m_key_to_cat = {'tli': 'load', 'bar': 'stress', 'ei': 'att'}
+        lines_for_tooltips = []
+
         for m_key in ('tli', 'bar', 'ei'):
             metric_selection = selection.get(m_key, {})
             plot_network = bool(metric_selection.get('network', False))
             selected_bands = metric_selection.get('bands', [])
             selected_ratios = metric_selection.get('ratios', [])
             selected_pm_fields = metric_selection.get('pm_fields', [])
-            
+            cat = m_key_to_cat.get(m_key, m_key)
+
             # Recupero soglie per discretizzazione EEG
             cur_thr = None
             if m_key == 'tli': cur_thr = self._global_thresholds.get('ratio', {}).get('tli', {}).get('avg')
             elif m_key == 'bar': cur_thr = self._global_thresholds.get('ratio', {}).get('bar', {}).get('avg')
             elif m_key == 'ei': cur_thr = self._global_thresholds.get('ratio', {}).get('ei', {}).get('avg')
 
-            # EEG Ratios (start_timestamp_rel)
+            # EEG Ratios (usa start_timestamp assoluto)
             if selected_ratios and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
                 ratio_cols = [c for c in selected_ratios if c in df_m.columns]
-                if ratio_cols and 'start_timestamp_rel' in df_m.columns:
-                    eeg_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                if ratio_cols and 'start_timestamp' in df_m.columns:
+                    eeg_x = pd.to_numeric(df_m['start_timestamp'], errors='coerce').to_numpy(copy=True)
+                    if t_global_start is not None:
+                        eeg_x = eeg_x - t_global_start
                     for col in ratio_cols:
                         eeg_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(eeg_x) & np.isfinite(eeg_y)
                         if mask.any():
-                            y_vals = eeg_y[mask]
+                            # Suffix BL solo se NON semantico (proxy check su cur_thr)
+                            # Se cur_thr esiste, ComparisonPlotter di solito NON scala semantincamente 
+                            # a meno che non implementiamo la stessa logica di MetricPlotter.
+                            # Per ora, mostriamo BL sempre qui perché ComparisonPlotter usa scala 0-1.
                             
-                            # if plot_network and cur_thr:
-                            #     # Modalità DISCRETE: background continuo + foreground step
-                            #     ax.plot(eeg_x[mask], y_vals, linewidth=1.0, alpha=1, linestyle='--',
-                            #             label=f'EEG {col} (cont)')
-                            #     y_step = self._discretize_semantically(y_vals, cur_thr)
-                            #     ax.step(eeg_x[mask], y_step, where='post', linewidth=1.5,
-                            #             label=f'EEG {col} (step)')
-                            #     last_discrete_thr = cur_thr
-                            #     last_m_key = m_key
-                            # else:
-                            # Modalità CONTINUA standard
-                            ax.plot(eeg_x[mask], y_vals, linewidth=1.5, label=f'EEG {col}')
-                            
-                            all_x.append(eeg_x[mask]); plotted += 1
+                            parts = col.split('.')
+                            bl_val = None
+                            if len(parts) >= 3:
+                                bl_key = f"ratio.{cat}.{parts[1]}.{parts[2]}.baseline_norm"
+                                bl_val = self._get_baseline_value(bl_key)
 
-            # EEG Bands (start_timestamp_rel)
+                            bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
+                            line, = ax.plot(eeg_x[mask], eeg_y[mask], linewidth=1.5, label=f'EEG {col}{bl_suffix}')
+                            lines_for_tooltips.append(line)
+                            all_x.append(eeg_x[mask]); plotted += 1
+                            
+                            if bl_val is not None:
+                                ax.axhline(bl_val, color=line.get_color(), linestyle='--', linewidth=0.8, alpha=0.6)
+
+            # EEG Bands (usa start_timestamp assoluto)
             if selected_bands and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
-                if 'start_timestamp_rel' in df_m.columns:
-                    band_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                if 'start_timestamp' in df_m.columns:
+                    band_x = pd.to_numeric(df_m['start_timestamp'], errors='coerce').to_numpy(copy=True)
+                    if t_global_start is not None:
+                        band_x = band_x - t_global_start
                     for col in selected_bands:
                         if col not in df_m.columns: continue
                         band_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(band_x) & np.isfinite(band_y)
                         if mask.any():
-                            ax.plot(band_x[mask], band_y[mask], linewidth=1.0, alpha=0.8, label=f'EEG {col}')
-                            all_x.append(band_x[mask]); plotted += 1
+                            parts = col.split('.')
+                            bl_val = None
+                            if len(parts) >= 3:
+                                bl_key = f"bp.{cat}.{parts[1]}.{parts[2]}.baseline_norm"
+                                bl_val = self._get_baseline_value(bl_key)
 
-            # Emotiv PM (start_timestamp_rel)
+                            bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
+                            line, = ax.plot(band_x[mask], band_y[mask], linewidth=1.0, alpha=0.8, label=f'EEG {col}{bl_suffix}')
+                            lines_for_tooltips.append(line)
+                            all_x.append(band_x[mask]); plotted += 1
+                            
+                            if bl_val is not None:
+                                ax.axhline(bl_val, color=line.get_color(), linestyle=':', linewidth=0.8, alpha=0.6)
+
+            # Emotiv PM (usa start_timestamp assoluto)
             if selected_pm_fields and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
-                pm_x = pd.to_numeric(df_m['start_timestamp_rel'], errors='coerce').to_numpy()
+                pm_x = pd.to_numeric(df_m['start_timestamp'], errors='coerce').to_numpy(copy=True)
+                if t_global_start is not None:
+                    pm_x = pm_x - t_global_start
                 for col in selected_pm_fields:
                     if col not in df_m.columns: continue
                     pm_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
@@ -479,24 +512,40 @@ class ComparisonPlotter:
                     if mask.any():
                         if ax_secondary is None: ax_secondary = ax.twinx()
                         ax_secondary_mode = 'pm'
-                        ax_secondary.plot(pm_x[mask], pm_y[mask], linestyle='--', alpha=0.7, 
-                                         linewidth=1.0, label=f'PM {col}', color='darkgreen')
+
+                        bl_val = None
+                        if 'emo_scaled' not in col and 'smooth' not in col:
+                            pm_key = 'attention' if 'attention' in col else ('stress' if 'stress' in col else None)
+                            if pm_key:
+                                bl_key = f"pm.{pm_key}.baseline_norm"
+                                bl_val = self._get_baseline_value(bl_key)
+
+                        bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
+                        line, = ax_secondary.plot(pm_x[mask], pm_y[mask], linestyle='--', alpha=0.7, 
+                                         linewidth=1.0, label=f'PM {col}{bl_suffix}', color='darkgreen')
+
+                        if bl_val is not None:
+                            ax_secondary.axhline(bl_val, color='darkgreen', linestyle=':', linewidth=0.8, alpha=0.6)
+
+                        lines_for_tooltips.append(line)
                         all_x.append(pm_x[mask]); plotted += 1
 
-            # Neural Network (timestamp/timestamp_rel)
+            # Neural Network (usa timestamp assoluto)
             if plot_network:
                 ds_key = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
                 df_net = net_frames.get(ds_key)
                 if df_net is not None and not df_net.empty:
                     level_col = next((c for c in ('PREDICTION', 'LABEL') if c in df_net.columns), None)
-                    if level_col:
-                        net_x = pd.to_numeric(df_net['timestamp_rel'], errors='coerce') if 'timestamp_rel' in df_net.columns else \
-                                (pd.to_numeric(df_net.get('timestamp', df_net.get('timestamp')), errors='coerce') - t_global_start)
-                        
-                        xv = net_x.to_numpy(dtype=float)
-                        lv = df_net[level_col].astype(str).str.strip().to_numpy()
+                    if level_col and 'timestamp' in df_net.columns:
+                        net_x = pd.to_numeric(df_net['timestamp'], errors='coerce')
+                        if t_global_start is not None:
+                            net_x = net_x - t_global_start
+
+                        if net_x is not None:
+                            xv = net_x.to_numpy(dtype=float)
+                            lv = df_net[level_col].astype(str).str.strip().to_numpy()
                         if "baseline" in task_name.lower():
-                            range_mask = (xv >= task_start_rel) & (xv <= task_end_rel)
+                            range_mask = (xv >= t0) & (xv <= t1)
                             xv, lv = xv[range_mask], lv[range_mask]
 
                         if len(xv) > 0:
@@ -527,18 +576,16 @@ class ComparisonPlotter:
                             if xv_list:
                                 if ax_secondary is None: ax_secondary = ax.twinx()
                                 ax_secondary_mode = 'nn'
-                                ax_secondary.step(xv_list, yv_list, where='post', linewidth=1.0, alpha=0.5,
+                                xv_arr, yv_arr = _extend_step(np.array(xv_list), np.array(yv_list))
+                                line, = ax_secondary.step(xv_arr, yv_arr, where='post', linewidth=1.0, alpha=0.5,
                                                  color='black', label=f'TSCeption-{ds_key.upper()}')
+                                lines_for_tooltips.append(line)
                                 all_x.append(np.array(xv_list)); plotted += 1
-
-            # Baseline (Standard Scale)
-            if selected_bands or selected_ratios:
-                bl_y = self._get_baseline_value(m_key)
-                if bl_y is not None:
-                    ax.axhline(bl_y, color='#6a1b9a', linestyle='dotted', linewidth=1.2, alpha=0.9, label=f'Baseline {m_key.upper()}')
 
         if plotted == 0:
             print("[plotter] Nessuna curva selezionata o disponibile."); return
+
+        add_plot_tooltips(lines_for_tooltips, t_global_start=0)
 
         # Formattazione Assi
         if last_discrete_thr:

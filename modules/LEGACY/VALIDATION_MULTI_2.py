@@ -63,7 +63,7 @@ from modules import CONSTANTS as cst
 
 warnings.filterwarnings("ignore")
 
-RESULTS_ROOT = os.path.join(os.getcwd(), 'RESULTS')
+RESULTS_ROOT = os.path.join(os.getcwd(), '../../RESULTS')
 MULTI_OUT_DIR = os.path.join(RESULTS_ROOT, 'VALIDATION_MULTI')
 
 # =============================================================================
@@ -72,7 +72,7 @@ MULTI_OUT_DIR = os.path.join(RESULTS_ROOT, 'VALIDATION_MULTI')
 
 def _list_all_sessions():
     """Trova tutte le cartelle in RECORDS che iniziano per Sub."""
-    records_dir = os.path.join(os.getcwd(), 'RECORDS')
+    records_dir = os.path.join(os.getcwd(), '../../RECORDS')
     if not os.path.isdir(records_dir):
         return []
     valid_name = re.compile(r"^Sub\d+")

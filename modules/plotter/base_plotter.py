@@ -1,5 +1,5 @@
 from . import *
-from .utils import plot_line, _setup_ax, _variation_unit_label
+from .utils import plot_line, _setup_ax, _variation_unit_label, add_plot_tooltips
 
 
 class BasePlotter:
@@ -21,7 +21,7 @@ class BasePlotter:
         fig.canvas.manager.set_window_title(f"{task_name} PSD")
         plt.show()
 
-    def plot_bandpowers(self, results, task_name, bands_filter=None):
+    def plot_bandpowers(self, results, task_name, bands_filter=None, bl_stats=None):
         if not cst.PLOT_BANDPOWERS: return
         print("Plotting Bandpowers...")
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
@@ -33,17 +33,18 @@ class BasePlotter:
             for band in bands_filter:
                 if band in results[0]['bandpower'][ch]:
                     y = np.array([e['bandpower'][ch][band] for e in results])
-                    l = plot_line(ax, times, y, label=band)
+                    
+                    # Recupero BL info se disponibile
+                    l = plot_line(ax, times, y, label=f"{band}")
                     lines.append(l)
             _setup_ax(ax, f'{ch} Bandpowers', 'Power (µV²/Hz)')
-            mplcursors.cursor(lines, hover=True).connect("add", lambda sel: sel.annotation.set_text(
-                f"{sel.artist.get_label()}: {sel.target[1]:.2e}"))
+            add_plot_tooltips(lines, unit='µV²/Hz')
         fig.suptitle(f"{task_name} - Bandpowers")
         plt.tight_layout()
         fig.savefig(os.path.join(self.save_dir, f"bp_{task_name}.png"))
         plt.show()
 
-    def plot_ratios(self, results, task_name, ratios_filter=None):
+    def plot_ratios(self, results, task_name, ratios_filter=None, bl_stats=None):
         if not cst.PLOT_RATIO: return
         print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
@@ -61,12 +62,16 @@ class BasePlotter:
             if not is_avg_only:
                 for i, ch in enumerate(['T7', 'T8']):
                     y = np.array([e['ratios'][ratio][ch] for e in results])
-                    plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
+                    
+                    l = plot_line(axes[i], times, y, label=f'{ratio.upper()} {ch}',
                               color='tab:blue' if i == 0 else 'tab:orange')
                     _setup_ax(axes[i], f'{ch} - {ratio.upper()}', 'Ratio (linear)')
+                    add_plot_tooltips([l])
+            
             y_avg = np.array([e['ratios'][ratio]['avg'] for e in results])
-            plot_line(axes[-1], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red')
+            l_avg = plot_line(axes[-1], times, y_avg, label=f'{ratio.upper()} Avg', color='tab:red')
             _setup_ax(axes[-1], f'Average - {ratio.upper()}', 'Ratio (linear)')
+            add_plot_tooltips([l_avg])
             fig.suptitle(f"{task_name} - {ratio.upper()}")
             plt.tight_layout()
             fig.savefig(os.path.join(self.save_dir, f"ratio_{ratio}_{task_name}.png"))
@@ -105,6 +110,9 @@ class BasePlotter:
 
         # ---- Band Power Variations ----
         if bp_results:
+            # Assumiamo bl_stats sia un dizionario con 'bp' e 'ratio' keys o che sia passato direttamente il bp_stats
+            bp_bl = bl_stats.get('bp') if isinstance(bl_stats, dict) and 'bp' in bl_stats else bl_stats
+            
             if bands_filter is None:
                 bands_filter = list(cst.BANDS.keys())
             for ax, ch in zip(axes[plot_idx], ['T7', 'T8']):
@@ -113,19 +121,18 @@ class BasePlotter:
                     if band in bp_results[0]['bandpower'][ch]:
                         y = np.array([e['bandpower'][ch][band] for e in bp_results])
                         color = bp_colors[i % len(bp_colors)]
-                        l = plot_line(ax, times, y, label=band.upper(), color=color)
+                        
+                        l = plot_line(ax, times, y, label=f"{band.upper()}", color=color)
                         lines.append(l)
                 ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
                 _setup_ax(ax, f'{ch} — Band Power Variations', unit_bp)
-                if lines:
-                    cursor = mplcursors.cursor(lines, hover=True)
-                    cursor.connect("add", lambda sel: sel.annotation.set_text(
-                        f"{sel.artist.get_label()}\nt: {sel.target[0]:.1f}s\n"
-                        f"val: {sel.target[1]:.2f}"))
+                add_plot_tooltips(lines, unit='%')
             plot_idx += 1
 
         # ---- Ratio Variations ----
         if ratio_results:
+            rt_bl = bl_stats.get('ratio') if isinstance(bl_stats, dict) and 'ratio' in bl_stats else bl_stats
+
             if ratios_filter is None:
                 ratios_filter = list(ratio_results[0]['ratios'].keys())
 
@@ -139,7 +146,7 @@ class BasePlotter:
                     has_channel = ratio_results[0]['ratios'][ratio].get(ch) is not None
                     if has_channel:
                         y = np.array([e['ratios'][ratio][ch] for e in ratio_results])
-                        l = plot_line(ax, times, y, label=ratio.upper(), color=color)
+                        l = plot_line(ax, times, y, label=f"{ratio.upper()}", color=color)
                     else:
                         y = np.array([e['ratios'][ratio]['avg'] for e in ratio_results])
                         l = plot_line(ax, times, y, label=f'{ratio.upper()} (avg)',
@@ -148,11 +155,7 @@ class BasePlotter:
 
                 ax.axhline(0, color='gray', linestyle=':', alpha=0.5)
                 _setup_ax(ax, f'{ch} — Ratio Variations', unit_ratio)
-                if lines:
-                    cursor = mplcursors.cursor(lines, hover=True)
-                    cursor.connect("add", lambda sel: sel.annotation.set_text(
-                        f"{sel.artist.get_label()}\nt: {sel.target[0]:.1f}s\n"
-                        f"val: {sel.target[1]:.2f}"))
+                add_plot_tooltips(lines)
             plot_idx += 1
 
 
