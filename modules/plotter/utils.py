@@ -136,3 +136,73 @@ def _extend_step(x, y):
         return x, y
     dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
+
+def clip_data_series(series_data, target_type, baseline_norm=0.0):
+    """Clip sotto baseline e trasla a 0. baseline diventa il nuovo 0."""
+    if getattr(cst, "CLIP_DATA", False):
+        targets = getattr(cst, "CLIP_TARGETS", [])
+        if target_type in targets:
+            clipped = np.maximum(series_data, baseline_norm)
+            return clipped - baseline_norm  # shift: baseline → 0
+    return series_data
+
+def compute_thresholds_for_series(all_tasks_data, metric_key, col_name, baseline_norm=0.0):
+    values = []
+    for task_name, task_dict in all_tasks_data.items():
+        if not getattr(cst, "INCLUDE_BASELINE", True) and "baseline_" in task_name.lower():
+            continue
+        df = task_dict.get('metrics_map', {}).get(metric_key)
+        if df is not None and not df.empty and col_name in df.columns:
+            y = pd.to_numeric(df[col_name], errors='coerce').to_numpy()
+            y = y[np.isfinite(y)]
+            target_type = 'ratio' if col_name.startswith('ratio') else ('band' if col_name.startswith('band') else 'pm')
+            y = clip_data_series(y, target_type, baseline_norm=baseline_norm)
+            values.extend(y.tolist())
+
+    valid_data = np.asarray(values, dtype=float)
+    clip_active = getattr(cst, "CLIP_DATA", False)
+
+    if clip_active:
+        # low=0 per definizione (baseline shiftata), percentili solo sopra baseline
+        eps = np.finfo(float).eps * 1e3
+        above_baseline = valid_data[valid_data > eps]
+
+        if len(above_baseline) < 3:
+            return None
+
+        if getattr(cst, "THRESH_MODE", "tertile") == "kmeans":
+            from sklearn.cluster import KMeans
+            km = KMeans(n_clusters=4, random_state=42, n_init=10)
+            km.fit(above_baseline.reshape(-1, 1))
+            centers = np.sort(km.cluster_centers_.ravel()).tolist()
+            low, normal, moderate, high = centers[0], centers[1], centers[2], centers[3]
+        else:
+            low = 0
+            normal, moderate, high = np.percentile(above_baseline, [33.33, 66.66, 100.0])
+
+        return {
+            "low":      float(low),
+            "normal":   float(normal),
+            "moderate": float(moderate),
+            "high":     float(high),
+        }
+
+    else:
+        # CLIP_DATA=False: 4 soglie normali su tutta la distribuzione
+        if len(valid_data) < 4 or np.unique(valid_data).size < 3:
+            return None
+
+        if getattr(cst, "THRESH_MODE", "tertile") == "kmeans":
+            from sklearn.cluster import KMeans
+            km = KMeans(n_clusters=4, random_state=42, n_init=10)
+            km.fit(valid_data.reshape(-1, 1))
+            split_points = np.sort(km.cluster_centers_.ravel()).tolist()
+        else:
+            split_points = [float(p) for p in np.percentile(valid_data, [0.0, 33.33, 66.66, 100.0])]
+
+        return {
+            "low":      split_points[0],
+            "normal":   split_points[1],
+            "moderate": split_points[2],
+            "high":     split_points[3],
+        }

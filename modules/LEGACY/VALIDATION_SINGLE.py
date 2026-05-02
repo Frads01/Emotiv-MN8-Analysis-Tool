@@ -874,7 +874,7 @@ def _curve_metric_from_filename(filename):
     if 'load' in fname:
         return 'tli'
     if 'stress' in fname:
-        return 'bar'
+        return 'brt'
     if 'attention' in fname:
         return 'ei'
     return None
@@ -884,7 +884,7 @@ def _build_curve_selection_availability(task_payloads):
     availability = {
         task: {
             'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'brt': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
         }
         for task in ALL_TASKS_ORDERED
@@ -904,7 +904,7 @@ def _build_curve_selection_availability(task_payloads):
                         if str(c).lower().startswith(f'ratio.{metric_key}.')
                     ]
                     band_cols = [c for c in df_head.columns if str(c).startswith('band.')]
-                    pm_prefix = 'pm.stress.' if metric_key == 'bar' else ('pm.attention.' if metric_key == 'ei' else None)
+                    pm_prefix = 'pm.stress.' if metric_key == 'brt' else ('pm.attention.' if metric_key == 'ei' else None)
                     pm_cols = [
                         c for c in df_head.columns
                         if pm_prefix and str(c).lower().startswith(pm_prefix)
@@ -926,7 +926,7 @@ def _build_curve_selection_availability(task_payloads):
             if network_paths.get('stew'):
                 availability[task]['tli']['network'] = True
             if network_paths.get('sam40'):
-                availability[task]['bar']['network'] = True
+                availability[task]['brt']['network'] = True
 
 
     return availability
@@ -945,9 +945,9 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
         ),
         (
             'Stress',
-            'bar',
+            'brt',
             [
-                ('bar', 'network', 'Rete SAM40 (Stress)'),
+                ('brt', 'network', 'Rete SAM40 (Stress)'),
             ],
         ),
         (
@@ -1032,7 +1032,7 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
         selection = {
             task: {
                 'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-                'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+                'brt': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
                 'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             }
             for task in ALL_TASKS_ORDERED
@@ -1060,19 +1060,19 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
         return any(
             selection[task][mk]['network']
             for task in ALL_TASKS_ORDERED
-            for mk in ('tli', 'bar', 'ei')
+            for mk in ('tli', 'brt', 'ei')
         ) or any(
             len(selection[task][mk]['bands']) > 0
             for task in ALL_TASKS_ORDERED
-            for mk in ('tli', 'bar', 'ei')
+            for mk in ('tli', 'brt', 'ei')
         ) or any(
             len(selection[task][mk]['ratios']) > 0
             for task in ALL_TASKS_ORDERED
-            for mk in ('tli', 'bar', 'ei')
+            for mk in ('tli', 'brt', 'ei')
         ) or any(
             len(selection[task][mk]['pm_fields']) > 0
             for task in ALL_TASKS_ORDERED
-            for mk in ('tli', 'bar', 'ei')
+            for mk in ('tli', 'brt', 'ei')
         )
 
     def _emit_selection():
@@ -1275,17 +1275,17 @@ def run_plot_curve_comparison():
                  continue
              has_task_selection = any(
                  task_selection[mk][src]
-                 for mk in ('tli', 'bar', 'ei')
+                 for mk in ('tli', 'brt', 'ei')
                  for src in ('network',)
              ) or any(
                  len(task_selection[mk]['bands']) > 0
-                 for mk in ('tli', 'bar', 'ei')
+                 for mk in ('tli', 'brt', 'ei')
              ) or any(
                  len(task_selection[mk]['ratios']) > 0
-                 for mk in ('tli', 'bar', 'ei')
+                 for mk in ('tli', 'brt', 'ei')
              ) or any(
                  len(task_selection[mk]['pm_fields']) > 0
-                 for mk in ('tli', 'bar', 'ei')
+                 for mk in ('tli', 'brt', 'ei')
              )
              if has_task_selection:
                  selected_payloads.append((task, eeg_files, network_paths, task_selection))
@@ -1311,7 +1311,7 @@ def run_plot_curve_comparison():
 
 def run_plot_ratio_by_task(base_dir, out_dir):
     """
-    Per ogni metrica ratio (TLI, EI, BAR) genera un subplot violin + boxplot
+    Per ogni metrica ratio (TLI, EI, BRT) genera un subplot violin + boxplot
     che confronta la distribuzione delle epoche normalizzate nei vari task.
     Legge i file *_norm.csv dalle sotto-cartelle metriche di ogni task
     (struttura: ANALYSIS_RES/<task>/<idx>_<fname>/<idx>_<task>_<fname>_norm.csv).

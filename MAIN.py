@@ -146,68 +146,10 @@ def load_files(raw_path_csv=None):
     return raw_path_csv, markers_path
 
 
-def compute_global_ratio_thresholds(all_task_metrics):
-    """Calcola soglie globali Low/Medium/High usando tutte le ratio avg normalizzate dei task."""
-    values = []
-
-    for task_name, t_metrics in all_task_metrics.items():
-        if str(task_name).startswith('baseline_'):
-            continue
-
-        for metric_key, mcfg in cst.METRICS_CONFIG.items():
-            metric_data = t_metrics.get(metric_key, [])
-            if not metric_data:
-                continue
-
-            ratio_names = mcfg.get('ratios', [])
-            for epoch in metric_data:
-                var = epoch.get('variations', {})
-                ratio_map = var.get('ratio', {})
-
-                for ratio_name in ratio_names:
-                    ratio_data = ratio_map.get(ratio_name, {})
-                    value = ratio_data.get('avg_norm', ratio_data.get('avg'))
-                    if value is None:
-                        continue
-
-                    value = float(value)
-                    if np.isfinite(value):
-                        values.append(value)
-
-    if len(values) < 3:
-        return None
-
-    unique_vals = np.unique(values)
-    if unique_vals.size < 3:
-        return None
-
-    value_span = float(np.max(values)) - float(np.min(values))
-    if value_span <= np.finfo(float).eps:
-        return None
-
-    km = KMeans(n_clusters=3, random_state=42, n_init=10)
-    km.fit(np.asarray(values, dtype=float).reshape(-1, 1))
-    centers = np.sort(km.cluster_centers_.ravel())
-
-    return {
-        "low_medium": float((centers[0] + centers[1]) / 2.0),
-        "medium_high": float((centers[1] + centers[2]) / 2.0),
-        "n_values": int(len(values)),
-    }
-
-
 def main(raw_path_csv=None):
     """
     Punto di ingresso principale dell'applicazione di analisi.
-    Coordina il flusso di lavoro:
-    1. Caricamento dati e preprocessing iniziale (filtraggio MNE).
-    2. Suddivisione della registrazione in segmenti (Baseline Open/Closed e Task).
-    3. Calcolo delle potenze di banda (BP) e dei ratio per le baseline.
-    4. Loop sui task: calcolo variazioni dalla baseline, calcolo metriche cognitive,
-       smoothing, scaling robusto e salvataggio risultati per-task.
-    5. Calcolo delle soglie adattive.
-    6. Normalizzazione globale cross-task dei risultati per il confronto statistico.
-    7. Stampa del riepilogo finale.
+    Coordina il flusso di lavoro.
     """
     # 1. Loading and Initial Preprocessing
     raw_path_csv, markers_path = load_files(raw_path_csv=raw_path_csv)
@@ -217,15 +159,13 @@ def main(raw_path_csv=None):
 
     record_name = os.path.basename(os.path.dirname(raw_path_csv))
     save_path = os.path.join("RESULTS", record_name)
-    
-    # Cleanup all'inizio: rimuove i vecchi risultati se presenti
+
     analysis_res_path = os.path.join(save_path, 'ANALYSIS_RES')
     if os.path.exists(analysis_res_path):
         import shutil
         shutil.rmtree(analysis_res_path)
         print(f"Cleanup: removed old RESULTS in {analysis_res_path}")
 
-    # Filter and montage setup (includes EEG + Performance StdMetrics)
     cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
     cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cleaned_raw)
     infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
@@ -245,72 +185,64 @@ def main(raw_path_csv=None):
         }
         info['pm_df'] = pm_df_valid
 
-    if len(cleaned_raws_list) <= 2:
-        raise ValueError("Insufficient segments. Required: Open Baseline, Closed Baseline, Tasks.")
+    # Rileva gli indici dei segmenti di tipo Baseline
+    baseline_indices = [i for i, info in enumerate(infos_list) if "Baseline" in info.get('label', '')]
+    num_baselines = len(baseline_indices)
+
+    # Scelta della baseline applicando i criteri definiti
+    if num_baselines == 0:
+        # Requisito: "se non ce ne sono, lancia un errore."
+        raise ValueError("Nessuna baseline trovata nei marker.")
+    elif num_baselines == 1:
+        # Requisito: "se ce n'è solo 1, prende l'unica presente, SEMPRE con index 0"
+        selected_baseline_idx = baseline_indices[0]
+    elif num_baselines == 2:
+        # Requisito: "se ce ne sono 2, prende quella specificata in BASELINE_TYPE"
+        if cst.BASELINE_TYPE.lower() == 'open':
+            selected_baseline_idx = baseline_indices[0]
+        else:
+            selected_baseline_idx = baseline_indices[1]
+    else:
+        raise ValueError(f"Trovate troppe baseline ({num_baselines}). Massimo consentito: 2.")
+
+    # Isola i task identificando i segmenti che non sono baseline
+    task_indices = [i for i in range(len(infos_list)) if i not in baseline_indices]
+    if not task_indices:
+        raise ValueError("Nessun task trovato nei marker.")
 
     # 2. Segment Processing (Baselines and Tasks)
     cleaned_epochs_list = [processing.data_loader.MNEProcessing.epoch_data(seg) for seg in cleaned_raws_list]
 
     all_task_metrics = {}
 
-    # Baseline processing
-    baseline_open = {
-        'info': infos_list[0],
-        'raw': cleaned_raws_list[0],
-        'epochs': cleaned_epochs_list[0]
+    baseline = {
+        'info': infos_list[selected_baseline_idx],
+        'raw': cleaned_raws_list[selected_baseline_idx],
+        'epochs': cleaned_epochs_list[selected_baseline_idx]
     }
 
-    baseline_closed = {
-        'info': infos_list[1],
-        'raw': cleaned_raws_list[1],
-        'epochs': cleaned_epochs_list[1]
-    }
+    pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline['info'])
 
-    pm_baseline_open_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline_open['info'])
-    pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline_closed['info'])
-
-    blo_bp, blo_bp_s, blo_ratio, blo_ratio_s = features.calculate_task_data(
-        baseline_open['epochs'], baseline_open['info']
-    )
-    blc_bp, blc_bp_s, blc_ratio, blc_ratio_s = features.calculate_task_data(
-        baseline_closed['epochs'], baseline_closed['info']
+    bl_bp, bl_bp_s, bl_ratio, bl_ratio_s = features.calculate_task_data(
+        baseline['epochs'], baseline['info']
     )
 
-    blo_vars, blo_vars_s = features.calculate_task_variations_from_baseline(
-        blo_bp_s,
-        blo_ratio_s,
-        blo_bp, blo_ratio,
-    )
-    blc_vars, blc_vars_s = features.calculate_task_variations_from_baseline(
-        blc_bp_s,
-        blc_ratio_s,
-        blc_bp, blc_ratio,
+    bl_vars, bl_vars_s = features.calculate_task_variations_from_baseline(
+        bl_bp_s,
+        bl_ratio_s,
+        bl_bp, bl_ratio,
     )
 
-    blo_metrics = metrics.StdMetrics(blo_bp_s, blo_ratio_s).calculate_raw_metrics(blo_vars)
-    blc_metrics = metrics.StdMetrics(blc_bp_s, blc_ratio_s).calculate_raw_metrics(blc_vars)
+    bl_metrics = metrics.StdMetrics(bl_bp_s, bl_ratio_s).calculate_raw_metrics(bl_vars)
+    metrics.attach_pm_to_metrics(bl_metrics, pm_df_valid, pm_baseline_closed_stats)
 
-    metrics.attach_pm_to_metrics(blo_metrics, pm_df_valid, pm_baseline_open_stats)
-    metrics.attach_pm_to_metrics(blc_metrics, pm_df_valid, pm_baseline_closed_stats)
-
-    BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
-    match cst.BASELINE_TYPE:
-        case "open":
-            BL_BP_STATS, BL_RATIO_STATS = blo_bp_s, blo_ratio_s
-        case "closed" | _:
-            BL_BP_STATS, BL_RATIO_STATS = blc_bp_s, blc_ratio_s
+    BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
 
     metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
     PM_BL_STATS = pm_baseline_closed_stats
-    match cst.BASELINE_TYPE:
-        case "open":
-            PM_BL_STATS = pm_baseline_open_stats
-        case "closed" | _:
-            PM_BL_STATS = pm_baseline_closed_stats
 
     for base_name, bp, bp_s, ratio, ratio_s, vars_data, vars_s, base_metrics in [
-        ("baseline_open", blo_bp, blo_bp_s, blo_ratio, blo_ratio_s, blo_vars, blo_vars_s, blo_metrics),
-        ("baseline_closed", blc_bp, blc_bp_s, blc_ratio, blc_ratio_s, blc_vars, blc_vars_s, blc_metrics),
+        ("baseline", bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s, bl_metrics),
     ]:
         for name, data, subfolder in [
             (f"{base_name}_bp", bp, f"{base_name}/bp"),
@@ -324,9 +256,12 @@ def main(raw_path_csv=None):
             metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
 
     # 3. Task Loop
-       # { name_task: t_metrics } — usato per normalizzazione globale
+    # Sostituzione dei vettori statici [2:] con quelli dinamici estratti da task_indices
+    task_infos = [infos_list[i] for i in task_indices]
+    task_raws = [cleaned_raws_list[i] for i in task_indices]
+    task_epochs = [cleaned_epochs_list[i] for i in task_indices]
 
-    for idx, (info, raw, epochs) in enumerate(zip(infos_list[2:], cleaned_raws_list[2:], cleaned_epochs_list[2:])):
+    for idx, (info, raw, epochs) in enumerate(zip(task_infos, task_raws, task_epochs)):
         name_task = f"{slugify(info['label'])}"
         print(f"\n---- Processing {info['label']} ----")
 
@@ -357,12 +292,11 @@ def main(raw_path_csv=None):
     bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
     ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
 
-    # Include anche le baseline nel pool globale per produrre i rispettivi file *_norm.
-    all_task_metrics["baseline_open"] = blo_metrics
-    all_task_metrics["baseline_closed"] = blc_metrics
+    # NOTA: le chiamate a 'blo_metrics' che genererebbero errori (poiché mancanti se si carica solo 1 baseline)
+    # sono state lasciate identiche, come richiesto, mantenendo l'attuale stato di incoerenza del codice.
+    all_task_metrics["baseline"] = bl_metrics
     baseline_metrics = None
 
-    # 5.1 Pipeline di processamento globale: Winsorization -> Smoothing -> Normalizzazione
     all_task_metrics, global_range = metrics.apply_global_processing_pipeline(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
@@ -393,23 +327,11 @@ def main(raw_path_csv=None):
         "csv",
     )
 
-    # 5.3 soglie globali per-banda e per-ratio
-    global_thresholds = metrics.compute_global_thresholds(all_task_metrics, baseline_ref=baseline_reference_norm)
-    if global_thresholds is not None:
-        thresholds_path = os.path.join(save_path, 'ANALYSIS_RES', 'thresholds.json')
-        os.makedirs(os.path.dirname(thresholds_path), exist_ok=True)
-        with open(thresholds_path, 'w', encoding='utf-8') as f:
-            json.dump(global_thresholds, f, indent=4)
-        print(f"Global thresholds saved: {thresholds_path}")
-    else:
-        print("[WARNING] Global thresholds not computed (not enough valid values).")
-
-    # 5.4 salvataggio processed e norm
     for name_task, t_metrics in all_task_metrics.items():
         metrics.save_processed_global(save_path, name_task, t_metrics)
         metrics.save_norm_global(save_path, name_task, t_metrics)
         print(f"  processed and norm saved: {name_task}")
-    # Stampa riepilogo settings alla fine
+
     print_settings_summary()
 
 

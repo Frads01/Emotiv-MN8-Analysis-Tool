@@ -400,7 +400,7 @@ class TestEegMetricsPipelineIntegrity(unittest.TestCase):
                     "tli": {"T7": 5.0, "T8": 9.0, "avg": 6.0},
                     "btr": {"T7": 0.5, "T8": 0.5, "avg": 0.5},
                     "ei": {"T7": 1.0, "T8": 1.0, "avg": 1.0},
-                    "bar": {"T7": 1.0, "T8": 1.0, "avg": 1.0},
+                    "brt": {"T7": 1.0, "T8": 1.0, "avg": 1.0},
                     "aa": {"T7": 0.0, "T8": 0.0, "avg": 0.0},
                 },
             }
@@ -497,7 +497,7 @@ class TestEegMetricsPipelineIntegrity(unittest.TestCase):
         self.assertAlmostEqual(out["load"][0]["variations"]["bp"]["theta"]["T7"], 4.0)
         # Ratio Att: 0.75 (avg orig) + 1.0 (smooth) + 2.0 (clip) = 3.75
         self.assertAlmostEqual(out["att"][0]["variations"]["ratio"]["ei"]["avg"], 3.75)
-        # Ratio Stress: 1.0 (T8 bar orig) + 1.0 (smooth) + 2.0 (clip) = 4.0
+        # Ratio Stress: 1.0 (T8 brt orig) + 1.0 (smooth) + 2.0 (clip) = 4.0
         self.assertAlmostEqual(out["stress"][0]["variations"]["ratio"]["bar"]["T8"], 4.0)
 
 

@@ -1,8 +1,5 @@
 from . import *
-from .utils import add_plot_tooltips, _extend_step
-import shutil
-from typing import cast
-from matplotlib.axes import Axes
+from .utils import add_plot_tooltips, _extend_step, clip_data_series, compute_thresholds_for_series
 import modules.CONSTANTS as cst
 import numpy as np
 import pandas as pd
@@ -35,52 +32,45 @@ class MetricPlotter:
                 
         return records_session_dir
 
-    def __init__(self, save_dir=None, base_dir=None, reset_dir=False):
+    def __init__(self, save_dir=None, base_dir=None, reset_dir=False, all_tasks_data=None):
         self.base_dir = base_dir
         self.plots_root = 'PLOTS'
-        if base_dir:
-            res_base = self._resolve_results_session_dir(base_dir) or base_dir
+        res_base = self._resolve_results_session_dir(base_dir) or base_dir if base_dir else None
+        if res_base:
             self.plots_root = os.path.join(res_base, 'PLOTS')
         
         self.save_dir = save_dir or os.path.join(self.plots_root, 'metric_plots')
         os.makedirs(self.save_dir, exist_ok=True)
+        self.all_tasks_data = all_tasks_data or {}
         
-        res_base = self._resolve_results_session_dir(base_dir) or base_dir
-        thr_p = os.path.join(res_base, 'ANALYSIS_RES', 'thresholds.json')
-        self._global_thresholds = None
-        if os.path.isfile(thr_p):
-            try:
-                with open(thr_p, 'r') as f:
-                    self._global_thresholds = json.load(f)
-            except:
-                pass
-            
-        bs_p = os.path.join(res_base, 'ANALYSIS_RES', 'baseline_reference', 'baseline_reference_norm.json')
         self._baseline_stats = None
-        if os.path.isfile(bs_p):
-            try:
-                with open(bs_p, 'r') as f:
-                    self._baseline_stats = json.load(f)
-            except:
-                pass
+        if res_base:
+            bs_p = os.path.join(res_base, 'ANALYSIS_RES', 'baseline_reference', 'baseline_reference_norm.json')
+            if os.path.isfile(bs_p):
+                try:
+                    with open(bs_p, 'r') as f:
+                        self._baseline_stats = json.load(f)
+                except:
+                    pass
 
     def _scale_semantically(self, values, thresholds):
-        """Mappa i valori reali in uno spazio semantico equidistante [0..1] per N soglie."""
         if not thresholds or not isinstance(thresholds, dict):
             return values
-            
-        items = sorted([(k, float(v)) for k, v in thresholds.items()], key=lambda x: x[1])
-        if not items:
-            return values
-            
-        xp = [it[1] for it in items]
-        fp = np.linspace(0.0, 1.0, len(items))
-        return np.interp(values, xp, fp)
 
-    def _get_band_thresholds(self, band_name, channel='avg'):
-        if not self._global_thresholds:
-            return None
-        return self._global_thresholds.get('bp', {}).get(band_name, {}).get(channel)
+        items = sorted(thresholds.items(), key=lambda x: x[1])
+        xp = [float(v) for _, v in items]
+        fp = np.linspace(0.0, 1.0, len(items))
+
+        # Dedup epsilon per evitare divisione per zero
+        eps = np.finfo(float).eps * 1e6
+
+        for i in range(1, len(xp)):
+            if xp[i] <= xp[i - 1]:
+                xp[i] = xp[i - 1] + eps
+
+        from scipy.interpolate import interp1d
+        f = interp1d(xp, fp, bounds_error=False, fill_value=(0.0, 1.0))
+        return f(values)
 
     def _metric_display_name(self, metric_type: str) -> str:
         mapping = {
@@ -93,40 +83,57 @@ class MetricPlotter:
     def _plot_ratio_variations(self, ax, df, x, cfg, metric_type='', y_range=None, t_global_start=None):
         ratios = cfg.get('ratios', [])
         mode = y_range or cst.Y_PLOT_RANGE
-
-        thr = None
-        if self._global_thresholds and ratios:
-            thr = self._global_thresholds.get('ratio', {}).get(ratios[0], {}).get('avg')
-
-        use_sem = (mode in ("threshold", "discrete") and thr)
         colors = ['seagreen', 'deepskyblue', 'coral', 'dodgerblue']
+        thr = None
 
         for i, ratio in enumerate(ratios):
             main_lines = []
             col = f"ratio.{ratio}.avg"
-
-            # Recupero baseline solo per AVG
             bl_val = (self._baseline_stats or {}).get('ratio', {}).get(metric_type, {}).get(ratio, {}).get('avg', {}).get('baseline_norm')
-            bl_suffix = f" (BL: {bl_val:.2f})" if (not use_sem and bl_val is not None) else ""
 
             if col in df.columns:
                 y = df[col].to_numpy()
-                if use_sem:
+                
+                # 1. CLIP + SHIFT
+                y = clip_data_series(y, 'ratio', baseline_norm=bl_val if bl_val is not None else 0.0)
+                
+                # 2. THRESHOLD
+                thr = None
+                if mode in ("threshold", "discrete"):
+                    thr = compute_thresholds_for_series(
+                        self.all_tasks_data, metric_type, col,
+                        baseline_norm=bl_val if bl_val is not None else 0.0
+                    )
+
+                # 3. SCALING SEMANTICO
+                if thr:
                     y = self._scale_semantically(y, thr)
-                if mode == "discrete":
+
+                # 4. BASELINE LINE
+                if bl_val is not None:
+                    clip_active = (
+                            getattr(cst, "CLIP_DATA", False)
+                            and 'ratio' in getattr(cst, "CLIP_TARGETS", [])
+                    )
+
+                    if thr:
+                        bl_input = 0.0 if clip_active else (bl_val if bl_val is not None else 0.0)
+                        bl_scaled = self._scale_semantically(np.array([bl_input]), thr)[0]
+                    else:
+                        bl_scaled = 0.0 if clip_active else (bl_val if bl_val is not None else 0.0)
+                    ax.axhline(bl_scaled, color=colors[i%4], linestyle='--', linewidth=1.0, alpha=0.7)
+
+                # 5. PLOT
+                if mode == "discrete" and thr:
                     x_ext, y_ext = _extend_step(np.asarray(x), y)
-                    l = ax.step(x_ext, y_ext, where='post', label=f"AVG {ratio.upper()}{bl_suffix}", color=colors[i%4])[0]
+                    l = ax.step(x_ext, y_ext, where='post', label=f"AVG {ratio.upper()}", color=colors[i%4])[0]
                 else:
-                    l = ax.plot(x, y, label=f"AVG {ratio.upper()}{bl_suffix}", color=colors[i%4], linewidth=1.5)[0]
+                    l = ax.plot(x, y, label=f"AVG {ratio.upper()}", color=colors[i%4], linewidth=1.5)[0]
                 main_lines.append(l)
 
-                # Linea orizzontale solo per AVG
-                if not use_sem and bl_val is not None:
-                    ax.axhline(bl_val, color=colors[i%4], linestyle=':', linewidth=0.8, alpha=0.4)
-
             add_plot_tooltips(main_lines, t_global_start=0)
-        
-        if use_sem:
+
+        if thr:
             it = sorted(thr.items(), key=lambda x: x[1])
             ticks = np.linspace(0.0, 1.0, len(it))
             ax.set_yticks(ticks)
@@ -137,44 +144,136 @@ class MetricPlotter:
         else:
             ax.set_yticks(np.linspace(0.0, 1.0, 6))
             ax.set_ylabel(self.Y_LABEL)
-            
+
         ax.set_ylim(-0.1, 1.1)
         ax.legend(loc='upper right', fontsize='x-small', ncol=2)
 
-    def _plot_band_variations(self, ax, df, x, cfg, metric_type='', y_range=None, t_global_start=None):
+
+    def _plot_band_variations(self, ax, df, x, cfg, metric_type='', y_range=None, t_global_start=None, band_name=None, show_avg=False):
         bands = cfg.get('bands', [])
+        if band_name:
+            bands = [band_name]
         mode = y_range or cst.Y_PLOT_RANGE
         colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71']
+        thr = None
 
         for i, band in enumerate(bands):
             lines = []
-            thr = self._get_band_thresholds(band)
-            use_sem = (mode in ("threshold", "discrete") and thr)
-            for j, ch in enumerate(['T7', 'T8']):
-                col = f"band.{band}.{ch}"
-                if col in df.columns:
-                    y = df[col].to_numpy()
-                    if use_sem:
-                        y = self._scale_semantically(y, thr)
-                    l = ax.plot(x, y,
-                            label=f"{band.upper()} {ch}",
-                            color=colors[(i*2+j)%4],
-                            alpha=0.7)[0]
-                    lines.append(l)
-            add_plot_tooltips(lines, t_global_start=0)
-            
-            if use_sem:
-                it = sorted(thr.items(), key=lambda x: x[1])
-                ticks = np.linspace(0.0, 1.0, len(it))
-                ax.set_yticks(ticks)
-                ax.set_yticklabels([f'{k.capitalize()}' for k, _ in it], fontsize=8)
-                ax.set_ylabel("")
-                for v in ticks:
-                    ax.axhline(v, color='gray', linestyle='--', linewidth=0.5, alpha=0.3)
+            avg_col = f"band.{band}.avg"
+            bl_avg = (self._baseline_stats or {}).get('bp', {}).get(metric_type, {}).get(band, {}).get('avg', {}).get('baseline_norm')
+
+            if show_avg and avg_col in df.columns:
+                y_avg = df[avg_col].to_numpy()
+
+                # 1. CLIP + SHIFT
+                y_avg = clip_data_series(y_avg, 'band', baseline_norm=bl_avg if bl_avg is not None else 0.0)
+
+                # 2. THRESHOLD
+                thr = None
+                if mode in ("threshold", "discrete"):
+                    thr = compute_thresholds_for_series(
+                        self.all_tasks_data, metric_type, avg_col,
+                        baseline_norm=bl_avg if bl_avg is not None else 0.0
+                    )
+
+                # 3. SCALING SEMANTICO
+                if thr:
+                    y_avg = self._scale_semantically(y_avg, thr)
+
+                # 4. BACKGROUND T7/T8
+                for j, ch in enumerate(['T7', 'T8']):
+                    col = f"band.{band}.{ch}"
+                    if col in df.columns:
+                        y = df[col].to_numpy()
+                        bl_val = (self._baseline_stats or {}).get('bp', {}).get(metric_type, {}).get(band, {}).get(ch, {}).get('baseline_norm')
+
+                        y = clip_data_series(y, 'band', baseline_norm=bl_val if bl_val is not None else 0.0)
+                        if thr:
+                            y = self._scale_semantically(y, thr)
+
+                        l = ax.plot(x, y, label=f"{band.upper()} {ch}", color=colors[(i*2+j)%4], alpha=0.3, linewidth=1.0)[0]
+                        lines.append(l)
+
+                # 5. BASELINE LINE (AVG)
+                if bl_avg is not None:
+                    clip_active = (
+                            getattr(cst, "CLIP_DATA", False)
+                            and 'band' in getattr(cst, "CLIP_TARGETS", [])
+                    )
+
+                    if thr:
+                        bl_input = 0.0 if clip_active else (bl_avg if bl_avg is not None else 0.0)
+                        bl_scaled = self._scale_semantically(np.array([bl_input]), thr)[0]
+                    else:
+                        bl_scaled = 0.0 if clip_active else (bl_avg if bl_avg is not None else 0.0)
+
+                    ax.axhline(bl_scaled, color=colors[i%4], linestyle='--', linewidth=1.0, alpha=0.7)
+
+                # 6. PLOT AVG
+                if mode == "discrete" and thr:
+                    x_ext, y_ext = _extend_step(np.asarray(x), y_avg)
+                    l = ax.step(x_ext, y_ext, where='post', label=f"AVG {band.upper()}", color=colors[i%4])[0]
+                else:
+                    l = ax.plot(x, y_avg, label=f"AVG {band.upper()}", color=colors[i%4], linewidth=1.5)[0]
+                lines.append(l)
             else:
-                ax.set_yticks(np.linspace(0.0, 1.0, 6))
-                ax.set_ylabel(self.Y_LABEL)
-                
+                for j, ch in enumerate(['T7', 'T8']):
+                    col = f"band.{band}.{ch}"
+                    if col in df.columns:
+                        y = df[col].to_numpy()
+                        bl_val = (self._baseline_stats or {}).get('bp', {}).get(metric_type, {}).get(band, {}).get(ch, {}).get('baseline_norm')
+
+                        # 1. CLIP + SHIFT
+                        y = clip_data_series(y, 'band', baseline_norm=bl_val if bl_val is not None else 0.0)
+
+                        # 2. THRESHOLD
+                        thr = None
+                        if mode in ("threshold", "discrete"):
+                            thr = compute_thresholds_for_series(
+                                self.all_tasks_data, metric_type, col,
+                                baseline_norm=bl_val if bl_val is not None else 0.0
+                            )
+
+                        # 3. SCALING SEMANTICO
+                        if thr:
+                            y = self._scale_semantically(y, thr)
+
+                        # 4. BASELINE LINE
+                        if bl_val is not None:
+                            clip_active = (
+                                    getattr(cst, "CLIP_DATA", False)
+                                    and 'band' in getattr(cst, "CLIP_TARGETS", [])
+                            )
+
+                            if thr:
+                                bl_input = 0.0 if clip_active else (bl_val if bl_val is not None else 0.0)
+                                bl_scaled = self._scale_semantically(np.array([bl_input]), thr)[0]
+                            else:
+                                bl_scaled = 0.0 if clip_active else (bl_val if bl_val is not None else 0.0)
+
+                            ax.axhline(bl_scaled, color=colors[(i*2+j)%4], linestyle='--', linewidth=1.0, alpha=0.7)
+
+                        # 5. PLOT
+                        l = ax.plot(x, y, label=f"{band.upper()} {ch}", color=colors[(i*2+j)%4], alpha=0.7)[0]
+                        lines.append(l)
+
+            add_plot_tooltips(lines, t_global_start=0)
+
+        if thr:
+            it = sorted(thr.items(), key=lambda x: x[1])
+            ticks = np.linspace(0.0, 1.0, len(it))
+            ax.set_yticks(ticks)
+            if show_avg:
+                ax.set_yticklabels([f'{k.capitalize()} {self._metric_display_name(metric_type)}' for k, _ in it], fontsize=8)
+            else:
+                ax.set_yticklabels(['Low', 'Normal', 'Moderate', 'High'], fontsize=8)
+            ax.set_ylabel("")
+            for v in ticks:
+                ax.axhline(v, color='gray', linestyle='--', linewidth=0.5, alpha=0.3)
+        else:
+            ax.set_yticks(np.linspace(0.0, 1.0, 6))
+            ax.set_ylabel(self.Y_LABEL)
+
         ax.set_ylim(-0.1, 1.1)
         ax.legend(loc='upper right', fontsize='x-small', ncol=2)
 
@@ -199,45 +298,56 @@ class MetricPlotter:
         if algo_df.empty:
             return
 
-        fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(16, 15), sharex=True)
+        show_val = getattr(cst, "PLOT_VALIDATION", True)
+        if show_val:
+            fig, axes = plt.subplots(3, 1, figsize=(16, 15), sharex=True)
+            ax1, ax2, ax3 = axes
+            band_axes = [ax2]
+        else:
+            band_list = cfg.get('bands', [])
+            n_rows = 1 + len(band_list)
+            fig, axes = plt.subplots(n_rows, 1, figsize=(16, 5 * n_rows), sharex=True)
+            axes = np.atleast_1d(axes)
+            ax1 = axes[0]
+            band_axes = list(axes[1:])
+            ax3 = None
 
         # Calcola t_global_start per label MM:SS, usa asse X relativo
         t_global_start = algo_df['start_timestamp'].iloc[0] - algo_df['start_timestamp_rel'].iloc[0]
         x = algo_df['start_timestamp'] - t_global_start
 
-        self._apply_overlays([ax1, ax2, ax3], algo_df, test_res, t_global_start)
+        self._apply_overlays([ax1] + band_axes + [ax3], algo_df, test_res, t_global_start)
         self._plot_ratio_variations(ax1, algo_df, x, cfg, metric_type=metric_type, y_range=y_range, t_global_start=t_global_start)
-        self._plot_band_variations(ax2, algo_df, x, cfg, metric_type=metric_type, y_range=y_range, t_global_start=t_global_start)
-
-        self._plot_baseline_norm_line(ax1, metric_type, y_range=y_range)
+        if show_val:
+            self._plot_band_variations(band_axes[0], algo_df, x, cfg, metric_type=metric_type, y_range=y_range, t_global_start=t_global_start)
+        else:
+            for band_ax, band_name in zip(band_axes, cfg.get('bands', [])):
+                self._plot_band_variations(
+                    band_ax, algo_df, x, cfg,
+                    metric_type=metric_type,
+                    y_range=y_range,
+                    t_global_start=t_global_start,
+                    band_name=band_name,
+                    show_avg=True
+                )
 
         ax1.set_title("Ratio Variations", loc='left')
-        ax2.set_title("Band Variations", loc='left')
+        if show_val:
+            band_axes[0].set_title("Band Variations", loc='left')
+        else:
+            for band_ax, band_name in zip(band_axes, cfg.get('bands', [])):
+                band_ax.set_title(f"Band {band_name.upper()}", loc='left')
 
-        self._populate_validation_axis(ax3, net_df, algo_df, x, t_global_start, metric_type, test_res=test_res)
-        ax3.set_title(f"Emotiv PM & Neural Network ({cfg['pm_name']})", loc='left')
+        if ax3 is not None:
+            self._populate_validation_axis(ax3, net_df, algo_df, x, t_global_start, metric_type, test_res=test_res)
+            ax3.set_title(f"Emotiv PM & Neural Network ({cfg['pm_name']})", loc='left')
 
-        self._finalize_and_save(fig, ax1, ax2, ax3,
+        self._finalize_and_save(fig, ax1, band_axes[0] if band_axes else None, ax3,
                                f"{task_name.upper()} - {cfg['pm_name'].upper()}" if task_name else metric_type.upper(),
                                metric_type,
                                t_global_start=t_global_start,
-                               parent_frame=parent_frame)
-
-    def _plot_baseline_norm_line(self, ax, metric_type, y_range=None):
-        cfg = self._get_metric_config(metric_type)
-        ratios = cfg.get('ratios', [])
-        r_n = ratios[0] if ratios else None
-        if not r_n:
-            return
-            
-        val = (self._baseline_stats or {}).get('ratio', {}).get(metric_type, {}).get(r_n, {}).get('avg', {}).get('baseline_norm')
-        if val is not None:
-            mode = y_range or cst.Y_PLOT_RANGE
-            if mode in ("threshold", "discrete"):
-                thr = self._global_thresholds.get('ratio', {}).get(r_n, {}).get('avg')
-                if thr:
-                    val = self._scale_semantically(np.array([val]), thr)[0]
-            ax.axhline(val, color='#6a1b9a', linestyle='dotted', linewidth=1.2, alpha=0.8, label=f"Baseline {r_n.upper()}")
+                               parent_frame=parent_frame,
+                               axes_extra=band_axes[1:] if band_axes else None)
 
     def _populate_validation_axis(self, ax, net_df, eeg_df, x_calc, t_global_start, metric_type, test_res=None):
         cfg = self._get_metric_config(metric_type)
@@ -253,8 +363,12 @@ class MetricPlotter:
             self._plot_test_results(ax, test_res, t_global_start)
 
         if has_emo:
-            # Nessuna baseline stampata per Emotiv PM come richiesto
-            l_emo = ax.plot(x_calc, eeg_df[col_emo].to_numpy(),
+            # Clipping con baseline per Emotiv PM
+            pm_name = 'attention' if metric_type == 'att' else ('stress' if metric_type == 'stress' else None)
+            bl_val = (self._baseline_stats or {}).get('pm', {}).get(pm_name, {}).get('baseline_norm') if pm_name else 0.0
+            pm_y = eeg_df[col_emo].to_numpy()
+            pm_y = clip_data_series(pm_y, 'pm', baseline_norm=bl_val if bl_val is not None else 0.0)
+            l_emo = ax.plot(x_calc, pm_y,
                             label=f"Emotiv PM {cfg['pm_name']}",
                             color='black', linewidth=1.2, alpha=0.8)[0]
             add_plot_tooltips([l_emo], t_global_start=0)
@@ -355,7 +469,7 @@ class MetricPlotter:
 
     def _apply_overlays(self, axes, df, test_res, t_global_start):
         for ax in axes:
-            if test_res is not None:
+            if ax is not None and test_res is not None:
                 self._plot_test_results(ax, test_res, t_global_start)
 
     def _plot_test_results(self, ax, df, t_global_start):
@@ -404,8 +518,11 @@ class MetricPlotter:
 
         ax.callbacks.connect('xlim_changed', on_xlims_change)
 
-    def _finalize_and_save(self, fig, ax1, ax2, ax3, title, metric_type, t_global_start, parent_frame=None):
-        for ax in [ax1, ax2, ax3]:
+    def _finalize_and_save(self, fig, ax1, ax2, ax3, title, metric_type, t_global_start, parent_frame=None, axes_extra=None):
+        axes = [a for a in [ax1, ax2, ax3] if a is not None]
+        if axes_extra:
+            axes.extend([a for a in axes_extra if a is not None])
+        for ax in axes:
             self._format_xaxis(ax, t_global_start, show_label=(ax==ax3))
             x_min, x_max = ax.get_xlim()
             x_pad = (x_max - x_min) * 0.01
@@ -432,7 +549,13 @@ class MetricPlotter:
             plt.show()
 
     def plot_summary_dashboard(self, task_data, task_name=None, test_res=None, y_range=None, show_levels: bool = False, parent_frame=None):
-        fig, axes = plt.subplots(3, 2, figsize=(20, 15))
+        show_val = getattr(cst, "PLOT_VALIDATION", True)
+        if not show_val:
+            return
+        fig, axes = plt.subplots(3, 2 if show_val else 1, figsize=(20 if show_val else 10, 15))
+        axes = np.atleast_2d(axes)
+        if not show_val:
+            axes = axes.reshape(3, 1)
         tasks = [('stress','red','Stress'), ('att','blue','Attention'), ('load','green','Cognitive Load')]
 
         for i, (m_key, color, label) in enumerate(tasks):
@@ -451,9 +574,10 @@ class MetricPlotter:
             self._plot_summary_ratios(axes[i,0], algo, x, m_key, color, label, y_range=y_range, test_res=test_res, t_global_start=t_global_start)
 
             # Subplot Destro: Emotiv + Rete
-            self._populate_validation_axis(axes[i,1], d.get('net_df'), algo, x, t_global_start, m_key, test_res=test_res)
-            # Formattazione asse X per subplot destro
-            self._format_xaxis(axes[i,1], t_global_start, show_label=True)
+            if show_val:
+                self._populate_validation_axis(axes[i,1], d.get('net_df'), algo, x, t_global_start, m_key, test_res=test_res)
+                # Formattazione asse X per subplot destro
+                self._format_xaxis(axes[i,1], t_global_start, show_label=True)
             
         title = f"{task_name.upper()} - SUMMARY" if task_name else "Task Performance Summary"
         plt.suptitle(title, fontsize=18, fontweight='bold')
@@ -478,44 +602,81 @@ class MetricPlotter:
         cfg = self._get_metric_config(m_type)
         r_n = cfg['ratios'][0]
         mode = y_range or cst.Y_PLOT_RANGE
-        thr = self._global_thresholds.get('ratio', {}).get(r_n, {}).get('avg') if self._global_thresholds and r_n else None
         band_colors = ['#e74c3c', '#3498db', '#e67e22', '#2ecc71']
-        use_sem = (mode in ("threshold", "discrete") and thr)
+        thr = None
 
-        # Overlay task results
         if test_res is not None and t_global_start is not None:
             self._plot_test_results(ax, test_res, t_global_start)
 
+        # BANDE (sfondo)
         band_lines = []
         for i, band in enumerate(cfg.get('bands', [])):
-            t_b = self._get_band_thresholds(band)
             for j, ch in enumerate(['T7', 'T8']):
                 c_b = f"band.{band}.{ch}"
                 if c_b in df.columns:
                     y_b = df[c_b].to_numpy()
-                    if mode in ("threshold", "discrete") and t_b:
+                    bl_b = (self._baseline_stats or {}).get('bp', {}).get(m_type, {}).get(band, {}).get(ch, {}).get('baseline_norm')
+
+                    # 1. CLIP + SHIFT
+                    y_b = clip_data_series(y_b, 'band', baseline_norm=bl_b if bl_b is not None else 0.0)
+
+                    # 2. THRESHOLD + SCALING
+                    t_b = None
+                    if mode in ("threshold", "discrete"):
+                        t_b = compute_thresholds_for_series(
+                            self.all_tasks_data, m_type, c_b,
+                            baseline_norm=bl_b if bl_b is not None else 0.0
+                        )
+                    if t_b:
                         y_b = self._scale_semantically(y_b, t_b)
-                    
+
                     l_b = ax.plot(x, y_b, color=band_colors[(i*2+j)%4], alpha=0.15, linewidth=0.8, label=f"{band.upper()} {ch}")[0]
                     band_lines.append(l_b)
         add_plot_tooltips(band_lines, t_global_start=0)
 
-        self._plot_baseline_norm_line(ax, m_type, y_range=y_range)
+        # RATIO (principale)
         col = f"ratio.{r_n}.avg"
-
         if col in df.columns:
             y = df[col].to_numpy()
-            if mode in ("threshold", "discrete") and thr:
+            bl_val = (self._baseline_stats or {}).get('ratio', {}).get(m_type, {}).get(r_n, {}).get('avg', {}).get('baseline_norm')
+
+            # 1. CLIP + SHIFT
+            y = clip_data_series(y, 'ratio', baseline_norm=bl_val if bl_val is not None else 0.0)
+
+            # 2. THRESHOLD
+            thr = None
+            if mode in ("threshold", "discrete"):
+                thr = compute_thresholds_for_series(
+                    self.all_tasks_data, m_type, col,
+                    baseline_norm=bl_val if bl_val is not None else 0.0
+                )
+
+            # 3. SCALING SEMANTICO
+            if thr:
                 y = self._scale_semantically(y, thr)
 
+            # 4. BASELINE LINE
+            if bl_val is not None:
+                clip_active_ratio = (
+                        getattr(cst, "CLIP_DATA", False)
+                        and 'ratio' in getattr(cst, "CLIP_TARGETS", [])
+                )
+                if thr:
+                    bl_input = 0.0 if clip_active_ratio else (bl_val if bl_val is not None else 0.0)
+                    bl_scaled = self._scale_semantically(np.array([bl_input]), thr)[0]
+                else:
+                    bl_scaled = 0.0 if clip_active_ratio else (bl_val if bl_val is not None else 0.0)
+                ax.axhline(bl_scaled, color=color, linestyle='--', linewidth=1.0, alpha=0.7, label=f"Baseline {r_n.upper()}")
+
+            # 5. PLOT
             l_main = ax.plot(x, y, color=color, label=f"{r_n.upper()} avg", linewidth=1.5, zorder=5)[0]
             add_plot_tooltips([l_main], t_global_start=0)
-            
-            if mode in ("threshold", "discrete") and thr:
+
+            if thr:
                 it = sorted(thr.items(), key=lambda x: x[1])
                 ax.set_yticks(np.linspace(0, 1, len(it)))
                 ax.set_yticklabels([f'{k.capitalize()}' for k, _ in it], fontsize=7)
-                
+
         if t_global_start is not None:
             self._format_xaxis(ax, t_global_start, show_label=True)
         ax.set_ylim(-0.1, 1.1)

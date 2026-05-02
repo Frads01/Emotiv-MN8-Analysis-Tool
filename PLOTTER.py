@@ -35,7 +35,7 @@ def main(y_range=None, show_levels=None):
     os.makedirs(plots_dir, exist_ok=True)
 
     # Inizializzazione Plotter
-    metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir)
+    metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir, all_tasks_data=all_tasks_data)
 
     # Ordine preferito per i task
     task_order = ['arithmetic', 'stroop', 'sart']
@@ -96,7 +96,7 @@ def main(y_range=None, show_levels=None):
             )
 
         # Sottoscheda Summary
-        if task_data_dict:
+        if task_data_dict and getattr(cst, "PLOT_VALIDATION", True):
             summary_tab = tk.Frame(metrics_notebook)
             metrics_notebook.add(summary_tab, text="SUMMARY")
             
@@ -109,7 +109,30 @@ def main(y_range=None, show_levels=None):
             )
 
     print("\nUI and plots generated successfully.")
+    def _on_close():
+        """Handler chiusura finestra: evita di sollevare SystemExit dentro il
+        contesto Tcl/Tk (causa l'errore visto). Pianifica la terminazione del
+        mainloop in modo sicuro usando after(0, ...)."""
+        try:
+            # Pianifica la terminazione del mainloop in idle per evitare errori
+            try:
+                root.after(0, lambda: root.quit())
+            except Exception:
+                # Fallback: prova a distruggere direttamente
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    root.protocol("WM_DELETE_WINDOW", _on_close)
     root.mainloop()
+    # Assicura che la root venga distrutta dopo l'uscita dal mainloop
+    try:
+        root.destroy()
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     import argparse
@@ -127,3 +150,5 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     main(y_range=args.y_range, show_levels=args.show_levels)
+    import sys
+    sys.exit(0)

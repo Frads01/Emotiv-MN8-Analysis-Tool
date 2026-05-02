@@ -31,22 +31,7 @@ class ComparisonPlotter:
 
         os.makedirs(self.save_dir, exist_ok=True)
         self._baseline_reference_stats = self._load_baseline_reference_stats()
-        self._global_thresholds = self._load_global_thresholds()
-
-    def _load_global_thresholds(self):
-        if not self.base_dir:
-            return None
-        results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
-        thresholds_path = os.path.join(results_base, 'ANALYSIS_RES', 'thresholds.json')
-        if not os.path.isfile(thresholds_path):
-            return None
-        try:
-            import json
-            with open(thresholds_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            print(f"[WARNING] Could not load global thresholds: {e}")
-            return None
+        
 
     def _scale_semantically(self, values, thresholds):
         """
@@ -61,7 +46,9 @@ class ComparisonPlotter:
             
         xp = [it[1] for it in items]
         fp = np.linspace(0.0, 1.0, len(items))
-        return np.interp(values, xp, fp)
+        from scipy.interpolate import interp1d
+        f = interp1d(xp, fp, fill_value="extrapolate")
+        return f(values)
 
     def _metric_display_name(self, metric_key: str) -> str:
         mapping = {
@@ -435,12 +422,6 @@ class ComparisonPlotter:
             selected_ratios = metric_selection.get('ratios', [])
             selected_pm_fields = metric_selection.get('pm_fields', [])
             cat = m_key_to_cat.get(m_key, m_key)
-
-            # Recupero soglie per discretizzazione EEG
-            cur_thr = None
-            if m_key == 'tli': cur_thr = self._global_thresholds.get('ratio', {}).get('tli', {}).get('avg')
-            elif m_key == 'bar': cur_thr = self._global_thresholds.get('ratio', {}).get('bar', {}).get('avg')
-            elif m_key == 'ei': cur_thr = self._global_thresholds.get('ratio', {}).get('ei', {}).get('avg')
 
             # EEG Ratios (usa start_timestamp assoluto)
             if selected_ratios and m_key in eeg_dfs:

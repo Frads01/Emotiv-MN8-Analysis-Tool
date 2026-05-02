@@ -31,6 +31,8 @@ class Indexes:
 
         return {'T7': round(btr_t7, 6), 'T8': round(btr_t8, 6), 'avg': round(btr_avg, 6)}
 
+
+
     def calculate_task_load_index(self, bp_dict):
         """Task Load Index (TLI = Theta/Alpha) — carico cognitivo."""
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')

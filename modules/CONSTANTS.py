@@ -48,7 +48,7 @@ REJECT_VOLT_V = 100e-6    # Soglia reiezione epoca (Volt)
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 60  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 15  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
@@ -82,8 +82,8 @@ pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
 # Definizione dei rapporti tra bande
 RATIOS = {
     'tli': ('theta', 'alpha'),           # Theta/Alpha Index
-    'btr': ('beta', 'theta'),            # Beta/Theta Ratio
-    'ei': ('alpha', 'beta', 'theta'),    # Engagement Index
+    'btr': ('betaH', 'theta'),           # Beta High/Theta Ratio
+    'ei': ('alpha', 'betaH', 'theta'),   # Engagement Index
     'bar': ('betaH', 'alpha'),           # Beta High/Alpha Ratio
     'aa': ('alpha',)                     # Alpha Asymmetry
 }
@@ -201,15 +201,12 @@ INCLUDE_BASELINE = True
 # ---------------------------------------------------------------
 
 # Clipping delle variazioni a 0.0 (baseline level)
-#   True:  clippa variazioni EEG e PM (raw_var) a 0.0; ignora WINSORIZE.
-#   False: nessun clip (valori negativi preservati)
-CLIP_DATA     = False
-
-
+# Viene eseguito dinamicamente nel plotter prima della visualizzazione.
+CLIP_DATA     = True
+CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
-# Se CLIP_DATA=True, WINSORIZE viene ignorato.
-WINSORIZE      = False if CLIP_DATA else False
+WINSORIZE      = True
 WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
@@ -259,6 +256,9 @@ PLOT_CORRELATION = False
 
 # Abilita/disabilita tooltips interattivi nei grafici
 PLOT_TOOLTIPS = True
+
+# Mostra/nascondi il grafico di validazione (Emotiv PM & Rete Neurale) in Metrics Plotter
+PLOT_VALIDATION = False
 
 # =============================================================================
 # ANALISI STATISTICA E SOGLIE

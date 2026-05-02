@@ -47,6 +47,7 @@ Nota su Spearman vs Pearson:
   Pearson e' riportato come metrica descrittiva aggiuntiva.
 """
 
+import sys
 import os
 import json
 import glob
@@ -82,8 +83,7 @@ BP_METRICS_RAW = [
     'betaH.T7', 'betaH.T8',
 ]
 RATIO_METRICS_RAW = [
-    'tli.avg', 'btr.avg',
-    'ei.avg',  'bar.avg',
+    'tli.avg', 'ei.avg',  'bar.avg',
 ]
 
 BP_STATS_MEDIAN_COL = {
@@ -99,7 +99,6 @@ BP_STATS_MEDIAN_COL = {
 
 RATIO_STATS_MEDIAN_COL = {
     'tli.avg': 'tli.avg.median',
-    'btr.avg': 'btr.avg.median',
     'ei.avg':  'ei.avg.median',
     'bar.avg': 'bar.avg.median',
 }
@@ -130,7 +129,7 @@ TASK_SHORT_LABELS = {
     'arithmetic':      'Arithm',
 }
 
-ALL_TASKS_ORDERED = [f'baseline_{cst.BASELINE_TYPE}', 'arithmetic', 'sart', 'stroop']
+ALL_TASKS_ORDERED = [f'baseline', 'arithmetic', 'sart', 'stroop']
 
 
 # =============================================================================
@@ -145,7 +144,27 @@ def _select_folder(title="Seleziona cartella soggetto"):
     return path or None
 
 
+def _get_dynamic_tasks(search_root):
+    """
+    Rileva le baseline processate nella cartella dei risultati.
+    - 0 baseline: lancia ValueError
+    - 1 baseline: seleziona quella disponibile
+    - 2+ baseline: seleziona in base a cst.BASELINE_TYPE
+    Ritorna la lista dei task ordinata per i plot.
+    """
+    candidate_bls = ['baseline_open', 'baseline_closed', 'baseline']
+    found_bls = [bl for bl in candidate_bls if _find(search_root, f'{bl}_bp.csv')]
+    num_baselines = len(found_bls)
 
+    if num_baselines == 0:
+        raise ValueError("Nessuna baseline trovata nei risultati.")
+    elif num_baselines == 1:
+        selected_bl = found_bls[0]
+    else:
+        target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'open').lower()}"
+        selected_bl = target if target in found_bls else found_bls[0]
+
+    return [selected_bl, 'arithmetic', 'sart', 'stroop']
 
 
 def _find(folder, filename):
@@ -237,7 +256,13 @@ def _collect_task_plot_payloads(base_dir):
     inf_dir = os.path.join(results_session, 'INFERENCE') if results_session else None
     task_payloads = []
 
-    for task in ALL_TASKS_ORDERED:
+    try:
+        tasks_ordered = _get_dynamic_tasks(results_session) if results_session else ALL_TASKS_ORDERED
+    except ValueError:
+        tasks_ordered = ALL_TASKS_ORDERED
+
+    for task in tasks_ordered:
+        # (mantieni invariato il resto del corpo del ciclo)
         eeg_files = _find_task_norm_files(results_session, task)
         if not eeg_files:
             print(f"  [SKIP] {task}: nessun file _norm trovato")
@@ -393,94 +418,102 @@ def run_baseline_vs_task(base_dir, out_dir):
     results = []
     search_root = _resolve_results_session_dir(base_dir)
 
-    for bl in ['baseline_open', 'baseline_closed']:
-        bp_bl_path    = _find(search_root, f'{bl}_bp.csv')
-        ratio_bl_path = _find(search_root, f'{bl}_ratio.csv')
-        if not bp_bl_path:
-            raise FileNotFoundError(f"Mancante: {bl}_bp.csv")
-        if not ratio_bl_path:
-            raise FileNotFoundError(f"Mancante: {bl}_ratio.csv")
+    try:
+        tasks_ordered = _get_dynamic_tasks(search_root)
+        bl = tasks_ordered[0]
+    except ValueError as e:
+        print(f"  [ERRORE] {e}")
+        return pd.DataFrame()
 
-        bp_bl_stats    = _find_stats_csv(bp_bl_path)
-        ratio_bl_stats = _find_stats_csv(ratio_bl_path)
-        if not bp_bl_stats:
-            raise FileNotFoundError(f"Mancante stats: {bl}_bp_stats.csv")
-        if not ratio_bl_stats:
-            raise FileNotFoundError(f"Mancante stats: {bl}_ratio_stats.csv")
+    bp_bl_path = _find(search_root, f'{bl}_bp.csv')
+    ratio_bl_path = _find(search_root, f'{bl}_ratio.csv')
 
-        df_bl_bp_stats    = pd.read_csv(bp_bl_stats)
-        df_bl_ratio_stats = pd.read_csv(ratio_bl_stats)
+    if not bp_bl_path:
+        raise FileNotFoundError(f"Mancante: {bl}_bp.csv")
+    if not ratio_bl_path:
+        raise FileNotFoundError(f"Mancante: {bl}_ratio.csv")
 
-        for task in TASKS:
-            bp_task_path    = _find(search_root, f'{task}_bp.csv')
-            ratio_task_path = _find(search_root, f'{task}_ratio.csv')
-            if not bp_task_path:
-                raise FileNotFoundError(f"Mancante: {task}_bp.csv")
-            if not ratio_task_path:
-                raise FileNotFoundError(f"Mancante: {task}_ratio.csv")
+    bp_bl_stats = _find_stats_csv(bp_bl_path)
+    ratio_bl_stats = _find_stats_csv(ratio_bl_path)
 
-            df_task_bp_full    = pd.read_csv(bp_task_path)
-            df_task_ratio_full = pd.read_csv(ratio_task_path)
+    if not bp_bl_stats:
+        raise FileNotFoundError(f"Mancante stats: {bl}_bp_stats.csv")
+    if not ratio_bl_stats:
+        raise FileNotFoundError(f"Mancante stats: {bl}_ratio_stats.csv")
 
-            # --- Filtraggio per indipendenza statistica (no overlap) ---
-            df_task_bp    = _filter_independent_epochs(df_task_bp_full,    epoch_sec)
-            df_task_ratio = _filter_independent_epochs(df_task_ratio_full, epoch_sec)
+    df_bl_bp_stats = pd.read_csv(bp_bl_stats)
+    df_bl_ratio_stats = pd.read_csv(ratio_bl_stats)
 
-            pairs = (
-                [(m, df_task_bp,    'Bandpower', df_bl_bp_stats,    BP_STATS_MEDIAN_COL[m])    for m in BP_METRICS_RAW] +
-                [(m, df_task_ratio, 'Ratio',     df_bl_ratio_stats, RATIO_STATS_MEDIAN_COL[m]) for m in RATIO_METRICS_RAW]
+    for task in TASKS:
+        bp_task_path = _find(search_root, f'{task}_bp.csv')
+        ratio_task_path = _find(search_root, f'{task}_ratio.csv')
+        if not bp_task_path:
+            raise FileNotFoundError(f"Mancante: {task}_bp.csv")
+        if not ratio_task_path:
+            raise FileNotFoundError(f"Mancante: {task}_ratio.csv")
+
+        df_task_bp_full    = pd.read_csv(bp_task_path)
+        df_task_ratio_full = pd.read_csv(ratio_task_path)
+
+        # --- Filtraggio per indipendenza statistica (no overlap) ---
+        df_task_bp    = _filter_independent_epochs(df_task_bp_full,    epoch_sec)
+        df_task_ratio = _filter_independent_epochs(df_task_ratio_full, epoch_sec)
+
+        pairs = (
+            [(m, df_task_bp,    'Bandpower', df_bl_bp_stats,    BP_STATS_MEDIAN_COL[m])    for m in BP_METRICS_RAW] +
+            [(m, df_task_ratio, 'Ratio',     df_bl_ratio_stats, RATIO_STATS_MEDIAN_COL[m]) for m in RATIO_METRICS_RAW]
+        )
+
+        for metric, df_task, dtype, df_stats, stats_median_col in pairs:
+            if metric not in df_task.columns:
+                continue
+            if stats_median_col not in df_stats.columns:
+                continue
+
+            t = pd.to_numeric(df_task[metric], errors='coerce').dropna().to_numpy()
+            if len(t) < 3:
+                continue
+
+            # Usa la MEDIANA della baseline (coerente con Wilcoxon)
+            baseline_median = pd.to_numeric(
+                df_stats.iloc[0][stats_median_col], errors='coerce'
             )
+            if pd.isna(baseline_median):
+                continue
 
-            for metric, df_task, dtype, df_stats, stats_median_col in pairs:
-                if metric not in df_task.columns:
+            t_finite = t[np.isfinite(t)]
+            if len(t_finite) < 3:
+                continue
+
+            try:
+                diffs = t_finite - float(baseline_median)
+                if np.all(diffs == 0):
                     continue
-                if stats_median_col not in df_stats.columns:
-                    continue
+                res_w = wilcoxon(diffs)
+                w_stat, p_val = res_w.statistic, res_w.pvalue
 
-                t = pd.to_numeric(df_task[metric], errors='coerce').dropna().to_numpy()
-                if len(t) < 3:
-                    continue
+                # Effect size r = |Z| / sqrt(N_eff)
+                # N_eff e' gia' quello post-filtraggio (epoche indipendenti)
+                n_eff = len(t_finite)
+                mu_w    = n_eff * (n_eff + 1) / 4
+                sigma_w = np.sqrt(n_eff * (n_eff + 1) * (2 * n_eff + 1) / 24)
+                z_val   = (w_stat - mu_w) / (sigma_w + 1e-10)
+                eff_size = abs(z_val) / np.sqrt(n_eff)
+            except Exception:
+                continue
 
-                # Usa la MEDIANA della baseline (coerente con Wilcoxon)
-                baseline_median = pd.to_numeric(
-                    df_stats.iloc[0][stats_median_col], errors='coerce'
-                )
-                if pd.isna(baseline_median):
-                    continue
-
-                t_finite = t[np.isfinite(t)]
-                if len(t_finite) < 3:
-                    continue
-
-                try:
-                    diffs = t_finite - float(baseline_median)
-                    if np.all(diffs == 0):
-                        continue
-                    res_w = wilcoxon(diffs)
-                    w_stat, p_val = res_w.statistic, res_w.pvalue
-
-                    # Effect size r = |Z| / sqrt(N_eff)
-                    # N_eff e' gia' quello post-filtraggio (epoche indipendenti)
-                    n_eff = len(t_finite)
-                    mu_w    = n_eff * (n_eff + 1) / 4
-                    sigma_w = np.sqrt(n_eff * (n_eff + 1) * (2 * n_eff + 1) / 24)
-                    z_val   = (w_stat - mu_w) / (sigma_w + 1e-10)
-                    eff_size = abs(z_val) / np.sqrt(n_eff)
-                except Exception:
-                    continue
-
-                results.append({
-                    'analysis':         'wilcoxon_baseline_vs_task',
-                    'Comparison':       f'{bl} vs {task}',
-                    'Type':             dtype,
-                    'Metric':           metric,
-                    'W_stat':           round(float(w_stat), 4),
-                    'p_value':          p_val,
-                    'effect_size_r':    round(eff_size, 4),
-                    'baseline_median':  float(baseline_median),  # FIX: era "baseline_mean"
-                    'task_mean':        float(np.mean(t_finite)),
-                    'n_eff':            n_eff,                   # N effettivo post-filtraggio
-                })
+            results.append({
+                'analysis':         'wilcoxon_baseline_vs_task',
+                'Comparison':       f'{bl} vs {task}',
+                'Type':             dtype,
+                'Metric':           metric,
+                'W_stat':           round(float(w_stat), 4),
+                'p_value':          p_val,
+                'effect_size_r':    round(eff_size, 4),
+                'baseline_median':  float(baseline_median),  # FIX: era "baseline_mean"
+                'task_mean':        float(np.mean(t_finite)),
+                'n_eff':            n_eff,                   # N effettivo post-filtraggio
+            })
 
     df = pd.DataFrame(results)
     if df.empty:
@@ -813,16 +846,17 @@ def _curve_metric_from_filename(filename):
 
 
 def _build_curve_selection_availability(task_payloads):
+    tasks_ordered = [p[0] for p in task_payloads]
     availability = {
         task: {
             'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'ei':  {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
         }
-        for task in ALL_TASKS_ORDERED
+        for task in tasks_ordered
     }
     task_map = {task: (eeg_files, network_paths) for task, eeg_files, network_paths in task_payloads}
-    for task in ALL_TASKS_ORDERED:
+    for task in tasks_ordered:
         eeg_files, network_paths = task_map.get(task, ([], None))
         for fpath in eeg_files:
             metric_key = _curve_metric_from_filename(fpath)
@@ -855,6 +889,7 @@ def _build_curve_selection_availability(task_payloads):
 def _show_curve_selection_ui(task_payloads, on_confirm=None):
     """UI Tkinter per la selezione interattiva delle curve da visualizzare."""
     availability = _build_curve_selection_availability(task_payloads)
+    tasks_ordered = [p[0] for p in task_payloads]
 
     section_specs = [
         ('Load',      'tli', [('tli', 'network', 'Rete STEW (Load/MWL)')]),
@@ -929,7 +964,7 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
                 'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
                 'ei':  {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             }
-            for task in ALL_TASKS_ORDERED
+            for task in tasks_ordered
         }
         for key, var in vars_map.items():
             if not bool(var.get()):
@@ -963,7 +998,7 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
         if _has_any_selection(selection) and callable(on_confirm):
             on_confirm(selection)
 
-    for task in ALL_TASKS_ORDERED:
+    for task in tasks_ordered:
         task_tab = tk.Frame(notebook)
         notebook.add(task_tab, text=task.upper())
         frame = tk.LabelFrame(task_tab, text=task.upper(), padx=8, pady=8)
@@ -1323,8 +1358,13 @@ def run_plot_ratio_by_task(base_dir, out_dir):
         except Exception as e:
             print(f"  [WARN] caricamento thresholds.json fallito: {e}")
 
+    try:
+        tasks_ordered = _get_dynamic_tasks(search_root)
+    except ValueError:
+        tasks_ordered = ALL_TASKS_ORDERED
+
     collected = {mk: {} for mk in RATIO_METRIC_CFG}
-    for task in ALL_TASKS_ORDERED:
+    for task in tasks_ordered:
         for mk, cfg in RATIO_METRIC_CFG.items():
             pattern = os.path.join(search_root, 'ANALYSIS_RES', task, '**', cfg['file_glob'])
             matches = [p for p in glob.glob(pattern, recursive=True)
@@ -1384,19 +1424,36 @@ def run_plot_ratio_by_task(base_dir, out_dir):
             ax.text(bar.get_x() + bar.get_width() / 2., height + 0.02,
                     f'{height:.2f}', ha='center', va='bottom', fontsize=8, fontweight='bold')
 
+        thr_map = None
         if global_thresholds:
             thr_map = global_thresholds.get('ratio', {}).get(mk, {}).get('avg')
-            if thr_map:
-                styles = [
-                    ('low',      0.3, 0.7),
-                    ('normal',   0.5, 0.9),
-                    ('moderate', 0.7, 1.1),
-                    ('high',     0.9, 1.3),
-                ]
-                for key, alpha_val, lw in styles:
-                    v = thr_map.get(key)
-                    if v is not None:
-                        ax.axhline(v, color='red', linestyle='--', alpha=alpha_val, linewidth=lw)
+        
+        if not thr_map:
+            # Fallback: calcola le soglie dinamicamente se thresholds.json è assente
+            all_vals_for_mk = np.concatenate([v for v in task_data.values() if len(v) > 0])
+            if len(all_vals_for_mk) >= 4:
+                mode = getattr(cst, "THRESH_MODE", "tertile")
+                if mode == "kmeans":
+                    try:
+                        from sklearn.cluster import KMeans
+                        arr = all_vals_for_mk.reshape(-1, 1)
+                        km = KMeans(n_clusters=4, random_state=42, n_init=10)
+                        km.fit(arr)
+                        pts = np.sort(km.cluster_centers_.ravel())
+                    except ImportError:
+                        pts = np.percentile(all_vals_for_mk, [0, 33.33, 66.66, 100])
+                else:
+                    pts = np.percentile(all_vals_for_mk, [0, 33.33, 66.66, 100])
+                
+                thr_map = {"low": pts[0], "normal": pts[1], "moderate": pts[2], "high": pts[3]}
+
+        if thr_map:
+            for key, val in thr_map.items():
+                if val is not None:
+                    ax.axhline(val, color='black', linestyle='--', alpha=0.3, linewidth=0.8)
+                    # Aggiunge etichetta testuale (es. "Low", "Normal", ...)
+                    ax.text(0.4, val, f"{key.capitalize()}", 
+                            color='black', fontsize=7, va='bottom', ha='left', alpha=0.5)
 
         ax.set_title(cfg['label'], fontsize=11, fontweight='semibold', pad=8)
         ax.set_xticks(positions)
@@ -1411,8 +1468,8 @@ def run_plot_ratio_by_task(base_dir, out_dir):
     legend_elements = [
         mpatches.Patch(facecolor='#888', alpha=0.7, label='Media epoche'),
         Line2D([0], [0], color='#888', linewidth=1.5, label='Deviazione Standard (std)'),
-        Line2D([0], [0], color='red', linewidth=1, linestyle='--',
-               label='Soglie normative (Low/Normal/Moderate/High)'),
+        Line2D([0], [0], color='black', linewidth=0.8, linestyle='--', alpha=0.5,
+               label='Soglie di riferimento (Low/Normal/Moderate/High)'),
     ]
     fig.legend(handles=legend_elements, loc='lower center', ncol=3,
                fontsize=8.5, frameon=False, bbox_to_anchor=(0.5, -0.08))
@@ -1454,10 +1511,13 @@ def run_plot_bands_by_task(base_dir, out_dir):
         'betaH': '#C44E52', # Rosso
     }
 
-    # Raccolta dati: collected[metrica][canale][banda][task] = values
-    collected = {} 
-    
-    for task in ALL_TASKS_ORDERED:
+    try:
+        tasks_ordered = _get_dynamic_tasks(search_root)
+    except ValueError:
+        tasks_ordered = ALL_TASKS_ORDERED
+
+    collected = {}
+    for task in tasks_ordered:
         for m_key, bands in BAND_METRIC_MAP.items():
             mcfg = cst.METRICS_CONFIG.get(m_key)
             if not mcfg: continue
