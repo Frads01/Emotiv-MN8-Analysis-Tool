@@ -41,7 +41,7 @@ STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
-REJECT_VOLT_V = 100e-6    # Soglia reiezione epoca (Volt)
+REJECT_VOLT_V = 150e-6    # Soglia reiezione epoca (Volt)
 
 
 # =============================================================================
@@ -238,9 +238,10 @@ INTERPOLATE_GRAPHS = True
 
 # Modalità rappresentazione asse Y:
 #   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
-#   "01":        Scala lineare standard 0-1
+#   "continue":  Scala lineare standard (continua)
 #   "discrete":  Grafico a gradini basato sui livelli discreti
-Y_PLOT_RANGE = "threshold"
+Y_PLOT_RANGE_RATIOS = "threshold"
+Y_PLOT_RANGE_BANDS = "continue"
 
 # Plot dati grezzi e PSD
 PLOT_RAW = False
@@ -265,4 +266,4 @@ PLOT_VALIDATION = False
 # =============================================================================
 
 # Soglia di significatività per i test statistici (Wilcoxon, Shapiro, ecc.)
-STAT_ALPHA = 0.05
+ALPHA_W = 0.7

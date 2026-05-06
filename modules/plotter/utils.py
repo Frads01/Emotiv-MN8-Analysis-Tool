@@ -137,17 +137,18 @@ def _extend_step(x, y):
     dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
-def clip_data_series(series_data, target_type, baseline_norm=0.0):
-    """Clip sotto baseline e trasla a 0. baseline diventa il nuovo 0."""
+def clip_data_series(series_data, target_type):
+    """Clip sotto baseline e lascia baseline a 0.0."""
     if getattr(cst, "CLIP_DATA", False):
         targets = getattr(cst, "CLIP_TARGETS", [])
         if target_type in targets:
-            clipped = np.maximum(series_data, baseline_norm)
-            return clipped - baseline_norm  # shift: baseline → 0
+            return np.maximum(series_data, 0.0)
     return series_data
 
-def compute_thresholds_for_series(all_tasks_data, metric_key, col_name, baseline_norm=0.0):
+def compute_thresholds_for_series(all_tasks_data, metric_key, col_name):
     values = []
+    target_type = 'ratio' if col_name.startswith('ratio') else ('band' if col_name.startswith('band') else 'pm')
+
     for task_name, task_dict in all_tasks_data.items():
         if not getattr(cst, "INCLUDE_BASELINE", True) and "baseline_" in task_name.lower():
             continue
@@ -155,14 +156,13 @@ def compute_thresholds_for_series(all_tasks_data, metric_key, col_name, baseline
         if df is not None and not df.empty and col_name in df.columns:
             y = pd.to_numeric(df[col_name], errors='coerce').to_numpy()
             y = y[np.isfinite(y)]
-            target_type = 'ratio' if col_name.startswith('ratio') else ('band' if col_name.startswith('band') else 'pm')
-            y = clip_data_series(y, target_type, baseline_norm=baseline_norm)
+            y = clip_data_series(y, target_type)
             values.extend(y.tolist())
 
     valid_data = np.asarray(values, dtype=float)
     clip_active = getattr(cst, "CLIP_DATA", False)
 
-    if clip_active:
+    if clip_active and target_type in getattr(cst, "CLIP_TARGETS", []):
         # low=0 per definizione (baseline shiftata), percentili solo sopra baseline
         eps = np.finfo(float).eps * 1e3
         above_baseline = valid_data[valid_data > eps]

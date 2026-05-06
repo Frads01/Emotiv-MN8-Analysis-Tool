@@ -6,11 +6,11 @@ from modules.plotter import MetricPlotter, DataLoader
 
 def main(y_range=None, show_levels=None):
     if y_range:
-        cst.Y_PLOT_RANGE = y_range
+        cst.Y_PLOT_RANGE_RATIOS = y_range
     if show_levels is None:
-        show_levels = (cst.Y_PLOT_RANGE == "discrete")
+        show_levels = (cst.Y_PLOT_RANGE_RATIOS == "discrete")
 
-    print(f"--- EEG METRICS PLOTTER (Mode: {cst.Y_PLOT_RANGE}) ---")
+    print(f"--- METRICS PLOTTER ---")
 
     try:
         # Caricamento dati per TUTTI i task
@@ -22,7 +22,7 @@ def main(y_range=None, show_levels=None):
     # Inizializzazione UI Principale
     recording_name = os.path.basename(base_dir)
     root = tk.Tk()
-    root.title(f"EEG Analysis: {recording_name} (Mode: {cst.Y_PLOT_RANGE})")
+    root.title(f"EEG Analysis: {recording_name} (Mode: {cst.Y_PLOT_RANGE_RATIOS})")
     root.geometry("1400x900")
 
     # Notebook Principale (Livello Task)
@@ -38,8 +38,21 @@ def main(y_range=None, show_levels=None):
     metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir, all_tasks_data=all_tasks_data)
 
     # Ordine preferito per i task
+    baseline_candidates = [k for k in ('baseline_open', 'baseline_closed', 'baseline') if k in all_tasks_data]
+    selected_baseline = None
+    if len(baseline_candidates) == 1:
+        selected_baseline = baseline_candidates[0]
+    elif len(baseline_candidates) > 1:
+        target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed').lower()}"
+        selected_baseline = target if target in baseline_candidates else baseline_candidates[0]
+
     task_order = ['arithmetic', 'stroop', 'sart']
-    
+    summary_data = {
+        'load': {'algo_df_by_task': {}},
+        'att': {'algo_df_by_task': {}},
+        'stress': {'algo_df_by_task': {}},
+    }
+
     for task_name in task_order:
         if task_name not in all_tasks_data:
             continue
@@ -73,6 +86,9 @@ def main(y_range=None, show_levels=None):
             if df_metric is None:
                 continue
 
+            if m_key in summary_data:
+                summary_data[m_key]['algo_df_by_task'][task_name] = df_metric
+            
             # Registrazione dati per il summary
             net_df = df_net_mwl if m_key == 'load' else (df_net_str if m_key == 'stress' else None)
             task_data_dict[m_key] = {
@@ -96,17 +112,28 @@ def main(y_range=None, show_levels=None):
             )
 
         # Sottoscheda Summary
-        if task_data_dict and getattr(cst, "PLOT_VALIDATION", True):
-            summary_tab = tk.Frame(metrics_notebook)
-            metrics_notebook.add(summary_tab, text="SUMMARY")
-            
-            metric_plotter.plot_summary_dashboard(
-                task_data_dict, 
-                task_name=task_name,
-                test_res=df_test_res,
-                y_range=y_range,
-                parent_frame=summary_tab
-            )
+        if task_data_dict:
+            pass
+
+    if selected_baseline:
+        bl_info = all_tasks_data.get(selected_baseline)
+        if bl_info:
+            for m_key, df_metric in bl_info.get('metrics_map', {}).items():
+                if m_key in summary_data:
+                    summary_data[m_key]['algo_df_by_task'][selected_baseline] = df_metric
+
+    has_summary = any(d.get('algo_df_by_task') for d in summary_data.values())
+    if has_summary:
+        summary_tab = tk.Frame(main_notebook)
+        main_notebook.add(summary_tab, text="SUMMARY")
+
+        metric_plotter.plot_summary_dashboard(
+            summary_data,
+            task_name="all_tasks",
+            test_res=None,
+            y_range=y_range,
+            parent_frame=summary_tab
+        )
 
     print("\nUI and plots generated successfully.")
     def _on_close():
@@ -139,9 +166,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Plot EEG metrics")
     parser.add_argument(
         "--y-range",
-        choices=["threshold", "01", "discrete"],
-        default=cst.Y_PLOT_RANGE,
-        help="Modalità rappresentazione asse Y: threshold, 01, discrete",
+        choices=["threshold", "continue", "discrete"],
+        default=cst.Y_PLOT_RANGE_RATIOS,
+        help="Modalità rappresentazione asse Y: threshold, continue, discrete",
     )
     parser.add_argument(
         "--show-levels",

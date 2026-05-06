@@ -161,7 +161,7 @@ def _get_dynamic_tasks(search_root):
     elif num_baselines == 1:
         selected_bl = found_bls[0]
     else:
-        target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'open').lower()}"
+        target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed').lower()}"
         selected_bl = target if target in found_bls else found_bls[0]
 
     return [selected_bl, 'arithmetic', 'sart', 'stroop']
@@ -194,35 +194,20 @@ def _normalize_token(value):
     return re.sub(r'[^a-z0-9]+', '_', str(value).strip().lower()).strip('_')
 
 
-def _swap_root_dir(path, src_root, dst_root):
-    if not path:
-        return path
-    norm_path = os.path.normpath(path)
-    drive, tail = os.path.splitdrive(norm_path)
-    has_root = tail.startswith(os.sep)
-    parts = [p for p in tail.split(os.sep) if p]
-    for i, part in enumerate(parts):
-        if part.lower() == src_root.lower():
-            parts[i] = dst_root
-            mapped_tail = os.path.join(*parts) if parts else ''
-            if has_root:
-                mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
-            return f"{drive}{mapped_tail}" if drive else mapped_tail
-    return None
-
-
-def _resolve_results_session_dir(base_dir):
+def _resolve_results_root_dir(base_dir):
     if 'RESULTS' in os.path.normpath(base_dir).lower().split(os.sep):
         return base_dir
-    mapped = _swap_root_dir(base_dir, 'RECORDS', 'RESULTS')
-    return mapped if mapped and os.path.isdir(mapped) else base_dir
+    mapped = base_dir.replace('RECORDS', 'RESULTS')
+    if not os.path.isdir(mapped):
+        os.makedirs(mapped, exist_ok=True)
+    return mapped if mapped else base_dir
 
 
 
 
 
 def _find_inference_csv(base_dir, dataset_key, task):
-    results_dir = _resolve_results_session_dir(base_dir)
+    results_dir = _resolve_results_root_dir(base_dir)
     inf_dir = os.path.join(results_dir, 'INFERENCE')
     if not os.path.isdir(inf_dir):
         return None
@@ -237,7 +222,7 @@ def _find_inference_csv(base_dir, dataset_key, task):
 
 
 def _find_task_norm_files(base_dir, task):
-    results_dir = _resolve_results_session_dir(base_dir)
+    results_dir = _resolve_results_root_dir(base_dir)
     if not results_dir:
         return []
     pattern = os.path.join(results_dir, 'ANALYSIS_RES', task, '**', '*_norm.csv')
@@ -252,7 +237,7 @@ def _find_task_norm_files(base_dir, task):
 
 
 def _collect_task_plot_payloads(base_dir):
-    results_session = _resolve_results_session_dir(base_dir)
+    results_session = _resolve_results_root_dir(base_dir)
     inf_dir = os.path.join(results_session, 'INFERENCE') if results_session else None
     task_payloads = []
 
@@ -416,7 +401,7 @@ def run_baseline_vs_task(base_dir, out_dir):
     alpha = getattr(cst, 'STAT_ALPHA', 0.05)
     epoch_sec = getattr(cst, 'EPOCH_SEC', 2.0)
     results = []
-    search_root = _resolve_results_session_dir(base_dir)
+    search_root = _resolve_results_root_dir(base_dir)
 
     try:
         tasks_ordered = _get_dynamic_tasks(search_root)
@@ -553,7 +538,7 @@ def _compute_emotiv_vs_eeg(df_m, pm_prefix, task, metric_key,
     results = []
 
     if allowed_suffixes is None:
-        allowed_suffixes = ['scaled', 'emo_scaled', 'smooth']
+        allowed_suffixes = ['scaled', 'emo_scaled']
 
     pm_cols = [f"{pm_prefix}.{s}" for s in allowed_suffixes
                if f"{pm_prefix}.{s}" in df_m.columns]
@@ -626,7 +611,7 @@ def _compute_emotiv_vs_eeg(df_m, pm_prefix, task, metric_key,
 
 def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
     """
-    Confronto EEG vs PM Emotiv scaled (emo_scaled e smooth).
+    Confronto EEG vs PM Emotiv scaled (emo_scaled).
     Spearman e' la metrica principale; FDR applicato sui suoi p-value.
     """
     results = []
@@ -641,12 +626,12 @@ def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
             df_m = pd.read_csv(fpath)
             results.extend(_compute_emotiv_vs_eeg(
                 df_m, pm_prefix, task, metric_key,
-                allowed_suffixes=['emo_scaled', 'smooth']
+                allowed_suffixes=['emo_scaled']
             ))
 
     df = pd.DataFrame(results)
     if df.empty:
-        print("  [WARN] Nessun dato PM (emo_scaled/smooth) trovato.")
+        print("  [WARN] Nessun dato PM (emo_scaled) trovato.")
         return df
 
     valid_sp = df['spearman_p'].notna()
@@ -868,7 +853,7 @@ def _build_curve_selection_availability(task_payloads):
                     pm_prefix  = 'pm.stress.' if metric_key == 'bar' else ('pm.attention.' if metric_key == 'ei' else None)
                     pm_cols    = [c for c in df_head.columns
                                   if pm_prefix and str(c).lower().startswith(pm_prefix)
-                                  and str(c).lower().endswith(('.emo_scaled', '.smooth', '.scaled'))]
+                                  and str(c).lower().endswith(('.emo_scaled', '.scaled'))]
                     for col in ratio_cols:
                         if col not in availability[task][metric_key]['ratios']:
                             availability[task][metric_key]['ratios'].append(col)
@@ -1153,9 +1138,6 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
             "Notch":       f"{cst.NOTCH_FREQ_HZ} Hz",
             "Butter Order": cst.BUTTER_ORDER,
         },
-        "STATISTICS": {
-            "Alpha (Signif.)": cst.STAT_ALPHA,
-        },
     }
 
     cst_text = ""
@@ -1347,7 +1329,7 @@ def run_plot_ratio_by_task(base_dir, out_dir):
     Le soglie da thresholds.json sono linee di riferimento normative,
     NON soglie statisticamente testate in questa sezione.
     """
-    search_root = _resolve_results_session_dir(base_dir)
+    search_root = _resolve_results_root_dir(base_dir)
 
     thresholds_path = os.path.join(search_root, 'ANALYSIS_RES', 'thresholds.json')
     global_thresholds = None
@@ -1494,7 +1476,7 @@ def run_plot_bands_by_task(base_dir, out_dir):
     Crea 2 righe (canale T7 e T8) x 3 colonne (Metriche: Load, Att, Stress).
     Ogni subplot mostra le bande associate alla metrica per tutti i task.
     """
-    search_root = _resolve_results_session_dir(base_dir)
+    search_root = _resolve_results_root_dir(base_dir)
 
     # Mappatura metrica -> bande (seguendo suggerimenti utente e METRICS_CONFIG)
     BAND_METRIC_MAP = {
@@ -1635,11 +1617,10 @@ def run_dataserie_comparison(base_dir, out_dir):
 
 
 def run_global_aggregate_stats(base_dir):
-    results_session = _resolve_results_session_dir(base_dir)
-    if not results_session:
+    results_root = _resolve_results_root_dir(base_dir)
+    if not results_root:
         print("Impossibile risolvere RESULTS.")
         return
-    results_root = os.path.dirname(results_session)
     global_out_dir = _ensure_dir(os.path.join(results_root, 'GLOBAL_VALIDATION'))
     print(f"\n=== CALCOLO STATISTICHE AGGREGATE (TUTTE LE SESSIONI) ===")
     print(f"Cartella di output globale: {global_out_dir}")
@@ -1769,10 +1750,11 @@ def main():
         if not base_dir:
             print("Selezione annullata, ritorno al menu."); continue
 
-        results_session_dir = _resolve_results_session_dir(base_dir)
-        out_dir = _ensure_dir(os.path.join(results_session_dir, 'VALIDATION'))
+        results_root_dir = _resolve_results_root_dir(base_dir)
+        if not results_root_dir.endswith("RESULTS"):
+            out_dir = _ensure_dir(os.path.join(results_root_dir, 'VALIDATION'))
         print(f"  Analisi sessione : {os.path.basename(base_dir)}")
-        print(f"  Cartella RESULTS : {results_session_dir}\n")
+        print(f"  Cartella RESULTS : {results_root_dir}\n")
 
         if   scelta == '1': run_band_and_ratio_task_comparison(base_dir, out_dir)
         elif scelta == '2': run_dataserie_comparison(base_dir, out_dir)
@@ -1792,3 +1774,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

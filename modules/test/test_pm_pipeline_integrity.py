@@ -287,7 +287,6 @@ class TestPmPipelineIntegrity(unittest.TestCase):
                         "raw": 1.0,
                         "raw_var": 0.1,
                         "emo_scaled": 0.8,
-                        "smooth": 0.75,
                         "scaled": 0.7,
                         "raw_var": 0.11,
                     }
@@ -301,7 +300,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
         self.assertEqual(set(raw_filtered[0]["pm"]["attention"].keys()), {"raw", "raw_var"})
         self.assertEqual(
             set(norm_filtered[0]["pm"]["attention"].keys()),
-            {"emo_scaled", "smooth", "scaled"},
+            {"emo_scaled", "scaled"},
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -323,7 +322,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
             self.assertNotIn("pm.attention.emo_scaled", raw_df.columns)
 
             self.assertIn("pm.attention.emo_scaled", norm_df.columns)
-            self.assertIn("pm.attention.smooth", norm_df.columns)
+            self.assertNotIn("pm.attention.smooth", norm_df.columns)
             self.assertIn("pm.attention.scaled", norm_df.columns)
             self.assertNotIn("pm.attention.raw", norm_df.columns)
 
@@ -335,7 +334,7 @@ class TestPmPipelineIntegrity(unittest.TestCase):
             self.assertEqual(set(raw_json[0]["pm"]["attention"].keys()), {"raw", "raw_var"})
             self.assertEqual(
                 set(norm_json[0]["pm"]["attention"].keys()),
-                {"emo_scaled", "smooth", "scaled"},
+                {"emo_scaled", "scaled"},
             )
 
 

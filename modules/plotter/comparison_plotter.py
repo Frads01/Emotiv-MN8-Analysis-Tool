@@ -495,7 +495,7 @@ class ComparisonPlotter:
                         ax_secondary_mode = 'pm'
 
                         bl_val = None
-                        if 'emo_scaled' not in col and 'smooth' not in col:
+                        if 'emo_scaled' not in col:
                             pm_key = 'attention' if 'attention' in col else ('stress' if 'stress' in col else None)
                             if pm_key:
                                 bl_key = f"pm.{pm_key}.baseline_norm"

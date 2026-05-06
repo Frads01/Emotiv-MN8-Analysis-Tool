@@ -211,7 +211,6 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
                 epoch_pm_entry['raw_var'] = np.nan
 
             epoch_pm_entry['emo_scaled'] = float(emo_scaled_interp[i]) if np.isfinite(emo_scaled_interp[i]) else np.nan
-            epoch_pm_entry['smooth'] = np.nan
             epoch_pm_entry['scaled'] = np.nan
 
 
@@ -244,7 +243,7 @@ def filter_metric_pm_fields_for_raw(data):
 
 
 def filter_metric_pm_fields_for_norm(data):
-    return _filter_metric_pm_fields(data, keep_fields=('emo_scaled', 'smooth', 'scaled'))
+    return _filter_metric_pm_fields(data, keep_fields=('emo_scaled', 'scaled'))
 
 
 def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
@@ -362,7 +361,8 @@ def global_winsorization(
         return (metric_key, kind, name, ch)
 
     def _is_baseline_name(name):
-        return str(name).startswith("baseline_")
+        name = str(name)
+        return name == "baseline" or name.startswith("baseline_")
 
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
     chosen_baseline = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed')}"
@@ -370,7 +370,9 @@ def global_winsorization(
     # 1. Raccolta dati nel pool globale
     for task_name, t_metrics in all_task_metrics.items():
         if _is_baseline_name(task_name):
-            if not include_baseline or task_name != chosen_baseline:
+            if not include_baseline:
+                continue
+            if task_name not in {"baseline", chosen_baseline}:
                 continue
         for metric_key, bands in bands_by_metric.items():
             ratios = ratios_by_metric.get(metric_key, [])
@@ -481,14 +483,6 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
                         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
                             metric_data[i]['pm'][pm_name]['raw_var'] = float(v) if pd.notna(v) else np.nan
 
-                # 2. Smooth emo_scaled -> smooth (Invariato)
-                vals_emo = [e.get('pm', {}).get(pm_name, {}).get('emo_scaled') for e in metric_data]
-                if any(v is not None and not np.isnan(v) for v in vals_emo):
-                    smoothed_emo = StdMetrics._smooth_data(pd.Series(vals_emo))
-                    for i, v in enumerate(smoothed_emo):
-                        if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
-                            metric_data[i]['pm'][pm_name]['smooth'] = float(v) if pd.notna(v) else np.nan
-
     return all_task_metrics
 
 
@@ -533,9 +527,6 @@ def apply_global_processing_pipeline(
     return all_task_metrics, global_ranges
 
 
-
-
-
 def global_normalization(
         all_task_metrics: dict,
         bands_by_metric: dict,
@@ -551,7 +542,8 @@ def global_normalization(
         return v is not None and not np.isnan(v)
 
     def _is_baseline_name(name):
-        return str(name).startswith("baseline_")
+        name = str(name)
+        return name == "baseline" or name.startswith("baseline_")
 
     def _get_range_key(metric_key, kind, name, ch):
         if kind == "bp" and getattr(cst, "POOL_CHANNELS_BY_BAND", False):
@@ -579,15 +571,15 @@ def global_normalization(
                         v = rt.get(ch)
                         if _valid(v): container[k].append(float(v))
 
-                # PM (Normalizzazione su raw_var e su smooth)
+                # PM (Normalizzazione su raw_var e su emo_scaled)
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         v = pm_vals.get("raw_var")
                         if _valid(v): container[("pm", pm_name)].append(float(v))
-                        
-                        v_sm = pm_vals.get("smooth")
-                        if _valid(v_sm): container[("pm_smooth", pm_name)].append(float(v_sm))
+
+                        v_emo = pm_vals.get("emo_scaled")
+                        if _valid(v_emo): container[("pm_emo", pm_name)].append(float(v_emo))
 
     # 1) Pool globale
     global_vals = defaultdict(list)
@@ -596,16 +588,18 @@ def global_normalization(
 
     for task_name, t_metrics in all_task_metrics.items():
         if _is_baseline_name(task_name):
-            if not include_baseline or task_name != chosen_baseline:
+            if not include_baseline:
+                continue
+            if task_name not in {"baseline", chosen_baseline}:
                 continue
         _push_values(global_vals, t_metrics)
 
     if include_baseline and baseline_metrics:
         _push_values(global_vals, baseline_metrics)
 
-    # Assicuriamoci che lo 0.0 (baseline) sia incluso nel pool per mappare correttamente
-    for k in global_vals:
-        global_vals[k].append(0.0)
+    # # Assicuriamoci che lo 0.0 (baseline) sia incluso nel pool per mappare correttamente
+    # for k in global_vals:
+    #     global_vals[k].append(0.0)
 
     # 2) Ranges globali
     global_range = {}
@@ -647,15 +641,15 @@ def global_normalization(
                         rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch))
                         rt[f"{ch}_norm"] = _to01(rt.get(ch), *rng) if rng else np.nan
 
-                # PM -> scaled (Normalizzazione su raw_var) e normalizzazione diretta su smooth
+                # PM -> scaled (Normalizzazione su raw_var) e normalizzazione diretta su emo_scaled
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         rng = global_range.get(("pm", pm_name))
                         pm_vals["scaled"] = _to01(pm_vals.get("raw_var"), *rng) if rng else np.nan
-                        
-                        rng_sm = global_range.get(("pm_smooth", pm_name))
-                        pm_vals["smooth"] = _to01(pm_vals.get("smooth"), *rng_sm) if rng_sm else np.nan
+
+                        rng_emo = global_range.get(("pm_emo", pm_name))
+                        pm_vals["emo_scaled"] = _to01(pm_vals.get("emo_scaled"), *rng_emo) if rng_emo else np.nan
 
     return all_task_metrics, global_range
 
@@ -876,7 +870,7 @@ def save_norm_global(save_path, name_task, t_metrics):
                     if not isinstance(pm_vals, dict):
                         continue
                     entry = {}
-                    for f in ('emo_scaled', 'smooth', 'scaled', 'raw', 'raw_var'):
+                    for f in ('emo_scaled', 'scaled', 'raw', 'raw_var'):
                         if f in pm_vals:
                             entry[f] = pm_vals[f]
                     if entry:

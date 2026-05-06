@@ -38,11 +38,13 @@ class Indexes:
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
 
-        tli_t7 = t7_theta / t7_alpha
-        tli_t8 = t8_theta / t8_alpha
+        alpha_w = getattr(cst, "ALPHA_W", 1.0)
+
+        tli_t7 = t7_theta / (t7_alpha * alpha_w)
+        tli_t8 = t8_theta / (t8_alpha * alpha_w)
 
         if cst.USE_BAND_AVG:
-            tli_avg = float(np.mean([t7_theta, t8_theta])) / float(np.mean([t7_alpha, t8_alpha]))
+            tli_avg = float(np.mean([t7_theta, t8_theta])) / (float(np.mean([t7_alpha, t8_alpha])) * alpha_w)
         else:
             tli_avg = (tli_t7 + tli_t8) / 2
 

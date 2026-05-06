@@ -260,14 +260,6 @@ def main():
         print(f"[FAIL] Aggregazione globale fallita: {det_g}")
     else:
         print("[OK] Aggregazione globale completata con successo.")
-        # Sposta la cartella GLOBAL_VALIDATION prodotta dentro RESULTS
-        src_global = os.path.join(os.getcwd(), "GLOBAL_VALIDATION")
-        dst_global = os.path.join(RESULTS_DIR, "global_validation")
-        if os.path.isdir(src_global):
-            if os.path.isdir(dst_global):
-                shutil.rmtree(dst_global)
-            shutil.move(src_global, dst_global)
-            print(f"[INFO] Risultati aggregati salvati in: {dst_global}")
 
     print("\n" + "=" * 70)
     print("REPORT FINALE")

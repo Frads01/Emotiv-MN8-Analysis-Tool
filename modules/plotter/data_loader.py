@@ -19,7 +19,10 @@ class DataLoader:
         root.call('wm', 'attributes', '.', '-topmost', True)
 
         print("Select Subject Folder in RECORDS: ", end="")
-        records_base = filedialog.askdirectory(title="Select Subject Folder (RECORDS)")
+        records_base = filedialog.askdirectory(
+            title="Select Subject Folder (RECORDS)",
+            initialdir=os.path.join(os.getcwd(), 'RECORDS')
+        )
         if not records_base:
             raise ValueError("Subject folder is required")
         print(records_base)
@@ -27,7 +30,21 @@ class DataLoader:
         results_base = cls._resolve_results_session_dir(records_base)
         
         all_tasks_data = {}
-        task_list = ['arithmetic', 'stroop', 'sart']
+        baseline_candidates = []
+        analysis_root = os.path.join(results_base, 'ANALYSIS_RES') if results_base else None
+        if analysis_root and os.path.isdir(analysis_root):
+            for name in ('baseline_open', 'baseline_closed', 'baseline'):
+                if os.path.isdir(os.path.join(analysis_root, name)):
+                    baseline_candidates.append(name)
+
+        selected_baseline = None
+        if len(baseline_candidates) == 1:
+            selected_baseline = baseline_candidates[0]
+        elif len(baseline_candidates) > 1:
+            target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'open').lower()}"
+            selected_baseline = target if target in baseline_candidates else baseline_candidates[0]
+
+        task_list = [t for t in [selected_baseline, 'arithmetic', 'stroop', 'sart'] if t]
         metric_key_map = {'arithmetic': 'load', 'stroop': 'stress', 'sart': 'att'}
         
         for task_name in task_list:
@@ -120,7 +137,7 @@ class DataLoader:
 
         for m_key, mcfg in cst.METRICS_CONFIG.items():
             idx, fname = mcfg['idx'], mcfg['fname']
-            fpath = os.path.join(task_path, f'{idx}_{fname}', f'{idx}_{task_name}_{fname}_norm.csv')
+            fpath = os.path.join(task_path, f'{idx}_{fname}', f'{idx}_{task_name}_{fname}.csv')
             if os.path.isfile(fpath):
                 try:
                     metrics_map[m_key] = pd.read_csv(fpath)
