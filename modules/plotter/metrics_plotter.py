@@ -42,7 +42,7 @@ class MetricPlotter:
         if res_base:
             self.plots_root = os.path.join(res_base, 'PLOTS')
 
-        self.save_dir = save_dir or os.path.join(self.plots_root, 'metric_plots')
+        self.save_dir = save_dir or os.path.join(self.plots_root, 'metrics')
         os.makedirs(self.save_dir, exist_ok=True)
         self.all_tasks_data = all_tasks_data or {}
 
@@ -420,15 +420,20 @@ class MetricPlotter:
             if ax is not None and test_res is not None:
                 self._plot_test_results(ax, test_res, t_global_start)
 
-    def _plot_test_results(self, ax, df, t_global_start):
+    def _plot_test_results(self, ax, df, t_global_start, show_correct=True):
         """
-        Visualizza gli errori dei task results come overlay.
-        Usa timestamp assoluti direttamente (onsetTime, responseTime).
+        Visualizza i risultati del task come overlay.
+        Errori/Timeout come box rossi/blu. Corretti come linee tratteggiate verdi per inizio e fine (se show_correct=True).
         """
         if df is None or df.empty:
             return
         for _, r in df.iterrows():
-            c = 'white' if r.get('isCorrect') else ('blue' if r.get('isTimeout') else 'red')
+            is_correct = bool(r.get('isCorrect', False))
+            is_timeout = bool(r.get('isTimeout', False))
+
+            if is_correct and not show_correct:
+                continue
+
             t_onset = pd.to_numeric(r.get('onsetTime', r.get('responseTime')), errors='coerce')
             t_resp = pd.to_numeric(r['responseTime'], errors='coerce')
 
@@ -438,10 +443,16 @@ class MetricPlotter:
             if t_global_start is not None:
                 t_onset -= t_global_start
                 t_resp -= t_global_start
-            ax.axvspan(float(t_onset), float(t_resp),
-                       color=c,
-                       alpha=0.1,
-                       zorder=0)
+
+            if is_correct:
+                ax.axvline(float(t_onset), color='green', linestyle='--', alpha=0.2, zorder=0)
+                ax.axvline(float(t_resp), color='green', linestyle='--', alpha=0.2, zorder=0)
+            else:
+                c = 'blue' if is_timeout else 'red'
+                ax.axvspan(float(t_onset), float(t_resp),
+                           color=c,
+                           alpha=0.1,
+                           zorder=0)
 
     def _format_xaxis(self, ax, t_global_start, num_ticks=12, show_label=True):
         """
@@ -589,8 +600,8 @@ class MetricPlotter:
         plt.subplots_adjust(hspace=0.35, wspace=0.25)
 
         safe_task = (task_name or 'task').replace(' ', '_')
-        save_path = os.path.join(self.save_dir, f"summary_ratio_metrics_{safe_task}.png")
-        fig.savefig(save_path, dpi=180, bbox_inches='tight')
+        from .utils import save_metrics_plot
+        save_metrics_plot(fig, self.save_dir, f"summary_ratio_metrics_{safe_task}.png", dpi=180, bbox_inches='tight')
 
         if parent_frame:
             from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -701,8 +712,8 @@ class MetricPlotter:
         plt.tight_layout(rect=(0.03, 0.08, 0.97, 0.92))
         plt.subplots_adjust(hspace=0.35, wspace=0.25)
         safe_task = (task_name or 'task').replace(' ', '_')
-        save_path = os.path.join(self.save_dir, f"summary_band_metrics_{safe_task}.png")
-        fig.savefig(save_path, dpi=180, bbox_inches='tight')
+        from .utils import save_metrics_plot
+        save_metrics_plot(fig, self.save_dir, f"summary_band_metrics_{safe_task}.png", dpi=180, bbox_inches='tight')
 
         if parent_frame:
             from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk

@@ -35,7 +35,7 @@ def main(y_range=None, show_levels=None):
     os.makedirs(plots_dir, exist_ok=True)
 
     # Inizializzazione Plotter
-    metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metric_plots'), base_dir=base_dir, all_tasks_data=all_tasks_data)
+    metric_plotter = MetricPlotter(save_dir=os.path.join(plots_dir, 'metrics'), base_dir=base_dir, all_tasks_data=all_tasks_data)
 
     # Ordine preferito per i task
     baseline_candidates = [k for k in ('baseline_open', 'baseline_closed', 'baseline') if k in all_tasks_data]

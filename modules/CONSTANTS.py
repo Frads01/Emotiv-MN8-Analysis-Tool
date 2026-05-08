@@ -194,7 +194,7 @@ NORM_TYPE = "minmax"
 POOL_CHANNELS_BY_BAND = False
 
 # Inclusione baseline nel pool globale della normalizzazione:
-#   True  -> task + baseline_*
+#   True  -> task + baseline
 #   False -> solo task
 INCLUDE_BASELINE = True
 

@@ -1603,10 +1603,8 @@ def run_plot_bands_by_task(base_dir, out_dir):
 # =============================================================================
 
 def run_band_and_ratio_task_comparison(base_dir, out_dir):
-    print("\n--- Esecuzione: Baseline vs Task & Plot Ratio/Bande ---")
+    print("\n--- Esecuzione: Baseline vs Task ---")
     run_baseline_vs_task(base_dir, out_dir)
-    run_plot_ratio_by_task(base_dir, out_dir)
-    run_plot_bands_by_task(base_dir, out_dir)
 
 
 def run_dataserie_comparison(base_dir, out_dir):
@@ -1774,4 +1772,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

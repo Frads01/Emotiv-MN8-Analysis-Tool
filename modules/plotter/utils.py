@@ -1,7 +1,17 @@
+import os
+import re
 from scipy.interpolate import make_interp_spline, CubicSpline
 
 from . import *
 
+def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
+    """
+    Salva un plot delle metriche nella cartella specificata.
+    """
+    os.makedirs(save_dir, exist_ok=True)
+    filepath = os.path.join(save_dir, filename)
+    fig.savefig(filepath, dpi=dpi, bbox_inches=bbox_inches)
+    print(f"[plotter] Salvato grafico metrics: {filename}")
 
 
 def _annotate_stat(ax, stars, cohens_d, n_eff, label, y_frac=0.97):

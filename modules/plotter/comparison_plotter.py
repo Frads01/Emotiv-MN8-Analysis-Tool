@@ -21,13 +21,17 @@ class ComparisonPlotter:
         elif base_dir:
             results_base = self._resolve_results_session_dir(base_dir) or base_dir
             self.plots_root = os.path.join(results_base, 'PLOTS')
-            self.save_dir = os.path.join(self.plots_root, 'statistic_plots')
+            self.save_dir = os.path.join(self.plots_root, 'comparison')
         else:
             self.plots_root = 'PLOTS'
-            self.save_dir = os.path.join(self.plots_root, 'statistic_plots')
+            self.save_dir = os.path.join(self.plots_root, 'comparison')
 
         if reset_dir and self.plots_root and os.path.isdir(self.plots_root):
-            shutil.rmtree(self.plots_root)
+            # Only remove comparison and old statistic_plots, keep metrics and other dirs
+            for sub in ('comparison', 'statistic_plots'):
+                p = os.path.join(self.plots_root, sub)
+                if os.path.isdir(p):
+                    shutil.rmtree(p)
 
         os.makedirs(self.save_dir, exist_ok=True)
         self._baseline_reference_stats = self._load_baseline_reference_stats()
@@ -608,9 +612,9 @@ class ComparisonPlotter:
             ax.legend(loc='lower left', fontsize='x-small', ncol=2, framealpha=0.5)
 
         plt.tight_layout()
+
         plt.show(block=False)
         plt.pause(0.1)
-
     @staticmethod
     def _plot_text_center(ax, text, color='black'):
         ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes,

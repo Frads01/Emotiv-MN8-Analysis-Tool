@@ -497,11 +497,12 @@ def apply_global_processing_pipeline(
 ):
     """
     Esegue la pipeline di processamento globale:
-    1. Preprocessing (Winsorization)
+    1. Winsorization
     2. Smoothing
     3. Global Normalization
     """
-    # 1. Preprocessing
+
+    # 1. Winsorization
     if getattr(cst, "WINSORIZE", False):
         all_task_metrics = global_winsorization(
             all_task_metrics=all_task_metrics,
@@ -870,7 +871,7 @@ def save_norm_global(save_path, name_task, t_metrics):
                     if not isinstance(pm_vals, dict):
                         continue
                     entry = {}
-                    for f in ('emo_scaled', 'scaled', 'raw', 'raw_var'):
+                    for f in ('emo_scaled', 'scaled'):
                         if f in pm_vals:
                             entry[f] = pm_vals[f]
                     if entry:
