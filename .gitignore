@@ -1,3 +1,39 @@
+# --- 1. BLOCCO PESI E AMBIENTI ---
+**/*.pt
+**/*.pkl
+**/*.h5
+**/*.ckpt
+**/*.npy
+**/*.mat
+**/*.bin
+.idea/
+.vscode/
+venv/
+ENV/
+bin/
+lib/
+include/
+
+# --- 2. BLOCCO CARTELLE SPECIFICHE PROGETTO ---
+RECORDS/
+RECORDS_EMOTIV_APP/
+RESULTS/
+network/DeepAttNet/
+network/Pre-Trained Weights/
+
+# --- 3. REGOLE DI ACCESSO ---
+# !**/
+!**/*.py
+!**/*.ipynb
+
+# --- 4. ALTRI FILE DOCUMENTALI ---
+*.txt
+*.json
+*.edf
+*.csv
+*.npz
+
+# --- PYTHON GITIGNORE ---
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -200,8 +236,6 @@ cython_debug/
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, 
 #   you could uncomment the following to ignore the entire vscode folder
 # .vscode/
-# Temporary file for partial code execution
-tempCodeRunnerFile.py
 
 # Ruff stuff:
 .ruff_cache/
