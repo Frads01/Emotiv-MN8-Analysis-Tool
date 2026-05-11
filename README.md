@@ -1,6 +1,6 @@
-# Python EEG Analysis Tool for Emotiv MN8/Insight
+# Python EEG Analysis Tool for Emotiv MN8
 
-Tool for the analysis of EEG data from Emotiv MN8/Insight devices.  
+Tool for the analysis of EEG data from Emotiv MN8 devices.
 Provides pipelines for preprocessing, feature extraction, neural inference, and validation — covering both interactive and batch workflows for research and cognitive metric evaluation.
 
 ---
@@ -19,7 +19,7 @@ Provides pipelines for preprocessing, feature extraction, neural inference, and 
 ## Overview
 
 This project implements a full pipeline for EEG analysis focusing on cognitive states (such as cognitive load, attention, and stress) estimation.  
-It takes Emotiv MN8/Insight `.pm.bp.csv` files and associated marker files, preprocesses the signals, extracts bandpower features and ratios, and applies neural network models for advanced metric inference and validation.
+It takes Emotiv MN8 `.pm.bp.csv` files and associated marker files, preprocesses the signals, extracts bandpower features and ratios, and applies neural network models for advanced metric inference and validation.
 
 > **Note:**  
 > The deep neural network inference provided here is trained using two datasets:
