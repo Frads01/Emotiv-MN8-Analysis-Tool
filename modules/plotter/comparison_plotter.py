@@ -305,7 +305,7 @@ class ComparisonPlotter:
             return 'ei'
         return None
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None):
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
         Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
@@ -384,28 +384,32 @@ class ComparisonPlotter:
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
         def _time_formatter(val, pos):
-            # val è già relativo
-            rel_time = val
-            mins = int(rel_time // 60)
-            secs = int(rel_time % 60)
-            return f"{mins:02d}:{secs:02d}"
+            sign = "-" if val < 0 else ""
+            v = abs(val)
+            mins = int(v // 60)
+            secs = int(v % 60)
+            return f"{sign}{mins:02d}:{secs:02d}"
 
-        fig = None
-        if self._last_curve_fig is not None:
-            try:
-                if plt.fignum_exists(self._last_curve_fig.number):
-                    fig = self._last_curve_fig
-            except Exception:
-                fig = None
-
-        if fig is None:
-            fig, ax = plt.subplots(1, 1, figsize=(10, 5))
-            self._last_curve_fig = fig
-            self._apply_window_geometry(fig)
-            self._bind_window_geometry_tracking(fig)
+        if embedded_ax is not None and embedded_fig is not None:
+            fig = embedded_fig
+            ax = embedded_ax
+            ax.clear()
         else:
-            fig.clf()
-            ax = fig.add_subplot(1, 1, 1)
+            if self._last_curve_fig is not None:
+                try:
+                    if plt.fignum_exists(self._last_curve_fig.number):
+                        fig = self._last_curve_fig
+                except Exception:
+                    fig = None
+
+            if fig is None:
+                fig, ax = plt.subplots(1, 1, figsize=(10, 5))
+                self._last_curve_fig = fig
+                self._apply_window_geometry(fig)
+                self._bind_window_geometry_tracking(fig)
+            else:
+                fig.clf()
+                ax = fig.add_subplot(1, 1, 1)
 
         plotted = 0
         all_x = []
@@ -593,9 +597,14 @@ class ComparisonPlotter:
                 ax_secondary.set_yticks(np.linspace(0.0, 1.0, 6))
             ax_secondary.set_ylim(-0.1, 1.1)
 
+        duration = t1 - t0
+        if duration <= 0: duration = 100
+        pad = duration * 0.05
+        ax.set_xlim(t0 - pad, t1 + pad)
+        ax.set_xticks(np.linspace(t0, t1, 7))
+        
         ax.set_xlabel("Time (MM:SS)")
         ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
-        
         current_task_norm = self._normalize_task_name(task_name)
         if current_task_norm:
             df_res = self._load_task_results(current_task_norm)
@@ -611,10 +620,12 @@ class ComparisonPlotter:
         else:
             ax.legend(loc='lower left', fontsize='x-small', ncol=2, framealpha=0.5)
 
-        plt.tight_layout()
-
-        plt.show(block=False)
-        plt.pause(0.1)
+        if embedded_ax is None:
+            plt.tight_layout()
+            plt.show(block=False)
+            plt.pause(0.1)
+        else:
+            embedded_fig.tight_layout()
     @staticmethod
     def _plot_text_center(ax, text, color='black'):
         ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes,

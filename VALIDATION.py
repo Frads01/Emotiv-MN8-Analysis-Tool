@@ -830,357 +830,337 @@ def _curve_metric_from_filename(filename):
     return None
 
 
-def _build_curve_selection_availability(task_payloads):
-    tasks_ordered = [p[0] for p in task_payloads]
-    availability = {
-        task: {
+
+import tkinter as tk
+from tkinter import ttk
+
+class InteractiveCurveComparisonApp:
+    def __init__(self, base_dir, plotter, task_payloads):
+        self.base_dir = base_dir
+        self.plotter = plotter
+        self.task_payloads = task_payloads
+        
+        order_pref = ['stroop', 'sart', 'arithmetic', 'baseline']
+        def _sort_key(t):
+            t_low = t.lower()
+            for i, p in enumerate(order_pref):
+                if p in t_low: return i
+            return 999
+        self.tasks_ordered = sorted([p[0] for p in task_payloads], key=_sort_key)
+        
+        self.root = tk.Tk()
+        self.root.title("Visualizzazione Curve di Confronto (Interactive)")
+        
+        try:
+            self.root.state('zoomed')
+        except tk.TclError:
+            self.root.attributes('-zoomed', True)
+            
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill='both', expand=True)
+        
+        self.vars_map = {}
+        self.canvas_map = {}
+        self.fig_map = {}
+        self.ax_map = {}
+        self.metrics_label_map = {}
+        
+        self._ignore_updates = False
+        self._pending_after = None
+        
+        self._build_discovery_map()
+        
+        for task in self.tasks_ordered:
+            self._create_task_tab(task)
+            
+        self._create_settings_tab()
+        self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
+
+    def _build_discovery_map(self):
+        self.discovery = {}
+        task_map = {task: (eeg_files, network_paths) for task, eeg_files, network_paths in self.task_payloads}
+        for task in self.tasks_ordered:
+            eeg_files, network_paths = task_map.get(task, ([], None))
+            task_info = {'bands': {}, 'ratios': {}, 'pm_fields': {}, 'network': {}}
+            for fpath in eeg_files:
+                mk = _curve_metric_from_filename(fpath)
+                if not mk: continue
+                try:
+                    df_head = pd.read_csv(fpath, nrows=1)
+                    for col in df_head.columns:
+                        col_str = str(col).lower()
+                        if col_str.startswith('band.'):
+                            task_info['bands'][col] = mk
+                        elif col_str.startswith('ratio.'):
+                            task_info['ratios'][col] = mk
+                        elif col_str.startswith('pm.') and col_str.endswith(('.emo_scaled', '.scaled')):
+                            task_info['pm_fields'][col] = mk
+                except Exception: pass
+            
+            if network_paths:
+                if network_paths.get('sam40'): task_info['network']['sam40'] = 'bar'
+                if network_paths.get('stew'):  task_info['network']['stew'] = 'tli'
+            
+            self.discovery[task] = task_info
+
+    def _create_task_tab(self, task):
+        task_tab = tk.Frame(self.notebook)
+        self.notebook.add(task_tab, text=task.upper())
+        
+        pw = ttk.PanedWindow(task_tab, orient='horizontal')
+        pw.pack(fill='both', expand=True, padx=5, pady=5)
+        
+        left_panel = tk.Frame(pw)
+        right_panel = tk.Frame(pw)
+        
+        pw.add(left_panel, weight=1)
+        pw.add(right_panel, weight=4)
+        
+        discovery = self.discovery[task]
+        
+        lf_bands = tk.LabelFrame(left_panel, text="BANDS", padx=5, pady=5)
+        lf_bands.pack(fill='x', pady=2)
+        self._populate_hierarchical(task, lf_bands, discovery['bands'], 'band', ['theta', 'alpha', 'betal', 'betah'])
+        
+        lf_ratios = tk.LabelFrame(left_panel, text="RATIOS", padx=5, pady=5)
+        lf_ratios.pack(fill='x', pady=2)
+        self._populate_hierarchical(task, lf_ratios, discovery['ratios'], 'ratio', ['tli', 'bar', 'ei'])
+        
+        lf_pm = tk.LabelFrame(left_panel, text="EMOTIV PM", padx=5, pady=5)
+        lf_pm.pack(fill='x', pady=2)
+        for col, mk in sorted(discovery['pm_fields'].items()):
+            self._add_checkbox(task, lf_pm, col, col, 'pm_fields', mk, indent=False)
+            
+        lf_inf = tk.LabelFrame(left_panel, text="INFERENCE", padx=5, pady=5)
+        lf_inf.pack(fill='x', pady=2)
+        for net_key, mk in sorted(discovery['network'].items()):
+            label = f"SAM40 (Stress)" if net_key == 'sam40' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
+            self._add_checkbox(task, lf_inf, label, net_key, 'network', mk, indent=False)
+            
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from matplotlib.figure import Figure
+        
+        fig = Figure(figsize=(10, 5))
+        fig.subplots_adjust(left=0.08, right=0.88, bottom=0.15, top=0.9)
+        ax = fig.add_subplot(1, 1, 1)
+        canvas = FigureCanvasTkAgg(fig, master=right_panel)
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+        
+        lbl_metrics = tk.Label(right_panel, text="Seleziona due serie per calcolare le metriche.", font=("Consolas", 10), justify='left', bg="#f0f0f0", anchor='nw')
+        lbl_metrics.pack(fill='x', pady=5)
+        
+        self.fig_map[task] = fig
+        self.ax_map[task] = ax
+        self.canvas_map[task] = canvas
+        self.metrics_label_map[task] = lbl_metrics
+        
+        self._set_empty_ax(task)
+
+    def _populate_hierarchical(self, task, parent, item_dict, cat_prefix, order_keys):
+        groups = {}
+        for col, mk in item_dict.items():
+            parts = str(col).split('.')
+            if len(parts) >= 3:
+                name = parts[1].lower()
+                ch = parts[2].lower()
+                if ch in ('avg', 't7', 't8'):
+                    if name not in groups: groups[name] = {}
+                    groups[name][ch] = (col, mk)
+        
+        sorted_names = sorted(groups.keys(), key=lambda x: order_keys.index(x) if x in order_keys else 999)
+        
+        for name in sorted_names:
+            grp = groups[name]
+            if 'avg' in grp:
+                col, mk = grp['avg']
+                parent_var = self._add_checkbox(task, parent, col, col, cat_prefix, mk, indent=False)
+                
+                child_vars = []
+                if 't7' in grp or 't8' in grp:
+                    child_frame = tk.Frame(parent)
+                    child_frame.pack(fill='x', padx=(20, 0))
+                    for ch in ('t7', 't8'):
+                        if ch in grp:
+                            c_col, c_mk = grp[ch]
+                            short_text = c_col.split('.')[-1].upper()
+                            c_var = self._add_checkbox(task, child_frame, short_text, c_col, cat_prefix, c_mk, indent=False, side='left')
+                            child_vars.append(c_var)
+                
+                def make_toggle(pv, cvs):
+                    def _toggle(*args):
+                        if not pv.get():
+                            for cv in cvs: cv.set(False)
+                    return _toggle
+                parent_var.trace_add('write', make_toggle(parent_var, child_vars))
+
+    def _get_task_x_limits(self, task):
+        t0, t1 = 0, 100
+        task_data_info = next((p for p in self.task_payloads if p[0] == task), None)
+        if task_data_info:
+            _, eeg_files, _ = task_data_info
+            if eeg_files:
+                try:
+                    df = pd.read_csv(eeg_files[0])
+                    if 'start_timestamp_rel' in df.columns:
+                        mn = df['start_timestamp_rel'].min()
+                        mx = df['start_timestamp_rel'].max()
+                        if pd.notna(mn) and pd.notna(mx): return mn, mx
+                    elif 'start_timestamp' in df.columns:
+                        t_min = df['start_timestamp'].min()
+                        t_max = df['start_timestamp'].max()
+                        if pd.notna(t_min) and pd.notna(t_max): return 0, (t_max - t_min)
+                except Exception:
+                    pass
+        return t0, t1
+
+    def _apply_common_x_skeleton(self, task, ax):
+        import matplotlib.ticker as ticker
+        import numpy as np
+        
+        t0, t1 = self._get_task_x_limits(task)
+        duration = t1 - t0
+        if duration <= 0: duration = 100
+        pad = duration * 0.05
+        
+        ax.set_xlim(t0 - pad, t1 + pad)
+        ax.set_xticks(np.linspace(t0, t1, 7))
+        
+        def _time_formatter(val, pos):
+            sign = "-" if val < 0 else ""
+            v = abs(val)
+            mins = int(v // 60)
+            secs = int(v % 60)
+            return f"{sign}{mins:02d}:{secs:02d}"
+            
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+        ax.set_xlabel("Time (MM:SS)")
+        ax.set_title(f"{task.upper()}")
+        ax.grid(True, alpha=0.2, axis='x')
+
+    def _apply_common_y_skeleton(self, ax):
+        import numpy as np
+        ax.set_ylim(-0.1, 1.1)
+        ax.set_yticks(np.linspace(0.0, 1.0, 6))
+        ax.set_ylabel("")
+
+    def _set_empty_ax(self, task):
+        ax = self.ax_map[task]
+        ax.clear()
+        for twin in self.fig_map[task].axes:
+            if twin is not ax:
+                twin.remove()
+                
+        self._apply_common_x_skeleton(task, ax)
+        self._apply_common_y_skeleton(ax)
+        
+        t0, t1 = self._get_task_x_limits(task)
+        mid_x = (t0 + t1) / 2
+        ax.text(mid_x, 0.5, "Nessuna curva selezionata", 
+                ha='center', va='center', color='gray', fontsize=12, alpha=0.7)
+
+    def _add_checkbox(self, task, parent, text, value_id, category, mk, indent=False, side='top'):
+        var = tk.BooleanVar(value=False)
+        padx = (20, 0) if indent else (0, 0)
+        cb = tk.Checkbutton(parent, text=text, variable=var, anchor='w')
+        cb.pack(side=side, fill='x', padx=padx)
+        
+        self.vars_map[(task, category, value_id)] = (var, mk)
+        
+        def _trace(*args):
+            if self._ignore_updates: return
+            if var.get():
+                self._ignore_updates = True
+                if category == 'network':
+                    for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
+                        if ot == task and ocat == category and ovid != value_id:
+                            ovar.set(False)
+                elif category in ('band', 'ratio', 'pm_fields'):
+                    parts = str(value_id).split('.')
+                    if len(parts) >= 2:
+                        base_name = parts[1]
+                        for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
+                            if ot == task and ocat == category and ovid != value_id:
+                                oparts = str(ovid).split('.')
+                                if len(oparts) >= 2 and oparts[1] != base_name:
+                                    ovar.set(False)
+                self._ignore_updates = False
+            self._schedule_update(task)
+            
+        var.trace_add('write', _trace)
+        return var
+
+    def _schedule_update(self, task):
+        if self._ignore_updates: return
+        if self._pending_after:
+            self.root.after_cancel(self._pending_after)
+        self._pending_after = self.root.after(200, lambda: self._update_plot(task))
+
+    def _on_tab_changed(self, event):
+        self._ignore_updates = True
+        for (t, cat, val_id), (var, mk) in self.vars_map.items():
+            if var.get():
+                var.set(False)
+        self._ignore_updates = False
+        
+        for task in self.tasks_ordered:
+            self._set_empty_ax(task)
+            self.canvas_map[task].draw()
+            self.metrics_label_map[task].config(text="Seleziona due serie per calcolare le metriche.")
+
+    def _update_plot(self, task):
+        selection = {
             'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
             'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
         }
-        for task in tasks_ordered
-    }
-    task_map = {task: (eeg_files, network_paths) for task, eeg_files, network_paths in task_payloads}
-    for task in tasks_ordered:
-        eeg_files, network_paths = task_map.get(task, ([], None))
-        for fpath in eeg_files:
-            metric_key = _curve_metric_from_filename(fpath)
-            if metric_key:
-                try:
-                    df_head   = pd.read_csv(fpath, nrows=1)
-                    ratio_cols = [c for c in df_head.columns if str(c).lower().startswith(f'ratio.{metric_key}.')]
-                    band_cols  = [c for c in df_head.columns if str(c).startswith('band.')]
-                    pm_prefix  = 'pm.stress.' if metric_key == 'bar' else ('pm.attention.' if metric_key == 'ei' else None)
-                    pm_cols    = [c for c in df_head.columns
-                                  if pm_prefix and str(c).lower().startswith(pm_prefix)
-                                  and str(c).lower().endswith(('.emo_scaled', '.scaled'))]
-                    for col in ratio_cols:
-                        if col not in availability[task][metric_key]['ratios']:
-                            availability[task][metric_key]['ratios'].append(col)
-                    for col in band_cols:
-                        if col not in availability[task][metric_key]['bands']:
-                            availability[task][metric_key]['bands'].append(col)
-                    for col in pm_cols:
-                        if col not in availability[task][metric_key]['pm_fields']:
-                            availability[task][metric_key]['pm_fields'].append(col)
-                except Exception:
-                    pass
-        if network_paths:
-            if network_paths.get('stew'):  availability[task]['tli']['network'] = True
-            if network_paths.get('sam40'): availability[task]['bar']['network'] = True
-    return availability
+        
+        any_selected = False
+        for (t, cat, val_id), (var, mk) in self.vars_map.items():
+            if t == task and var.get():
+                any_selected = True
+                if cat == 'band': selection[mk]['bands'].append(val_id)
+                elif cat == 'ratio': selection[mk]['ratios'].append(val_id)
+                elif cat == 'pm_fields': selection[mk]['pm_fields'].append(val_id)
+                elif cat == 'network': selection[mk]['network'] = True
+        
+        ax = self.ax_map[task]
+        fig = self.fig_map[task]
+        canvas = self.canvas_map[task]
+        
+        ax.clear()
+        for twin in fig.axes:
+            if twin is not ax:
+                twin.remove()
+                
+        if not any_selected:
+            self._set_empty_ax(task)
+            canvas.draw()
+            self.metrics_label_map[task].config(text="Seleziona due serie per calcolare le metriche.")
+            return
 
-
-def _show_curve_selection_ui(task_payloads, on_confirm=None):
-    """UI Tkinter per la selezione interattiva delle curve da visualizzare."""
-    availability = _build_curve_selection_availability(task_payloads)
-    tasks_ordered = [p[0] for p in task_payloads]
-
-    section_specs = [
-        ('Load',      'tli', [('tli', 'network', 'Rete STEW (Load/MWL)')]),
-        ('Stress',    'bar', [('bar', 'network', 'Rete SAM40 (Stress)')]),
-        ('Attention', 'ei',  []),
-    ]
-
-    root = tk.Tk()
-    root.title("Selezione curve di confronto")
-    root.attributes('-topmost', True)
-    from tkinter import ttk
-
-    container = tk.Frame(root, padx=10, pady=10)
-    container.pack(fill='both', expand=True)
-    notebook = ttk.Notebook(container)
-    notebook.pack(fill='both', expand=True)
-
-    vars_map = {}
-    section_vars_by_task = {}
-    _section_guard = {'busy': False}
-    _pending_after = {'id': None}
-
-    def _set_var_safely(var_obj, value):
-        if bool(var_obj.get()) != bool(value):
-            var_obj.set(bool(value))
-
-    def _register_section_var(task_name, section_name, var_obj):
-        section_vars_by_task.setdefault(task_name, {}).setdefault(section_name, []).append(var_obj)
-        def _on_select(*_):
-            if _section_guard['busy']:
-                return
-            if not bool(var_obj.get()):
-                return
-            _section_guard['busy'] = True
+        task_data_info = next((p for p in self.task_payloads if p[0] == task), None)
+        if task_data_info:
+            _, eeg_files, network_paths = task_data_info
             try:
-                for other_sec, other_vars in section_vars_by_task.get(task_name, {}).items():
-                    if other_sec == section_name:
-                        continue
-                    for other_var in other_vars:
-                        _set_var_safely(other_var, False)
-            finally:
-                _section_guard['busy'] = False
-        var_obj.trace_add('write', _on_select)
+                self.plotter.plot_curve_comparison(
+                    eeg_norm_global_files=eeg_files,
+                    network_path=network_paths,
+                    selected_series=selection,
+                    embedded_ax=ax,
+                    embedded_fig=fig
+                )
+            except Exception as e:
+                print(f"[UI] Errore nel plot: {e}")
+                
+        canvas.draw()
+        self._update_metrics(task, selection, task_data_info)
 
-    def _schedule_refresh(*_):
-        if not callable(on_confirm):
-            return
-        pending_id = _pending_after.get('id')
-        if pending_id:
-            try: root.after_cancel(pending_id)
-            except Exception: pass
-        _pending_after['id'] = root.after(150, _emit_selection)
-
-    def _register_refresh_trace(var_obj):
-        var_obj.trace_add('write', _schedule_refresh)
-
-    def _clear_all_checks(*_):
-        _section_guard['busy'] = True
-        try:
-            for var_obj in vars_map.values():
-                _set_var_safely(var_obj, False)
-        finally:
-            _section_guard['busy'] = False
-        _schedule_refresh()
-
-    notebook.bind('<<NotebookTabChanged>>', _clear_all_checks)
-
-    def _collect_selection():
-        selection = {
-            task: {
-                'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-                'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-                'ei':  {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            }
-            for task in tasks_ordered
-        }
-        for key, var in vars_map.items():
-            if not bool(var.get()):
-                continue
-            if len(key) == 3:
-                task, metric_key, source_key = key
-                selection[task][metric_key][source_key] = True
-            elif len(key) == 4 and key[2] == 'band':
-                task, metric_key, _, band_col = key
-                selection[task][metric_key]['bands'].append(band_col)
-            elif len(key) == 4 and key[2] == 'ratio':
-                task, metric_key, _, ratio_col = key
-                selection[task][metric_key]['ratios'].append(ratio_col)
-            elif len(key) == 4 and key[2] == 'pm':
-                task, metric_key, _, pm_col = key
-                selection[task][metric_key]['pm_fields'].append(pm_col)
-        return selection
-
-    def _has_any_selection(selection):
-        return any(
-            selection[t][mk][src]
-            for t in ALL_TASKS_ORDERED for mk in ('tli', 'bar', 'ei') for src in ('network',)
-        ) or any(
-            selection[t][mk]['bands'] or selection[t][mk]['ratios'] or selection[t][mk]['pm_fields']
-            for t in ALL_TASKS_ORDERED for mk in ('tli', 'bar', 'ei')
-        )
-
-    def _emit_selection():
-        _pending_after['id'] = None
-        selection = _collect_selection()
-        if _has_any_selection(selection) and callable(on_confirm):
-            on_confirm(selection)
-
-    for task in tasks_ordered:
-        task_tab = tk.Frame(notebook)
-        notebook.add(task_tab, text=task.upper())
-        frame = tk.LabelFrame(task_tab, text=task.upper(), padx=8, pady=8)
-        frame.pack(fill='both', expand=True, padx=6, pady=4)
-        any_added = False
-
-        for sec_idx, (section_name, eeg_metric_key, option_specs) in enumerate(section_specs):
-            frame.grid_columnconfigure(sec_idx, weight=1)
-            section_frame = tk.LabelFrame(frame, text=section_name, padx=6, pady=6)
-            section_frame.grid(row=0, column=sec_idx, sticky='nsew', padx=4, pady=2)
-            section_has_options = False
-            section_group_vars = []
-            row_idx = 0
-
-            if availability[task][eeg_metric_key]['bands'] or availability[task][eeg_metric_key]['ratios']:
-                ratio_cols_all = availability[task][eeg_metric_key]['ratios']
-                ratio_prefix = f'ratio.{eeg_metric_key}.'
-                ratio_avg = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}avg'), None)
-                ratio_t7  = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}t7'), None)
-                ratio_t8  = next((c for c in ratio_cols_all if str(c).lower() == f'{ratio_prefix}t8'), None)
-
-                band_groups = {}
-                for band_col in availability[task][eeg_metric_key]['bands']:
-                    tok = str(band_col).split('.')
-                    if len(tok) != 3: continue
-                    _, band_name, band_ch = tok
-                    ch_l = band_ch.lower()
-                    if ch_l not in ('avg', 't7', 't8'): continue
-                    band_groups.setdefault(band_name, {})[ch_l] = band_col
-
-                for band_name in sorted(band_groups.keys()):
-                    grp = band_groups[band_name]
-                    if 'avg' not in grp: continue
-                    parent_var = tk.BooleanVar(value=False)
-                    parent_col = grp['avg']
-                    tk.Checkbutton(section_frame, text=parent_col, variable=parent_var,
-                                   anchor='w').grid(row=row_idx, column=0, sticky='w')
-                    vars_map[(task, eeg_metric_key, 'band', parent_col)] = parent_var
-                    _register_section_var(task, section_name, parent_var)
-                    _register_refresh_trace(parent_var)
-                    row_idx += 1; any_added = True; section_has_options = True
-
-                    child_vars = []
-                    for ch_key in ('t7', 't8'):
-                        if ch_key in grp:
-                            var_ch = tk.BooleanVar(value=False)
-                            tk.Checkbutton(section_frame, text=grp[ch_key], variable=var_ch,
-                                           anchor='w').grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
-                            vars_map[(task, eeg_metric_key, 'band', grp[ch_key])] = var_ch
-                            _register_section_var(task, section_name, var_ch)
-                            _register_refresh_trace(var_ch)
-                            row_idx += 1; any_added = True; section_has_options = True
-                            child_vars.append(var_ch)
-                    section_group_vars.append((parent_var, child_vars))
-
-                if ratio_avg:
-                    ratio_parent_var = tk.BooleanVar(value=False)
-                    tk.Checkbutton(section_frame, text=ratio_avg, variable=ratio_parent_var,
-                                   anchor='w').grid(row=row_idx, column=0, sticky='w')
-                    vars_map[(task, eeg_metric_key, 'ratio', ratio_avg)] = ratio_parent_var
-                    _register_section_var(task, section_name, ratio_parent_var)
-                    _register_refresh_trace(ratio_parent_var)
-                    row_idx += 1; any_added = True; section_has_options = True
-
-                    ratio_child_vars = []
-                    for col_r, col_label in ((ratio_t7, 'ratio'), (ratio_t8, 'ratio')):
-                        if col_r:
-                            v = tk.BooleanVar(value=False)
-                            tk.Checkbutton(section_frame, text=col_r, variable=v,
-                                           anchor='w').grid(row=row_idx, column=0, sticky='w', padx=(18, 0))
-                            vars_map[(task, eeg_metric_key, 'ratio', col_r)] = v
-                            _register_section_var(task, section_name, v)
-                            _register_refresh_trace(v)
-                            row_idx += 1; any_added = True; section_has_options = True
-                            ratio_child_vars.append(v)
-                    section_group_vars.append((ratio_parent_var, ratio_child_vars))
-
-            for pm_col in sorted(availability[task][eeg_metric_key]['pm_fields']):
-                var_pm = tk.BooleanVar(value=False)
-                tk.Checkbutton(section_frame, text=pm_col, variable=var_pm,
-                               anchor='w').grid(row=row_idx, column=0, sticky='w')
-                vars_map[(task, eeg_metric_key, 'pm', pm_col)] = var_pm
-                _register_section_var(task, section_name, var_pm)
-                _register_refresh_trace(var_pm)
-                row_idx += 1; any_added = True; section_has_options = True
-
-            for metric_key, source_key, label in option_specs:
-                if not availability[task][metric_key][source_key]:
-                    continue
-                var = tk.BooleanVar(value=False)
-                tk.Checkbutton(section_frame, text=label, variable=var,
-                               anchor='w').grid(row=row_idx, column=0, sticky='w')
-                vars_map[(task, metric_key, source_key)] = var
-                _register_section_var(task, section_name, var)
-                _register_refresh_trace(var)
-                row_idx += 1; any_added = True; section_has_options = True
-
-            for parent_var, child_vars in section_group_vars:
-                def _toggle_children(*_, _pv=parent_var, _cv=child_vars):
-                    if not bool(_pv.get()):
-                        for cv in _cv:
-                            cv.set(False)
-                parent_var.trace_add('write', _toggle_children)
-
-            if not section_has_options:
-                tk.Label(section_frame, text='Nessuna serie disponibile', fg='gray').grid(
-                    row=row_idx, column=0, sticky='w')
-
-        if not any_added:
-            tk.Label(frame, text='Nessuna serie disponibile', fg='gray').grid(row=0, column=0, sticky='w')
-
-    # --- Tab SETTINGS ---
-    settings_tab = tk.Frame(notebook)
-    notebook.add(settings_tab, text="SETTINGS")
-    st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
-    st_frame.pack(fill='both', expand=True, padx=10, pady=10)
-
-    groups = {
-        "ACQUISITION & CHANNELS": {
-            "Sampling Freq": f"{cst.SAMPLING_FREQ_HZ} Hz",
-            "Channels":      ", ".join(cst.CHANS_ENUM.keys()),
-        },
-        "EPOCHING & ARTIFACTS": {
-            "Use Emotiv Bands": cst.USE_EMOTIV_BANDS,
-            "Epoch Length":     f"{cst.EPOCH_SEC} s",
-            "Step Length":      f"{cst.STEP_SEC:.3f} s",
-            "Artifact Reject":  f"{cst.REJECT_VOLT_V*1e6:.1f} uV",
-            "Interp. Missing":  cst.INTERPOLATE_MISSING_EPOCHS,
-        },
-        "BASELINE CONFIG": {
-            "Type":         cst.BASELINE_TYPE,
-            "Start Offset": f"{cst.BASELINE_START_OFFSET} s",
-            "End Offset":   f"{cst.BASELINE_END_OFFSET} s",
-        },
-        "PROCESSING & NORM": {
-            "Norm Type":        cst.NORM_TYPE,
-            "Include Baseline": cst.INCLUDE_BASELINE,
-            "Pool Channels":    cst.POOL_CHANNELS_BY_BAND,
-            "Use Band Avg":     cst.USE_BAND_AVG,
-            "Relative Power":   cst.GET_RELATIVE_POWER,
-            "Winsorize":        cst.WINSORIZE,
-            "Winsor Limits":    f"[{cst.WINSOR_LOWER_Q}, {cst.WINSOR_UPPER_Q}]" if cst.WINSORIZE else "OFF",
-        },
-        "SMOOTHING": {
-            "Enabled": cst.SMOOTH_DATA,
-            "Window":  f"{cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)",
-            "Mode":    cst.SMOOTH_MODE,
-        },
-        "FILTERING": {
-            "Highpass":    f"{cst.HIGHPASS_FREQ_HZ} Hz",
-            "Lowpass":     f"{cst.LOWPASS_FREQ_HZ} Hz",
-            "Notch":       f"{cst.NOTCH_FREQ_HZ} Hz",
-            "Butter Order": cst.BUTTER_ORDER,
-        },
-    }
-
-    cst_text = ""
-    for gname, gdata in groups.items():
-        cst_text += f"[{gname}]\n"
-        for k, v in gdata.items():
-            cst_text += f"  {k:20} : {v}\n"
-        cst_text += "\n"
-
-    txt_frame  = tk.Frame(st_frame)
-    txt_frame.pack(fill='both', expand=True)
-    txt_widget = tk.Text(txt_frame, font=("Consolas", 10), bg="#f8f8f8", wrap="none", height=18)
-    scrollbar  = tk.Scrollbar(txt_frame, command=txt_widget.yview)
-    txt_widget.configure(yscrollcommand=scrollbar.set)
-    scrollbar.pack(side="right", fill="y")
-    txt_widget.pack(side="left", fill="both", expand=True)
-    txt_widget.insert("1.0", cst_text.strip())
-    txt_widget.config(state="disabled")
-
-    # --- Sezione METRICHE DI CONFRONTO ---
-    metrics_frame = tk.LabelFrame(container, text="Metriche di Confronto (Curve Selezionate)", padx=10, pady=6)
-    metrics_frame.pack(fill='x', side='bottom', pady=(10, 0))
-    
-    metrics_label = tk.Label(metrics_frame, text="Seleziona esattamente due serie per calcolare le metriche.", 
-                             font=("Consolas", 9), justify='left', anchor='w', bg="#f0f0f0", padx=5, pady=5)
-    metrics_label.pack(fill='x')
-
-    def _update_metrics_display(*_):
-        selection = _collect_selection()
-        current_tab_idx = notebook.index("current")
-        if current_tab_idx >= len(ALL_TASKS_ORDERED):
-            metrics_label.config(text="Seleziona un task per vedere le metriche.")
-            return
-            
-        task = ALL_TASKS_ORDERED[current_tab_idx]
-        task_sel = selection[task]
-        
-        series_data = []
-        task_data_info = next((p for p in task_payloads if p[0] == task), None)
+    def _update_metrics(self, task, selection, task_data_info):
+        lbl = self.metrics_label_map[task]
         if not task_data_info: return
-        
         _, eeg_files, network_paths = task_data_info
         
+        series_data = []
         try:
             for fpath in eeg_files:
                 mk = _curve_metric_from_filename(fpath)
@@ -1188,19 +1168,18 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
                 df = pd.read_csv(fpath)
                 if df.empty or 'start_timestamp' not in df.columns: continue
                 
-                for col in task_sel[mk]['ratios']:
-                    if col in df.columns:
-                        series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
-                for col in task_sel[mk]['bands']:
-                    if col in df.columns:
-                        series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
-                for col in task_sel[mk]['pm_fields']:
-                    if col in df.columns:
-                        series_data.append({'name': f"PM {col}", 'data': df[[col, 'start_timestamp']].dropna()})
-
+                sel = selection.get(mk, {})
+                for col in sel.get('ratios', []):
+                    if col in df.columns: series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                for col in sel.get('bands', []):
+                    if col in df.columns: series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                for col in sel.get('pm_fields', []):
+                    if col in df.columns: series_data.append({'name': f"PM {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                        
             if network_paths:
                 for ds, mk_ref in [('stew', 'tli'), ('sam40', 'bar')]:
-                    if task_sel[mk_ref]['network'] and ds in network_paths:
+                    sel = selection.get(mk_ref, {})
+                    if sel.get('network') and ds in network_paths:
                         df_net = pd.read_csv(network_paths[ds])
                         col = next((c for c in ('PREDICTION', 'LABEL') if c in df_net.columns), None)
                         if col and 'timestamp' in df_net.columns:
@@ -1210,13 +1189,13 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
                             series_data.append({'name': f"NN {ds.upper()}", 
                                                 'data': pd.DataFrame({'val': vals.values, 'start_timestamp': df_net['timestamp'].values})})
         except Exception as e:
-            metrics_label.config(text=f"Errore caricamento dati: {e}")
+            lbl.config(text=f"Errore caricamento dati: {e}")
             return
-
+            
         if len(series_data) != 2:
-            metrics_label.config(text=f"Selezionate {len(series_data)} serie. Selezionane esattamente 2 per il confronto.")
+            lbl.config(text=f"Selezionate {len(series_data)} serie. Selezionane esattamente 2 per il confronto.")
             return
-
+            
         s1, s2 = series_data[0], series_data[1]
         df1, df2 = s1['data'].copy(), s2['data'].copy()
         
@@ -1229,7 +1208,7 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
                                tolerance=1.0, direction='nearest').dropna()
         
         if len(merged) < 5:
-            metrics_label.config(text="Pochi punti in comune (<5) per il calcolo delle metriche.")
+            lbl.config(text="Pochi punti in comune (<5) per il calcolo delle metriche.")
             return
             
         v1, v2 = merged['val1'].values, merged['val2'].values
@@ -1238,7 +1217,6 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
             spearman_val, _ = spearmanr(v1, v2)
             pearson_val, _  = pearsonr(v1, v2)
             rmse_val = np.sqrt(np.mean((v1 - v2)**2))
-            euclidean_val = np.linalg.norm(v1 - v2)
             
             z1 = (v1 - np.mean(v1)) / (np.std(v1) + 1e-8)
             z2 = (v2 - np.mean(v2)) / (np.std(v2) + 1e-8)
@@ -1246,32 +1224,72 @@ def _show_curve_selection_ui(task_payloads, on_confirm=None):
             
             res_text = (f"Confronto: {s1['name']} vs {s2['name']} ({len(merged)} campioni)\n"
                         f"Spearman (Prc): {spearman_val:.4f}  |  Pearson (Ind): {pearson_val:.4f}\n"
-                        f"DTW (z-score): {dtw_val:.4f}  |  RMSE: {rmse_val:.4f}  |  Euclidea: {euclidean_val:.4f}")
-            metrics_label.config(text=res_text)
+                        f"DTW (z-score): {dtw_val:.4f}  |  RMSE: {rmse_val:.4f}")
+            lbl.config(text=res_text)
         except Exception as e:
-            metrics_label.config(text=f"Errore nel calcolo: {e}")
+            lbl.config(text=f"Errore nel calcolo: {e}")
 
-    def _emit_selection():
-        _pending_after['id'] = None
-        selection = _collect_selection()
-        _update_metrics_display()
-        if _has_any_selection(selection) and callable(on_confirm):
-            on_confirm(selection)
+    def _create_settings_tab(self):
+        settings_tab = tk.Frame(self.notebook)
+        self.notebook.add(settings_tab, text="SETTINGS")
+        st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
+        st_frame.pack(fill='both', expand=True, padx=10, pady=10)
 
-    action_frame = tk.Frame(root, padx=10, pady=6)
-    action_frame.pack(fill='x')
+        groups = {
+            "ACQUISITION & CHANNELS": {
+                "Sampling Freq": f"{cst.SAMPLING_FREQ_HZ} Hz",
+                "Channels":      ", ".join(cst.CHANS_ENUM.keys()),
+            },
+            "EPOCHING & ARTIFACTS": {
+                "Use Emotiv Bands": cst.USE_EMOTIV_BANDS,
+                "Epoch Length":     f"{cst.EPOCH_SEC} s",
+                "Step Length":      f"{cst.STEP_SEC:.3f} s",
+                "Artifact Reject":  f"{cst.REJECT_VOLT_V*1e6:.1f} uV",
+                "Interp. Missing":  cst.INTERPOLATE_MISSING_EPOCHS,
+            },
+            "BASELINE CONFIG": {
+                "Type":         cst.BASELINE_TYPE,
+                "Start Offset": f"{cst.BASELINE_START_OFFSET} s",
+                "End Offset":   f"{cst.BASELINE_END_OFFSET} s",
+            },
+            "PROCESSING & NORM": {
+                "Norm Type":        cst.NORM_TYPE,
+                "Include Baseline": cst.INCLUDE_BASELINE,
+                "Pool Channels":    cst.POOL_CHANNELS_BY_BAND,
+                "Use Band Avg":     cst.USE_BAND_AVG,
+                "Relative Power":   cst.GET_RELATIVE_POWER,
+                "Winsorize":        cst.WINSORIZE,
+                "Winsor Limits":    f"[{cst.WINSOR_LOWER_Q}, {cst.WINSOR_UPPER_Q}]" if cst.WINSORIZE else "OFF",
+            },
+            "SMOOTHING": {
+                "Enabled": cst.SMOOTH_DATA,
+                "Window":  f"{cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)",
+                "Mode":    cst.SMOOTH_MODE,
+            },
+            "FILTERING": {
+                "Highpass":    f"{cst.HIGHPASS_FREQ_HZ} Hz",
+                "Lowpass":     f"{cst.LOWPASS_FREQ_HZ} Hz",
+                "Notch":       f"{cst.NOTCH_FREQ_HZ} Hz",
+                "Butter Order": cst.BUTTER_ORDER,
+            },
+        }
 
-    def _cancel():
-        pending_id = _pending_after.get('id')
-        if pending_id:
-            try: root.after_cancel(pending_id)
-            except Exception: pass
-        root.destroy()
+        cst_text = ""
+        for gname, gdata in groups.items():
+            cst_text += f"[{gname}]\n"
+            for k, v in gdata.items():
+                cst_text += f"  {k:20} : {v}\n"
+            cst_text += "\n"
 
-    tk.Button(action_frame, text='Chiudi', command=_cancel).pack(side='right', padx=4)
-    root.mainloop()
-    return None
-
+        txt_frame  = tk.Frame(st_frame)
+        txt_frame.pack(fill='both', expand=True)
+        txt_widget = tk.Text(txt_frame, font=("Consolas", 10), bg="#f8f8f8", wrap="none", height=18)
+        scrollbar  = tk.Scrollbar(txt_frame, command=txt_widget.yview)
+        txt_widget.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        txt_widget.pack(side="left", fill="both", expand=True)
+        txt_widget.insert("1.0", cst_text.strip())
+        txt_widget.config(state="disabled")
 
 def run_plot_curve_comparison(base_dir=None):
     if not base_dir:
@@ -1288,41 +1306,10 @@ def run_plot_curve_comparison(base_dir=None):
         print("[plotter] Nessun task valido trovato per il plot.")
         return
 
-    def _plot_from_selection(selected_by_task):
-        selected_payloads = []
-        for task, eeg_files, network_paths in task_payloads:
-            task_selection = selected_by_task.get(task)
-            if not task_selection:
-                continue
-            has_sel = any(
-                task_selection[mk][src]
-                for mk in ('tli', 'bar', 'ei') for src in ('network',)
-            ) or any(
-                task_selection[mk]['bands'] or task_selection[mk]['ratios'] or task_selection[mk]['pm_fields']
-                for mk in ('tli', 'bar', 'ei')
-            )
-            if has_sel:
-                selected_payloads.append((task, eeg_files, network_paths, task_selection))
-
-        if not selected_payloads:
-            print("[plotter] Nessuna curva selezionata.")
-            return
-
-        for idx, (task, eeg_files, network_paths, task_selection) in enumerate(selected_payloads, 1):
-            print(f"\n> Finestra {idx}/{len(selected_payloads)}: {task}")
-            plotter.plot_curve_comparison(
-                eeg_norm_global_files=eeg_files,
-                network_path=network_paths,
-                selected_series=task_selection,
-            )
-
-    _show_curve_selection_ui(task_payloads, on_confirm=_plot_from_selection)
-
+    app = InteractiveCurveComparisonApp(base_dir, plotter, task_payloads)
+    app.root.mainloop()
 
 # =============================================================================
-# 6 -- PLOT METRICHE RATIO PER TASK (bar plot aggregato)
-# =============================================================================
-
 def run_plot_ratio_by_task(base_dir, out_dir):
     """
     Bar plot con media ± std delle metriche ratio normalizzate per task.
