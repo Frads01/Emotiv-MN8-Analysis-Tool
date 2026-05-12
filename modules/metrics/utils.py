@@ -440,8 +440,7 @@ def global_winsorization(
 
 def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_metric: dict):
     """
-    Applica lo smoothing a tutte le metriche di tutti i task.
-    Lo smoothing viene applicato per singolo task (serie temporale contigua).
+    Applica lo smoothing a tutte le metriche su base task.
     """
     if not cst.SMOOTH_DATA:
         return all_task_metrics

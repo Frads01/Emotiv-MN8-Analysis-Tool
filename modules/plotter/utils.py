@@ -139,7 +139,7 @@ def add_plot_tooltips(lines, unit='', t_global_start=None):
 
 
 def _extend_step(x, y):
-    """Aggiunge un punto finale per stampare l'ultimo intervallo di ax.step."""
+    """Estensione intervallo finale per ax.step."""
     x = np.asarray(x)
     y = np.asarray(y)
     if len(x) < 2:
@@ -148,7 +148,7 @@ def _extend_step(x, y):
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
 def clip_data_series(series_data, target_type):
-    """Clip sotto baseline e lascia baseline a 0.0."""
+    """Esegue il clipping dei dati rispetto alla baseline."""
     if getattr(cst, "CLIP_DATA", False):
         targets = getattr(cst, "CLIP_TARGETS", [])
         if target_type in targets:
@@ -198,7 +198,7 @@ def compute_thresholds_for_series(all_tasks_data, metric_key, col_name):
         }
 
     else:
-        # CLIP_DATA=False: 4 soglie normali su tutta la distribuzione
+        # Calcolo soglie su intera distribuzione (CLIP_DATA=False)
         if len(valid_data) < 4 or np.unique(valid_data).size < 3:
             return None
 

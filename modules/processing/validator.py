@@ -8,8 +8,8 @@ def verify_signal_integrity(raw_edf_orig, epoch_data, epoch_idx, start_timestamp
     :param raw_edf_orig: Oggetto MNE Raw del file EDF originale (senza filtri pesanti)
     :param epoch_data: Array dei dati dell'epoca (già processati)
     :param epoch_idx: Indice dell'epoca da controllare
-    :param start_timestamp: Il timestamp calcolato nel tuo JSON
-    :param info_seg: Il dizionario info del segmento (contenente tmin_win, etc.)
+    :param start_timestamp: Timestamp di riferimento
+    :param info_seg: Metadati del segmento
     """
     # 1. Calcolo offset temporale nell'EDF originale
     edf_start_time = raw_edf_orig.info['meas_date'].timestamp()

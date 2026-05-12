@@ -7,14 +7,13 @@ import csv
 def analizza_struttura_csv(file_path):
     """
     Legge il CSV usando la virgola.
-    Se la prima riga è sporca (non ha virgole), passa alla seconda.
+    Gestisce eventuali metadati iniziali sulla prima riga.
     """
     try:
         with open(file_path, mode='r', encoding='utf-8', errors='ignore') as f:
             prima_riga = f.readline().strip()
 
-            # Se la riga 1 non contiene virgole o è un'intestazione di testo (---)
-            # consideriamo l'header alla riga 2
+            # Identificazione header principale
             if "," not in prima_riga or prima_riga.startswith("---"):
                 header_line = f.readline().strip()
             else:

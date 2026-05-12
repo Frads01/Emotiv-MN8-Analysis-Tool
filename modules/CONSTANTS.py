@@ -70,6 +70,7 @@ BANDS = {
 # Range di frequenze per l'analisi
 FREQ_RANGE = (4, 25)  # Range per calcolo potenza totale (Hz)
 
+# Intestazioni delle colonne di bandpower calcolate da Emotiv
 pbt7_heads = ['POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH']
 pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
 
@@ -141,11 +142,12 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
-# ---------------------------------------------------------------
-# Calcolo ratios
-#   True: ratio = ratio delle medie di banda per canale
-#   False: ratio = media dei ratios per canale
 USE_BAND_AVG = True
+"""
+Aggregazione ratios
+ - True: ratio = ratio delle medie di banda per canale
+ - False: ratio = media dei ratios per canale
+"""
 
 # ---------------------------------------------------------------
 # Calcolo bandpower (potenza relativa)
@@ -159,9 +161,9 @@ GET_RELATIVE_POWER = False
 GET_LOG_POWER = False
 
 # ---------------------------------------------------------------
-# Usa variazione/normalizzazione logaritmica
-#   True: usa std
-#   False: usa percentuale
+# Usa deviazione standard per calcolo variazioni
+#   True: usa variazione calcolata tramite Z-score rispetto alla baseline
+#   False: usa variazione percentuale rispetto alla baseline
 USE_STD_FOR_VARIATION = False
 STD_LIM = 2.5
 
@@ -201,7 +203,7 @@ INCLUDE_BASELINE = True
 # ---------------------------------------------------------------
 
 # Clipping delle variazioni a 0.0 (baseline level)
-# Viene eseguito dinamicamente nel plotter prima della visualizzazione.
+# Override dinamico nel plotter.
 CLIP_DATA     = True
 CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 

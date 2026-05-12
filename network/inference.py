@@ -1088,6 +1088,11 @@ def save_inference_csv(results, eeg_path):
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
 def main():
+    """
+    Funzione principale per l'inferenza EEG tramite modelli di rete neurale o SVM.
+    Esegue il caricamento del file EEG, il preprocessing, l'estrazione delle finestre
+    e l'inferenza utilizzando i checkpoint migliori.
+    """
     parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8")
     parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
     parser.add_argument("--eeg-path", type=str, default=None, help="Percorso file EEG (.edf/.csv/.tsv)")

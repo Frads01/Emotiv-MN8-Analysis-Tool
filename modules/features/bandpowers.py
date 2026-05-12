@@ -16,9 +16,8 @@ class Bandpower:
         """
         Calcola la potenza per banda con mne_features per una singola epoca.
 
-        `freq_bands` viene passato come dict { name: (fmin, fmax) } — il formato
-        più stabile tra versioni di mne_features, che evita ambiguità nel parsing
-        dell'array flat che causava il ValueError sul reshape.
+    `freq_bands` è configurato come dict { name: (fmin, fmax) }
+    per garantire la compatibilità con mne_features.
 
         Args:
             data_2d  : np.ndarray, shape (n_channels, n_times)
@@ -32,9 +31,7 @@ class Bandpower:
         n_bands = len(band_names)
         n_channels = data_2d.shape[0]
 
-        # Dict è il formato ufficialmente stabile per freq_bands in mne_features.
-        # Con un array flat [fmin0,fmax0,fmin1,fmax1,...] alcune versioni
-        # interpretano ogni valore come limite di bin separato → shape errata.
+        # Configurazione dict per associare ogni banda ai rispettivi limiti di frequenza.
         freq_bands_dict = {b: cst.BANDS[b] for b in band_names}
 
         psd_params = {

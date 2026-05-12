@@ -5,6 +5,10 @@ import modules.CONSTANTS as cst
 from modules.plotter import MetricPlotter, DataLoader
 
 def main(y_range=None, show_levels=None):
+    """
+    Punto di ingresso per il tool di visualizzazione.
+    Inizializza la UI Tkinter, organizza i dati per task e genera i plot.
+    """
     if y_range:
         cst.Y_PLOT_RANGE_RATIOS = y_range
     if show_levels is None:
@@ -137,9 +141,10 @@ def main(y_range=None, show_levels=None):
 
     print("\nUI and plots generated successfully.")
     def _on_close():
-        """Handler chiusura finestra: evita di sollevare SystemExit dentro il
-        contesto Tcl/Tk (causa l'errore visto). Pianifica la terminazione del
-        mainloop in modo sicuro usando after(0, ...)."""
+        """
+        Gestisce la chiusura sicura della finestra Tkinter.
+        Evita di sollevare SystemExit all'interno del mainloop Tcl/Tk.
+        """
         try:
             # Pianifica la terminazione del mainloop in idle per evitare errori
             try:

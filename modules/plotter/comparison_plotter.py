@@ -239,8 +239,7 @@ class ComparisonPlotter:
     @staticmethod
     def _plot_task_results_errors(ax, df, t_global_start):
         """
-        Visualizza gli errori dei task results come overlay.
-        Usa timestamp assoluti direttamente (onsetTime, responseTime).
+        Overlay errori Task Results usando timestamp assoluti.
         """
         if df is None or df.empty:
             return
@@ -320,7 +319,7 @@ class ComparisonPlotter:
         t_global_start = None
         task_name = "Task"
 
-        # 1. Caricamento EEG (algo_df) - usa start_timestamp assoluto
+        # Caricamento EEG (algo_df)
         for fpath in eeg_norm_global_files:
             try:
                 df = pd.read_csv(fpath)
@@ -331,7 +330,7 @@ class ComparisonPlotter:
             if df.empty or 'start_timestamp' not in df.columns:
                 continue
 
-            # Determinazione Task
+            # Identificazione Task
             if task_name == "Task":
                 path_parts = fpath.split(os.sep)
                 if "ANALYSIS_RES" in path_parts:
@@ -347,7 +346,7 @@ class ComparisonPlotter:
 
             eeg_dfs[metric_key] = df
 
-            # Calcolo t_global_start per label MM:SS
+            # Timestamp globale di riferimento
             if t_global_start is None and 'start_timestamp_rel' in df.columns:
                 t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
 
@@ -365,7 +364,7 @@ class ComparisonPlotter:
             print("[plotter] Nessun dato EEG valido trovato per il plot.")
             return
 
-        # 2. Caricamento Rete (net_df)
+        # Caricamento Rete (net_df)
         net_frames = {}
         if isinstance(network_path, dict):
             for ds_key in ('sam40', 'stew'):
@@ -431,7 +430,7 @@ class ComparisonPlotter:
             selected_pm_fields = metric_selection.get('pm_fields', [])
             cat = m_key_to_cat.get(m_key, m_key)
 
-            # EEG Ratios (usa start_timestamp assoluto)
+            # EEG Ratios
             if selected_ratios and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
                 ratio_cols = [c for c in selected_ratios if c in df_m.columns]
@@ -443,10 +442,8 @@ class ComparisonPlotter:
                         eeg_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(eeg_x) & np.isfinite(eeg_y)
                         if mask.any():
-                            # Suffix BL solo se NON semantico (proxy check su cur_thr)
-                            # Se cur_thr esiste, ComparisonPlotter di solito NON scala semantincamente 
-                            # a meno che non implementiamo la stessa logica di MetricPlotter.
-                            # Per ora, mostriamo BL sempre qui perché ComparisonPlotter usa scala 0-1.
+                            # Suffix BL per i grafici
+
                             
                             parts = col.split('.')
                             bl_val = None
@@ -462,7 +459,7 @@ class ComparisonPlotter:
                             if bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle='--', linewidth=0.8, alpha=0.6)
 
-            # EEG Bands (usa start_timestamp assoluto)
+            # EEG Bands
             if selected_bands and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
                 if 'start_timestamp' in df_m.columns:
@@ -488,7 +485,7 @@ class ComparisonPlotter:
                             if bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle=':', linewidth=0.8, alpha=0.6)
 
-            # Emotiv PM (usa start_timestamp assoluto)
+            # Emotiv PM
             if selected_pm_fields and m_key in eeg_dfs:
                 df_m = eeg_dfs[m_key]
                 pm_x = pd.to_numeric(df_m['start_timestamp'], errors='coerce').to_numpy(copy=True)
@@ -519,7 +516,7 @@ class ComparisonPlotter:
                         lines_for_tooltips.append(line)
                         all_x.append(pm_x[mask]); plotted += 1
 
-            # Neural Network (usa timestamp assoluto)
+            # Neural Network Prediction
             if plot_network:
                 ds_key = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
                 df_net = net_frames.get(ds_key)
@@ -576,7 +573,7 @@ class ComparisonPlotter:
 
         add_plot_tooltips(lines_for_tooltips, t_global_start=0)
 
-        # Formattazione Assi
+        # Configurazione assi
         if last_discrete_thr:
             it = sorted(last_discrete_thr.items(), key=lambda x: x[1])
             ticks = np.linspace(0.0, 1.0, len(it))
@@ -638,7 +635,7 @@ class ComparisonPlotter:
                          emotiv_raw_df=None,
                          network_df=None,
                          show=True):
-        """Dashboard confronti: Emotiv scaled/raw e inferenza di rete."""
+        """Dashboard confronti: Emotiv (scaled/raw) e inferenza di rete."""
         if emotiv_scaled_df is None:
             emotiv_scaled_df = self._load_comparison_csv('comparison_emotiv.csv')
         if emotiv_raw_df is None:

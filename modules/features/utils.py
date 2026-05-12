@@ -28,7 +28,7 @@ def _get_stats(data):
         'median':     median,
         'std':        std,
         'mad':        mad,
-        'mad_scaled': mad_scaled,   # equivalente gaussiano robusto della SD
+        'mad_scaled': mad_scaled,   # robust standard deviation proxy
         'q25':        q25,
         'q75':        q75,
         'iqr':        iqr,
@@ -114,7 +114,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
             e['tmin'] = round(float(tmin_vals.iloc[i]), 2)
             e['tmax'] = round(float(tmax_vals.iloc[i]), 2)
 
-    # Metadati PM passivi: indicizzazione per riga CSV dal primo indice del task.
+    # Indicizzazione metadati PM per riga CSV
     if isinstance(pm_row_ctx, dict):
         row0 = pm_row_ctx.get('row0')
         counter_arr = pm_row_ctx.get('counter')
@@ -197,8 +197,7 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
 
         pm_df = info.get('pm_df') if isinstance(info, dict) else None
         if pm_df is None:
-            raise ValueError("USE_EMOTIV_BANDS=True ma 'pm_df' non trovato in info. "
-                             "Assicurarsi che MAIN.py aggiunga info['pm_df'] = pm_df_valid.")
+            raise ValueError("pm_df non trovato in info. Verificare l'inizializzazione in MAIN.py.")
 
         POW_BAND_MAP = {
             'theta': 'POW.{ch}.Theta',
@@ -310,12 +309,12 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
                 meta['csv_counter'] = int(counter_arr[row_idx])
                 meta['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
 
-        # epoch ha shape (1, n_channels, n_times) → squeeze a (n_channels, n_times)
+        # Squeeze epoch data (n_channels, n_times)
         data_2d = epoch.squeeze(0) if epoch.ndim == 3 else epoch
 
-        # ---- Bandpower: calcola potenza assoluta (e relativa se richiesto) ----
+        # Calcolo Bandpower (assoluta/relativa)
         # bp_all_data = { 'T7': { band: float, [band+'_rel': float] }, 'T8': { ... } }
-        # Contiene sempre la potenza assoluta; se GET_RELATIVE_POWER=True contiene anche '_rel'
+        # Include potenza relativa se GET_RELATIVE_POWER è True
         bp_all_data = Bandpower().calculate_task_bandpowers(data_2d, sfreq)
 
         # Formato output pubblico: salva tutti i dati calcolati
@@ -324,7 +323,7 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
             'bandpower': bp_all_data
         })
 
-        # ---- Ratios: Indexes usa solo le bande assolute (senza '_rel') ----
+        # Calcolo Ratios basato su bande assolute
         # Crea un dict filtrato con solo le bande base per i calcoli dei ratios
         _bp_for_ratios = {
             b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}

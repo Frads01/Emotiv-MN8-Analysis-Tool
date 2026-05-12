@@ -260,7 +260,7 @@ class MetricPlotter:
             band_axes = list(axes[1:])
             ax3 = None
 
-        # Calcola t_global_start per label MM:SS, usa asse X relativo
+        # Asse X relativo basato su start_timestamp
         t_global_start = algo_df['start_timestamp'].iloc[0] - algo_df['start_timestamp_rel'].iloc[0]
         x = algo_df['start_timestamp'] - t_global_start
 
@@ -307,12 +307,12 @@ class MetricPlotter:
         if not has_net and not has_emo:
             return
 
-        # Aggiunta Task Results in background (overlay errori)
+        # Overlay errori Task Results
         if test_res is not None:
             self._plot_test_results(ax, test_res, t_global_start)
 
         if has_emo:
-            # Clipping con baseline per Emotiv PM
+            # Clipping Emotiv PM con baseline
             pm_name = 'attention' if metric_type == 'att' else ('stress' if metric_type == 'stress' else None)
             pm_y = eeg_df[col_emo].to_numpy()
             pm_y = clip_data_series(pm_y, 'pm')
@@ -339,8 +339,7 @@ class MetricPlotter:
 
     def _plot_network_pred(self, ax, net_df, x_ref, metric_type, t_global_start):
         """
-        Plotta le predizioni della rete neurale usando timestamp assoluti.
-        x_ref contiene i timestamp assoluti dall'algo_df.
+        Visualizza predizioni Neural Network usando timestamp assoluti.
         """
         col = 'LABEL' if 'LABEL' in net_df.columns else ('PREDICTION' if 'PREDICTION' in net_df.columns else None)
         if not col or ('timestamp' not in net_df.columns and 'timestamp_rel' not in net_df.columns):
@@ -408,7 +407,7 @@ class MetricPlotter:
                 label='Neural Network Prediction')[0]
         add_plot_tooltips([l_net], t_global_start=0)
 
-        # Forzatura tick per mostrare tutti i livelli anche se non presenti nei dati
+        # Forzatura livelli asse Y
         ax.set_yticks(y_steps)
         ax.set_yticklabels(display_labels, fontsize=8, color='blue')
         ax.set_ylim(-0.1, 1.1)
@@ -422,8 +421,7 @@ class MetricPlotter:
 
     def _plot_test_results(self, ax, df, t_global_start, show_correct=True):
         """
-        Visualizza i risultati del task come overlay.
-        Errori/Timeout come box rossi/blu. Corretti come linee tratteggiate verdi per inizio e fine (se show_correct=True).
+        Visualizza i risultati del task come overlay (Errori/Timeout).
         """
         if df is None or df.empty:
             return
@@ -492,7 +490,7 @@ class MetricPlotter:
         plt.tight_layout(rect=(0, 0.03, 1, 0.97))
         plt.subplots_adjust(hspace=0.25)
 
-        # Salvataggio su file
+        # Salvataggio grafico
         safe_task = task_name.replace(' ', '_') if task_name else ''
         file_prefix = f"{safe_task}_" if safe_task else ""
         save_path = os.path.join(self.save_dir, f"{file_prefix}{metric_type}.png")
@@ -752,23 +750,21 @@ class MetricPlotter:
 
         for i, (m_key, color, label) in enumerate(tasks):
             d = task_data.get(m_key)
-            if not d:
-                # Se mancano i dati per una metrica, puliamo gli assi corrispondenti
-                axes[i,0].set_visible(False)
-                axes[i,1].set_visible(False)
-                continue
+            axes[i,0].set_visible(False)
+            axes[i,1].set_visible(False)
+            continue
 
             algo = d['algo_df']
             t_global_start = algo['start_timestamp'].iloc[0] - algo['start_timestamp_rel'].iloc[0]
             x = algo['start_timestamp'] - t_global_start  # Usa timestamp relativo
 
-            # Subplot Sinistro: Rapporto + Bande
+            # Rapporto e Bande
             self._plot_summary_ratios(axes[i,0], algo, x, m_key, color, label, y_range=y_range, test_res=test_res, t_global_start=t_global_start)
 
             # Subplot Destro: Emotiv + Rete
             if show_val:
                 self._populate_validation_axis(axes[i,1], d.get('net_df'), algo, x, t_global_start, m_key, test_res=test_res)
-                # Formattazione asse X per subplot destro
+                # Formattazione asse X validation
                 self._format_xaxis(axes[i,1], t_global_start, show_label=True)
 
         title = f"{task_name.upper()} - SUMMARY" if task_name else "Task Performance Summary"

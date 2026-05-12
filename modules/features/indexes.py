@@ -5,10 +5,8 @@ class Indexes:
     """
     Calcola indici cognitivi dalla potenza per banda.
 
-    Tutti i metodi ricevono `bp_dict` — il dizionario
-    { band_name: { 'T7': float, 'T8': float } } già prodotto da
-    `Bandpower.calculate_task_bp` — in modo da non ricalcolare mai
-    la PSD più di una volta per epoca.
+    I metodi ricevono `bp_dict` (prodotto da `Bandpower.calculate_task_bp`)
+    per ottimizzare il calcolo della PSD per ogni epoca.
     """
 
     @staticmethod

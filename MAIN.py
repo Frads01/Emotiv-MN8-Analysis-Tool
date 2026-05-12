@@ -102,7 +102,7 @@ def load_files(raw_path_csv=None):
     - file Emotiv PM (*.pm.bp.csv)
 
     Returns:
-        tuple: (raw_path_csv, markers_path, emotiv_path)
+        tuple: (raw_path_csv, markers_path)
     """
     if raw_path_csv is None:
         root = Tk()

@@ -130,6 +130,10 @@ def run_validation_with_details(record_dir):
 
 
 def main():
+    """
+    Gestisce l'analisi di una singola registrazione: chiede le cartelle di input
+    e lancia in sequenza MAIN.py, inference.py e VALIDATION.py.
+    """
     print("\n" + "=" * 70)
     print("RECORD_FULL_ANALYSIS - SINGLE RECORD")
     print("=" * 70)

@@ -154,9 +154,8 @@ class StdMetrics:
     @staticmethod
     def _smooth_data(data_series, window_size=cst.SMOOTH_WIN_LEN_EPOCS, smooth_mode=cst.SMOOTH_MODE):
         """
-        Metodo interno per l'applicazione dei filtri di smoothing su una serie temporale (Pandas Series).
-        Gestisce i valori mancanti (NaN) tramite interpolazione temporanea per evitare
-        artefatti nei filtri di Scipy/Statsmodels, ripristinandoli alla fine.
+        Applica smoothing su Pandas Series, gestendo i NaN tramite interpolazione
+        temporanea prima dell'applicazione dei filtri.
         
         Args:
             data_series (pd.Series): Serie di dati da filtrare.
@@ -172,7 +171,7 @@ class StdMetrics:
         # Maschera dei NaN originali
         nan_mask = data_series.isna()
 
-        # Interpolazione temporanea per il calcolo dei filtri Scipy/Statsmodels
+        # Interpolazione pre-filtro
         if nan_mask.any():
             data_to_smooth = data_series.interpolate(method='linear').fillna(0.0)
             if data_to_smooth.isna().all():

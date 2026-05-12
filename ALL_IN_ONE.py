@@ -1,4 +1,4 @@
-"""Esegue MAIN.py -> network/inference.py -> VALIDATION_SINGLE.py su tutte le cartelle in RECORDS/."""
+"""Esegue MAIN.py -> network/inference.py -> VALIDATION.py su tutte le cartelle in RECORDS/."""
 
 import glob
 import os

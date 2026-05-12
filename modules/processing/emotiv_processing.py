@@ -13,13 +13,13 @@ class EmotivProcessing:
         self.data[:, 1:] = self.data[:, :-1] + clipped_diff
 
     def apply_high_pass(self):
-        # 2nd order IIR filter with specific coefficients
+        # Filtro IIR 2nd order
         b = [0.96588528974407006, -1.9317705794881401, 0.96588528974407006]
         a = [1.0, -1.9306064272196681, 0.93293473175661223]
         self.data = lfilter(b, a, self.data, axis=-1)
 
     def apply_rereference(self, method='mean'):
-        # Re-referencing options: 'mean', 'median', 'iqm'
+        # Metodi di re-referencing
         if method == 'mean':
             ref = np.mean(self.data, axis=0)
         elif method == 'median':
@@ -35,7 +35,7 @@ class EmotivProcessing:
         self.data -= ref
 
     def get_hanning_window(self, n=256):
-        # Custom implementation as specified
+        # Finestra di Hanning
         return np.array([0.5 * (1 - np.cos((2.0 * np.pi * (i + 1)) / (n + 1))) for i in range(n)])
 
     def calculate_band_power(self, n_fft=cst.EPOCH_SAMPLES, step=cst.STEP_SAMPLES, bands=cst.BANDS):
@@ -47,7 +47,7 @@ class EmotivProcessing:
 
         results = []
 
-        # Sliding window (Epoching)
+        # Sliding window extraction
         for start in range(0, n_samples - n_fft, step):
             end = start + n_fft
             epoch = self.data[:, start:end]
@@ -70,7 +70,7 @@ class EmotivProcessing:
             for name, (fmin, fmax) in bands.items():
                 idx = np.where((freqs >= fmin) & (freqs <= fmax))[0]
                 if len(idx) > 0:
-                    # Power in dB: 10 * log10(mean power)
+                    # Calcolo Power (dB)
                     bp = np.mean(psd[:, idx], axis=1)
                     # bp_db = 10 * np.log10(bp + 1e-12)
                     for ch_idx, ch_name in enumerate(self.raw.ch_names):
