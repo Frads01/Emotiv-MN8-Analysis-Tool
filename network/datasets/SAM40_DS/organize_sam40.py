@@ -19,7 +19,7 @@ OUTPUT_BASE_DIR  = "SAM40_DS_T7T8"          # Cartella radice di output
 SPLIT_TRIALS     = False    # True  → Caso A: trial separati (3 file per soggetto)
                             # False → Caso B: trial uniti in un unico file
 
-USE_60S          = True     # Solo per Caso B (SPLIT_TRIALS=False):
+USE_60S          = False    # Solo per Caso B (SPLIT_TRIALS=False):
                             #   True  → prendi 20s centrali per trial → 60s totali
                             #   False → concatena i 3 trial interi    → 75s totali
 
@@ -52,7 +52,7 @@ TOTAL_SAMPLES    = SFREQ * TRIAL_DURATION_S   # 3200 campioni
 
 # Canali T7/T8 (0-indexed)
 CH_NPY = [9, 24]    # per file .npy  (posizioni 9 e 24)
-CH_MAT = [10, 25]   # per file .mat  (posizioni 10 e 25)
+CH_MAT = [CH_NPY[0]+1, CH_NPY[1]+1]   # per file .mat  (posizioni 10 e 25)
 
 STRESS_TASKS     = ["Arithmetic", "Mirror_image", "Stroop"]
 N_SUBJECTS       = 40
@@ -92,7 +92,7 @@ def apply_filters(data: np.ndarray, fs: int = SFREQ) -> np.ndarray:
     """
     sos_50   = notch_sos(50,  fs)
     sos_60   = notch_sos(60,  fs)
-    sos_bp   = butter_bandpass(4, 45, fs)
+    sos_bp   = butter_bandpass(2, 45, fs)
 
     out = data.copy().astype(np.float64)
     for ch in range(out.shape[0]):

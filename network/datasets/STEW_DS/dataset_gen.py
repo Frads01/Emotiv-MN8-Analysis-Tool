@@ -10,6 +10,11 @@ DURATION = 150  # Durata finestra in secondi
 N_SAMPLES = FS * DURATION
 EXCLUDED_SUBS = []
 
+LABELS = {
+    'Relaxed': range(1, 4),  # 1-3
+    'MWL': range(4, 10)  # 4-9
+}
+
 # Mappatura delle etichette
 LABELS_BI = {
     'Relaxed': range(1, 4),  # 1-3
@@ -27,7 +32,7 @@ LABELS_TRI = {
 
 def create_directory_tree():
     """Crea la struttura delle cartelle per output."""
-    base_dirs = ['STEW_Bi_Full', 'STEW_Tri_Full']
+    base_dirs = ['STEW_Bi_Full', 'STEW_Tri_Full', 'STEW_Full']
 
     # Crea cartelle per STEW_Bi
     for cat in LABELS_BI.keys():
@@ -36,6 +41,10 @@ def create_directory_tree():
     # Crea cartelle per STEW_Tri
     for cat in LABELS_TRI.keys():
         os.makedirs(os.path.join(base_dirs[1], cat), exist_ok=True)
+
+    # Crea cartelle per STEW_Full
+    for cat in LABELS.keys():
+        os.makedirs(os.path.join(base_dirs[2], cat), exist_ok=True)
 
 
 def process_signal(file_path):
@@ -48,7 +57,7 @@ def process_signal(file_path):
         nyquist = 128 / 2
 
         # 2. Bandpass Filter (1-45 Hz)
-        b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
+        b_bp, a_bp = scipy.signal.butter(3, [2 / nyquist, 45 / nyquist], btype='band')
 
         b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
         b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
@@ -101,6 +110,14 @@ def process_signal(file_path):
         return None
 
 
+def get_label(rating, labels_dict):
+    """Restituisce l'etichetta associata a un rating, o 'Unknown' se non trovata."""
+    for label, rng in labels_dict.items():
+        if rating in rng:
+            return label
+    return "Unknown"
+
+
 def save_data(data, sub_id, rating):
     """Salva i dati nelle cartelle appropriate in base al rating."""
     filename = f"S{sub_id:02d}.npy"
@@ -119,6 +136,13 @@ def save_data(data, sub_id, rating):
             np.save(out_path, data)
             break
 
+    # 3. Salvataggio STEW_Full
+    for label, rng in LABELS.items():
+        if rating in rng:
+            out_path = os.path.join('STEW_Full', label, filename)
+            np.save(out_path, data)
+            break
+
 
 def main():
     create_directory_tree()
@@ -131,6 +155,8 @@ def main():
     # Lettura ratings (no header, colonne: sub, lo, hi)
     ratings_df = pd.read_csv(ratings_path, header=None, names=['sub', 'lo', 'hi'])
 
+    combinations_log = []
+
     for _, row in ratings_df.iterrows():
         sub_id = int(row['sub'])
 
@@ -138,10 +164,20 @@ def main():
         if sub_id in EXCLUDED_SUBS:
             continue
 
+        lo_rating = int(row['lo'])
+        hi_rating = int(row['hi'])
+
+        combinations_log.append(
+            f"Subject {sub_id:02d} | Ratings (lo: {lo_rating}, hi: {hi_rating}) | "
+            f"STEW_Bi: ({get_label(lo_rating, LABELS_BI)}, {get_label(hi_rating, LABELS_BI)}) | "
+            f"STEW_Tri: ({get_label(lo_rating, LABELS_TRI)}, {get_label(hi_rating, LABELS_TRI)}) | "
+            f"STEW_Full: ({get_label(lo_rating, LABELS)}, {get_label(hi_rating, LABELS)})"
+        )
+
         # Processa condizioni 'lo' e 'hi'
         conditions = [
-            ('lo', int(row['lo'])),
-            ('hi', int(row['hi']))
+            ('lo', lo_rating),
+            ('hi', hi_rating)
         ]
 
         for cond_name, rating in conditions:
@@ -157,6 +193,9 @@ def main():
                     save_data(data, sub_id, rating)
             else:
                 print(f"File mancante: {file_name}")
+
+    with open("subject_combinations_log.txt", "w") as f:
+        f.write("\n".join(combinations_log) + "\n")
 
 
 if __name__ == "__main__":

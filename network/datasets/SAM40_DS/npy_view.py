@@ -139,10 +139,12 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Arithmetic_sub_2_trial2.npy"
+    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\DeepAttNet\SAM40_DS\SAM40_DS_T7T8\2label_merged_75s\Relax\sub_1.npy"
+    winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\DeepAttNet\SAM40_DS\SAM40_DS_T7T8\2label_merged_75s\Stress\sub_1.npy"
+    winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\DeepAttNet\STEW_DS\STEW_Tri_Full\ModerateWL\S06.npy"
 
     inspect_npy(Path(winpath).as_posix())
-    # inspect_npy(Path(winpath2).as_posix())
+    inspect_npy(Path(winpath2).as_posix())
     # print("\n\n\n\n\n\n\n\n\n\n\n\n\n\n")
-    # inspect_npy(Path(winpath3).as_posix())
+    inspect_npy(Path(winpath3).as_posix())
     # inspect_npy(Path(winpath4).as_posix())

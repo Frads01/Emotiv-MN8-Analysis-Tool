@@ -536,14 +536,34 @@ class ComparisonPlotter:
 
                         if len(xv) > 0:
                             if ds_key == 'stew':
-                                discrete_levels_y = np.linspace(0.0, 1.0, 4)
-                                discrete_levels_labels = ['Relaxed', 'Normal', 'Moderate', 'High']
-                                level_order = [
-                                    (discrete_levels_y[0], {'0', 'relaxed'}), 
-                                    (discrete_levels_y[1], {'1', 'normalwl'}), 
-                                    (discrete_levels_y[2], {'2', 'moderatewl'}), 
-                                    (discrete_levels_y[3], {'3', 'highwl'})
-                                ]
+                                unique_labels = set([str(x).lower().replace(' ', '') for x in lv])
+                                has_class_3 = any(x in {'3', 'highwl'} for x in unique_labels)
+                                has_class_2 = any(x in {'2', 'moderatewl', 'highwl'} for x in unique_labels)
+
+                                if has_class_3:
+                                    discrete_levels_y = np.linspace(0.0, 1.0, 4)
+                                    discrete_levels_labels = ['Relaxed', 'Normal', 'Moderate', 'High']
+                                    level_order = [
+                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
+                                        (discrete_levels_y[1], {'1', 'normalwl'}), 
+                                        (discrete_levels_y[2], {'2', 'moderatewl'}), 
+                                        (discrete_levels_y[3], {'3', 'highwl'})
+                                    ]
+                                elif has_class_2:
+                                    discrete_levels_y = np.linspace(0.0, 1.0, 3)
+                                    discrete_levels_labels = ['Relaxed', 'Normal', 'High']
+                                    level_order = [
+                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
+                                        (discrete_levels_y[1], {'1', 'normalwl'}), 
+                                        (discrete_levels_y[2], {'2', 'highwl'})
+                                    ]
+                                else:
+                                    discrete_levels_y = np.linspace(0.0, 1.0, 2)
+                                    discrete_levels_labels = ['Relaxed', 'MWL']
+                                    level_order = [
+                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
+                                        (discrete_levels_y[1], {'1', 'mwl', 'normalwl'})
+                                    ]
                             else:
                                 discrete_levels_y = np.linspace(0.0, 1.0, 2)
                                 discrete_levels_labels = ['Relax', 'Stress']

@@ -41,14 +41,15 @@ STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
-REJECT_VOLT_V = 150e-6    # Soglia reiezione epoca (Volt)
+DO_REJECT = True
+REJECT_VOLT_V = 200e-6    # Soglia reiezione epoca (Volt)
 
 
 # =============================================================================
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 15  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 30  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 

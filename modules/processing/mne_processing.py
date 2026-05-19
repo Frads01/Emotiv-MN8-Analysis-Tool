@@ -46,7 +46,7 @@ class MNEProcessing:
             events=events,
             baseline=None,
             preload=True,
-            reject=dict(eeg=cst.REJECT_VOLT_V),
+            reject=dict(eeg=cst.REJECT_VOLT_V) if cst.DO_REJECT else None,
             verbose=True,
         )
 
@@ -62,7 +62,7 @@ class MNEProcessing:
         cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
 
         cleaned_raw_data = cleaned_raw.get_data()
-        cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data, wavelet="db8", level=2)
+        # cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data, wavelet="db4", level=2)
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
         return cleaned_raw
