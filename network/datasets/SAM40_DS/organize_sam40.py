@@ -39,7 +39,7 @@ import random
 import logging
 import numpy as np
 from datetime import datetime
-from scipy.signal import butter, sosfilt, iirnotch, sosfiltfilt
+from scipy.signal import butter, sosfilt, iirnotch, sosfiltfilt, filtfilt
 from scipy.io import loadmat
 
 # ============================================================
@@ -65,40 +65,33 @@ STRESS_DISTRIBUTION = [13, 13, 14]
 #  UTILITY – FILTRI
 # ============================================================
 
-def butter_bandpass(lowcut, highcut, fs, order=5):
-    nyq = fs / 2.0
-    low = lowcut / nyq
-    high = highcut / nyq
-    sos = butter(order, [low, high], btype='band', output='sos')
-    return sos
-
-
-def notch_sos(freq, fs, Q=30):
-    """Restituisce sos per un filtro notch IIR."""
-    b, a = iirnotch(freq / (fs / 2.0), Q)
-    # Converte in sos manualmente tramite tf2sos
-    from scipy.signal import tf2sos
-    sos = tf2sos(b, a)
-    return sos
-
-
 def apply_filters(data: np.ndarray, fs: int = SFREQ) -> np.ndarray:
     """
     Applica:
-      1. Notch a 50 Hz
-      2. Notch a 60 Hz
-      3. Bandpass 4–45 Hz
+      1. Rimozione DC offset (sottrazione della media per canale)
+      2. Notch a 50 Hz (Butterworth ordine 2 bandstop)
+      3. Notch a 60 Hz (Butterworth ordine 2 bandstop)
+      4. Bandpass 2–45 Hz (Butterworth ordine 3)
     data shape: (n_channels, n_samples)
     """
-    sos_50   = notch_sos(50,  fs)
-    sos_60   = notch_sos(60,  fs)
-    sos_bp   = butter_bandpass(2, 45, fs)
+    nyquist = fs / 2.0
+    # 1. Bandpass 2-45 Hz (Butterworth ordine 3)
+    b_bp, a_bp = butter(3, [2 / nyquist, 45 / nyquist], btype='band')
+
+    # 2. Notch 50 Hz e 60 Hz (Butterworth ordine 2 bandstop)
+    b_notch50, a_notch50 = butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
+    b_notch60, a_notch60 = butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
 
     out = data.copy().astype(np.float64)
     for ch in range(out.shape[0]):
-        out[ch] = sosfiltfilt(sos_50, out[ch])
-        out[ch] = sosfiltfilt(sos_60, out[ch])
-        out[ch] = sosfiltfilt(sos_bp, out[ch])
+        # Rimozione DC offset
+        ch_data = out[ch] - np.mean(out[ch])
+        # Notch 50
+        temp = filtfilt(b_notch50, a_notch50, ch_data)
+        # Notch 60
+        temp = filtfilt(b_notch60, a_notch60, temp)
+        # Bandpass
+        out[ch] = filtfilt(b_bp, a_bp, temp)
     return out
 
 

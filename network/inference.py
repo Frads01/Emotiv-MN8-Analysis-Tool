@@ -71,7 +71,7 @@ def update_constants(win_sec):
     INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
     print(f"[CONFIG] Finestra impostata a {WINDOW_SEC}s ({WINDOW_SAMPLES} campioni)")
 
-STEW_LABELS_2 = {0: 'Relaxed', 1: 'MWL'}
+STEW_LABELS_2 = {0: 'LowMWL', 1: 'HighMWL'}
 STEW_LABELS_3 = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
 STEW_LABELS_4 = {0: 'Relaxed', 1: 'NormalWL', 2: 'ModerateWL', 3: 'HighWL'}
 SAM40_LABELS = {0: 'Relax',   1: 'Stress'}
@@ -110,175 +110,10 @@ def configure_output():
     builtins.print = _filtered_print
 
 # ─────────────────────────────────────────────────────────────────────────────
-# MODELLI — fedeli al notebook (struttura invariata)
+# MODELLI
 # ─────────────────────────────────────────────────────────────────────────────
 
-class FeedForward(nn.Module):
-    def __init__(self, dim, hidden_dim, dropout=0.):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.LayerNorm(dim),
-            nn.Linear(dim, hidden_dim),
-            nn.GELU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden_dim, dim),
-            nn.Dropout(dropout)
-        )
-    def forward(self, x):
-        return self.net(x)
-
-class Attention(nn.Module):
-    def __init__(self, dim, heads=8, dim_head=64, dropout=0.):
-        super().__init__()
-        inner_dim = dim_head * heads
-        project_out = not (heads == 1 and dim_head == dim)
-        self.heads = heads
-        self.scale = dim_head ** -0.5
-        self.attend = nn.Softmax(dim=-1)
-        self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
-        self.to_out = nn.Sequential(
-            nn.Linear(inner_dim, dim),
-            nn.Dropout(dropout)
-        ) if project_out else nn.Identity()
-    def forward(self, x):
-        qkv = self.to_qkv(x).chunk(3, dim=-1)
-        q, k, v = map(lambda t: rearrange(t, 'b n (h d) -> b h n d', h=self.heads), qkv)
-        dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
-        attn = self.attend(dots)
-        out = torch.matmul(attn, v)
-        out = rearrange(out, 'b h n d -> b n (h d)')
-        return self.to_out(out)
-
-class Transformer(nn.Module):
-    def cnn_block(self, in_chan, kernel_size, dp):
-        return nn.Sequential(
-            nn.Dropout(p=dp),
-            nn.Conv1d(in_channels=in_chan, out_channels=in_chan,
-                      kernel_size=kernel_size, padding=self.get_padding_1D(kernel=kernel_size)),
-            nn.BatchNorm1d(in_chan),
-            nn.ELU(),
-            nn.MaxPool1d(kernel_size=2, stride=2)
-        )
-    def __init__(self, dim, depth, heads, dim_head, mlp_dim, in_chan, fine_grained_kernel=11, dropout=0.):
-        super().__init__()
-        self.layers = nn.ModuleList([])
-        for i in range(depth):
-            dim = int(dim * 0.5)
-            self.layers.append(nn.ModuleList([
-                Attention(dim, heads=heads, dim_head=dim_head, dropout=dropout),
-                FeedForward(dim, mlp_dim, dropout=dropout),
-                self.cnn_block(in_chan=in_chan, kernel_size=fine_grained_kernel, dp=dropout)
-            ]))
-        self.pool = nn.MaxPool1d(kernel_size=2, stride=2)
-    def forward(self, x):
-        dense_feature = []
-        for attn, ff, cnn in self.layers:
-            x_cg = self.pool(x)
-            x_cg = attn(x_cg) + x_cg
-            x_fg = cnn(x)
-            x_info = self.get_info(x_fg)
-            dense_feature.append(x_info)
-            x = ff(x_cg) + x_fg
-        x_dense = torch.cat(dense_feature, dim=-1)
-        x = x.view(x.size(0), -1)
-        emd = torch.cat((x, x_dense), dim=-1)
-        return emd
-    def get_info(self, x):
-        return torch.log(torch.mean(x.pow(2), dim=-1))
-    def get_padding_1D(self, kernel):
-        return int(0.5 * (kernel - 1))
-
-class Conv2dWithConstraint(nn.Conv2d):
-    def __init__(self, *args, doWeightNorm=True, max_norm=1, **kwargs):
-        self.max_norm = max_norm
-        self.doWeightNorm = doWeightNorm
-        super(Conv2dWithConstraint, self).__init__(*args, **kwargs)
-    def forward(self, x):
-        if self.doWeightNorm:
-            self.weight.data = torch.renorm(self.weight.data, p=2, dim=0, maxnorm=self.max_norm)
-        return super(Conv2dWithConstraint, self).forward(x)
-
-class TSception(nn.Module):
-    def conv_block(self, in_chan, out_chan, kernel, step, pool):
-        return nn.Sequential(
-            nn.Conv2d(in_channels=in_chan, out_channels=out_chan,
-                      kernel_size=kernel, stride=step),
-            nn.LeakyReLU(),
-            nn.AvgPool2d(kernel_size=(1, pool), stride=(1, pool)))
-
-    def __init__(self, num_classes, input_size, sampling_rate, num_T, num_S, hidden, dropout_rate):
-        super(TSception, self).__init__()
-        self.inception_window = [0.5, 0.25, 0.125]
-        self.pool = 8
-        self.Tception1 = self.conv_block(1, num_T, (1, int(self.inception_window[0] * sampling_rate)), 1, self.pool)
-        self.Tception2 = self.conv_block(1, num_T, (1, int(self.inception_window[1] * sampling_rate)), 1, self.pool)
-        self.Tception3 = self.conv_block(1, num_T, (1, int(self.inception_window[2] * sampling_rate)), 1, self.pool)
-        self.Sception1 = self.conv_block(num_T, num_S, (int(input_size[1]), 1), 1, int(self.pool * 0.25))
-        self.Sception2 = self.conv_block(num_T, num_S, (int(input_size[1] * 0.5), 1), (int(input_size[1] * 0.5), 1), int(self.pool * 0.25))
-        self.fusion_layer = self.conv_block(num_S, num_S, (3, 1), 1, 4)
-        self.BN_t = nn.BatchNorm2d(num_T)
-        self.BN_s = nn.BatchNorm2d(num_S)
-        self.BN_fusion = nn.BatchNorm2d(num_S)
-
-        self.fc = nn.Sequential(
-            nn.Linear(num_S, hidden),
-            nn.ReLU(),
-            nn.Dropout(dropout_rate),
-            nn.Linear(hidden, num_classes)
-        )
-
-    def forward(self, x):
-        y = self.Tception1(x)
-        out = y
-        y = self.Tception2(x)
-        out = torch.cat((out, y), dim=-1)
-        y = self.Tception3(x)
-        out = torch.cat((out, y), dim=-1)
-        out = self.BN_t(out)
-        z = self.Sception1(out)
-        out_ = z
-        z = self.Sception2(out)
-        out_ = torch.cat((out_, z), dim=2)
-        out = self.BN_s(out_)
-        out = self.fusion_layer(out)
-        out = self.BN_fusion(out)
-        out = torch.squeeze(torch.mean(out, dim=-1), dim=-1)
-        out = self.fc(out)
-        return out
-
-class EEGDeformer(nn.Module):
-    def cnn_block(self, out_chan, kernel_size, num_chan):
-        return nn.Sequential(
-            Conv2dWithConstraint(1, out_chan, kernel_size, padding=self.get_padding(kernel_size[-1]), max_norm=2),
-            Conv2dWithConstraint(out_chan, out_chan, (num_chan, 1), padding=0, max_norm=2),
-            nn.BatchNorm2d(out_chan),
-            nn.ELU(),
-            nn.MaxPool2d((1, 2), stride=(1, 2))
-        )
-    def __init__(self, *, num_chan, num_time, temporal_kernel, num_kernel=64, num_classes, depth=4, heads=16, mlp_dim=16, dim_head=16, dropout=0.):
-        super().__init__()
-        self.cnn_encoder = self.cnn_block(out_chan=num_kernel, kernel_size=(1, temporal_kernel), num_chan=num_chan)
-        dim = int(0.5 * num_time)
-        self.to_patch_embedding = Rearrange('b k c f -> b k (c f)')
-        self.pos_embedding = nn.Parameter(torch.randn(1, num_kernel, dim))
-        self.transformer = Transformer(dim=dim, depth=depth, heads=heads, dim_head=dim_head, mlp_dim=mlp_dim, dropout=dropout, in_chan=num_kernel, fine_grained_kernel=temporal_kernel)
-        L = self.get_hidden_size(input_size=dim, num_layer=depth)
-        out_size = int(num_kernel * L[-1]) + int(num_kernel * depth)
-        self.mlp_head = nn.Sequential(nn.Linear(out_size, num_classes))
-    def forward(self, eeg):
-        if eeg.dim() == 4:
-            eeg = eeg.squeeze(1)
-        eeg = torch.unsqueeze(eeg, dim=1)
-        x = self.cnn_encoder(eeg)
-        x = self.to_patch_embedding(x)
-        b, n, _ = x.shape
-        x += self.pos_embedding
-        x = self.transformer(x)
-        return self.mlp_head(x)
-    def get_padding(self, kernel):
-        return (0, int(0.5 * (kernel - 1)))
-    def get_hidden_size(self, input_size, num_layer):
-        return [int(input_size * (0.5 ** i)) for i in range(num_layer + 1)]
+from networks import TSception, EEGDeformer
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -325,27 +160,32 @@ def get_model(model_name: str, num_classes: int,
 
 def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
     """
-    Applica Bandpass (4-45 Hz) e Notch (50 & 60 Hz).
+    Applica Bandpass (2-45 Hz), Notch (50 & 60 Hz) e rimozione DC offset.
     data: (n_chan, n_samples)
     """
     nyquist = fs / 2
-    # 1. Bandpass 4-45 Hz (Butterworth ordine 3 come da richiesta)
-    b_bp, a_bp = scipy.signal.butter(3, [4 / nyquist, 45 / nyquist], btype='band')
+    # 1. Bandpass 2-45 Hz (Butterworth ordine 3 come da richiesta)
+    b_bp, a_bp = scipy.signal.butter(3, [2 / nyquist, 45 / nyquist], btype='band')
 
     # 2. Notch 50 Hz e 60 Hz (Butterworth ordine 2 bandstop)
     b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
     b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
 
-    filtered = np.zeros_like(data)
-    for ch in range(data.shape[0]):
+    # Rimozione DC offset (sottrazione della media per ciascun canale)
+    data_no_dc = data.copy().astype(np.float64)
+    for ch in range(data_no_dc.shape[0]):
+        data_no_dc[ch] = data_no_dc[ch] - np.mean(data_no_dc[ch])
+
+    filtered = np.zeros_like(data_no_dc)
+    for ch in range(data_no_dc.shape[0]):
         # Notch 50
-        temp = scipy.signal.filtfilt(b_notch50, a_notch50, data[ch])
+        temp = scipy.signal.filtfilt(b_notch50, a_notch50, data_no_dc[ch])
         # Notch 60
         temp = scipy.signal.filtfilt(b_notch60, a_notch60, temp)
         # Bandpass
         filtered[ch] = scipy.signal.filtfilt(b_bp, a_bp, temp)
 
-    return filtered
+    return filtered.astype(np.float32)
 
 
 def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray, np.ndarray]:
@@ -724,7 +564,7 @@ def load_pytorch_checkpoint(ckpt_path: str):
     Il checkpoint è un dict con chiavi: model_state, model_name, hp, fold,
     accuracy, macro_f1, stopped_epoch  (formato salvato da train_fold).
     """
-    ckpt = torch.load(ckpt_path, map_location='cpu')
+    ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
     model_name  = ckpt.get('model_name',  _model_from_path(ckpt_path))
     hp          = ckpt.get('hp',          {})
     dataset     = _dataset_from_path(ckpt_path)
@@ -751,6 +591,8 @@ def load_pytorch_checkpoint(ckpt_path: str):
         'fold':        ckpt.get('fold', '?'),
         'accuracy':    ckpt.get('accuracy', None),
         'macro_f1':    ckpt.get('macro_f1', None),
+        'train_mean':  ckpt.get('train_mean', 0.0),
+        'train_std':   ckpt.get('train_std', 1.0),
     }
     return model, meta
 
@@ -822,88 +664,7 @@ def print_result(meta: dict, preds: np.ndarray):
 # RACCOLTA CHECKPOINT
 # ─────────────────────────────────────────────────────────────────────────────
 
-import ast
 
-def _get_best_hparams(ckpt_dir: str):
-    """
-    Legge loso_results_*.csv dalla cartella dei pesi
-    e restituisce un dizionario {(dataset, model): hparams_dict}.
-    """
-    best_hp = {}
-    csv_files = glob.glob(os.path.join(ckpt_dir, '**', 'loso_results_*.csv'), recursive=True)
-    
-    for csv_path in csv_files:
-        try:
-            df = pd.read_csv(csv_path)
-            if 'model' not in df.columns or 'acc_mean' not in df.columns:
-                continue
-            
-            for model_name in df['model'].unique():
-                model_df = df[df['model'] == model_name]
-                if model_df.empty:
-                    continue
-                    
-                best_idx = model_df['acc_mean'].idxmax()
-                row = model_df.loc[best_idx]
-                
-                ds = str(row.get('dataset', 'unknown')).lower()
-                if ds == 'unknown':
-                    ds_match = _dataset_from_path(csv_path)
-                    ds = ds_match if ds_match != 'unknown' else 'sam40'
-                    
-                mod_norm = model_name.replace('tsception', 'TSception') \
-                                     .replace('eegdeformer', 'EEGDeformer') \
-                                     .replace('eeg-deformer', 'EEGDeformer') \
-                                     .replace('eeg_deformer', 'EEGDeformer') \
-                                     .replace('Deformer', 'EEGDeformer')
-                
-                if mod_norm not in ('TSception', 'EEGDeformer'):
-                    continue
-                    
-                hp = {}
-                if 'best_hp' in row and pd.notna(row['best_hp']):
-                    try:
-                        hp = ast.literal_eval(str(row['best_hp']))
-                    except:
-                        pass
-                
-                if not hp:
-                    hp = {k: v for k, v in row.to_dict().items() if k not in [
-                        'model', 'dataset', 'acc_mean', 'acc_std', 'f1_mean', 'f1_std', 'eval_scheme', 'n_folds_done', 'n_subjects',
-                        'run_id', 'fold1_acc', 'fold2_acc', 'fold3_acc', 'fold4_acc',
-                        'fold5_acc', 'fold6_acc', 'fold7_acc', 'fold8_acc', 'fold1_f1',
-                        'fold2_f1', 'fold3_f1', 'fold4_f1', 'fold5_f1', 'fold6_f1',
-                        'fold7_f1', 'fold8_f1', 'best_hp', 'cm_global'
-                    ] and pd.notna(v)}
-                
-                best_hp[(ds, mod_norm)] = hp
-        except Exception as e:
-            _ORIGINAL_PRINT(f"  [ERROR] Errore lettura {csv_path}: {e}")
-            traceback.print_exc(file=sys.stdout)
-    return best_hp
-
-
-def _matches_hparams(model_meta: dict, best_hp_dict: dict) -> bool:
-    """Verifica se i parametri del modello corrispondono a quelli 'best'."""
-    ds = model_meta['dataset']
-    mod = model_meta['model_name']
-    target_hp = best_hp_dict.get((ds, mod))
-    if target_hp is None:
-        return True # Se non abbiamo info, teniamo tutto
-
-    current_hp = model_meta.get('hp', {})
-
-    # Confronto tollerante (molti hparam nei CSV sono float .0)
-    for k, v_target in target_hp.items():
-        if k in current_hp:
-            v_curr = current_hp[k]
-            try:
-                if float(v_target) != float(v_curr):
-                    return False
-            except:
-                if str(v_target) != str(v_curr):
-                    return False
-    return True
 
 
 def _extract_ds_model(text: str):
@@ -927,6 +688,7 @@ def deduce_params_from_path(path: str):
     Strategia:
       1) Prova dal nome del file (basename senza estensione);
       2) Se mancano valori, prova dal nome della cartella padre immediata.
+      3) Se mancano valori, prova dalla cartella nonna.
     Ritorna (dataset, model).
     """
     # 1 — Nome file
@@ -939,6 +701,13 @@ def deduce_params_from_path(path: str):
         ds2, mod2 = _extract_ds_model(parent_name)
         ds  = ds  or ds2
         mod = mod or mod2
+
+    # 3 — Cartella nonna (se mancano ancora valori)
+    if not ds or not mod:
+        grandparent_name = os.path.basename(os.path.dirname(os.path.normpath(path)))
+        ds3, mod3 = _extract_ds_model(grandparent_name)
+        ds  = ds  or ds3
+        mod = mod or mod3
 
     return ds, mod
 
@@ -965,39 +734,15 @@ def ask_missing_params(dataset, model):
 def collect_checkpoints(ckpt_dir: str):
     """
     Raccoglie tutti i .pt nella cartella (ricorsiva).
-    Filtra i checkpoint mantenendo solo quelli con gli iperparametri migliori
-    definiti nei file sweep_results_*.csv.
-    Solo TSception e EEGDeformer sono supportati.
+    Filtra solo i checkpoint validi (TSception e EEGDeformer).
     """
     pt_all = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pt'), recursive=True))
     # Filtra solo modelli supportati
     pt_all = [p for p in pt_all
               if _model_from_path(p) in ('TSception', 'EEGDeformer')]
 
-    best_hp = _get_best_hparams(ckpt_dir)
-    if not best_hp:
-        print("  [INFO] Nessun file sweep_results trovato. Uso tutti i checkpoint.")
-        return pt_all, []
-
-    print(f"  [INFO] Filtro checkpoint basato su sweep_results...")
-    pt_filtered = []
-    for p in pt_all:
-        try:
-            ckpt = torch.load(p, map_location='cpu')
-            meta = {
-                'model_name': ckpt.get('model_name', _model_from_path(p)),
-                'dataset':    _dataset_from_path(p),
-                'hp':         ckpt.get('hp', {})
-            }
-            if _matches_hparams(meta, best_hp):
-                pt_filtered.append(p)
-        except Exception as e:
-            _ORIGINAL_PRINT(f"[ERROR] Errore caricamento .pt {p}:")
-            traceback.print_exc(file=sys.stdout)
-            pt_filtered.append(p)
-
-    print(f"  [INFO] Checkpoint filtrati: {len(pt_filtered)}/{len(pt_all)} .pt")
-    return pt_filtered, []
+    print(f"  [INFO] Checkpoint validi trovati: {len(pt_all)} .pt")
+    return pt_all, []
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1014,18 +759,15 @@ def _make_root() -> tk.Tk:
     return root
 
 
-def ask_eeg_file() -> str:
-    """Dialogo di selezione file EEG (EDF o CSV)."""
+def ask_record_dir() -> str:
+    """Dialogo di selezione cartella della registrazione."""
     root = _make_root()
-    path = filedialog.askopenfilename(
+    records_dir = os.path.join(os.getcwd(), 'RECORDS')
+    path = filedialog.askdirectory(
         parent=root,
-        title="Seleziona il file EEG (Emotiv MN8)",
-        filetypes=[
-            ("File EEG", "*.edf *.csv *.tsv"),
-            ("EDF",      "*.edf"),
-            ("CSV",      "*.csv *.tsv"),
-            ("Tutti",    "*.*"),
-        ])
+        title="Seleziona la cartella della registrazione (es. Sub39)",
+        initialdir=records_dir if os.path.isdir(records_dir) else os.getcwd()
+    )
     root.destroy()
     return path
 
@@ -1033,9 +775,12 @@ def ask_eeg_file() -> str:
 def ask_checkpoint_dir() -> str:
     """Dialogo di selezione cartella checkpoint."""
     root = _make_root()
+    weights_dir = os.path.join(os.getcwd(), 'network', 'weights')
     path = filedialog.askdirectory(
         parent=root,
-        title="Seleziona la cartella dei checkpoint (checkpoints/)")
+        title="Seleziona la cartella dei checkpoint (checkpoints/)",
+        initialdir=weights_dir if os.path.isdir(weights_dir) else os.getcwd()
+    )
     root.destroy()
     return path
 
@@ -1136,13 +881,13 @@ def main():
     _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
     parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8")
     parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
-    parser.add_argument("--eeg-path", type=str, default=None, help="Percorso file EEG (.edf/.csv/.tsv)")
+    parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
     parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
     parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew"], help="Dataset forzato")
     parser.add_argument("--model", type=str, default=None, choices=["TSception", "EEGDeformer"], help="Modello forzato")
     parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
     args, unknown = parser.parse_known_args()
-    _ORIGINAL_PRINT(f"[DEBUG] args parsed: non_interactive={args.non_interactive}, eeg_path={args.eeg_path}, checkpoint_dir={args.checkpoint_dir}")
+    _ORIGINAL_PRINT(f"[DEBUG] args parsed: non_interactive={args.non_interactive}, record_dir={args.record_dir}, checkpoint_dir={args.checkpoint_dir}")
 
     configure_output()
     _ORIGINAL_PRINT("[DEBUG] configure_output() completato")
@@ -1155,13 +900,27 @@ def main():
     print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW")
     print("=" * 70)
 
-    # 1 — Selezione file EEG
-    _ORIGINAL_PRINT("[DEBUG] [STEP 1] inizio caricamento EEG")
-    eeg_path = args.eeg_path if args.eeg_path else ask_eeg_file()
-    if not eeg_path:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] eeg_path vuoto, ritorno")
-        print("[ABORT] Nessun file selezionato.")
+    # 1 — Selezione cartella registrazione e file EEG
+    _ORIGINAL_PRINT("[DEBUG] [STEP 1] inizio selezione cartella registrazione")
+    record_dir = args.record_dir if args.record_dir else ask_record_dir()
+    if not record_dir:
+        _ORIGINAL_PRINT("[DEBUG] [STEP 1] record_dir vuoto, ritorno")
+        print("[ABORT] Nessuna cartella selezionata.")
         return
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] record_dir={record_dir}")
+
+    eeg_path = None
+    if os.path.isdir(record_dir):
+        for f in os.listdir(record_dir):
+            if f.startswith("Sub") and f.endswith(".csv") and not f.endswith("_intervalMarker.csv") and not f.endswith("NOHEAD.csv"):
+                eeg_path = os.path.join(record_dir, f)
+                break
+
+    if not eeg_path:
+        _ORIGINAL_PRINT("[DEBUG] [STEP 1] file EEG non trovato, ritorno")
+        print("[ABORT] Nessun file EEG valido trovato nella cartella.")
+        return
+
     _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] eeg_path={eeg_path}")
     print(f"\n[FILE] {eeg_path}")
 
@@ -1412,11 +1171,20 @@ def main():
                 try:
                     model, meta = load_pytorch_checkpoint(ckpt_path)
                     _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod} fold {fold_idx+1}/{len(paths)}: caricamento OK")
+                    
+                    # mean = meta.get('train_mean')
+                    # std = meta.get('train_std')
+                    # windows_norm = windows.copy()
+                    # if mean is not None and std is not None:
+                    #     std_safe = np.where(std < 1e-8, 1.0, std)
+                    #     windows_norm = (windows_norm - mean) / std_safe
+                    # probs = infer_pytorch(model, windows_norm, return_probs=True)
+
                     probs = infer_pytorch(model, windows, return_probs=True)
                     all_fold_probs.append(probs)
                     last_meta = meta
                 except Exception as exc:
-                    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod} fold {fold_idx+1}: ERROR")
+                    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod} fold {fold_idx+1}: {exc}")
                     print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
                     traceback.print_exc(file=sys.__stdout__)
 

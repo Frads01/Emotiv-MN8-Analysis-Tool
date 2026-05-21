@@ -14,7 +14,7 @@ from tkinter import filedialog
 # Percorsi di default
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
-DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "Pre-Trained Weights")
+DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 
 
 def _find_first_pm_file(record_dir):
@@ -85,13 +85,13 @@ def run_main_with_details(eeg_file):
     return _run_with_details([sys.executable, "MAIN.py", "--raw-path", eeg_file])
 
 
-def run_inference_with_details(eeg_file, checkpoint_dir):
+def run_inference_with_details(record_dir, checkpoint_dir):
     """Esegue l'inferenza tramite rete neurale."""
     return _run_with_details([
         sys.executable,
         "network/inference.py",
-        "--eeg-path",
-        eeg_file,
+        "--record-dir",
+        record_dir,
         "--checkpoint-dir",
         checkpoint_dir,
         "--non-interactive",
@@ -169,7 +169,7 @@ def main():
     print("[OK] Preprocessing completato.")
 
     print("\n[2/3] Inferenza (inference.py)...")
-    ok_inf, inf_det = run_inference_with_details(eeg_file, checkpoint_dir)
+    ok_inf, inf_det = run_inference_with_details(record_dir, checkpoint_dir)
     if not ok_inf:
         print(f"[FAIL] Errore in inference.py: {inf_det}")
     else:

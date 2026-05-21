@@ -12,7 +12,7 @@ from tkinter import filedialog
 
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
-DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "Pre-Trained Weights")
+DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 MAX_WORKERS = 4
 
 
@@ -104,24 +104,24 @@ def run_main_with_details(eeg_file):
     return _run_with_details([sys.executable, "MAIN.py", "--raw-path", eeg_file])
 
 
-def run_inference(eeg_file, checkpoint_dir):
+def run_inference(record_dir, checkpoint_dir):
     return _run([
         sys.executable,
         "network/inference.py",
-        "--eeg-path",
-        eeg_file,
+        "--record-dir",
+        record_dir,
         "--checkpoint-dir",
         checkpoint_dir,
         "--non-interactive",
     ])
 
 
-def run_inference_with_details(eeg_file, checkpoint_dir):
+def run_inference_with_details(record_dir, checkpoint_dir):
     return _run_with_details([
         sys.executable,
         "network/inference.py",
-        "--eeg-path",
-        eeg_file,
+        "--record-dir",
+        record_dir,
         "--checkpoint-dir",
         checkpoint_dir,
         "--non-interactive",
@@ -215,7 +215,7 @@ def main():
             print(f"\t  [WHY] main -> {main_detail}")
             return idx, rec_name, "FAIL", "main", f"main: {main_detail}"
 
-        ok_inf, inf_detail = run_inference_with_details(eeg_file, checkpoint_dir)
+        ok_inf, inf_detail = run_inference_with_details(record_dir, checkpoint_dir)
         ok_val, val_detail = run_validation_with_details(record_dir)
 
         if ok_inf and ok_val:

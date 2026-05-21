@@ -139,7 +139,7 @@ if __name__ == "__main__":
     #
     # args = parser.parse_args()
 
-    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\network\DeepAttNet\STEW_DS\STEW_Bi_Full\Relaxed\S01.npy"
+    winpath = r"C:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\datasets\STEW_DS\STEW_Full\HighMWL\S01.npy"
     # winpath2 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Stroop_sub_1_trial1.npy"
     # winpath3 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Preprocessed_DAT_NPY_60_128\Relax\S001.npy"
     # winpath4 = r"C:\Users\franc\Desktop\Tesi\Codice\python\analysis\repos\DeepAttNet\SAM40_DS\Raw_SAM40_NPY\Relax_sub_1_trial1.npy"

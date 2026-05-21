@@ -42,7 +42,7 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = True
-REJECT_VOLT_V = 200e-6    # Soglia reiezione epoca (Volt)
+REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 
 
 # =============================================================================

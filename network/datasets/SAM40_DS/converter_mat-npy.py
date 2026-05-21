@@ -3,12 +3,12 @@ import numpy as np
 import scipy.io
 
 # --- CONFIGURAZIONE ---
-SOURCE_ROOT = "BP+Notch+StdCh_SAM40_MAT"
-DEST_ROOT = "BP+Notch+StdCh_SAM40_NPY"
+SOURCE_ROOT = "Raw_SAM40_MAT"
+DEST_ROOT = "Raw_SAM40_NPY"
 
 # Costanti di Default (usate se non si riesce a estrarre info dal nome cartella)
 DEFAULT_SAMPLING_RATE = 128
-WIN_LEN_SEC = 60
+WIN_LEN_SEC = 25
 
 
 def get_sampling_rate_from_folder(folder_name, default_rate):

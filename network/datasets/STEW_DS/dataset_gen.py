@@ -11,8 +11,8 @@ N_SAMPLES = FS * DURATION
 EXCLUDED_SUBS = []
 
 LABELS = {
-    'Relaxed': range(1, 4),  # 1-3
-    'MWL': range(4, 10)  # 4-9
+    'LowMWL': None,
+    'HighMWL': None
 }
 
 # Mappatura delle etichette
@@ -56,15 +56,20 @@ def process_signal(file_path):
 
         nyquist = 128 / 2
 
-        # 2. Bandpass Filter (1-45 Hz)
+        # 1. Bandpass Filter (2-45 Hz, Butterworth ordine 3)
         b_bp, a_bp = scipy.signal.butter(3, [2 / nyquist, 45 / nyquist], btype='band')
 
+        # 2. Notch 50 Hz e 60 Hz (Butterworth ordine 2 bandstop)
         b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
         b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
 
+        # Rimuovi DC offset (sottrazione della media per ciascun canale)
+        for ch in range(raw_signal.shape[1]):
+            raw_signal[:, ch] = raw_signal[:, ch] - np.mean(raw_signal[:, ch])
+
         filtered_signal = np.zeros_like(raw_signal)
         for ch in range(raw_signal.shape[1]):
-            # Notch
+            # Notch 50 e 60
             temp = scipy.signal.filtfilt(b_notch50, a_notch50, raw_signal[:, ch])
             temp = scipy.signal.filtfilt(b_notch60, a_notch60, temp)
             # Bandpass
@@ -118,8 +123,8 @@ def get_label(rating, labels_dict):
     return "Unknown"
 
 
-def save_data(data, sub_id, rating):
-    """Salva i dati nelle cartelle appropriate in base al rating."""
+def save_data(data, sub_id, rating, cond_name):
+    """Salva i dati nelle cartelle appropriate in base al rating/condizione."""
     filename = f"S{sub_id:02d}.npy"
 
     # 1. Salvataggio STEW_Bi
@@ -136,12 +141,11 @@ def save_data(data, sub_id, rating):
             np.save(out_path, data)
             break
 
-    # 3. Salvataggio STEW_Full
-    for label, rng in LABELS.items():
-        if rating in rng:
-            out_path = os.path.join('STEW_Full', label, filename)
-            np.save(out_path, data)
-            break
+    # 3. Salvataggio STEW_Full (classificazione binaria)
+    # subXX_lo -> LowMWL, subXX_hi -> HighMWL
+    bin_label = 'LowMWL' if cond_name == 'lo' else 'HighMWL'
+    out_path = os.path.join('STEW_Full', bin_label, filename)
+    np.save(out_path, data)
 
 
 def main():
@@ -171,7 +175,7 @@ def main():
             f"Subject {sub_id:02d} | Ratings (lo: {lo_rating}, hi: {hi_rating}) | "
             f"STEW_Bi: ({get_label(lo_rating, LABELS_BI)}, {get_label(hi_rating, LABELS_BI)}) | "
             f"STEW_Tri: ({get_label(lo_rating, LABELS_TRI)}, {get_label(hi_rating, LABELS_TRI)}) | "
-            f"STEW_Full: ({get_label(lo_rating, LABELS)}, {get_label(hi_rating, LABELS)})"
+            f"STEW_Full: (LowMWL, HighMWL)"
         )
 
         # Processa condizioni 'lo' e 'hi'
@@ -190,7 +194,7 @@ def main():
 
                 if data is not None:
                     # Salvataggio e classificazione
-                    save_data(data, sub_id, rating)
+                    save_data(data, sub_id, rating, cond_name)
             else:
                 print(f"File mancante: {file_name}")
 
