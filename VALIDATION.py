@@ -1181,11 +1181,23 @@ class InteractiveCurveComparisonApp:
                     sel = selection.get(mk_ref, {})
                     if sel.get('network') and ds in network_paths:
                         df_net = pd.read_csv(network_paths[ds])
-                        col = next((c for c in ('PREDICTION', 'LABEL') if c in df_net.columns), None)
-                        if col and 'timestamp' in df_net.columns:
-                            level_order = {'0':0.0, 'relaxed':0.0, 'relax':0.0, '1':0.33, 'normalwl':0.33,
-                                           '2':0.66, 'moderatewl':0.66, '3':1.0, 'highwl':1.0, 'stress':1.0}
-                            vals = df_net[col].astype(str).str.strip().lower().map(level_order).fillna(0.0)
+                        pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
+                        label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
+                        if pred_col and 'timestamp' in df_net.columns:
+                            if label_col:
+                                df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
+                                df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
+                                df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
+                                unique_preds = df_pairs[pred_col].tolist()
+                                N = len(unique_preds)
+                                levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
+                            else:
+                                unique_preds = sorted(df_net[pred_col].dropna().unique())
+                                N = len(unique_preds)
+                                levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
+                            vals = pd.to_numeric(df_net[pred_col], errors='coerce').map(pred_to_y).fillna(0.0)
                             series_data.append({'name': f"NN {ds.upper()}", 
                                                 'data': pd.DataFrame({'val': vals.values, 'start_timestamp': df_net['timestamp'].values})})
         except Exception as e:
@@ -1717,7 +1729,7 @@ def main():
             args.mode = None
         else:
             if args.non_interactive: break
-            scelta = input("Scegli operazione: ").strip().lower() or "3"
+            scelta = input("Scegli operazione [default 3]: ").strip().lower() or "3"
 
         scelta = mode_alias.get(scelta, scelta)
         if scelta == '0':

@@ -521,63 +521,43 @@ class ComparisonPlotter:
                 ds_key = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
                 df_net = net_frames.get(ds_key)
                 if df_net is not None and not df_net.empty:
-                    level_col = next((c for c in ('PREDICTION', 'LABEL') if c in df_net.columns), None)
-                    if level_col and 'timestamp' in df_net.columns:
+                    pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
+                    label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
+                    if pred_col and 'timestamp' in df_net.columns:
+                        if label_col:
+                            df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
+                            df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
+                            df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
+                            unique_preds = df_pairs[pred_col].tolist()
+                            unique_labels = df_pairs[label_col].tolist()
+                            N = len(unique_preds)
+                            discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                            discrete_levels_labels = unique_labels
+                            pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
+                        else:
+                            unique_preds = sorted(df_net[pred_col].dropna().unique())
+                            N = len(unique_preds)
+                            discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                            discrete_levels_labels = [f"Class {p}" for p in unique_preds]
+                            pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
+
                         net_x = pd.to_numeric(df_net['timestamp'], errors='coerce')
                         if t_global_start is not None:
                             net_x = net_x - t_global_start
 
                         if net_x is not None:
                             xv = net_x.to_numpy(dtype=float)
-                            lv = df_net[level_col].astype(str).str.strip().to_numpy()
-                        if "baseline" in task_name.lower():
-                            range_mask = (xv >= t0) & (xv <= t1)
-                            xv, lv = xv[range_mask], lv[range_mask]
+                            pred_vals = pd.to_numeric(df_net[pred_col], errors='coerce').to_numpy()
+                            if "baseline" in task_name.lower():
+                                range_mask = (xv >= t0) & (xv <= t1)
+                                xv, pred_vals = xv[range_mask], pred_vals[range_mask]
 
-                        if len(xv) > 0:
-                            if ds_key == 'stew':
-                                unique_labels = set([str(x).lower().replace(' ', '') for x in lv])
-                                has_class_3 = any(x in {'3', 'highwl'} for x in unique_labels)
-                                has_class_2 = any(x in {'2', 'moderatewl', 'highwl'} for x in unique_labels)
-
-                                if has_class_3:
-                                    discrete_levels_y = np.linspace(0.0, 1.0, 4)
-                                    discrete_levels_labels = ['Relaxed', 'Normal', 'Moderate', 'High']
-                                    level_order = [
-                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
-                                        (discrete_levels_y[1], {'1', 'normalwl'}), 
-                                        (discrete_levels_y[2], {'2', 'moderatewl'}), 
-                                        (discrete_levels_y[3], {'3', 'highwl'})
-                                    ]
-                                elif has_class_2:
-                                    discrete_levels_y = np.linspace(0.0, 1.0, 3)
-                                    discrete_levels_labels = ['Relaxed', 'Normal', 'High']
-                                    level_order = [
-                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
-                                        (discrete_levels_y[1], {'1', 'normalwl'}), 
-                                        (discrete_levels_y[2], {'2', 'highwl'})
-                                    ]
-                                else:
-                                    discrete_levels_y = np.linspace(0.0, 1.0, 2)
-                                    discrete_levels_labels = ['Relaxed', 'MWL']
-                                    level_order = [
-                                        (discrete_levels_y[0], {'0', 'relaxed'}), 
-                                        (discrete_levels_y[1], {'1', 'mwl', 'normalwl'})
-                                    ]
-                            else:
-                                discrete_levels_y = np.linspace(0.0, 1.0, 2)
-                                discrete_levels_labels = ['Relax', 'Stress']
-                                level_order = [
-                                    (discrete_levels_y[0], {'0', 'relax'}), 
-                                    (discrete_levels_y[1], {'1', 'stress'})
-                                ]
-
-                            yv_list = []
                             xv_list = []
-                            for xi, li in zip(xv, lv):
-                                token = li.lower().replace(' ', '')
-                                mapped_y = next((yl for yl, acc in level_order if token in acc), None)
-                                if mapped_y is not None: xv_list.append(xi); yv_list.append(mapped_y)
+                            yv_list = []
+                            for xi, pv in zip(xv, pred_vals):
+                                if pd.notna(pv) and pv in pred_to_y:
+                                    xv_list.append(xi)
+                                    yv_list.append(pred_to_y[pv])
 
                             if xv_list:
                                 if ax_secondary is None: ax_secondary = ax.twinx()

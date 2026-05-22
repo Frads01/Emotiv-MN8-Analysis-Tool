@@ -15,11 +15,13 @@ lib/
 include/
 
 # --- 2. BLOCCO CARTELLE SPECIFICHE PROGETTO ---
-RECORDS/
-RECORDS_EMOTIV_APP/
-RESULTS/
-network/DeepAttNet/
-network/Pre-Trained Weights/
+/RECORDS/
+/RECORDS_EMOTIV_APP/
+/RESULTS/
+/network/datasets/
+/network/models/
+/modules/LEGACY/
+/modules/test/
 
 # --- 3. REGOLE DI ACCESSO ---
 # !**/
@@ -250,3 +252,4 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
