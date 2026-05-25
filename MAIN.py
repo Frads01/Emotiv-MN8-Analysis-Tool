@@ -173,6 +173,16 @@ def main(raw_path_csv=None):
         cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cleaned_raw)
     infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
 
+    # Salva i grafici dei segnali per canale e delle PSD delle bande dei singoli segmenti
+    plots_dir = os.path.join(save_path, "PLOTS")
+    from modules.plotter.base_plotter import BasePlotter
+    bp_plotter = BasePlotter(save_dir=plots_dir)
+    for info, raw_seg in zip(infos_list, cleaned_raws_list):
+        seg_label = slugify(info['label'])
+        bp_plotter.plot_raw(raw_seg, seg_label)
+        bp_plotter.plot_psd(raw_seg, seg_label)
+
+
     pm_counter_arr = pm_df_valid['EEG.Counter'].to_numpy()
     pm_timestamp_arr = pm_df_valid['Timestamp'].to_numpy()
 

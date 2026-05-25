@@ -10,16 +10,66 @@ class BasePlotter:
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_raw(self, raw, task_name):
-        if not cst.PLOT_RAW: return
-        fig = raw.plot(picks="eeg", exclude="bads", show=False)
-        fig.canvas.manager.set_window_title(f"{task_name} Raw EEG")
-        plt.show()
+        data, times = raw.get_data(picks="eeg", return_times=True)
+        ch_names = raw.ch_names
+        
+        fig, axes = plt.subplots(len(ch_names), 1, figsize=(12, 3 * len(ch_names)), sharex=True)
+        if len(ch_names) == 1:
+            axes = [axes]
+            
+        for i, ch_name in enumerate(ch_names):
+            axes[i].plot(times, data[i] * 1e6, color='#2c3e50', linewidth=0.8)  # Convert V to µV
+            _setup_ax(axes[i], f"{ch_name} Raw Signal", "Amplitude (µV)")
+            axes[i].grid(True, linestyle='--', alpha=0.5)
+            
+        fig.suptitle(f"{task_name} - Raw EEG Signals", fontsize=14, fontweight='bold')
+        plt.tight_layout()
+        save_path = os.path.join(self.save_dir, f"raw_{task_name}.png")
+        fig.savefig(save_path, dpi=150)
+        plt.close(fig)
 
-    def plot_psd(self, psd, task_name):
-        if not cst.PLOT_PSD: return
-        fig = psd.plot(picks="eeg", exclude="bads", average=True, amplitude=False, show=False)
-        fig.canvas.manager.set_window_title(f"{task_name} PSD")
-        plt.show()
+    def plot_psd(self, raw, task_name):
+        n_fft = min(256, int(raw.n_times))
+        spectrum = raw.compute_psd(
+            method='welch', fmin=1.0, fmax=45.0,
+            n_fft=256,
+            n_per_seg=256,
+            n_overlap=128,
+            verbose=False
+        )
+        psds, freqs = spectrum.get_data(return_freqs=True)
+        ch_names = raw.ch_names
+        
+        fig, axes = plt.subplots(len(ch_names), 1, figsize=(12, 3 * len(ch_names)), sharex=True)
+        if len(ch_names) == 1:
+            axes = [axes]
+            
+        for i, ch_name in enumerate(ch_names):
+            psd_uv = psds[i] * 1e12  # Convert to µV²/Hz
+            axes[i].plot(freqs, psd_uv, color='#e74c3c', linewidth=1.5)
+            
+            # Highlight frequency bands (excluding 'beta')
+            colors = ['#3498db', '#2ecc71', '#9b59b6', '#f1c40f', '#e67e22']
+            color_idx = 0
+            for band, (fmin, fmax) in cst.BANDS.items():
+                if band == 'beta':
+                    continue
+                band_mask = (freqs >= fmin) & (freqs <= fmax)
+                axes[i].fill_between(freqs[band_mask], psd_uv[band_mask], alpha=0.2, 
+                                     color=colors[color_idx % len(colors)], label=f"{band.upper()} ({fmin}-{fmax} Hz)")
+                color_idx += 1
+            
+            _setup_ax(axes[i], f"{ch_name} Power Spectral Density", "PSD (µV²/Hz)")
+            axes[i].set_yscale('log')
+            axes[i].set_xlabel("Frequency (Hz)")
+            axes[i].grid(True, linestyle='--', alpha=0.5, which="both")
+            axes[i].legend(loc='upper right')
+            
+        fig.suptitle(f"{task_name} - PSD of Bands", fontsize=14, fontweight='bold')
+        plt.tight_layout()
+        save_path = os.path.join(self.save_dir, f"psd_{task_name}.png")
+        fig.savefig(save_path, dpi=150)
+        plt.close(fig)
 
     def plot_bandpowers(self, results, task_name, bands_filter=None, bl_stats=None):
         if not cst.PLOT_BANDPOWERS: return
