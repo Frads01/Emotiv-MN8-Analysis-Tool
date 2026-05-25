@@ -28,11 +28,12 @@ CHANS_ENUM = {
 
 # --- Bande pre-calcolate da Emotiv ---
 USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di Welch
-EMOTIVE_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
+EMOTIV_PROCESSING = False  # True: usa la pipeline di processing di emotiv
+EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 0.5 if not USE_EMOTIV_BANDS else 1/EMOTIVE_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
+STEP_SEC = 1.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -42,14 +43,14 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = True
-REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+REJECT_VOLT_V = 200e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 
 
 # =============================================================================
 # PARAMETRI BASELINE
 # =============================================================================
 
-BASELINE_START_OFFSET = 30  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 45  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
@@ -86,8 +87,13 @@ RATIOS = {
     'tli': ('theta', 'alpha'),           # Theta/Alpha Index
     'btr': ('betaH', 'theta'),           # Beta High/Theta Ratio
     'ei': ('alpha', 'betaH', 'theta'),   # Engagement Index
-    'bar': ('betaH', 'alpha'),           # Beta High/Alpha Ratio
-    'aa': ('alpha',)                     # Alpha Asymmetry
+    'bar': ('betaH', 'alpha')            # Beta High/Alpha Ratio
+}
+
+ALPHA_WEIGHTS = {
+    'tli': 0.7,
+    'bar': 0.7,
+    'ei':  0.7
 }
 
 # Configurazione metriche cognitive
@@ -105,14 +111,14 @@ METRICS_CONFIG = {
         "folder": "2_attention",
         "fname":  "attention",
         "bands":  ["betaL", "betaH"],
-        "ratios": ["ei"],
+        "ratios": ["ei", "btr"],
         "label":  "Attention"
     },
     "stress": {
         "idx":    3,
         "folder": "3_stress",
         "fname":  "stress",
-        "bands":  ["betaH", "alpha"],
+        "bands":  ["betaH", "alpha"] if USE_EMOTIV_BANDS else ["betaH", "alpha", "beta"],
         "ratios": ["bar"],
         "label":  "Stress"
     }
@@ -171,7 +177,7 @@ STD_LIM = 2.5
 # Usa variazione/normalizzazione logaritmica
 #   True: Normalizzazione logaritmica
 #   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = False
+USE_LOG_FOR_VARIATION = True
 
 # Statistiche baseline usate globalmente nel dominio variazioni:
 # - STD mode  -> center=mean,   scale=std
@@ -191,11 +197,6 @@ THRESH_MODE = "tertile"
 #   center: Centrata sullo zero/mediana (= 0.5)
 NORM_TYPE = "minmax"
 
-# Pool dei range globali in normalizzazione e winsorization:
-#   True  -> pool canali (T7/T8/avg) SOLO per le bande (es. betaH)
-#   False -> range separati per ogni canale/metrica
-POOL_CHANNELS_BY_BAND = False
-
 # Inclusione baseline nel pool globale della normalizzazione:
 #   True  -> task + baseline
 #   False -> solo task
@@ -209,7 +210,7 @@ CLIP_DATA     = True
 CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
-WINSORIZE      = True
+WINSORIZE      = False
 WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
@@ -263,10 +264,3 @@ PLOT_TOOLTIPS = True
 
 # Mostra/nascondi il grafico di validazione (Emotiv PM & Rete Neurale) in Metrics Plotter
 PLOT_VALIDATION = False
-
-# =============================================================================
-# ANALISI STATISTICA E SOGLIE
-# =============================================================================
-
-# Soglia di significatività per i test statistici (Wilcoxon, Shapiro, ecc.)
-ALPHA_W = 0.7

@@ -16,8 +16,8 @@ class Bandpower:
         """
         Calcola la potenza per banda con mne_features per una singola epoca.
 
-    `freq_bands` è configurato come dict { name: (fmin, fmax) }
-    per garantire la compatibilità con mne_features.
+        `freq_bands` è configurato come dict { name: (fmin, fmax) }
+        per garantire la compatibilità con mne_features.
 
         Args:
             data_2d  : np.ndarray, shape (n_channels, n_times)
@@ -27,51 +27,42 @@ class Bandpower:
         Returns:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
-        band_names = list(cst.BANDS.keys())
-        n_bands = len(band_names)
-        n_channels = data_2d.shape[0]
 
-        # Configurazione dict per associare ogni banda ai rispettivi limiti di frequenza.
-        freq_bands_dict = {b: cst.BANDS[b] for b in band_names}
+        n_times = data_2d.shape[1]  # 256 @ 128 Hz
 
-        psd_params = {
-            'welch_n_fft': 256,
-            'welch_n_overlap': 64,
-            'welch_n_per_seg': 128,
-        }
-
-        raw_out = compute_pow_freq_bands(
-            sfreq=sfreq,
-            data=data_2d,
-            freq_bands=freq_bands_dict,
-            normalize=relative,
-            ratios=None,
-            psd_method='welch',
-            log=log,
-            psd_params=psd_params,
+        psds, freqs = psd_array_welch(
+            data_2d, sfreq=sfreq,
+            fmin=4.0, fmax=45.0,
+            n_fft=n_times,
+            n_per_seg=n_times,
+            n_overlap=0,
+            window='hann',
+            verbose=False
         )
-        # Output garantito: (n_channels * n_bands,), ordine ch0_b0…ch0_bN, ch1_b0…ch1_bN
-        if raw_out.size != n_channels * n_bands:
-            raise ValueError(
-                f"mne_features ha restituito {raw_out.size} valori, "
-                f"attesi {n_channels} × {n_bands} = {n_channels * n_bands}. "
-                f"Verifica che BANDS non contenga bande duplicate o sovrapposte "
-                f"che mne_features potrebbe collassare."
-            )
+        # psds: (n_channels, n_freqs) in V²/Hz
 
-        powers = raw_out.reshape(n_channels, n_bands)
+        band_names = list(cst.BANDS.keys())
+        total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)
 
-        # Scala a µV² solo per potenza assoluta
-        if not relative:
-            powers = powers * 1e12
+        result = {}
+        for b_name in band_names:
+            fmin, fmax = cst.BANDS[b_name]
+            idx = (freqs >= fmin) & (freqs <= fmax)
+            bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² → µV²
 
-        return {
-            b_name: {
-                'T7': float(powers[cst.CHANS_ENUM['T7'], b_idx]),
-                'T8': float(powers[cst.CHANS_ENUM['T8'], b_idx]),
+            if relative:
+                vals = bp / (total_power * 1e12)
+            elif log:
+                vals = np.log(bp + 1e-30)
+            else:
+                vals = bp
+
+            result[b_name] = {
+                'T7': float(vals[cst.CHANS_ENUM['T7']]),
+                'T8': float(vals[cst.CHANS_ENUM['T8']]),
             }
-            for b_idx, b_name in enumerate(band_names)
-        }
+
+        return result
 
     # ------------------------------------------------------------------
     # Metodi principali
@@ -114,7 +105,7 @@ class Bandpower:
             quando is_relative=True
         """
         # Calcola sempre la potenza assoluta
-        bp_dict_abs = Bandpower()._compute_pow_freq_bands_for_epoch(data_2d, sfreq)
+        bp_dict_abs = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq)
 
         result = {
             'T7': {b: bp_dict_abs[b]['T7'] for b in cst.BANDS},
@@ -123,15 +114,15 @@ class Bandpower:
         }
 
         if get_log:
-            bp_dict_rel = Bandpower()._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
+            bp_dict_rel = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
             for b in cst.BANDS:
                 result['T7'][b + '_log'] = bp_dict_rel[b]['T7']
                 result['T8'][b + '_log'] = bp_dict_rel[b]['T8']
-                result['avg'][b + '_log'] = 10 * np.log10((result['T7'][b]+result['T8'][b]) / 2)
+                result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2
 
         # Se richiesto, calcola anche la potenza relativa
         if get_relative:
-            bp_dict_rel = Bandpower()._compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
+            bp_dict_rel = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
             for b in cst.BANDS:
                 result['T7'][b + '_rel'] = bp_dict_rel[b]['T7']
                 result['T8'][b + '_rel'] = bp_dict_rel[b]['T8']

@@ -7,9 +7,10 @@ class EmotivProcessing:
         self.data = raw.get_data()
 
     def apply_slew_limit(self, limit_uv=30):
-        # Slew rate limitation
+        # Slew rate limitation (convert limit_uv to Volts to match MNE data)
+        limit_v = limit_uv * 1e-6
         diff = np.diff(self.data, axis=-1)
-        clipped_diff = np.clip(diff, -limit_uv, limit_uv)
+        clipped_diff = np.clip(diff, -limit_v, limit_v)
         self.data[:, 1:] = self.data[:, :-1] + clipped_diff
 
     def apply_high_pass(self):
@@ -79,3 +80,11 @@ class EmotivProcessing:
             results.append(epoch_results)
 
         return pd.DataFrame(results)
+
+    @staticmethod
+    def process(raw: mne.io.Raw) -> mne.io.Raw:
+        processor = EmotivProcessing(raw)
+        processor.apply_slew_limit()
+        processor.apply_high_pass()
+        processor.apply_rereference(method='mean')
+        return mne.io.RawArray(processor.data, raw.info)

@@ -766,7 +766,7 @@ def normalize_baseline_reference(
 
 def save_processed_global(save_path, name_task, t_metrics):
     """
-    Esporta i risultati processati (winsorizzati e smoothati) MA NON NORMALIZZATI.
+    Esporta i risultati processati (winsorizzati e/o smoothati).
     """
     for metric_key, mcfg in cst.METRICS_CONFIG.items():
         idx = mcfg["idx"]

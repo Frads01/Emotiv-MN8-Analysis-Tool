@@ -53,7 +53,7 @@ class BasePlotter:
         for ratio in ratios_filter:
             if ratio not in results[0]['ratios']:
                 continue
-            # Configurazione pannelli per metriche con solo avg (es. AA)
+            # Configurazione pannelli per metriche
             is_avg_only = results[0]['ratios'][ratio].get('T7') is None
             n_panels = 1 if is_avg_only else 3
             fig, axes = plt.subplots(n_panels, 1, figsize=(12, 4 * n_panels), sharex=True)

@@ -67,12 +67,28 @@ def main():
     bands, chans = ['Theta', 'Alpha', 'BetaL', 'BetaH'], ['T7', 'T8']
     
     # 1. Load Baseline Means
-    # We use 'baseline_open' as reference for variations
-    baseline_dir = res_base / session / "ANALYSIS_RES" / "baseline_open"
-    bp_base_path = baseline_dir / "bp" / "baseline_open_bp.csv"
-    rt_base_path = baseline_dir / "ratio" / "baseline_open_ratio.csv"
+    def resolve_task_dir(res_base, session, task_type):
+        t_low = task_type.lower()
+        if 'stroop' in t_low: return 'stroop'
+        if 'sart' in t_low: return 'sart'
+        if 'arith' in t_low or 'calcolo' in t_low: return 'arithmetic'
+        if 'baseline' in t_low:
+            analysis_res_dir = res_base / session / "ANALYSIS_RES"
+            for name in ['baseline', 'baseline_open', 'baseline_closed']:
+                if (analysis_res_dir / name).is_dir():
+                    return name
+        return t_low
+
+    bl_dir_name = resolve_task_dir(res_base, session, "baseline")
+    baseline_dir = res_base / session / "ANALYSIS_RES" / bl_dir_name
     
-    if not bp_base_path.exists():
+    bp_files = glob.glob(str(baseline_dir / "bp" / "*_bp.csv"))
+    rt_files = glob.glob(str(baseline_dir / "ratio" / "*_ratio.csv"))
+    
+    bp_base_path = Path(bp_files[0]) if bp_files else None
+    rt_base_path = Path(rt_files[0]) if rt_files else None
+    
+    if not bp_base_path or not bp_base_path.exists():
         print("Baseline BP file not found. Variations cannot be calculated.")
         return
     
@@ -95,10 +111,11 @@ def main():
         print(f"Analisi Variazioni {t_type}...")
         raw_cut = df_raw[(df_raw['Timestamp'] >= start_ts) & (df_raw['Timestamp'] <= end_ts)].copy()
         
-        t_dir = t_type.lower()
-        var_csv = res_base / session / "ANALYSIS_RES" / t_dir / "variations" / f"{t_dir}_variations.csv"
+        t_dir = resolve_task_dir(res_base, session, t_type)
+        var_files = glob.glob(str(res_base / session / "ANALYSIS_RES" / t_dir / "variations" / "*_variations.csv"))
+        var_csv = Path(var_files[0]) if var_files else None
 
-        if var_csv.exists():
+        if var_csv and var_csv.exists():
             df_res_var = pd.read_csv(var_csv)
             res_cut = df_res_var[(df_res_var['start_timestamp'] >= start_ts) & (df_res_var['start_timestamp'] <= end_ts)]
             

@@ -177,6 +177,106 @@ def run_validation_with_details(record_dir):
     return True, "mode 1 and 2 OK"
 
 
+def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why):
+    try:
+        import modules.CONSTANTS as cst
+        from datetime import datetime
+
+        save_dir = os.path.join(RESULTS_DIR, rec_name)
+        os.makedirs(save_dir, exist_ok=True)
+        settings_file = os.path.join(save_dir, "analysis_settings.txt")
+
+        lines = []
+        lines.append("=" * 80)
+        lines.append(" RIEPILOGO SETTINGS E INFORMAZIONI DI ANALISI ".center(80, "="))
+        lines.append("=" * 80)
+
+        # Informazioni Esecuzione e Inferenza
+        lines.append(f"\n{'INFORMAZIONI DI INFERENZA E SESSIONE':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Soggetto/Registrazione: {rec_name}")
+        lines.append(f"  Percorso EEG:           {eeg_file}")
+        lines.append(f"  Cartella Checkpoint:    {checkpoint_dir}")
+        lines.append(f"  Data Generazione:       {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append(f"  Stato Elaborazione:     {status} ({detail})")
+        if why:
+            lines.append(f"  Dettagli Errore:        {why}")
+
+        # Parametri di acquisizione
+        lines.append(f"\n{'ACQUISIZIONE E CAMPIONAMENTO':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Frequenza campionamento: {cst.SAMPLING_FREQ_HZ} Hz")
+        lines.append(f"  Canali EEG: {list(cst.CHANS_ENUM.keys())}")
+
+        # Parametri epoching
+        lines.append(f"\n{'EPOCHING':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Durata epoca: {cst.EPOCH_SEC} s ({cst.EPOCH_SAMPLES} campioni)")
+        lines.append(f"  Step epoca: {cst.STEP_SEC} s ({cst.STEP_SAMPLES} campioni)")
+        lines.append(f"  Overlap: {cst.OVERLAP_SEC} s ({cst.OVERLAP_SAMPLES} campioni)")
+        lines.append(f"  Soglia reiezione: {cst.REJECT_VOLT_V * 1e6:.1f} µV")
+
+        # Baseline
+        lines.append(f"\n{'BASELINE':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Tipo baseline: {cst.BASELINE_TYPE.upper()}")
+        lines.append(f"  Offset inizio: {cst.BASELINE_START_OFFSET} s")
+        lines.append(f"  Offset fine: {cst.BASELINE_END_OFFSET} s")
+
+        # Bande di frequenza
+        lines.append(f"\n{'BANDE DI FREQUENZA':^80}")
+        lines.append("-" * 80)
+        for band, (low, high) in cst.BANDS.items():
+            lines.append(f"  {band:10s}: {low:5.1f} - {high:5.1f} Hz")
+        lines.append(f"  Range totale: {cst.FREQ_RANGE[0]} - {cst.FREQ_RANGE[1]} Hz")
+
+        # Ratios
+        lines.append(f"\n{'RATIOS':^80}")
+        lines.append("-" * 80)
+        for ratio_name, bands in cst.RATIOS.items():
+            lines.append(f"  {ratio_name.upper():5s}: {' / '.join(bands)}")
+
+        # Filtraggio
+        lines.append(f"\n{'FILTRAGGIO':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Passa-alto: {cst.HIGHPASS_FREQ_HZ} Hz")
+        lines.append(f"  Passa-basso: {cst.LOWPASS_FREQ_HZ} Hz")
+        lines.append(f"  Notch: {', '.join(map(str, cst.NOTCH_FREQ_HZ))} Hz")
+
+        # Preprocessing
+        lines.append(f"\n{'PREPROCESSING':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
+        lines.append(f"  Robust scaling (IQR baseline): SÌ")
+        lines.append(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
+        if cst.SMOOTH_DATA:
+            lines.append(f"    → Metodo: {cst.SMOOTH_MODE}")
+            lines.append(f"    → Finestra: {cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)")
+
+        # Calcoli
+        lines.append(f"\n{'METODI DI CALCOLO':^80}")
+        lines.append("-" * 80)
+        lines.append(f"  Potenza relativa (vs assoluta): {'SÌ' if cst.GET_RELATIVE_POWER else 'NO'}")
+        lines.append(f"  Ratios da media bande: {'SÌ' if cst.USE_BAND_AVG else 'NO'}")
+        lines.append(f"  Variazione con STD (vs %): {'SÌ' if cst.USE_STD_FOR_VARIATION else 'NO'}")
+        lines.append(f"  Variazione con LOG : {'SÌ' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
+
+        # Metriche cognitive
+        lines.append(f"\n{'METRICHE COGNITIVE':^80}")
+        lines.append("-" * 80)
+        for metric, config in cst.METRICS_CONFIG.items():
+            lines.append(f"  {config['label']}:")
+            lines.append(f"    Bande: {', '.join(config['bands'])}")
+            lines.append(f"    Ratios: {', '.join(config['ratios'])}")
+
+        lines.append("\n" + "="*80 + "\n")
+
+        with open(settings_file, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+    except Exception as e:
+        print(f"\t[WARN] Impossibile salvare settings_summary: {e}")
+
+
 def main():
     print("\n" + "=" * 70)
     print("ALL_IN_ONE - AUTOMATIC BATCH")
@@ -213,6 +313,7 @@ def main():
         if not ok_main:
             print(f"\t[DONE  {idx}/{total}] {rec_name} -> FAIL (main)")
             print(f"\t  [WHY] main -> {main_detail}")
+            save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, "FAIL", "main", f"main: {main_detail}")
             return idx, rec_name, "FAIL", "main", f"main: {main_detail}"
 
         ok_inf, inf_detail = run_inference_with_details(record_dir, checkpoint_dir)
@@ -234,6 +335,8 @@ def main():
         print(f"\t[DONE  {idx}/{total}] {rec_name} -> {status} ({detail})")
         if status in ("PARTIAL", "FAIL"):
             print(f"\t  [WHY] {why}")
+        
+        save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why)
         return idx, rec_name, status, detail, why
 
     report = [None] * len(records)

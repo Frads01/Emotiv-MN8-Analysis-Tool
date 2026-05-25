@@ -227,8 +227,8 @@ class MetricPlotter:
 
     def _get_metric_config(self, metric_type):
         m_s = {
-            'stress': {'bands': ['betaH', 'alpha'], 'ratios': ['bar'], 'fname': 'stress', 'pm': 'Stress'},
-            'att':    {'bands': ['betaL', 'betaH'], 'ratios': ['ei'],  'fname': 'attention', 'pm': 'Attention'},
+            'stress': {'bands': ['betaH', 'alpha'] if cst.USE_EMOTIV_BANDS else ['betaH', 'alpha', 'beta'], 'ratios': ['bar'], 'fname': 'stress', 'pm': 'Stress'},
+            'att':    {'bands': ['betaL', 'betaH'], 'ratios': ['ei', 'btr'],  'fname': 'attention', 'pm': 'Attention'},
             'load':   {'bands': ['theta', 'alpha'], 'ratios': ['tli'], 'fname': 'cognitive_load', 'pm': 'Load'},
         }
         cfg = m_s.get(metric_type, {'bands':[],'ratios':[], 'pm': 'Metric'})

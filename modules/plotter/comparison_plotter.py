@@ -209,6 +209,22 @@ class ComparisonPlotter:
             return None
         return float(value)
 
+    def load_analysis_settings(self) -> str:
+        """
+        Carica il file analysis_settings.txt salvato nella directory RESULTS del soggetto.
+        """
+        if not self.base_dir:
+            return ""
+        try:
+            results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+            settings_path = os.path.join(results_base, "analysis_settings.txt")
+            if os.path.isfile(settings_path):
+                with open(settings_path, "r", encoding="utf-8") as f:
+                    return f.read().strip()
+        except Exception as e:
+            print(f"[ComparisonPlotter] Impossibile caricare analysis_settings.txt: {e}")
+        return ""
+
     def _load_task_results(self, task_name: str):
         task_norm = self._normalize_task_name(task_name)
         if task_norm in self._task_result_cache:
@@ -304,7 +320,42 @@ class ComparisonPlotter:
             return 'ei'
         return None
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None):
+    def _apply_trend(self, x, y, method, ssa_components=2):
+        if not method or method == "Originale":
+            return y
+        if len(y) < 3:
+            return y
+        import numpy as np
+        if method == "Regressione":
+            try:
+                coeffs = np.polyfit(x, y, 4)
+                return np.polyval(coeffs, x)
+            except Exception:
+                return y
+        elif method == "Singular Spectrum Analysis (SSA)":
+            try:
+                N = len(y)
+                L = max(2, min(N // 6, 8))
+                K = N - L + 1
+                X = np.column_stack([y[i:i+L] for i in range(K)])
+                U, s, Vt = np.linalg.svd(X, full_matrices=False)
+                recon = np.zeros((L, K))
+                for i in range(min(ssa_components, len(s))):
+                    recon += s[i] * np.outer(U[:, i], Vt[i, :])
+                X0 = recon
+                g = np.zeros(N)
+                count = np.zeros(N)
+                for i in range(L):
+                    for j in range(K):
+                        g[i + j] += X0[i, j]
+                        count[i + j] += 1
+                return g / count
+            except Exception as e:
+                print(f"[Trend SSA Error] {e}")
+                return y
+        return y
+
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
         Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
@@ -367,7 +418,7 @@ class ComparisonPlotter:
         # Caricamento Rete (net_df)
         net_frames = {}
         if isinstance(network_path, dict):
-            for ds_key in ('sam40', 'stew'):
+            for ds_key in ('sam40', 'stew', 'msd'):
                 ds_path = network_path.get(ds_key)
                 if ds_path and os.path.isfile(ds_path):
                     try:
@@ -424,7 +475,7 @@ class ComparisonPlotter:
 
         for m_key in ('tli', 'bar', 'ei'):
             metric_selection = selection.get(m_key, {})
-            plot_network = bool(metric_selection.get('network', False))
+            plot_network = metric_selection.get('network', False)
             selected_bands = metric_selection.get('bands', [])
             selected_ratios = metric_selection.get('ratios', [])
             selected_pm_fields = metric_selection.get('pm_fields', [])
@@ -452,9 +503,15 @@ class ComparisonPlotter:
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
-                            line, = ax.plot(eeg_x[mask], eeg_y[mask], linewidth=1.5, label=f'EEG {col}{bl_suffix}')
+                            x_vals = eeg_x[mask]
+                            y_vals = eeg_y[mask]
+                            if trend_method:
+                                y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
+                            line, = ax.plot(x_vals, y_vals, linewidth=1.5, label=f'EEG {col}{bl_suffix}')
+                            if show_original_bg and trend_method and trend_method != "Originale":
+                                ax.plot(x_vals, eeg_y[mask], linestyle='-', linewidth=0.8, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
                             lines_for_tooltips.append(line)
-                            all_x.append(eeg_x[mask]); plotted += 1
+                            all_x.append(x_vals); plotted += 1
                             
                             if bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle='--', linewidth=0.8, alpha=0.6)
@@ -478,9 +535,15 @@ class ComparisonPlotter:
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
-                            line, = ax.plot(band_x[mask], band_y[mask], linewidth=1.0, alpha=0.8, label=f'EEG {col}{bl_suffix}')
+                            x_vals = band_x[mask]
+                            y_vals = band_y[mask]
+                            if trend_method:
+                                y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
+                            line, = ax.plot(x_vals, y_vals, linewidth=1.0, alpha=0.8, label=f'EEG {col}{bl_suffix}')
+                            if show_original_bg and trend_method and trend_method != "Originale":
+                                ax.plot(x_vals, band_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
                             lines_for_tooltips.append(line)
-                            all_x.append(band_x[mask]); plotted += 1
+                            all_x.append(x_vals); plotted += 1
                             
                             if bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle=':', linewidth=0.8, alpha=0.6)
@@ -507,71 +570,160 @@ class ComparisonPlotter:
                                 bl_val = self._get_baseline_value(bl_key)
 
                         bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
-                        line, = ax_secondary.plot(pm_x[mask], pm_y[mask], linestyle='--', alpha=0.7, 
-                                         linewidth=1.0, label=f'PM {col}{bl_suffix}', color='darkgreen')
+                        x_vals = pm_x[mask]
+                        y_vals = pm_y[mask]
+                        if trend_method:
+                            y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
+                        pm_color = 'darkgreen' if 'emo_scaled' in col else 'purple'
+                        line, = ax_secondary.plot(x_vals, y_vals, linestyle='--', alpha=0.7, 
+                                         linewidth=1.0, label=f'PM {col}{bl_suffix}', color=pm_color)
+                        if show_original_bg and trend_method and trend_method != "Originale":
+                            ax_secondary.plot(x_vals, pm_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
 
                         if bl_val is not None:
-                            ax_secondary.axhline(bl_val, color='darkgreen', linestyle=':', linewidth=0.8, alpha=0.6)
+                            ax_secondary.axhline(bl_val, color=pm_color, linestyle=':', linewidth=0.8, alpha=0.6)
 
                         lines_for_tooltips.append(line)
-                        all_x.append(pm_x[mask]); plotted += 1
+                        all_x.append(x_vals); plotted += 1
 
             # Neural Network Prediction
             if plot_network:
-                ds_key = 'sam40' if m_key == 'bar' else ('stew' if m_key == 'tli' else None)
-                df_net = net_frames.get(ds_key)
-                if df_net is not None and not df_net.empty:
-                    pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
-                    label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
-                    if pred_col and 'timestamp' in df_net.columns:
-                        if label_col:
-                            df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
-                            df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
-                            df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
-                            unique_preds = df_pairs[pred_col].tolist()
-                            unique_labels = df_pairs[label_col].tolist()
-                            N = len(unique_preds)
-                            discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                            discrete_levels_labels = unique_labels
-                            pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
-                        else:
-                            unique_preds = sorted(df_net[pred_col].dropna().unique())
-                            N = len(unique_preds)
-                            discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                            discrete_levels_labels = [f"Class {p}" for p in unique_preds]
-                            pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
+                ds_keys = ['sam40', 'msd'] if m_key == 'bar' else ['stew'] if m_key == 'tli' else []
+                if isinstance(plot_network, list):
+                    ds_keys = [ds for ds in ds_keys if ds in plot_network]
+                for ds_key in ds_keys:
+                    df_net = net_frames.get(ds_key)
+                    if df_net is not None and not df_net.empty:
+                        pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
+                        label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
+                        if pred_col and 'timestamp' in df_net.columns:
+                            if label_col:
+                                df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
+                                df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
+                                df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
+                                unique_preds = df_pairs[pred_col].tolist()
+                                unique_labels = df_pairs[label_col].tolist()
+                                N = len(unique_preds)
+                                discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                discrete_levels_labels = unique_labels
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
+                            else:
+                                unique_preds = sorted(df_net[pred_col].dropna().unique())
+                                N = len(unique_preds)
+                                discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                discrete_levels_labels = [f"Class {p}" for p in unique_preds]
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
 
-                        net_x = pd.to_numeric(df_net['timestamp'], errors='coerce')
-                        if t_global_start is not None:
-                            net_x = net_x - t_global_start
+                            net_x = pd.to_numeric(df_net['timestamp'], errors='coerce')
+                            if t_global_start is not None:
+                                net_x = net_x - t_global_start
 
-                        if net_x is not None:
-                            xv = net_x.to_numpy(dtype=float)
-                            pred_vals = pd.to_numeric(df_net[pred_col], errors='coerce').to_numpy()
-                            if "baseline" in task_name.lower():
-                                range_mask = (xv >= t0) & (xv <= t1)
-                                xv, pred_vals = xv[range_mask], pred_vals[range_mask]
+                            if net_x is not None:
+                                xv = net_x.to_numpy(dtype=float)
+                                pred_vals = pd.to_numeric(df_net[pred_col], errors='coerce').to_numpy()
+                                if "baseline" in task_name.lower():
+                                    range_mask = (xv >= t0) & (xv <= t1)
+                                    xv, pred_vals = xv[range_mask], pred_vals[range_mask]
 
-                            xv_list = []
-                            yv_list = []
-                            for xi, pv in zip(xv, pred_vals):
-                                if pd.notna(pv) and pv in pred_to_y:
-                                    xv_list.append(xi)
-                                    yv_list.append(pred_to_y[pv])
+                                xv_list = []
+                                yv_list = []
+                                for xi, pv in zip(xv, pred_vals):
+                                    if pd.notna(pv) and pv in pred_to_y:
+                                        xv_list.append(xi)
+                                        yv_list.append(pred_to_y[pv])
 
-                            if xv_list:
-                                if ax_secondary is None: ax_secondary = ax.twinx()
-                                ax_secondary_mode = 'nn'
-                                xv_arr, yv_arr = _extend_step(np.array(xv_list), np.array(yv_list))
-                                line, = ax_secondary.step(xv_arr, yv_arr, where='post', linewidth=1.0, alpha=0.5,
-                                                 color='black', label=f'TSCeption-{ds_key.upper()}')
-                                lines_for_tooltips.append(line)
-                                all_x.append(np.array(xv_list)); plotted += 1
+                                if xv_list:
+                                    if ax_secondary is None: ax_secondary = ax.twinx()
+                                    ax_secondary_mode = 'nn'
+                                    xv_arr, yv_arr = _extend_step(np.array(xv_list), np.array(yv_list))
+                                    line, = ax_secondary.step(xv_arr, yv_arr, where='post', linewidth=1.0, alpha=0.5,
+                                                     color='black', label=f'TSCeption-{ds_key.upper()}')
+                                    lines_for_tooltips.append(line)
+                                    all_x.append(np.array(xv_list)); plotted += 1
+
+        # EEG Quality
+        selected_eq = selection.get('eeg_quality', [])
+        if selected_eq:
+            import glob
+            records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
+            marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
+            raw_files = [f for f in glob.glob(os.path.join(records_dir, '*.pm.bp.csv')) if not f.endswith('.NOHEAD.csv')]
+            
+            if not marker_files:
+                marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
+            if not raw_files:
+                raw_files = [f for f in glob.glob(os.path.join(records_dir, '**', '*.pm.bp.csv'), recursive=True) if not f.endswith('.NOHEAD.csv')]
+            
+            if raw_files and marker_files:
+                try:
+                    df_raw = pd.read_csv(raw_files[0], header=1)
+                    df_marker = pd.read_csv(marker_files[0])
+                    
+                    task_row = None
+                    for _, row in df_marker.iterrows():
+                        m_type = str(row.get('type', '')).lower().replace('_', '')
+                        t_norm = task_name.lower().replace('_', '')
+                        if 'arithmetic' in t_norm: t_norm = 'arithmetic'
+                        if 'arithmetic' in m_type: m_type = 'arithmetic'
+                        if t_norm in m_type or m_type in t_norm:
+                            task_row = row
+                            break
+                    
+                    t_start, t_end = None, None
+                    if task_row is not None:
+                        t_start = float(task_row['timestamp'])
+                        t_end = t_start + float(task_row['duration'])
+                    elif t_global_start is not None and t0 is not None and t1 is not None:
+                        t_start = t_global_start + t0
+                        t_end = t_global_start + t1
+                    
+                    if t_start is not None and t_end is not None:
+                        raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
+                        mask_raw = (raw_ts >= t_start) & (raw_ts <= t_end)
+                        df_task_raw = df_raw[mask_raw].copy()
+                        
+                        if not df_task_raw.empty:
+                            if t_global_start is None:
+                                ts_m = pd.to_numeric(df_marker['timestamp'], errors='coerce')
+                                lat_m = pd.to_numeric(df_marker['latency'], errors='coerce')
+                                t_global_start = np.nanmedian(ts_m - lat_m)
+                            
+                            for col in selected_eq:
+                                if col in df_task_raw.columns:
+                                    vals = pd.to_numeric(df_task_raw[col], errors='coerce')
+                                    if col == 'EQ.OVERALL':
+                                        y_vals = vals / 100.0
+                                    elif col in ('EQ.T7', 'EQ.T8'):
+                                        y_vals = vals / 4.0
+                                    else:
+                                        y_vals = vals
+                                    
+                                    x_vals = pd.to_numeric(df_task_raw['Timestamp'], errors='coerce').to_numpy()
+                                    if t_global_start is not None:
+                                        x_vals = x_vals - t_global_start
+                                    
+                                    mask_finite = np.isfinite(x_vals) & np.isfinite(y_vals)
+                                    if mask_finite.any():
+                                        xv = x_vals[mask_finite]
+                                        yv = y_vals[mask_finite]
+                                        line, = ax.plot(xv, yv, 
+                                                        linestyle='--', linewidth=1.0,
+                                                        alpha=0.7, label=f'EEG {col}')
+                                        lines_for_tooltips.append(line)
+                                        all_x.append(xv)
+                                        plotted += 1
+                                        
+                                        if t0 is None or x_vals[mask_finite].min() < t0:
+                                            t0 = x_vals[mask_finite].min()
+                                        if t1 is None or x_vals[mask_finite].max() > t1:
+                                            t1 = x_vals[mask_finite].max()
+                except Exception as e:
+                    print(f"[plotter] Errore caricamento o plot EEG Quality: {e}")
 
         if plotted == 0:
             print("[plotter] Nessuna curva selezionata o disponibile."); return
 
-        add_plot_tooltips(lines_for_tooltips, t_global_start=0)
+        cursor = add_plot_tooltips(lines_for_tooltips, t_global_start=0)
 
         # Configurazione assi
         if last_discrete_thr:
@@ -623,6 +775,7 @@ class ComparisonPlotter:
             plt.pause(0.1)
         else:
             embedded_fig.tight_layout()
+        return cursor
     @staticmethod
     def _plot_text_center(ax, text, color='black'):
         ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes,

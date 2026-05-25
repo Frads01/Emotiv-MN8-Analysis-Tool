@@ -63,6 +63,18 @@ def main():
 
     df_raw = load_emotiv_csv(pm_path)
     df_mk = pd.read_csv(mk_path)
+    def resolve_task_dir(res_base, session, task_type):
+        t_low = task_type.lower()
+        if 'stroop' in t_low: return 'stroop'
+        if 'sart' in t_low: return 'sart'
+        if 'arith' in t_low or 'calcolo' in t_low: return 'arithmetic'
+        if 'baseline' in t_low:
+            analysis_res_dir = res_base / session / "ANALYSIS_RES"
+            for name in ['baseline', 'baseline_open', 'baseline_closed']:
+                if (analysis_res_dir / name).is_dir():
+                    return name
+        return t_low
+
     bands, chans = ['Theta', 'Alpha', 'BetaL', 'BetaH'], ['T7', 'T8']
 
     for _, marker in df_mk.iterrows():
@@ -73,11 +85,13 @@ def main():
         print(f"Analisi {t_type}...")
         raw_cut = df_raw[(df_raw['Timestamp'] >= start_ts) & (df_raw['Timestamp'] <= end_ts)].copy()
         
-        t_dir = t_type.lower()
-        bp_csv = res_base / session / "ANALYSIS_RES" / t_dir / "bp" / f"{t_dir}_bp.csv"
-        rt_csv = res_base / session / "ANALYSIS_RES" / t_dir / "ratio" / f"{t_dir}_ratio.csv"
+        t_dir = resolve_task_dir(res_base, session, t_type)
+        bp_files = glob.glob(str(res_base / session / "ANALYSIS_RES" / t_dir / "bp" / "*_bp.csv"))
+        rt_files = glob.glob(str(res_base / session / "ANALYSIS_RES" / t_dir / "ratio" / "*_ratio.csv"))
+        bp_csv = Path(bp_files[0]) if bp_files else None
+        rt_csv = Path(rt_files[0]) if rt_files else None
 
-        if bp_csv.exists():
+        if bp_csv and bp_csv.exists():
             df_res = pd.read_csv(bp_csv)
             res_cut = df_res[(df_res['start_timestamp'] >= start_ts) & (df_res['start_timestamp'] <= end_ts)]
             
@@ -103,7 +117,7 @@ def main():
             p = out_base / "bp"; p.mkdir(parents=True, exist_ok=True)
             plt.savefig(p / f"{session}_{t_type}_bp.png", bbox_inches='tight'); plt.close()
 
-        if rt_csv.exists():
+        if rt_csv and rt_csv.exists():
             df_rt = pd.read_csv(rt_csv)
             rt_cut = df_rt[(df_rt['start_timestamp'] >= start_ts) & (df_rt['start_timestamp'] <= end_ts)]
             fig, axes = plt.subplots(4, 2, figsize=(16, 20))

@@ -1,6 +1,13 @@
 from . import *
 from .bandpowers import Bandpower
 
+ALPHA_W = {
+    'tli': getattr(cst, 'ALPHA_WEIGHTS[tli]', 1.0),
+    'ei':  getattr(cst, 'ALPHA_WEIGHTS[ei]', 1.0),
+    'bar': getattr(cst, 'ALPHA_WEIGHTS[bar]', 1.0)
+}
+
+
 class Indexes:
     """
     Calcola indici cognitivi dalla potenza per banda.
@@ -36,13 +43,11 @@ class Indexes:
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
 
-        alpha_w = getattr(cst, "ALPHA_W", 1.0)
-
-        tli_t7 = t7_theta / (t7_alpha * alpha_w)
-        tli_t8 = t8_theta / (t8_alpha * alpha_w)
+        tli_t7 = t7_theta / (t7_alpha * ALPHA_W['tli'])
+        tli_t8 = t8_theta / (t8_alpha * ALPHA_W['tli'])
 
         if cst.USE_BAND_AVG:
-            tli_avg = float(np.mean([t7_theta, t8_theta])) / (float(np.mean([t7_alpha, t8_alpha])) * alpha_w)
+            tli_avg = float(np.mean([t7_theta, t8_theta])) / (float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['tli']))
         else:
             tli_avg = (tli_t7 + tli_t8) / 2
 
@@ -54,13 +59,13 @@ class Indexes:
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH, t8_betaH = self._get_bandpowers(bp_dict, 'betaH')
 
-        ei_t7 = t7_betaH / (t7_alpha + t7_theta)
-        ei_t8 = t8_betaH / (t8_alpha + t8_theta)
+        ei_t7 = t7_betaH / ((t7_alpha * ALPHA_W['ei']) + t7_theta)
+        ei_t8 = t8_betaH / ((t8_alpha * ALPHA_W['ei']) + t8_theta)
 
         if cst.USE_BAND_AVG:
             ei_avg = (
                 float(np.mean([t7_betaH, t8_betaH]))
-                / (float(np.mean([t7_alpha, t8_alpha])) + float(np.mean([t7_theta, t8_theta])))
+                / (float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['ei'])  + float(np.mean([t7_theta, t8_theta])))
             )
         else:
             ei_avg = (ei_t7 + ei_t8) / 2
@@ -72,24 +77,15 @@ class Indexes:
         t7_alpha,  t8_alpha  = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH,  t8_betaH  = self._get_bandpowers(bp_dict, 'betaH')
 
-        bar_t7 = t7_betaH / t7_alpha
-        bar_t8 = t8_betaH / t8_alpha
+        bar_t7 = t7_betaH / (t7_alpha * ALPHA_W['bar'])
+        bar_t8 = t8_betaH / (t8_alpha * ALPHA_W['bar'])
 
         if cst.USE_BAND_AVG:
-            bar_avg = float(np.mean([t7_betaH, t8_betaH])) / float(np.mean([t7_alpha, t8_alpha]))
+            bar_avg = float(np.mean([t7_betaH, t8_betaH])) / float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['bar'])
         else:
             bar_avg = (bar_t7 + bar_t8) / 2
 
         return {'T7': round(bar_t7, 6), 'T8': round(bar_t8, 6), 'avg': round(bar_avg, 6)}
-
-    def calculate_alpha_asymmetry(self, bp_dict):
-        """Alpha Asymmetry (AA = log(AlphaT8) − log(AlphaT7))."""
-        t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
-        if getattr(cst, 'GET_LOG_POWER', False):
-            aa = float(t8_alpha - t7_alpha)
-        else:
-            aa = float(np.log(t8_alpha) - np.log(t7_alpha))
-        return {'T7': None, 'T8': None, 'avg': round(aa, 6)}
 
     def calculate_task_ratios(self, bp_dict):
         """
@@ -105,7 +101,6 @@ class Indexes:
             'tli': self.calculate_task_load_index,
             'ei':  self.calculate_engagement_index,
             'bar': self.calculate_beta_alpha_ratio,
-            'aa':  self.calculate_alpha_asymmetry,
         }
         return {
             r: mapping[r](bp_dict)

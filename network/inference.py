@@ -75,6 +75,7 @@ STEW_LABELS_2 = {0: 'LowMWL', 1: 'HighMWL'}
 STEW_LABELS_3 = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
 STEW_LABELS_4 = {0: 'Relaxed', 1: 'NormalWL', 2: 'ModerateWL', 3: 'HighWL'}
 SAM40_LABELS = {0: 'Relax',   1: 'Stress'}
+MSD_LABELS = {0: 'Relax', 1: 'Stress'}
 
 def get_label_map(dataset, num_classes):
     if dataset == 'sam40':
@@ -85,6 +86,8 @@ def get_label_map(dataset, num_classes):
         elif num_classes == 4:
             return STEW_LABELS_4
         return STEW_LABELS_3
+    if dataset == 'msd':
+        return MSD_LABELS
     return {i: f"Class_{i}" for i in range(num_classes)}
 
 BANDS = {
@@ -537,14 +540,16 @@ def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float,
 
 def _dataset_from_path(ckpt_path: str) -> str:
     """
-    Inferisce il dataset (sam40 / stew) dal percorso del checkpoint.
-    Cerca le stringhe 'sam40' e 'stew' (case-insensitive) nella path.
+    Inferisce il dataset (sam40 / stew / msd) dal percorso del checkpoint.
+    Cerca le stringhe 'sam40', 'stew' e 'msd' (case-insensitive) nella path.
     """
     p = ckpt_path.lower()
     if 'sam40' in p:
         return 'sam40'
     if 'stew' in p:
         return 'stew'
+    if 'msd' in p:
+        return 'msd'
     return 'unknown'
 
 
@@ -673,7 +678,7 @@ def _extract_ds_model(text: str):
     Ritorna (None, None) se non trovati.
     """
     t = text.lower()
-    dataset = 'sam40' if 'sam40' in t else ('stew' if 'stew' in t else None)
+    dataset = 'sam40' if 'sam40' in t else ('stew' if 'stew' in t else ('msd' if 'msd' in t else None))
     model = None
     if 'tsception' in t:
         model = 'TSception'
@@ -719,8 +724,13 @@ def ask_missing_params(dataset, model):
     root.attributes("-topmost", True)
 
     if not dataset:
-        dataset = messagebox.askquestion("Parametri mancanti", "Il dataset è SAM40?", parent=root)
-        dataset = 'sam40' if dataset == 'yes' else 'stew'
+        print("\n[?] Dataset non rilevato automaticamente.")
+        print("Scegli dataset:")
+        print("  1: SAM40")
+        print("  2: STEW")
+        print("  3: MSD")
+        ds_idx = input("Scelta (1/2/3): ")
+        dataset = {'1': 'sam40', '2': 'stew', '3': 'msd'}.get(ds_idx, 'sam40')
 
     if not model:
         print("\n[?] Modello non rilevato automaticamente.")
@@ -883,7 +893,7 @@ def main():
     parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
     parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
     parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
-    parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew"], help="Dataset forzato")
+    parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Dataset forzato")
     parser.add_argument("--model", type=str, default=None, choices=["TSception", "EEGDeformer"], help="Modello forzato")
     parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
     args, unknown = parser.parse_known_args()
@@ -897,7 +907,7 @@ def main():
         _ORIGINAL_PRINT(f"[DEBUG] update_constants({args.window}) completato")
 
     print("=" * 70)
-    print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW")
+    print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW + MSD")
     print("=" * 70)
 
     # 1 — Selezione cartella registrazione e file EEG
@@ -1114,6 +1124,7 @@ def main():
 
     results_sam40 = []
     results_stew  = []
+    results_msd   = []
 
     # Raggruppiamo i checkpoint per (dataset, model)
     from collections import defaultdict
@@ -1199,13 +1210,15 @@ def main():
                 entry = build_entry(ensemble_meta, ds, ensemble_preds, task)
                 if ds == 'sam40':
                     results_sam40.append(entry)
-                else:
+                elif ds == 'stew':
                     results_stew.append(entry)
+                elif ds == 'msd':
+                    results_msd.append(entry)
             else:
                 _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod}: nessun fold caricato")
 
     # 8 — Riepilogo finale
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] riepilogo finale, sam40={len(results_sam40)}, stew={len(results_stew)}")
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] riepilogo finale, sam40={len(results_sam40)}, stew={len(results_stew)}, msd={len(results_msd)}")
     print("\n" + "═" * 70)
     print("  RIEPILOGO FINALE")
     print("═" * 70)
@@ -1236,6 +1249,7 @@ def main():
 
     print_summary(results_sam40, 'sam40')
     print_summary(results_stew,  'stew')
+    print_summary(results_msd,   'msd')
     print("\n" + "═" * 70)
 
     # 9 — Salvataggio CSV
@@ -1243,6 +1257,7 @@ def main():
     _ORIGINAL_PRINT("[DEBUG] [STEP 7] inizio salvataggio CSV")
     save_inference_csv(results_sam40, eeg_path)
     save_inference_csv(results_stew,  eeg_path)
+    save_inference_csv(results_msd,   eeg_path)
     _ORIGINAL_PRINT("[DEBUG] [STEP 7] salvataggio completato")
     print("\n" + "═" * 70)
     _ORIGINAL_PRINT("[DEBUG] === FINE main() ===")

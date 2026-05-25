@@ -394,12 +394,11 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                 # Salta ratio non calcolati
                 if r not in epoch_ratio['ratios']:
                     continue
-                if not (r == 'aa' and ch in ('T7', 'T8')):
-                    epoch_var['ratio'][ch][r] = Variations().calculate_variation(
-                        baseline_m=baseline_ratio_stats[ch][r][bl_center_key],
-                        current_value=epoch_ratio['ratios'][r][ch],
-                        baseline_s=baseline_ratio_stats[ch][r][bl_scale_key],
-                    )
+                epoch_var['ratio'][ch][r] = Variations().calculate_variation(
+                    baseline_m=baseline_ratio_stats[ch][r][bl_center_key],
+                    current_value=epoch_ratio['ratios'][r][ch],
+                    baseline_s=baseline_ratio_stats[ch][r][bl_scale_key],
+                )
 
         task_variations.append(epoch_var)
 

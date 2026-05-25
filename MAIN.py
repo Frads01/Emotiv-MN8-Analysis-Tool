@@ -166,8 +166,11 @@ def main(raw_path_csv=None):
         shutil.rmtree(analysis_res_path)
         print(f"Cleanup: removed old RESULTS in {analysis_res_path}")
 
-    cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
-    cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cleaned_raw)
+    if getattr(cst, 'EMOTIV_PROCESSING', False):
+        cleaned_raw = processing.emotiv_processing.EmotivProcessing.process(task_raw)
+    else:
+        cleaned_raw = processing.mne_processing.MNEProcessing.filter(task_raw)
+        cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cleaned_raw)
     infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
 
     pm_counter_arr = pm_df_valid['EEG.Counter'].to_numpy()

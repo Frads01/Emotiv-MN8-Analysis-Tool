@@ -1,4 +1,8 @@
 from . import *
+from scipy.signal import savgol_filter
+import pywt
+import numpy as np
+import mne
 
 class MNEProcessing:
     @staticmethod
@@ -34,6 +38,7 @@ class MNEProcessing:
 
         return denoised_data
 
+
     @staticmethod
     def epoch_data(r):
         event_len = cst.EPOCH_SEC
@@ -62,7 +67,9 @@ class MNEProcessing:
         cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
 
         cleaned_raw_data = cleaned_raw.get_data()
+
         # cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data, wavelet="db4", level=2)
+        
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
         return cleaned_raw
@@ -74,4 +81,3 @@ class MNEProcessing:
         cleaned_raw = mne.io.RawArray(data - mean, raw.info)
 
         return cleaned_raw
-

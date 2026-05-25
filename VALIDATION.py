@@ -255,7 +255,7 @@ def _collect_task_plot_payloads(base_dir):
         network_paths = {}
         if inf_dir and os.path.isdir(inf_dir):
             task_token = _normalize_token(task)
-            for ds in ('sam40', 'stew'):
+            for ds in ('sam40', 'stew', 'msd'):
                 candidates = [
                     fp for fp in glob.glob(os.path.join(inf_dir, "*.csv"))
                     if ds in os.path.basename(fp).lower() and task_token in os.path.basename(fp).lower()
@@ -720,7 +720,7 @@ def run_vs_network(base_dir, out_dir, network_paths=None):
 
     for task in TASKS:
         loaded_nets = {}
-        for net_key in ('sam40', 'stew'):
+        for net_key in ('sam40', 'stew', 'msd'):
             path = (network_paths.get(net_key) if isinstance(network_paths, dict) else None) \
                    or _find_inference_csv(base_dir, net_key, task)
             if not path or not os.path.isfile(path):
@@ -748,52 +748,53 @@ def run_vs_network(base_dir, out_dir, network_paths=None):
             df_m = _filter_independent_epochs(df_m_full)
             value_cols = _metric_value_columns(df_m)
 
-            net_key = METRIC_NETWORK_REF.get(metric_key)
-            if not net_key or net_key not in loaded_nets:
-                continue
-            nn_labels = loaded_nets[net_key]
-
-            for col in value_cols:
-                eeg_vals = df_m[col].dropna().values
-                n = min(len(eeg_vals), len(nn_labels))
-                if n < 5:
+            net_keys = ['sam40', 'msd'] if metric_key == 'stress' else ['stew'] if metric_key == 'load' else []
+            for net_key in net_keys:
+                if net_key not in loaded_nets:
                     continue
-                eeg_s = eeg_vals[:n]
-                nn_s  = nn_labels[:n].astype(float)
+                nn_labels = loaded_nets[net_key]
 
-                if np.std(eeg_s) < 1e-10:
-                    continue
+                for col in value_cols:
+                    eeg_vals = df_m[col].dropna().values
+                    n = min(len(eeg_vals), len(nn_labels))
+                    if n < 5:
+                        continue
+                    eeg_s = eeg_vals[:n]
+                    nn_s  = nn_labels[:n].astype(float)
 
-                mae  = float(np.mean(np.abs(eeg_s - nn_s)))
-                rmse = float(np.sqrt(np.mean((eeg_s - nn_s) ** 2)))
+                    if np.std(eeg_s) < 1e-10:
+                        continue
 
-                # Spearman (principale)
-                try:
-                    rho, p_spearman = spearmanr(eeg_s, nn_s)
-                except Exception:
-                    rho, p_spearman = np.nan, np.nan
+                    mae  = float(np.mean(np.abs(eeg_s - nn_s)))
+                    rmse = float(np.sqrt(np.mean((eeg_s - nn_s) ** 2)))
 
-                # Pearson (descrittivo)
-                try:
-                    r, p_r = pearsonr(eeg_s, nn_s) if np.std(nn_s) >= 1e-10 else (np.nan, np.nan)
-                except Exception:
-                    r, p_r = np.nan, np.nan
+                    # Spearman (principale)
+                    try:
+                        rho, p_spearman = spearmanr(eeg_s, nn_s)
+                    except Exception:
+                        rho, p_spearman = np.nan, np.nan
 
-                results.append({
-                    'analysis':        'spearman_mae_rmse_vs_network',
-                    'Task':            task,
-                    'Metric':          metric_key,
-                    'Column':          col,
-                    'Network':         net_key,
-                    'n_samples':       n,
-                    'spearman_rho':    round(float(rho), 4),
-                    'spearman_p':      p_spearman,
-                    'spearman_interp': interpret_correlation(rho),
-                    'mae':             round(mae, 4),
-                    'rmse':            round(rmse, 4),
-                    'pearson_r':       round(float(r), 4) if not np.isnan(r) else np.nan,
-                    'pearson_p':       p_r,
-                })
+                    # Pearson (descrittivo)
+                    try:
+                        r, p_r = pearsonr(eeg_s, nn_s) if np.std(nn_s) >= 1e-10 else (np.nan, np.nan)
+                    except Exception:
+                        r, p_r = np.nan, np.nan
+
+                    results.append({
+                        'analysis':        'spearman_mae_rmse_vs_network',
+                        'Task':            task,
+                        'Metric':          metric_key,
+                        'Column':          col,
+                        'Network':         net_key,
+                        'n_samples':       n,
+                        'spearman_rho':    round(float(rho), 4),
+                        'spearman_p':      p_spearman,
+                        'spearman_interp': interpret_correlation(rho),
+                        'mae':             round(mae, 4),
+                        'rmse':            round(rmse, 4),
+                        'pearson_r':       round(float(r), 4) if not np.isnan(r) else np.nan,
+                        'pearson_p':       p_r,
+                    })
 
     df = pd.DataFrame(results)
     if df.empty:
@@ -855,6 +856,10 @@ class InteractiveCurveComparisonApp:
             self.root.state('zoomed')
         except tk.TclError:
             self.root.attributes('-zoomed', True)
+        self.root.attributes('-topmost', True)
+        self.root.attributes('-topmost', False)
+        self.root.lift()
+        self.root.focus_force()
             
         self.notebook = ttk.Notebook(self.root)
         self.notebook.pack(fill='both', expand=True)
@@ -863,10 +868,18 @@ class InteractiveCurveComparisonApp:
         self.canvas_map = {}
         self.fig_map = {}
         self.ax_map = {}
+        self.cursors_map = {}
         self.metrics_label_map = {}
+        self.trend_vars = {}
+        self.show_original_bg_vars = {}
+        self.ssa_components_vars = {}
+        self.ssa_labels = {}
+        self.ssa_sliders = {}
+        self.cb_bg_widgets = {}
+        self.show_stats_var = tk.BooleanVar(value=False)
         
         self._ignore_updates = False
-        self._pending_after = None
+        self._pending_after = {}
         
         self._build_discovery_map()
         
@@ -900,6 +913,7 @@ class InteractiveCurveComparisonApp:
             if network_paths:
                 if network_paths.get('sam40'): task_info['network']['sam40'] = 'bar'
                 if network_paths.get('stew'):  task_info['network']['stew'] = 'tli'
+                if network_paths.get('msd'):   task_info['network']['msd'] = 'bar'
             
             self.discovery[task] = task_info
 
@@ -910,10 +924,48 @@ class InteractiveCurveComparisonApp:
         pw = ttk.PanedWindow(task_tab, orient='horizontal')
         pw.pack(fill='both', expand=True, padx=5, pady=5)
         
-        left_panel = tk.Frame(pw)
+        # --- LEFT PANEL: scrollable wrapper ---
+        left_outer = tk.Frame(pw, width=220)   # larghezza minima aumentata
+        left_outer.pack_propagate(False)
+
+        left_canvas = tk.Canvas(left_outer, width=210, highlightthickness=0)
+        left_scrollbar = ttk.Scrollbar(left_outer, orient='vertical', command=left_canvas.yview)
+        left_canvas.configure(yscrollcommand=left_scrollbar.set)
+
+        left_scrollbar.pack(side='right', fill='y')
+        left_canvas.pack(side='left', fill='both', expand=True)
+
+        # Frame interno che contiene effettivamente i checkbox
+        left_panel = tk.Frame(left_canvas)
+        left_canvas_window = left_canvas.create_window((0, 0), window=left_panel, anchor='nw')
+
+        def _on_left_frame_configure(event):
+            left_canvas.configure(scrollregion=left_canvas.bbox('all'))
+
+        def _on_canvas_configure(event):
+            left_canvas.itemconfig(left_canvas_window, width=event.width)
+
+        left_panel.bind('<Configure>', _on_left_frame_configure)
+        left_canvas.bind('<Configure>', _on_canvas_configure)
+
+        # Scroll con rotella del mouse
+        def _on_mousewheel(event):
+            left_canvas.yview_scroll(int(-1 * (event.delta / 120)), 'units')
+
+        left_canvas.bind('<MouseWheel>', _on_mousewheel)
+        left_panel.bind('<MouseWheel>', _on_mousewheel)
+
+        def _bind_mousewheel_recursive(widget):
+            widget.bind('<MouseWheel>', _on_mousewheel)
+            for child in widget.winfo_children():
+                _bind_mousewheel_recursive(child)
+
+        left_panel.bind('<Map>', lambda e: _bind_mousewheel_recursive(left_panel))
+        # ---------------------------------------
+
         right_panel = tk.Frame(pw)
-        
-        pw.add(left_panel, weight=1)
+
+        pw.add(left_outer, weight=1)   # era: pw.add(left_panel, weight=1)
         pw.add(right_panel, weight=4)
         
         discovery = self.discovery[task]
@@ -934,9 +986,58 @@ class InteractiveCurveComparisonApp:
         lf_inf = tk.LabelFrame(left_panel, text="INFERENCE", padx=5, pady=5)
         lf_inf.pack(fill='x', pady=2)
         for net_key, mk in sorted(discovery['network'].items()):
-            label = f"SAM40 (Stress)" if net_key == 'sam40' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
+            label = f"SAM40 (Stress)" if net_key == 'sam40' else f"MSD (Stress)" if net_key == 'msd' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
             self._add_checkbox(task, lf_inf, label, net_key, 'network', mk, indent=False)
             
+        lf_eq = tk.LabelFrame(left_panel, text="EEG QUALITY", padx=5, pady=5)
+        lf_eq.pack(fill='x', pady=2)
+        parent_eq_var = self._add_checkbox(task, lf_eq, 'EQ.OVERALL', 'EQ.OVERALL', 'eeg_quality', None, indent=False)
+        child_eq_vars = []
+        child_eq_frame = tk.Frame(lf_eq)
+        child_eq_frame.pack(fill='x', padx=(20, 0))
+        for col in ('EQ.T7', 'EQ.T8'):
+            short_text = col.split('.')[-1].upper()
+            c_var = self._add_checkbox(task, child_eq_frame, short_text, col, 'eeg_quality', None, indent=False, side='left')
+            child_eq_vars.append(c_var)
+            
+        def make_eq_toggle(pv, cvs):
+            def _toggle(*args):
+                if not pv.get():
+                    for cv in cvs: cv.set(False)
+            return _toggle
+        parent_eq_var.trace_add('write', make_eq_toggle(parent_eq_var, child_eq_vars))
+            
+        # Control Frame for Trend Method Dropdown
+        ctrl_frame = tk.Frame(right_panel)
+        ctrl_frame.pack(fill='x', pady=(0, 5))
+        
+        tk.Label(ctrl_frame, text="Trend Method:", font=("Arial", 10, "bold")).pack(side='left', padx=(5, 5))
+        
+        trend_methods = ["Originale", "Regressione", "Singular Spectrum Analysis (SSA)"]
+        trend_var = tk.StringVar(value="Originale")
+        self.trend_vars[task] = trend_var
+        
+        combo = ttk.Combobox(ctrl_frame, textvariable=trend_var, values=trend_methods, state="readonly", width=35)
+        combo.pack(side='left', padx=5)
+        combo.bind("<<ComboboxSelected>>", lambda event, t=task: self._on_trend_method_changed(t))
+
+        show_bg_var = tk.BooleanVar(value=False)
+        self.show_original_bg_vars[task] = show_bg_var
+        cb_bg = tk.Checkbutton(ctrl_frame, text="Mostra originale in background", variable=show_bg_var, font=("Arial", 9),
+                               command=lambda t=task: self._on_show_original_bg_changed(t))
+        cb_bg.pack(side='left', padx=(15, 5))
+        self.cb_bg_widgets[task] = cb_bg
+
+        # Slider per N_COMPONENTS SSA (nascosto di default)
+        ssa_var = tk.IntVar(value=2)
+        self.ssa_components_vars[task] = ssa_var
+        
+        ssa_label = tk.Label(ctrl_frame, text="SSA Components: 2", font=("Arial", 9))
+        ssa_slider = tk.Scale(ctrl_frame, from_=1, to=10, resolution=1, orient='horizontal', variable=ssa_var, length=120, showvalue=False, command=lambda val, t=task: self._on_ssa_components_changed(t))
+        
+        self.ssa_labels[task] = ssa_label
+        self.ssa_sliders[task] = ssa_slider
+        
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from matplotlib.figure import Figure
         
@@ -946,8 +1047,15 @@ class InteractiveCurveComparisonApp:
         canvas = FigureCanvasTkAgg(fig, master=right_panel)
         canvas.get_tk_widget().pack(fill='both', expand=True)
         
-        lbl_metrics = tk.Label(right_panel, text="Seleziona due serie per calcolare le metriche.", font=("Consolas", 10), justify='left', bg="#f0f0f0", anchor='nw')
-        lbl_metrics.pack(fill='x', pady=5)
+        lbl_frame = tk.Frame(right_panel)
+        lbl_frame.pack(fill='x', pady=5)
+        lbl_metrics = tk.Text(lbl_frame, font=("Consolas", 9), height=6, wrap="word", bg="#f8f8f8")
+        scrollbar = tk.Scrollbar(lbl_frame, command=lbl_metrics.yview)
+        lbl_metrics.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        lbl_metrics.pack(side="left", fill="both", expand=True)
+        lbl_metrics.insert("1.0", "Seleziona serie per visualizzare le info e calcolare le metriche.\n")
+        lbl_metrics.config(state="disabled")
         
         self.fig_map[task] = fig
         self.ax_map[task] = ax
@@ -1063,55 +1171,107 @@ class InteractiveCurveComparisonApp:
         padx = (20, 0) if indent else (0, 0)
         cb = tk.Checkbutton(parent, text=text, variable=var, anchor='w')
         cb.pack(side=side, fill='x', padx=padx)
-        
+
         self.vars_map[(task, category, value_id)] = (var, mk)
-        
+
         def _trace(*args):
-            if self._ignore_updates: return
-            if var.get():
-                self._ignore_updates = True
+            if self._ignore_updates:
+                return
+            self._ignore_updates = True
+            new_val = var.get()
+
+            # Propaga la selezione a tutti gli altri task
+            for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
+                if ot != task and ocat == category and ovid == value_id:
+                    ovar.set(new_val)
+
+            # Mutua esclusione globale
+            if new_val:
                 if category == 'network':
                     for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
-                        if ot == task and ocat == category and ovid != value_id:
+                        if ocat == category and ovid != value_id:
                             ovar.set(False)
                 elif category in ('band', 'ratio', 'pm_fields'):
                     parts = str(value_id).split('.')
                     if len(parts) >= 2:
                         base_name = parts[1]
                         for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
-                            if ot == task and ocat == category and ovid != value_id:
+                            if ocat == category and ovid != value_id:
                                 oparts = str(ovid).split('.')
                                 if len(oparts) >= 2 and oparts[1] != base_name:
                                     ovar.set(False)
-                self._ignore_updates = False
-            self._schedule_update(task)
-            
+
+            self._ignore_updates = False
+
+            for t in self.tasks_ordered:
+                self._schedule_update(t)
+
         var.trace_add('write', _trace)
         return var
 
     def _schedule_update(self, task):
-        if self._ignore_updates: return
-        if self._pending_after:
-            self.root.after_cancel(self._pending_after)
-        self._pending_after = self.root.after(200, lambda: self._update_plot(task))
+        if self._ignore_updates:
+            return
+        if self._pending_after.get(task):
+            self.root.after_cancel(self._pending_after[task])
+        self._pending_after[task] = self.root.after(200, lambda t=task: self._update_plot(t))
+
+    def _on_trend_method_changed(self, task):
+        new_val = self.trend_vars[task].get()
+        for t in self.tasks_ordered:
+            if t in self.trend_vars:
+                self.trend_vars[t].set(new_val)
+            if t in self.ssa_sliders and t in self.ssa_labels:
+                if new_val == "Singular Spectrum Analysis (SSA)":
+                    self.ssa_labels[t].pack(side='left', padx=(10, 0), before=self.cb_bg_widgets[t])
+                    self.ssa_sliders[t].pack(side='left', padx=(5, 5), before=self.cb_bg_widgets[t])
+                else:
+                    self.ssa_labels[t].pack_forget()
+                    self.ssa_sliders[t].pack_forget()
+        self._schedule_update(task)
+
+    def _on_ssa_components_changed(self, task, val=None):
+        if self._ignore_updates:
+            return
+        new_val = self.ssa_components_vars[task].get()
+        self._ignore_updates = True
+        for t in self.tasks_ordered:
+            if t in self.ssa_components_vars:
+                self.ssa_components_vars[t].set(new_val)
+            if t in self.ssa_labels:
+                self.ssa_labels[t].config(text=f"SSA Components: {new_val}")
+        self._ignore_updates = False
+        self._schedule_update(task)
+
+    def _on_show_original_bg_changed(self, task):
+        new_val = self.show_original_bg_vars[task].get()
+        for t in self.tasks_ordered:
+            if t in self.show_original_bg_vars:
+                self.show_original_bg_vars[t].set(new_val)
+        self._schedule_update(task)
+
+    def _set_metrics_text(self, task, text):
+        widget = self.metrics_label_map[task]
+        widget.config(state="normal")
+        widget.delete("1.0", tk.END)
+        widget.insert(tk.END, text)
+        widget.config(state="disabled")
 
     def _on_tab_changed(self, event):
-        self._ignore_updates = True
-        for (t, cat, val_id), (var, mk) in self.vars_map.items():
-            if var.get():
-                var.set(False)
-        self._ignore_updates = False
-        
-        for task in self.tasks_ordered:
-            self._set_empty_ax(task)
-            self.canvas_map[task].draw()
-            self.metrics_label_map[task].config(text="Seleziona due serie per calcolare le metriche.")
+        # Ricava il task del tab appena selezionato
+        tab_index = self.notebook.index(self.notebook.select())
+        # L'ultimo tab è SETTINGS, non ha un task associato
+        if tab_index < len(self.tasks_ordered):
+            current_task = self.tasks_ordered[tab_index]
+            # Ridisegna il plot del tab corrente in base alla selezione già attiva
+            self._schedule_update(current_task)
 
     def _update_plot(self, task):
         selection = {
-            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'tli': {'network': [], 'bands': [], 'ratios': [], 'pm_fields': []},
+            'bar': {'network': [], 'bands': [], 'ratios': [], 'pm_fields': []},
+            'ei': {'network': [], 'bands': [], 'ratios': [], 'pm_fields': []},
+            'eeg_quality': [],
         }
         
         any_selected = False
@@ -1121,12 +1281,21 @@ class InteractiveCurveComparisonApp:
                 if cat == 'band': selection[mk]['bands'].append(val_id)
                 elif cat == 'ratio': selection[mk]['ratios'].append(val_id)
                 elif cat == 'pm_fields': selection[mk]['pm_fields'].append(val_id)
-                elif cat == 'network': selection[mk]['network'] = True
+                elif cat == 'network': selection[mk]['network'].append(val_id)
+                elif cat == 'eeg_quality': selection['eeg_quality'].append(val_id)
         
         ax = self.ax_map[task]
         fig = self.fig_map[task]
         canvas = self.canvas_map[task]
         
+        # Rimuove il vecchio cursore se presente per evitare tooltip "nel vuoto"
+        if task in self.cursors_map and self.cursors_map[task] is not None:
+            try:
+                self.cursors_map[task].remove()
+            except Exception:
+                pass
+            self.cursors_map[task] = None
+            
         ax.clear()
         for twin in fig.axes:
             if twin is not ax:
@@ -1135,19 +1304,25 @@ class InteractiveCurveComparisonApp:
         if not any_selected:
             self._set_empty_ax(task)
             canvas.draw()
-            self.metrics_label_map[task].config(text="Seleziona due serie per calcolare le metriche.")
+            self._set_metrics_text(task, "Seleziona due serie per calcolare le metriche.")
             return
 
         task_data_info = next((p for p in self.task_payloads if p[0] == task), None)
         if task_data_info:
             _, eeg_files, network_paths = task_data_info
             try:
-                self.plotter.plot_curve_comparison(
+                trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
+                show_bg = self.show_original_bg_vars[task].get() if task in self.show_original_bg_vars else False
+                ssa_comps = self.ssa_components_vars[task].get() if task in self.ssa_components_vars else 2
+                self.cursors_map[task] = self.plotter.plot_curve_comparison(
                     eeg_norm_global_files=eeg_files,
                     network_path=network_paths,
                     selected_series=selection,
                     embedded_ax=ax,
-                    embedded_fig=fig
+                    embedded_fig=fig,
+                    trend_method=trend_meth,
+                    show_original_bg=show_bg,
+                    ssa_components=ssa_comps
                 )
             except Exception as e:
                 print(f"[UI] Errore nel plot: {e}")
@@ -1156,10 +1331,22 @@ class InteractiveCurveComparisonApp:
         self._update_metrics(task, selection, task_data_info)
 
     def _update_metrics(self, task, selection, task_data_info):
-        lbl = self.metrics_label_map[task]
         if not task_data_info: return
         _, eeg_files, network_paths = task_data_info
         
+        trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
+        
+        # Calculate t_global_start
+        t_global_start = None
+        for fpath in eeg_files:
+            try:
+                df = pd.read_csv(fpath)
+                if not df.empty and 'start_timestamp' in df.columns and 'start_timestamp_rel' in df.columns:
+                    t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
+                    break
+            except Exception:
+                pass
+
         series_data = []
         try:
             for fpath in eeg_files:
@@ -1170,16 +1357,118 @@ class InteractiveCurveComparisonApp:
                 
                 sel = selection.get(mk, {})
                 for col in sel.get('ratios', []):
-                    if col in df.columns: series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                    if col in df.columns:
+                        cols = [col, 'start_timestamp']
+                        if 'start_timestamp_rel' in df.columns:
+                            cols.append('start_timestamp_rel')
+                        sub_df = df[cols].dropna()
+                        if not sub_df.empty and trend_meth != "Originale":
+                            x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
+                            y_vals = pd.to_numeric(sub_df[col]).to_numpy()
+                            y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
+                            new_cols = {col: y_trend, 'start_timestamp': sub_df['start_timestamp']}
+                            if 'start_timestamp_rel' in sub_df.columns:
+                                new_cols['start_timestamp_rel'] = sub_df['start_timestamp_rel']
+                            sub_df = pd.DataFrame(new_cols)
+                        series_data.append({'name': f"EEG {col}", 'data': sub_df})
                 for col in sel.get('bands', []):
-                    if col in df.columns: series_data.append({'name': f"EEG {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                    if col in df.columns:
+                        cols = [col, 'start_timestamp']
+                        if 'start_timestamp_rel' in df.columns:
+                            cols.append('start_timestamp_rel')
+                        sub_df = df[cols].dropna()
+                        if not sub_df.empty and trend_meth != "Originale":
+                            x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
+                            y_vals = pd.to_numeric(sub_df[col]).to_numpy()
+                            y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
+                            new_cols = {col: y_trend, 'start_timestamp': sub_df['start_timestamp']}
+                            if 'start_timestamp_rel' in sub_df.columns:
+                                new_cols['start_timestamp_rel'] = sub_df['start_timestamp_rel']
+                            sub_df = pd.DataFrame(new_cols)
+                        series_data.append({'name': f"EEG {col}", 'data': sub_df})
                 for col in sel.get('pm_fields', []):
-                    if col in df.columns: series_data.append({'name': f"PM {col}", 'data': df[[col, 'start_timestamp']].dropna()})
+                    if col in df.columns:
+                        cols = [col, 'start_timestamp']
+                        if 'start_timestamp_rel' in df.columns:
+                            cols.append('start_timestamp_rel')
+                        sub_df = df[cols].dropna()
+                        if not sub_df.empty and trend_meth != "Originale":
+                            x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
+                            y_vals = pd.to_numeric(sub_df[col]).to_numpy()
+                            y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
+                            new_cols = {col: y_trend, 'start_timestamp': sub_df['start_timestamp']}
+                            if 'start_timestamp_rel' in sub_df.columns:
+                                new_cols['start_timestamp_rel'] = sub_df['start_timestamp_rel']
+                            sub_df = pd.DataFrame(new_cols)
+                        series_data.append({'name': f"PM {col}", 'data': sub_df})
+
+            # EEG Quality
+            selected_eq = selection.get('eeg_quality', [])
+            if selected_eq:
+                records_dir = self.base_dir
+                marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
+                raw_files = [f for f in glob.glob(os.path.join(records_dir, '*.pm.bp.csv')) if not f.endswith('.NOHEAD.csv')]
+                
+                if not marker_files:
+                    marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
+                if not raw_files:
+                    raw_files = [f for f in glob.glob(os.path.join(records_dir, '**', '*.pm.bp.csv'), recursive=True) if not f.endswith('.NOHEAD.csv')]
+                
+                if raw_files and marker_files:
+                    df_raw = pd.read_csv(raw_files[0], header=1)
+                    df_marker = pd.read_csv(marker_files[0])
+                    
+                    task_row = None
+                    for _, row in df_marker.iterrows():
+                        m_type = str(row.get('type', '')).lower().replace('_', '')
+                        t_norm = task.lower().replace('_', '')
+                        if 'arithmetic' in t_norm: t_norm = 'arithmetic'
+                        if 'arithmetic' in m_type: m_type = 'arithmetic'
+                        if t_norm in m_type or m_type in t_norm:
+                            task_row = row
+                            break
+                    
+                    t_start, t_end = None, None
+                    if task_row is not None:
+                        t_start = float(task_row['timestamp'])
+                        t_end = t_start + float(task_row['duration'])
+                    
+                    if t_start is not None and t_end is not None:
+                        raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
+                        mask_raw = (raw_ts >= t_start) & (raw_ts <= t_end)
+                        df_task_raw = df_raw[mask_raw].copy()
+                        
+                        if not df_task_raw.empty:
+                            for col in selected_eq:
+                                if col in df_task_raw.columns:
+                                    vals = pd.to_numeric(df_task_raw[col], errors='coerce')
+                                    if col == 'EQ.OVERALL':
+                                        y_vals = vals / 100.0
+                                    elif col in ('EQ.T7', 'EQ.T8'):
+                                        y_vals = vals / 4.0
+                                    else:
+                                        y_vals = vals
+                                    
+                                    start_rel = df_task_raw['Timestamp'] - t_global_start if t_global_start is not None else None
+                                    eq_cols = {
+                                        col: y_vals,
+                                        'start_timestamp': df_task_raw['Timestamp']
+                                    }
+                                    if start_rel is not None:
+                                        eq_cols['start_timestamp_rel'] = start_rel
+                                    eq_df = pd.DataFrame(eq_cols).dropna()
+                                    series_data.append({
+                                        'name': f"EEG {col}",
+                                        'data': eq_df
+                                    })
                         
             if network_paths:
-                for ds, mk_ref in [('stew', 'tli'), ('sam40', 'bar')]:
+                for ds, mk_ref in [('stew', 'tli'), ('sam40', 'bar'), ('msd', 'bar')]:
                     sel = selection.get(mk_ref, {})
-                    if sel.get('network') and ds in network_paths:
+                    net_sel = sel.get('network')
+                    if net_sel and ds in network_paths:
+                        if isinstance(net_sel, list) and ds not in net_sel:
+                            continue
                         df_net = pd.read_csv(network_paths[ds])
                         pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
@@ -1198,21 +1487,54 @@ class InteractiveCurveComparisonApp:
                                 levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
                                 pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
                             vals = pd.to_numeric(df_net[pred_col], errors='coerce').map(pred_to_y).fillna(0.0)
+                            
+                            start_rel = df_net['timestamp'] - t_global_start if t_global_start is not None else None
+                            net_cols = {
+                                'val': vals.values,
+                                'start_timestamp': df_net['timestamp'].values
+                            }
+                            if start_rel is not None:
+                                net_cols['start_timestamp_rel'] = start_rel.values
                             series_data.append({'name': f"NN {ds.upper()}", 
-                                                'data': pd.DataFrame({'val': vals.values, 'start_timestamp': df_net['timestamp'].values})})
+                                                'data': pd.DataFrame(net_cols)})
         except Exception as e:
-            lbl.config(text=f"Errore caricamento dati: {e}")
+            self._set_metrics_text(task, f"Errore caricamento dati: {e}")
             return
+
+        debug_log = "[DEBUG LOG - Loaded Data Series]\n"
+        for s in series_data:
+            s_name = s['name']
+            s_df = s['data']
+            n_epochs = len(s_df)
+            debug_log += f"• {s_name}: {n_epochs} epoche/campioni\n"
+            if n_epochs > 0:
+                first_row = s_df.iloc[0]
+                last_row = s_df.iloc[-1]
+                
+                t_start = first_row.get('start_timestamp')
+                t_end = last_row.get('start_timestamp')
+                rel_start = first_row.get('start_timestamp_rel')
+                rel_end = last_row.get('start_timestamp_rel')
+                
+                t_start_str = f"{t_start:.3f}" if t_start is not None else "N/D"
+                t_end_str = f"{t_end:.3f}" if t_end is not None else "N/D"
+                rel_start_str = f"{rel_start:.3f}s" if rel_start is not None else "N/D"
+                rel_end_str = f"{rel_end:.3f}s" if rel_end is not None else "N/D"
+                
+                debug_log += f"  - Inizio: abs={t_start_str}, rel={rel_start_str}\n"
+                debug_log += f"  - Fine:   abs={t_end_str}, rel={rel_end_str}\n"
+            debug_log += "\n"
             
         if len(series_data) != 2:
-            lbl.config(text=f"Selezionate {len(series_data)} serie. Selezionane esattamente 2 per il confronto.")
+            debug_log += f"\n[METRICS COMPARISON]\nSelezionate {len(series_data)} serie. Selezionane esattamente 2 per calcolare le metriche.\n"
+            self._set_metrics_text(task, debug_log)
             return
             
         s1, s2 = series_data[0], series_data[1]
         df1, df2 = s1['data'].copy(), s2['data'].copy()
         
-        c1 = [c for c in df1.columns if c != 'start_timestamp'][0]
-        c2 = [c for c in df2.columns if c != 'start_timestamp'][0]
+        c1 = [c for c in df1.columns if c not in ('start_timestamp', 'start_timestamp_rel')][0]
+        c2 = [c for c in df2.columns if c not in ('start_timestamp', 'start_timestamp_rel')][0]
         df1 = df1.rename(columns={c1: 'val1', 'start_timestamp': 'ts'})
         df2 = df2.rename(columns={c2: 'val2', 'start_timestamp': 'ts'})
         
@@ -1220,7 +1542,13 @@ class InteractiveCurveComparisonApp:
                                tolerance=1.0, direction='nearest').dropna()
         
         if len(merged) < 5:
-            lbl.config(text="Pochi punti in comune (<5) per il calcolo delle metriche.")
+            debug_log += f"\n[METRICS COMPARISON]\nPochi punti in comune (<5) per il calcolo delle metriche.\n"
+            self._set_metrics_text(task, debug_log)
+            return
+            
+        if not self.show_stats_var.get():
+            debug_log += f"\n[METRICS COMPARISON]\nConfronto: {s1['name']} vs {s2['name']} ({len(merged)} campioni)\n"
+            self._set_metrics_text(task, debug_log)
             return
             
         v1, v2 = merged['val1'].values, merged['val2'].values
@@ -1234,18 +1562,34 @@ class InteractiveCurveComparisonApp:
             z2 = (v2 - np.mean(v2)) / (np.std(v2) + 1e-8)
             dtw_val, _ = fastdtw(z1, z2, dist=lambda a, b: abs(a - b))
             
-            res_text = (f"Confronto: {s1['name']} vs {s2['name']} ({len(merged)} campioni)\n"
+            res_text = (f"\n[METRICS COMPARISON]\n"
+                        f"Confronto: {s1['name']} vs {s2['name']} ({len(merged)} campioni)\n"
                         f"Spearman (Prc): {spearman_val:.4f}  |  Pearson (Ind): {pearson_val:.4f}\n"
                         f"DTW (z-score): {dtw_val:.4f}  |  RMSE: {rmse_val:.4f}")
-            lbl.config(text=res_text)
+            debug_log += res_text
+            self._set_metrics_text(task, debug_log)
         except Exception as e:
-            lbl.config(text=f"Errore nel calcolo: {e}")
+            debug_log += f"\n[METRICS COMPARISON]\nErrore nel calcolo: {e}\n"
+            self._set_metrics_text(task, debug_log)
+
+    def _on_show_stats_changed(self):
+        for task in self.tasks_ordered:
+            self._schedule_update(task)
 
     def _create_settings_tab(self):
         settings_tab = tk.Frame(self.notebook)
         self.notebook.add(settings_tab, text="SETTINGS")
+        
+        # Checkbox per attivare/disattivare visualizzazione statistiche
+        stats_frame = tk.LabelFrame(settings_tab, text="Visualizzazione Curve & Metriche", padx=10, pady=10)
+        stats_frame.pack(fill='x', padx=10, pady=5)
+        
+        cb_stats = tk.Checkbutton(stats_frame, text="Mostra statistiche di confronto (Spearman, Pearson, DTW, RMSE)", 
+                                  variable=self.show_stats_var, command=self._on_show_stats_changed)
+        cb_stats.pack(anchor='w')
+        
         st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
-        st_frame.pack(fill='both', expand=True, padx=10, pady=10)
+        st_frame.pack(fill='both', expand=True, padx=10, pady=5)
 
         groups = {
             "ACQUISITION & CHANNELS": {
@@ -1267,7 +1611,6 @@ class InteractiveCurveComparisonApp:
             "PROCESSING & NORM": {
                 "Norm Type":        cst.NORM_TYPE,
                 "Include Baseline": cst.INCLUDE_BASELINE,
-                "Pool Channels":    cst.POOL_CHANNELS_BY_BAND,
                 "Use Band Avg":     cst.USE_BAND_AVG,
                 "Relative Power":   cst.GET_RELATIVE_POWER,
                 "Winsorize":        cst.WINSORIZE,
@@ -1293,6 +1636,16 @@ class InteractiveCurveComparisonApp:
                 cst_text += f"  {k:20} : {v}\n"
             cst_text += "\n"
 
+        # Carica le impostazioni di analisi salvate sul disco per questo soggetto (tramite plotter),
+        # altrimenti fa fallback sulle costanti globali correnti.
+        loaded_settings = ""
+        try:
+            loaded_settings = self.plotter.load_analysis_settings()
+        except Exception as e:
+            print(f"[UI] Errore caricamento settings: {e}")
+
+        display_text = loaded_settings if loaded_settings else cst_text.strip()
+
         txt_frame  = tk.Frame(st_frame)
         txt_frame.pack(fill='both', expand=True)
         txt_widget = tk.Text(txt_frame, font=("Consolas", 10), bg="#f8f8f8", wrap="none", height=18)
@@ -1300,7 +1653,7 @@ class InteractiveCurveComparisonApp:
         txt_widget.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         txt_widget.pack(side="left", fill="both", expand=True)
-        txt_widget.insert("1.0", cst_text.strip())
+        txt_widget.insert("1.0", display_text)
         txt_widget.config(state="disabled")
 
 def run_plot_curve_comparison(base_dir=None):
