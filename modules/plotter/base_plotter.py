@@ -95,9 +95,9 @@ class BasePlotter:
             axes = [axes]
             
         for i, ch_name in enumerate(ch_names):
-            power_uv = power[i] * 1e12  # Convert to µV²
+            power_db = 10 * np.log10(np.maximum(power[i] * 1e12, 1e-5))  # Convert to dB (µV²)
             im = axes[i].pcolormesh(
-                times, freqs, power_uv, 
+                times, freqs, power_db, 
                 shading='gouraud', cmap='jet'
             )
             
@@ -106,7 +106,7 @@ class BasePlotter:
             self._format_time_axis(axes[i])
             
             cbar = fig.colorbar(im, ax=axes[i], pad=0.02)
-            cbar.set_label('Power (µV²)')
+            cbar.set_label('Power (dB re 1 µV²)')
             
         fig.suptitle(f"{task_name} - Time-Frequency Analysis", fontsize=14, fontweight='bold')
         plt.tight_layout()
