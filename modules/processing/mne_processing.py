@@ -61,10 +61,16 @@ class MNEProcessing:
     @staticmethod
     def filter(raw):
         cleaned_raw = raw.copy()
+        try:
+            import mne.cuda
+            mne.cuda.init_cuda(verbose=False)
+            n_jobs = 'cuda'
+        except Exception:
+            n_jobs = 1
 
         # Filtering
-        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ)
-        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ])
+        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ, n_jobs=n_jobs)
+        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=n_jobs)
 
         cleaned_raw_data = cleaned_raw.get_data()
 
