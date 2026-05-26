@@ -13,7 +13,7 @@ from tkinter import filedialog
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-MAX_WORKERS = 4
+MAX_WORKERS = 3
 
 
 def _list_records(records_dir):

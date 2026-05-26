@@ -34,7 +34,8 @@ class Bandpower:
             data_2d, sfreq=sfreq,
             fmin=4.0, fmax=45.0,
             bandwidth=3.0,
-            verbose=False
+            verbose=False,
+            n_jobs='cuda'
         )
         # psds: (n_channels, n_freqs) in V²/Hz
 
