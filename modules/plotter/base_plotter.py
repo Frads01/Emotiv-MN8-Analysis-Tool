@@ -71,6 +71,49 @@ class BasePlotter:
         fig.savefig(save_path, dpi=150)
         plt.close(fig)
 
+    def plot_tfr(self, raw, task_name):
+        import mne
+        from mne.time_frequency import tfr_array_morlet
+        
+        sfreq = raw.info['sfreq']
+        ch_names = raw.ch_names
+        data = raw.get_data(picks="eeg")
+        times = raw.times
+        
+        freqs = np.linspace(4.0, 30.0, 100)
+        data_reshaped = data[np.newaxis, :, :]
+        n_cycles = freqs / 2.0
+        
+        power = tfr_array_morlet(
+            data_reshaped, sfreq=sfreq, freqs=freqs, 
+            n_cycles=n_cycles, output='power', verbose=False
+        )
+        power = power[0]  # shape: (n_channels, n_freqs, n_times)
+        
+        fig, axes = plt.subplots(len(ch_names), 1, figsize=(12, 4 * len(ch_names)), sharex=True)
+        if len(ch_names) == 1:
+            axes = [axes]
+            
+        for i, ch_name in enumerate(ch_names):
+            power_uv = power[i] * 1e12  # Convert to µV²
+            im = axes[i].pcolormesh(
+                times, freqs, power_uv, 
+                shading='gouraud', cmap='jet'
+            )
+            
+            self._add_band_annotations(axes[i], times, freqs)
+            _setup_ax(axes[i], f"{ch_name} Time-Frequency Representation (Morlet Wavelet)", "Frequency (Hz)")
+            self._format_time_axis(axes[i])
+            
+            cbar = fig.colorbar(im, ax=axes[i], pad=0.02)
+            cbar.set_label('Power (µV²)')
+            
+        fig.suptitle(f"{task_name} - Time-Frequency Analysis", fontsize=14, fontweight='bold')
+        plt.tight_layout()
+        save_path = os.path.join(self.save_dir, f"tfr_{task_name}.png")
+        fig.savefig(save_path, dpi=150)
+        plt.close(fig)
+
     def plot_bandpowers(self, results, task_name, bands_filter=None, bl_stats=None):
         if not cst.PLOT_BANDPOWERS: return
         print("Plotting Bandpowers...")

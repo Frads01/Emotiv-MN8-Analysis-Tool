@@ -260,6 +260,12 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
         lines.append(f"  Ratios da media bande: {'SÌ' if cst.USE_BAND_AVG else 'NO'}")
         lines.append(f"  Variazione con STD (vs %): {'SÌ' if cst.USE_STD_FOR_VARIATION else 'NO'}")
         lines.append(f"  Variazione con LOG : {'SÌ' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
+        try:
+            import torch
+            cuda_available = torch.cuda.is_available()
+        except ImportError:
+            cuda_available = False
+        lines.append(f"  Uso GPU (se disponibile): {'SÌ' if cuda_available else 'NO'}")
 
         # Metriche cognitive
         lines.append(f"\n{'METRICHE COGNITIVE':^80}")
@@ -280,6 +286,13 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
 def main():
     print("\n" + "=" * 70)
     print("ALL_IN_ONE - AUTOMATIC BATCH")
+    try:
+        import torch
+        cuda_available = torch.cuda.is_available()
+    except ImportError:
+        cuda_available = False
+    device_name = "GPU" if cuda_available else "CPU"
+    print(f"Dispositivo di calcolo (se disponibile): {device_name}")
     print("=" * 70)
 
     _clean_results_dir(RESULTS_DIR)

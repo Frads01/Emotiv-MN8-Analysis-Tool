@@ -30,13 +30,10 @@ class Bandpower:
 
         n_times = data_2d.shape[1]  # 256 @ 128 Hz
 
-        psds, freqs = psd_array_welch(
+        psds, freqs = psd_array_multitaper(
             data_2d, sfreq=sfreq,
             fmin=4.0, fmax=45.0,
-            n_fft=n_times,
-            n_per_seg=n_times,
-            n_overlap=0,
-            window='hann',
+            bandwidth=3.0,
             verbose=False
         )
         # psds: (n_channels, n_freqs) in V²/Hz
@@ -114,10 +111,10 @@ class Bandpower:
         }
 
         if get_log:
-            bp_dict_rel = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
+            bp_dict_log = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
             for b in cst.BANDS:
-                result['T7'][b + '_log'] = bp_dict_rel[b]['T7']
-                result['T8'][b + '_log'] = bp_dict_rel[b]['T8']
+                result['T7'][b + '_log'] = bp_dict_log[b]['T7']
+                result['T8'][b + '_log'] = bp_dict_log[b]['T8']
                 result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2
 
         # Se richiesto, calcola anche la potenza relativa

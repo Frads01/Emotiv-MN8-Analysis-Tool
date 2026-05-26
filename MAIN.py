@@ -181,6 +181,7 @@ def main(raw_path_csv=None):
         seg_label = slugify(info['label'])
         bp_plotter.plot_raw(raw_seg, seg_label)
         bp_plotter.plot_psd(raw_seg, seg_label)
+        bp_plotter.plot_tfr(raw_seg, seg_label)
 
 
     pm_counter_arr = pm_df_valid['EEG.Counter'].to_numpy()

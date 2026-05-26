@@ -2,7 +2,7 @@ import os
 import sys
 
 import numpy as np
-from mne.time_frequency import psd_array_welch
+from mne.time_frequency import psd_array_multitaper, psd_array_welch
 from mne_features.univariate import compute_pow_freq_bands
 from scipy.integrate import simpson
 from .. import CONSTANTS as cst
