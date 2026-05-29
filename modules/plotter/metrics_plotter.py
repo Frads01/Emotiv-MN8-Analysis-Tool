@@ -232,7 +232,7 @@ class MetricPlotter:
             'load':   {'bands': ['theta', 'alpha'], 'ratios': ['tli'], 'fname': 'cognitive_load', 'pm': 'Load'},
         }
         cfg = m_s.get(metric_type, {'bands':[],'ratios':[], 'pm': 'Metric'})
-        emo_cols = {'att': 'pm.attention.emo_scaled', 'stress': 'pm.stress.emo_scaled', 'load': None}
+        emo_cols = {'att': 'pm.attention.scaled', 'stress': 'pm.stress.scaled', 'load': None}
         return {
             'bands': cfg['bands'],
             'ratios': cfg['ratios'],

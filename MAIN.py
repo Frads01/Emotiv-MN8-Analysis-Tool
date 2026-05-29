@@ -73,8 +73,8 @@ def print_settings_summary():
     print(f"  Robust scaling (IQR baseline): SÌ")
     print(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
     if cst.SMOOTH_DATA:
-        print(f"    → Metodo: {cst.SMOOTH_MODE}")
-        print(f"    → Finestra: {cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)")
+        print(f"    → Metodo: {cst.FILTER_TYPE}")
+        print(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
 
     # Calcoli
     print(f"\n{'METODI DI CALCOLO':^80}")
@@ -179,9 +179,9 @@ def main(raw_path_csv=None):
     bp_plotter = BasePlotter(save_dir=plots_dir)
     for info, raw_seg in zip(infos_list, cleaned_raws_list):
         seg_label = slugify(info['label'])
-        bp_plotter.plot_raw(raw_seg, seg_label)
-        bp_plotter.plot_psd(raw_seg, seg_label)
-        bp_plotter.plot_tfr(raw_seg, seg_label)
+        # bp_plotter.plot_raw(raw_seg, seg_label)
+        # bp_plotter.plot_psd(raw_seg, seg_label)
+        # bp_plotter.plot_tfr(raw_seg, seg_label)
 
 
     pm_counter_arr = pm_df_valid['EEG.Counter'].to_numpy()

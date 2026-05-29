@@ -33,7 +33,7 @@ EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 1.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
+STEP_SEC = 2 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -43,11 +43,11 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = True
-REJECT_VOLT_V = 200e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 
 
 # =============================================================================
-# PARAMETRI BASELINE
+# PARAMETRI BASELINE (3 mins)
 # =============================================================================
 
 BASELINE_START_OFFSET = 45  # Offset inizio baseline (secondi)
@@ -158,7 +158,7 @@ Aggregazione ratios
 
 # ---------------------------------------------------------------
 # Calcolo bandpower (potenza relativa)
-#   True: potenza assoluta + relativa
+#   True: potenza relativa
 #   False: potenza assoluta
 GET_RELATIVE_POWER = False
 
@@ -177,7 +177,7 @@ STD_LIM = 2.5
 # Usa variazione/normalizzazione logaritmica
 #   True: Normalizzazione logaritmica
 #   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = True
+USE_LOG_FOR_VARIATION = False
 
 # Statistiche baseline usate globalmente nel dominio variazioni:
 # - STD mode  -> center=mean,   scale=std
@@ -195,6 +195,7 @@ THRESH_MODE = "tertile"
 # Normalizzazione 0 - 100
 #   minmax: Min Max
 #   center: Centrata sullo zero/mediana (= 0.5)
+#   exp: Logistica (simil-Emotiv)
 NORM_TYPE = "minmax"
 
 # Inclusione baseline nel pool globale della normalizzazione:
@@ -210,8 +211,8 @@ CLIP_DATA     = True
 CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
-WINSORIZE      = False
-WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
+WINSORIZE      = True
+WINSOR_LOWER_Q = 0.00  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
 
@@ -220,9 +221,15 @@ WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 # =============================================================================
 
 SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_WIN_LEN_SECS = 10                             # Finestra smoothing (secondi)
-SMOOTH_WIN_LEN_EPOCS = int(SMOOTH_WIN_LEN_SECS / STEP_SEC)   # Finestra smoothing (epoche)
-SMOOTH_MODE = "median"                           # Modalità: "sma", "ema", "median", "savgol", "lowess"
+SMOOTH_TYPE = "filter"                             # SSA / Filter
+
+# SSA Params
+SSA_DEGREE = 2
+
+# Filter Params
+FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)
+FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)   # Finestra smoothing (epoche)
+FILTER_TYPE = "median"                           # Modalità: "sma", "ewma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
 
 

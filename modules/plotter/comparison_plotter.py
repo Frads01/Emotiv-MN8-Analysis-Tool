@@ -428,8 +428,8 @@ class ComparisonPlotter:
 
         selection_default = {
             'tli': {'network': True, 'bands': [], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
-            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.emo_scaled']},
-            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.emo_scaled']},
+            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.scaled']},
+            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.scaled']},
         }
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
@@ -563,7 +563,7 @@ class ComparisonPlotter:
                         ax_secondary_mode = 'pm'
 
                         bl_val = None
-                        if 'emo_scaled' not in col:
+                        if 'scaled' not in col:
                             pm_key = 'attention' if 'attention' in col else ('stress' if 'stress' in col else None)
                             if pm_key:
                                 bl_key = f"pm.{pm_key}.baseline_norm"
@@ -572,9 +572,9 @@ class ComparisonPlotter:
                         bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
                         x_vals = pm_x[mask]
                         y_vals = pm_y[mask]
-                        if trend_method:
+                        if trend_method and not col.endswith('.scaled'):
                             y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
-                        pm_color = 'darkgreen' if 'emo_scaled' in col else 'purple'
+                        pm_color = 'darkgreen' if col.endswith('.scaled') else 'purple'
                         line, = ax_secondary.plot(x_vals, y_vals, linestyle='--', alpha=0.7, 
                                          linewidth=1.0, label=f'PM {col}{bl_suffix}', color=pm_color)
                         if show_original_bg and trend_method and trend_method != "Originale":
@@ -597,22 +597,26 @@ class ComparisonPlotter:
                         pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            if label_col:
+                            if ds_key == 'stew':
+                                unique_preds = [0, 1]
+                                unique_labels = ['LowMWL', 'HighMWL']
+                            elif ds_key in ('sam40', 'msd'):
+                                unique_preds = [0, 1]
+                                unique_labels = ['Relax', 'Stress']
+                            elif label_col:
                                 df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
                                 df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
                                 df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
                                 unique_preds = df_pairs[pred_col].tolist()
                                 unique_labels = df_pairs[label_col].tolist()
-                                N = len(unique_preds)
-                                discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                                discrete_levels_labels = unique_labels
-                                pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
                             else:
                                 unique_preds = sorted(df_net[pred_col].dropna().unique())
-                                N = len(unique_preds)
-                                discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                                discrete_levels_labels = [f"Class {p}" for p in unique_preds]
-                                pred_to_y = {pred: y for pred, y in zip(unique_preds, discrete_levels_y)}
+                                unique_labels = [f"Class {p}" for p in unique_preds]
+
+                            N = len(unique_preds)
+                            discrete_levels_y = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                            discrete_levels_labels = unique_labels
+                            pred_to_y = {float(pred): y for pred, y in zip(unique_preds, discrete_levels_y)}
 
                             net_x = pd.to_numeric(df_net['timestamp'], errors='coerce')
                             if t_global_start is not None:
@@ -635,7 +639,11 @@ class ComparisonPlotter:
                                 if xv_list:
                                     if ax_secondary is None: ax_secondary = ax.twinx()
                                     ax_secondary_mode = 'nn'
-                                    xv_arr, yv_arr = _extend_step(np.array(xv_list), np.array(yv_list))
+                                    dt_last = None
+                                    if 'end' in df_net.columns and 'start' in df_net.columns and not df_net.empty:
+                                        last_row = df_net.iloc[-1]
+                                        dt_last = float(last_row['end']) - float(last_row['start'])
+                                    xv_arr, yv_arr = _extend_step(np.array(xv_list), np.array(yv_list), dt=dt_last)
                                     line, = ax_secondary.step(xv_arr, yv_arr, where='post', linewidth=1.0, alpha=0.5,
                                                      color='black', label=f'TSCeption-{ds_key.upper()}')
                                     lines_for_tooltips.append(line)

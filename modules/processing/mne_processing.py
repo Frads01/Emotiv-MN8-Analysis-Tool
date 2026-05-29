@@ -5,39 +5,45 @@ import numpy as np
 import mne
 
 class MNEProcessing:
-    @staticmethod
-    def dwt_soft_thresholding(data, wavelet='db4', level=4):
-        # VisuShrink method
+    def dwt_soft_thresholding(data, wavelet='db4', level=5):
         denoised_data = np.zeros_like(data)
+
+        # Mappa: numero livello Dk → (mode, scala_soglia)
+        # coeffs PyWavelets: [A5, D5, D4, D3, D2, D1] → indice = level - k + 1
+        # scala 1.0 = soglia piena; scala < 1.0 = soglia ridotta
+        THRESHOLD_CONFIG = {
+            1: ('soft', 1.0),    # D1 → 32–64 Hz, EMG puro, soglia piena
+            2: ('soft', 0.5),    # D2 → 16–32 Hz, betaH, soglia ridotta
+            3: ('soft', 0.25),   # D3 → 8–16 Hz,  betaL + alpha, soglia ridotta
+            # D4 (k=4) → theta, NON toccare
+            5: ('hard', 0.1),    # D5 → 2–4 Hz, solo outlier di movimento
+            # A5 (k=0) → NON toccare
+        }
 
         for ch in range(data.shape[0]):
             signal = data[ch, :]
-
-            # Decomposizione del segnale nei coefficienti di approssimazione e dettaglio
             coeffs = pywt.wavedec(signal, wavelet, level=level)
 
-            # Stima del rumore (sigma) tramite Median Absolute Deviation (MAD) sul dettaglio di livello 1
-            detail_level_1 = coeffs[-1]
-            mad = np.median(np.abs(detail_level_1 - np.median(detail_level_1)))
-            sigma = mad / 0.6745
-
-            # Calcolo della Universal Threshold: T = sigma * sqrt(2 * log(N))
+            # Stima sigma da D1 (coeffs[-1])
+            sigma = np.median(np.abs(coeffs[-1])) / 0.6745
             n_samples = len(signal)
-            threshold = sigma * np.sqrt(2 * np.log(n_samples))
+            universal_threshold = sigma * np.sqrt(2 * np.log(n_samples))
 
-            # Applicazione del Soft Thresholding esclusivamente ai coefficienti di dettaglio
-            denoised_coeffs = [coeffs[0]]  # Preserva l'approssimazione (basse frequenze)
-            for detail_coeff in coeffs[1:]:
-                denoised_coeffs.append(pywt.threshold(detail_coeff, value=threshold, mode='soft'))
+            denoised_coeffs = list(coeffs)
 
-            # Ricostruzione del segnale
-            reconstructed_signal = pywt.waverec(denoised_coeffs, wavelet)
+            for k, (mode, scale) in THRESHOLD_CONFIG.items():
+                coeff_idx = level - k + 1  # indice corretto in coeffs
+                t = universal_threshold * scale
+                denoised_coeffs[coeff_idx] = pywt.threshold(
+                    coeffs[coeff_idx],
+                    value=t,
+                    mode=mode
+                )
 
-            # Tronca eventuali campioni in eccesso dovuti a padding matematico durante la ricostruzione
-            denoised_data[ch, :] = reconstructed_signal[:n_samples]
+            reconstructed = pywt.waverec(denoised_coeffs, wavelet)
+            denoised_data[ch, :] = reconstructed[:n_samples]
 
         return denoised_data
-
 
     @staticmethod
     def epoch_data(r):
@@ -61,21 +67,13 @@ class MNEProcessing:
     @staticmethod
     def filter(raw):
         cleaned_raw = raw.copy()
-        try:
-            import mne.cuda
-            mne.cuda.init_cuda(verbose=False)
-            n_jobs = 'cuda'
-        except Exception:
-            n_jobs = 1
 
         # Filtering
-        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ, n_jobs=n_jobs)
-        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=n_jobs)
+        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=-1)
+        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ, n_jobs=-1)
 
         cleaned_raw_data = cleaned_raw.get_data()
-
-        # cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data, wavelet="db4", level=2)
-        
+        #cleaned_raw_data = MNEProcessing.dwt_soft_thresholding(cleaned_raw_data)
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
         return cleaned_raw

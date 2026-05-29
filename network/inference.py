@@ -856,8 +856,9 @@ def save_inference_csv(results, eeg_path):
         local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
         timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
         # start/end sono riferiti alla timeline locale del task
+        task_duration = entry['task_end_sec'] - entry['task_start_sec']
         start_ts = local_ts
-        end_ts = local_ts + WINDOW_SEC
+        end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
         rec_start_unix = float(entry.get('recording_start_unix', np.nan))
         if np.isfinite(rec_start_unix):
             timestamp_unix = rec_start_unix + timestamp_rel
@@ -874,11 +875,12 @@ def save_inference_csv(results, eeg_path):
             'LABEL': pred_labels,
         })
 
-        # Formatta solo `timestamp` evitando notazione scientifica; le altre colonne restano numeriche native.
+        # Formatta le colonne timestamp, timestamp_rel, start, end alla 5ta cifra decimale
         df_out = df.copy()
-        df_out['timestamp'] = df_out['timestamp'].map(
-            lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.6f}"
-        )
+        for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
+            df_out[col] = df_out[col].map(
+                lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.5f}"
+            )
         df_out.to_csv(out_path, index=False)
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 

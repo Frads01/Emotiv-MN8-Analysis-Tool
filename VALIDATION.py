@@ -538,7 +538,7 @@ def _compute_emotiv_vs_eeg(df_m, pm_prefix, task, metric_key,
     results = []
 
     if allowed_suffixes is None:
-        allowed_suffixes = ['scaled', 'emo_scaled']
+        allowed_suffixes = ['raw_norm', 'scaled']
 
     pm_cols = [f"{pm_prefix}.{s}" for s in allowed_suffixes
                if f"{pm_prefix}.{s}" in df_m.columns]
@@ -611,7 +611,7 @@ def _compute_emotiv_vs_eeg(df_m, pm_prefix, task, metric_key,
 
 def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
     """
-    Confronto EEG vs PM Emotiv scaled (emo_scaled).
+    Confronto EEG vs PM Emotiv scaled (scaled).
     Spearman e' la metrica principale; FDR applicato sui suoi p-value.
     """
     results = []
@@ -626,12 +626,12 @@ def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
             df_m = pd.read_csv(fpath)
             results.extend(_compute_emotiv_vs_eeg(
                 df_m, pm_prefix, task, metric_key,
-                allowed_suffixes=['emo_scaled']
+                allowed_suffixes=['scaled']
             ))
 
     df = pd.DataFrame(results)
     if df.empty:
-        print("  [WARN] Nessun dato PM (emo_scaled) trovato.")
+        print("  [WARN] Nessun dato PM (scaled) trovato.")
         return df
 
     valid_sp = df['spearman_p'].notna()
@@ -670,7 +670,7 @@ def run_vs_emotiv_raw(base_dir, out_dir, emotiv_path=None):
             df_m = pd.read_csv(fpath)
             results.extend(_compute_emotiv_vs_eeg(
                 df_m, pm_prefix, task, metric_key,
-                allowed_suffixes=['scaled']
+                allowed_suffixes=['raw_norm']
             ))
 
     df = pd.DataFrame(results)
@@ -906,7 +906,7 @@ class InteractiveCurveComparisonApp:
                             task_info['bands'][col] = mk
                         elif col_str.startswith('ratio.'):
                             task_info['ratios'][col] = mk
-                        elif col_str.startswith('pm.') and col_str.endswith(('.emo_scaled', '.scaled')):
+                        elif col_str.startswith('pm.') and col_str.endswith(('.scaled', '.raw_norm')):
                             task_info['pm_fields'][col] = mk
                 except Exception: pass
             
@@ -1038,13 +1038,15 @@ class InteractiveCurveComparisonApp:
         self.ssa_labels[task] = ssa_label
         self.ssa_sliders[task] = ssa_slider
         
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
         from matplotlib.figure import Figure
         
         fig = Figure(figsize=(10, 5))
         fig.subplots_adjust(left=0.08, right=0.88, bottom=0.15, top=0.9)
         ax = fig.add_subplot(1, 1, 1)
         canvas = FigureCanvasTkAgg(fig, master=right_panel)
+        toolbar = NavigationToolbar2Tk(canvas, right_panel)
+        toolbar.update()
         canvas.get_tk_widget().pack(fill='both', expand=True)
         
         lbl_frame = tk.Frame(right_panel)
@@ -1392,7 +1394,8 @@ class InteractiveCurveComparisonApp:
                         if 'start_timestamp_rel' in df.columns:
                             cols.append('start_timestamp_rel')
                         sub_df = df[cols].dropna()
-                        if not sub_df.empty and trend_meth != "Originale":
+                        is_scaled = col.endswith('.scaled')
+                        if not sub_df.empty and trend_meth != "Originale" and not is_scaled:
                             x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
                             y_vals = pd.to_numeric(sub_df[col]).to_numpy()
                             y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
@@ -1618,8 +1621,8 @@ class InteractiveCurveComparisonApp:
             },
             "SMOOTHING": {
                 "Enabled": cst.SMOOTH_DATA,
-                "Window":  f"{cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)",
-                "Mode":    cst.SMOOTH_MODE,
+                "Window":  f"{cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)",
+                "Mode":    cst.FILTER_TYPE,
             },
             "FILTERING": {
                 "Highpass":    f"{cst.HIGHPASS_FREQ_HZ} Hz",

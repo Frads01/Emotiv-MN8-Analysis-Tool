@@ -152,10 +152,10 @@ class StdMetrics:
     ### Helper Methods ###
 
     @staticmethod
-    def _smooth_data(data_series, window_size=cst.SMOOTH_WIN_LEN_EPOCS, smooth_mode=cst.SMOOTH_MODE):
+    def _smooth_data(data_series, window_size=cst.FILTER_WINLEN_EPOCH, smooth_mode=cst.FILTER_TYPE):
         """
         Applica smoothing su Pandas Series, gestendo i NaN tramite interpolazione
-        temporanea prima dell'applicazione dei filtri.
+        temporanea prima dell'applicazione dei filtri o dell'SSA.
         
         Args:
             data_series (pd.Series): Serie di dati da filtrare.
@@ -165,8 +165,14 @@ class StdMetrics:
         Returns:
             pd.Series: Serie temporale filtrata.
         """
-        if len(data_series) < window_size:
-            return data_series  # Not enough data to smooth
+        smooth_type = getattr(cst, "SMOOTH_TYPE", "filter")
+
+        if smooth_type == "filter":
+            if len(data_series) < window_size:
+                return data_series  # Not enough data to smooth
+        elif smooth_type == "ssa":
+            if len(data_series) < 2:
+                return data_series
 
         # Maschera dei NaN originali
         nan_mask = data_series.isna()
@@ -179,28 +185,58 @@ class StdMetrics:
         else:
             data_to_smooth = data_series
 
-        if smooth_mode == "median" or smooth_mode == "savgol":
-            # SG e median richiedono finestra dispari
-            if window_size % 2 == 0:
-                window_size += 1
+        if smooth_type == "ssa":
+            try:
+                y = data_to_smooth.values
+                N = len(y)
+                ssa_components = getattr(cst, "SSA_DEGREE", 1)
+                L = max(2, min(N // 6, 8))
+                if N >= L:
+                    K = N - L + 1
+                    X = np.column_stack([y[i:i+L] for i in range(K)])
+                    U, s, Vt = np.linalg.svd(X, full_matrices=False)
+                    recon = np.zeros((L, K))
+                    for i in range(min(ssa_components, len(s))):
+                        recon += s[i] * np.outer(U[:, i], Vt[i, :])
+                    X0 = recon
+                    g = np.zeros(N)
+                    count = np.zeros(N)
+                    for i in range(L):
+                        for j in range(K):
+                            g[i + j] += X0[i, j]
+                            count[i + j] += 1
+                    smoothed_arr = g / count
+                else:
+                    smoothed_arr = y
+                smoothed = pd.Series(smoothed_arr, index=data_series.index)
+            except Exception as e:
+                print(f"[Smoothing SSA Error] {e}")
+                smoothed = data_series.copy()
+        else:
+            if smooth_mode == "median" or smooth_mode == "savgol":
+                # SG e median richiedono finestra dispari
+                if window_size % 2 == 0:
+                    window_size += 1
 
-        match smooth_mode:
-            case "sma":  # Simple Moving Average
-                smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).mean()
-            case "ema":  # Exponential Moving Average
-                smoothed = data_to_smooth.ewm(span=window_size, adjust=False).mean()
-            case "median":  # Median Filter
-                smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).median()
-            case "savgol":  # Savitzky-Golay
-                smoothed_arr = savgol_filter(data_to_smooth.values, window_size, getattr(cst, "SAVGOL_DEGREE", 2),
-                                             mode='constant', cval=0.0)
-                smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
-            case "lowess":  # LOWESS
-                smoothed_arr = lowess(data_to_smooth.values, np.arange(len(data_to_smooth)),
-                                      frac=window_size / len(data_to_smooth), return_sorted=False)
-                smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
-            case _:
-                return data_series
+            match smooth_mode:
+                case "sma":  # Simple Moving Average
+                    smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).mean()
+                case "ema":  # Exponential Moving Average
+                    smoothed = data_to_smooth.ewm(span=window_size, adjust=False).mean()
+                case "ewma":
+                    smoothed = data_to_smooth.ewm(alpha=getattr(cst, "EWMA_ALPHA", 0.3), adjust=False).mean()
+                case "median":  # Median Filter
+                    smoothed = data_to_smooth.rolling(window=window_size, center=True, min_periods=1).median()
+                case "savgol":  # Savitzky-Golay
+                    smoothed_arr = savgol_filter(data_to_smooth.values, window_size, getattr(cst, "SAVGOL_DEGREE", 2),
+                                                 mode='constant', cval=0.0)
+                    smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
+                case "lowess":  # LOWESS
+                    smoothed_arr = lowess(data_to_smooth.values, np.arange(len(data_to_smooth)),
+                                          frac=window_size / len(data_to_smooth), return_sorted=False)
+                    smoothed = pd.Series(smoothed_arr, index=data_to_smooth.index)
+                case _:
+                    return data_series
 
         # Ripristino dei NaN nei segmenti originariamente vuoti
         smoothed.loc[nan_mask] = np.nan

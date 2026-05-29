@@ -28,16 +28,15 @@ class Bandpower:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
 
-        n_times = data_2d.shape[1]  # 256 @ 128 Hz
-
         psds, freqs = psd_array_multitaper(
             data_2d, sfreq=sfreq,
-            fmin=4.0, fmax=45.0,
-            bandwidth=3.0,
+            fmin=2.0, fmax=45.0,
+            bandwidth=1.0,
+            adaptive=True,
+            normalization="full",
             verbose=False,
-            n_jobs='cuda'
+            n_jobs=-1
         )
-        # psds: (n_channels, n_freqs) in V²/Hz
 
         band_names = list(cst.BANDS.keys())
         total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)

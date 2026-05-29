@@ -13,7 +13,7 @@ from tkinter import filedialog
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-MAX_WORKERS = 3
+MAX_WORKERS = 4
 
 
 def _list_records(records_dir):
@@ -250,8 +250,8 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
         lines.append(f"  Robust scaling (IQR baseline): SÌ")
         lines.append(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
         if cst.SMOOTH_DATA:
-            lines.append(f"    → Metodo: {cst.SMOOTH_MODE}")
-            lines.append(f"    → Finestra: {cst.SMOOTH_WIN_LEN_SECS} s ({cst.SMOOTH_WIN_LEN_EPOCS} epoche)")
+            lines.append(f"    → Metodo: {cst.FILTER_TYPE}")
+            lines.append(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
 
         # Calcoli
         lines.append(f"\n{'METODI DI CALCOLO':^80}")

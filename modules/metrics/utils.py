@@ -163,12 +163,12 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
     pm_sources = {
         'stress': {
             'raw': pd.to_numeric(pm_df_valid['PM.CognitiveStress.Raw'], errors='coerce').to_numpy(dtype=float),
-            'emo_scaled': pd.to_numeric(pm_df_valid['PM.CognitiveStress.Scaled'], errors='coerce').to_numpy(
+            'scaled': pd.to_numeric(pm_df_valid['PM.CognitiveStress.Scaled'], errors='coerce').to_numpy(
                 dtype=float),
         },
         'attention': {
             'raw': pd.to_numeric(pm_df_valid['PM.Attention.Raw'], errors='coerce').to_numpy(dtype=float),
-            'emo_scaled': pd.to_numeric(pm_df_valid['PM.Attention.Scaled'], errors='coerce').to_numpy(dtype=float),
+            'scaled': pd.to_numeric(pm_df_valid['PM.Attention.Scaled'], errors='coerce').to_numpy(dtype=float),
         },
     }
 
@@ -185,7 +185,9 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         dst_timestamps = [float(epoch.get('start_timestamp', np.nan)) for epoch in metric_data]
 
         raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
-        emo_scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['emo_scaled'], dst_timestamps)
+        # Anticipa la serie di 5 secondi aggiungendo 5 secondi all'intervallo delle metriche scaled
+        dst_timestamps_scaled = [t + 3.5 for t in dst_timestamps]
+        scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps_scaled)
 
         bl_center_key = cst.BASELINE_CENTER_STAT
         bl_scale_key = cst.BASELINE_SCALE_STAT
@@ -198,7 +200,6 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
             epoch_pm_entry = epoch_pm.setdefault(pm_name, {})
 
             v_raw = raw_interp[i]
-            epoch_pm_entry['raw'] = float(v_raw) if np.isfinite(v_raw) else np.nan
 
             # Calcolo variazione usando il motore unificato
             if np.isfinite(v_raw) and np.isfinite(baseline_m):
@@ -210,8 +211,8 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
             else:
                 epoch_pm_entry['raw_var'] = np.nan
 
-            epoch_pm_entry['emo_scaled'] = float(emo_scaled_interp[i]) if np.isfinite(emo_scaled_interp[i]) else np.nan
-            epoch_pm_entry['scaled'] = np.nan
+            epoch_pm_entry['scaled'] = float(scaled_interp[i]) if np.isfinite(scaled_interp[i]) else np.nan
+            epoch_pm_entry['raw_norm'] = np.nan
 
 
 def _filter_metric_pm_fields(data, keep_fields):
@@ -243,7 +244,7 @@ def filter_metric_pm_fields_for_raw(data):
 
 
 def filter_metric_pm_fields_for_norm(data):
-    return _filter_metric_pm_fields(data, keep_fields=('emo_scaled', 'scaled'))
+    return _filter_metric_pm_fields(data, keep_fields=('scaled', 'raw_norm'))
 
 
 def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
@@ -474,13 +475,21 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
 
             # PM Smoothing
             for pm_name in ('stress', 'attention'):
-                # 1. Smooth raw_var (Invece di raw)
+                # 1. Smooth raw_var
                 vals_rv = [e.get('pm', {}).get(pm_name, {}).get('raw_var') for e in metric_data]
                 if any(v is not None and not np.isnan(v) for v in vals_rv):
                     smoothed_rv = StdMetrics._smooth_data(pd.Series(vals_rv))
                     for i, v in enumerate(smoothed_rv):
                         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
                             metric_data[i]['pm'][pm_name]['raw_var'] = float(v) if pd.notna(v) else np.nan
+
+                # 2. Smooth scaled (ex emo_scaled)
+                # vals_sc = [e.get('pm', {}).get(pm_name, {}).get('scaled') for e in metric_data]
+                # if any(v is not None and not np.isnan(v) for v in vals_sc):
+                #     smoothed_sc = StdMetrics._smooth_data(pd.Series(vals_sc))
+                #     for i, v in enumerate(smoothed_sc):
+                #         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
+                #             metric_data[i]['pm'][pm_name]['scaled'] = float(v) if pd.notna(v) else np.nan
 
     return all_task_metrics
 
@@ -571,15 +580,15 @@ def global_normalization(
                         v = rt.get(ch)
                         if _valid(v): container[k].append(float(v))
 
-                # PM (Normalizzazione su raw_var e su emo_scaled)
+                # PM (Normalizzazione su raw_var e su scaled)
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         v = pm_vals.get("raw_var")
                         if _valid(v): container[("pm", pm_name)].append(float(v))
 
-                        v_emo = pm_vals.get("emo_scaled")
-                        if _valid(v_emo): container[("pm_emo", pm_name)].append(float(v_emo))
+                        v_scaled = pm_vals.get("scaled")
+                        if _valid(v_scaled): container[("pm_scaled", pm_name)].append(float(v_scaled))
 
     # 1) Pool globale
     global_vals = defaultdict(list)
@@ -619,6 +628,11 @@ def global_normalization(
                 bound = max(abs(p1), abs(p2))
                 if bound < 1e-12: return 0.5
                 return float(np.clip((float(v) + bound) / (2 * bound), 0.0, 1.0))
+            case "exp":
+                average = (p2 + p1) / 2.0
+                range_  = p2 - p1
+                scaled  = 1.0 / (1 + np.exp(-5.0 * (float(v) - average) / range_))
+                return float(scaled)
             case _:
                 raise ValueError(f"Unknown normalization: {cst.NORM_TYPE}")
 
@@ -632,24 +646,26 @@ def global_normalization(
                 # EEG
                 for band in bands:
                     bp = var.get("bp", {}).get(band, {})
+                    rng_avg = global_range.get(_get_range_key(metric_key, "bp", band, "avg"))
                     for ch in ("T7", "T8", "avg"):
-                        rng = global_range.get(_get_range_key(metric_key, "bp", band, ch))
+                        rng = global_range.get(_get_range_key(metric_key, "bp", band, ch)) if ch == "avg" else rng_avg
                         bp[f"{ch}_norm"] = _to01(bp.get(ch), *rng) if rng else np.nan
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
+                    rng_avg = global_range.get(_get_range_key(metric_key, "ratio", ratio, "avg"))
                     for ch in ("T7", "T8", "avg"):
-                        rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch))
+                        rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch)) if ch == "avg" else rng_avg
                         rt[f"{ch}_norm"] = _to01(rt.get(ch), *rng) if rng else np.nan
 
-                # PM -> scaled (Normalizzazione su raw_var) e normalizzazione diretta su emo_scaled
+                # PM -> raw_norm (Normalizzazione su raw_var) e normalizzazione diretta su scaled
                 pm_pack = epoch.get("pm", {})
                 if isinstance(pm_pack, dict):
                     for pm_name, pm_vals in pm_pack.items():
                         rng = global_range.get(("pm", pm_name))
-                        pm_vals["scaled"] = _to01(pm_vals.get("raw_var"), *rng) if rng else np.nan
+                        pm_vals["raw_norm"] = _to01(pm_vals.get("raw_var"), *rng) if rng else np.nan
 
-                        rng_emo = global_range.get(("pm_emo", pm_name))
-                        pm_vals["emo_scaled"] = _to01(pm_vals.get("emo_scaled"), *rng_emo) if rng_emo else np.nan
+                        rng_scaled = global_range.get(("pm_scaled", pm_name))
+                        pm_vals["scaled"] = _to01(pm_vals.get("scaled"), *rng_scaled) if rng_scaled else np.nan
 
     return all_task_metrics, global_range
 
@@ -695,6 +711,11 @@ def normalize_baseline_reference(
                 if bound < 1e-12:
                     return 0.5
                 return float(np.clip((float(v) + bound) / (2 * bound), 0.0, 1.0))
+            case "exp":
+                average = (vmax + vmin) / 2.0
+                range_  = vmax - vmin
+                scaled  = 1.0 / (1 + np.exp(-5.0 * (float(v) - average) / range_))
+                return float(scaled)
             case _:
                 raise ValueError(f"Unknown normalization: {cst.NORM_TYPE}")
 
@@ -710,14 +731,14 @@ def normalize_baseline_reference(
         out["bp"].setdefault(metric_key, {})
         for band in bands:
             out["bp"][metric_key].setdefault(band, {})
+            rng_avg = global_range_eeg.get(_get_range_key(metric_key, "bp", band, "avg"))
             for ch in ("T7", "T8", "avg"):
                 rng_key = _get_range_key(metric_key, "bp", band, ch)
-                rng = global_range_eeg.get(rng_key)
+                rng = global_range_eeg.get(rng_key) if ch == "avg" else rng_avg
 
                 stats = baseline_bp_stats.get(ch, {}).get(band)
                 raw_bl = stats.get(bl_center_key, 0.0) if isinstance(stats, dict) else 0.0
 
-                # EEG usa variazioni, quindi baseline_var = 0.0
                 baseline_norm = _to01(0.0, *rng) if rng else np.nan
 
                 out["bp"][metric_key][band][ch] = {
@@ -730,8 +751,9 @@ def normalize_baseline_reference(
         out["ratio"].setdefault(metric_key, {})
         for ratio in ratios:
             out["ratio"][metric_key].setdefault(ratio, {})
+            rng_avg = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, "avg"))
             for ch in ("T7", "T8", "avg"):
-                rng = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, ch))
+                rng = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, ch)) if ch == "avg" else rng_avg
 
                 stats = baseline_ratio_stats.get(ch, {}).get(ratio)
                 raw_bl = stats.get(bl_center_key, 0.0) if isinstance(stats, dict) else 0.0
@@ -807,8 +829,7 @@ def save_processed_global(save_path, name_task, t_metrics):
                     if not isinstance(pm_vals, dict):
                         continue
                     entry = {}
-                    # Vogliamo salvare le variazioni percentuali processate (raw_var)
-                    for f in ('raw', 'raw_var'):
+                    for f in ('raw_var',):
                         if f in pm_vals:
                             entry[f] = pm_vals[f]
                     if entry:
@@ -870,7 +891,7 @@ def save_norm_global(save_path, name_task, t_metrics):
                     if not isinstance(pm_vals, dict):
                         continue
                     entry = {}
-                    for f in ('emo_scaled', 'scaled'):
+                    for f in ('scaled', 'raw_norm'):
                         if f in pm_vals:
                             entry[f] = pm_vals[f]
                     if entry:

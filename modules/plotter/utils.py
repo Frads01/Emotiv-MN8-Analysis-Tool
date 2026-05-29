@@ -138,13 +138,14 @@ def add_plot_tooltips(lines, unit='', t_global_start=None):
     return cursor
 
 
-def _extend_step(x, y):
+def _extend_step(x, y, dt=None):
     """Estensione intervallo finale per ax.step."""
     x = np.asarray(x)
     y = np.asarray(y)
     if len(x) < 2:
         return x, y
-    dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
+    if dt is None:
+        dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
 def clip_data_series(series_data, target_type):

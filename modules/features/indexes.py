@@ -2,9 +2,9 @@ from . import *
 from .bandpowers import Bandpower
 
 ALPHA_W = {
-    'tli': getattr(cst, 'ALPHA_WEIGHTS[tli]', 1.0),
-    'ei':  getattr(cst, 'ALPHA_WEIGHTS[ei]', 1.0),
-    'bar': getattr(cst, 'ALPHA_WEIGHTS[bar]', 1.0)
+    'tli': cst.ALPHA_WEIGHTS.get('tli', 1.0),
+    'ei':  cst.ALPHA_WEIGHTS.get('ei', 1.0),
+    'bar': cst.ALPHA_WEIGHTS.get('bar', 1.0)
 }
 
 
@@ -43,11 +43,14 @@ class Indexes:
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
 
-        tli_t7 = t7_theta / (t7_alpha * ALPHA_W['tli'])
-        tli_t8 = t8_theta / (t8_alpha * ALPHA_W['tli'])
+        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t7_alpha])
+        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t8_alpha])
+
+        tli_t7 = t7_theta / t7_alpha
+        tli_t8 = t8_theta / t8_alpha
 
         if cst.USE_BAND_AVG:
-            tli_avg = float(np.mean([t7_theta, t8_theta])) / (float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['tli']))
+            tli_avg = float(np.mean([t7_theta, t8_theta])) / float(np.mean([t7_alpha, t8_alpha]))
         else:
             tli_avg = (tli_t7 + tli_t8) / 2
 
@@ -59,13 +62,16 @@ class Indexes:
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH, t8_betaH = self._get_bandpowers(bp_dict, 'betaH')
 
-        ei_t7 = t7_betaH / ((t7_alpha * ALPHA_W['ei']) + t7_theta)
-        ei_t8 = t8_betaH / ((t8_alpha * ALPHA_W['ei']) + t8_theta)
+        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [0, t7_alpha])
+        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [0, t8_alpha])
+
+        ei_t7 = t7_betaH / (t7_alpha + t7_theta)
+        ei_t8 = t8_betaH / (t8_alpha + t8_theta)
 
         if cst.USE_BAND_AVG:
             ei_avg = (
                 float(np.mean([t7_betaH, t8_betaH]))
-                / (float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['ei'])  + float(np.mean([t7_theta, t8_theta])))
+                / float(np.mean([t7_alpha, t8_alpha])  + float(np.mean([t7_theta, t8_theta])))
             )
         else:
             ei_avg = (ei_t7 + ei_t8) / 2
@@ -77,11 +83,14 @@ class Indexes:
         t7_alpha,  t8_alpha  = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH,  t8_betaH  = self._get_bandpowers(bp_dict, 'betaH')
 
-        bar_t7 = t7_betaH / (t7_alpha * ALPHA_W['bar'])
-        bar_t8 = t8_betaH / (t8_alpha * ALPHA_W['bar'])
+        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t7_alpha])
+        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t8_alpha])
+
+        bar_t7 = t7_betaH / t7_alpha
+        bar_t8 = t8_betaH / t8_alpha
 
         if cst.USE_BAND_AVG:
-            bar_avg = float(np.mean([t7_betaH, t8_betaH])) / float(np.mean([t7_alpha, t8_alpha]) * ALPHA_W['bar'])
+            bar_avg = float(np.mean([t7_betaH, t8_betaH])) / float(np.mean([t7_alpha, t8_alpha]))
         else:
             bar_avg = (bar_t7 + bar_t8) / 2
 
