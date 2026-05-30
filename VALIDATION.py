@@ -877,16 +877,19 @@ class InteractiveCurveComparisonApp:
         self.ssa_sliders = {}
         self.cb_bg_widgets = {}
         self.show_stats_var = tk.BooleanVar(value=False)
+        self.show_baseline_var = tk.BooleanVar(value=False)
         
         self._ignore_updates = False
         self._pending_after = {}
         
         self._build_discovery_map()
         
+        self.task_tabs = {}
         for task in self.tasks_ordered:
             self._create_task_tab(task)
             
         self._create_settings_tab()
+        self._update_notebook_tabs()
         self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
 
     def _build_discovery_map(self):
@@ -920,6 +923,7 @@ class InteractiveCurveComparisonApp:
     def _create_task_tab(self, task):
         task_tab = tk.Frame(self.notebook)
         self.notebook.add(task_tab, text=task.upper())
+        self.task_tabs[task] = task_tab
         
         pw = ttk.PanedWindow(task_tab, orient='horizontal')
         pw.pack(fill='both', expand=True, padx=5, pady=5)
@@ -1260,13 +1264,16 @@ class InteractiveCurveComparisonApp:
         widget.config(state="disabled")
 
     def _on_tab_changed(self, event):
-        # Ricava il task del tab appena selezionato
-        tab_index = self.notebook.index(self.notebook.select())
-        # L'ultimo tab è SETTINGS, non ha un task associato
-        if tab_index < len(self.tasks_ordered):
-            current_task = self.tasks_ordered[tab_index]
-            # Ridisegna il plot del tab corrente in base alla selezione già attiva
-            self._schedule_update(current_task)
+        try:
+            selected_tab = self.notebook.select()
+            if not selected_tab:
+                return
+            for task, tab_frame in self.task_tabs.items():
+                if str(tab_frame) == selected_tab:
+                    self._schedule_update(task)
+                    break
+        except Exception as e:
+            print(f"[UI] Errore in _on_tab_changed: {e}")
 
     def _update_plot(self, task):
         selection = {
@@ -1579,9 +1586,28 @@ class InteractiveCurveComparisonApp:
         for task in self.tasks_ordered:
             self._schedule_update(task)
 
+    def _update_notebook_tabs(self):
+        visible_tasks = []
+        for task in self.tasks_ordered:
+            is_bl = 'baseline' in task.lower()
+            if not is_bl or self.show_baseline_var.get():
+                visible_tasks.append(task)
+        
+        current_tabs = self.notebook.tabs()
+        for tab in current_tabs:
+            self.notebook.forget(tab)
+            
+        for task in visible_tasks:
+            self.notebook.add(self.task_tabs[task], text=task.upper())
+        self.notebook.add(self.settings_tab, text="SETTINGS")
+
+    def _on_show_baseline_changed(self):
+        self._update_notebook_tabs()
+
     def _create_settings_tab(self):
-        settings_tab = tk.Frame(self.notebook)
-        self.notebook.add(settings_tab, text="SETTINGS")
+        self.settings_tab = tk.Frame(self.notebook)
+        self.notebook.add(self.settings_tab, text="SETTINGS")
+        settings_tab = self.settings_tab
         
         # Checkbox per attivare/disattivare visualizzazione statistiche
         stats_frame = tk.LabelFrame(settings_tab, text="Visualizzazione Curve & Metriche", padx=10, pady=10)
@@ -1590,6 +1616,48 @@ class InteractiveCurveComparisonApp:
         cb_stats = tk.Checkbutton(stats_frame, text="Mostra statistiche di confronto (Spearman, Pearson, DTW, RMSE)", 
                                   variable=self.show_stats_var, command=self._on_show_stats_changed)
         cb_stats.pack(anchor='w')
+        
+        cb_baseline = tk.Checkbutton(stats_frame, text="Mostra scheda Baseline", 
+                                     variable=self.show_baseline_var, command=self._on_show_baseline_changed)
+        cb_baseline.pack(anchor='w')
+
+        # Box per le costanti in evidenza
+        highlight_frame = tk.LabelFrame(settings_tab, text="Parametri Chiave in Evidenza", padx=10, pady=10, fg="darkblue", font=("Arial", 10, "bold"))
+        highlight_frame.pack(fill='x', padx=10, pady=5)
+        
+        hl_text = ""
+        hl_text += f"NORM_TYPE             : {cst.NORM_TYPE}\n"
+        hl_text += f"USE_LOG_FOR_VARIATION : {cst.USE_LOG_FOR_VARIATION}\n"
+        
+        smooth_info = f"{cst.SMOOTH_TYPE}"
+        if cst.SMOOTH_DATA:
+            if cst.SMOOTH_TYPE == "filter":
+                smooth_info += f" (Enabled, Mode: {cst.FILTER_TYPE}, Window: {cst.FILTER_WINLEN_SEC}s)"
+            elif cst.SMOOTH_TYPE == "ssa":
+                smooth_info += f" (Enabled, SSA Degree: {cst.SSA_DEGREE})"
+            else:
+                smooth_info += " (Enabled)"
+        else:
+            smooth_info += " (Disabled)"
+        hl_text += f"SMOOTH_TYPE           : {smooth_info}\n"
+        
+        hl_text += f"ALPHA_WEIGHTS         : {cst.ALPHA_WEIGHTS}\n"
+        
+        winsor_info = f"{cst.WINSORIZE}"
+        if cst.WINSORIZE:
+            winsor_info += f" (Lower Q: {cst.WINSOR_LOWER_Q}, Upper Q: {cst.WINSOR_UPPER_Q})"
+        hl_text += f"WINSORIZE             : {winsor_info}\n"
+        hl_text += f"USE_BAND_AVG          : {cst.USE_BAND_AVG}\n"
+        hl_text += f"FREQ_RANGE            : {cst.FREQ_RANGE} Hz\n"
+        hl_text += f"BANDS                 : {cst.BANDS}\n"
+        hl_text += f"EPOCH_SEC / SAMPLES   : {cst.EPOCH_SEC}s / {cst.EPOCH_SAMPLES} samples\n"
+        hl_text += f"STEP_SEC / SAMPLES    : {cst.STEP_SEC}s / {cst.STEP_SAMPLES} samples\n"
+        hl_text += f"OVERLAP_SEC / SAMPLES : {cst.OVERLAP_SEC}s / {cst.OVERLAP_SAMPLES} samples"
+        
+        hl_widget = tk.Text(highlight_frame, font=("Consolas", 10, "bold"), bg="#eef2fa", fg="#1a365d", wrap="none", height=11, relief="flat", padx=10, pady=10)
+        hl_widget.pack(fill='x')
+        hl_widget.insert("1.0", hl_text)
+        hl_widget.config(state="disabled")
         
         st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
         st_frame.pack(fill='both', expand=True, padx=10, pady=5)

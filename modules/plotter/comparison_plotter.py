@@ -767,7 +767,14 @@ class ComparisonPlotter:
             df_res = self._load_task_results(current_task_norm)
             self._plot_task_results_errors(ax, df_res, t_global_start)
 
-        ax.set_title(f"{task_name.upper()}")
+        subj_str = ""
+        if self.base_dir:
+            folder_name = os.path.basename(os.path.normpath(self.base_dir))
+            m = re.match(r"^Sub(\d+)", folder_name)
+            if m:
+                subj_str = f" - Soggetto {m.group(1)}"
+
+        ax.set_title(f"{task_name.upper()}{subj_str}")
         ax.grid(True, alpha=0.2, axis='x')
         
         h1, l1 = ax.get_legend_handles_labels()

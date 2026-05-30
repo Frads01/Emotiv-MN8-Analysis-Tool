@@ -33,7 +33,7 @@ EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 2 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
+STEP_SEC = 1 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -61,7 +61,7 @@ BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
 # Definizione delle bande di frequenza EEG (Hz)
 BANDS = {
-    'theta': (4, 8),
+    'theta': (4, 7),
     'alpha': (8, 12),
     'betaL': (12, 16),
     'betaH': (16, 25),
@@ -91,7 +91,7 @@ RATIOS = {
 }
 
 ALPHA_WEIGHTS = {
-    'tli': 0.7,
+    'tli': 0.6,
     'bar': 0.7,
     'ei':  0.7
 }
@@ -177,7 +177,7 @@ STD_LIM = 2.5
 # Usa variazione/normalizzazione logaritmica
 #   True: Normalizzazione logaritmica
 #   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = False
+USE_LOG_FOR_VARIATION = True
 
 # Statistiche baseline usate globalmente nel dominio variazioni:
 # - STD mode  -> center=mean,   scale=std
@@ -212,7 +212,7 @@ CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
 WINSORIZE      = True
-WINSOR_LOWER_Q = 0.00  # Percentile inferiore (es. 0.05 = 5%)
+WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
 

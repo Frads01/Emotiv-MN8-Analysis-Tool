@@ -30,8 +30,8 @@ class Bandpower:
 
         psds, freqs = psd_array_multitaper(
             data_2d, sfreq=sfreq,
-            fmin=2.0, fmax=45.0,
-            bandwidth=1.0,
+            fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
+            bandwidth=2.0,
             adaptive=True,
             normalization="full",
             verbose=False,
