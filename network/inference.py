@@ -853,12 +853,22 @@ def save_inference_csv(results, eeg_path):
         preds = entry['preds']
         label_map = get_label_map(dataset, num_classes)
         pred_labels = [label_map.get(int(p), str(p)) for p in preds]
-        local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
-        timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
-        # start/end sono riferiti alla timeline locale del task
-        task_duration = entry['task_end_sec'] - entry['task_start_sec']
-        start_ts = local_ts
-        end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
+
+        starts_clipped = entry.get('starts_clipped')
+        ends_clipped = entry.get('ends_clipped')
+
+        if starts_clipped is not None and ends_clipped is not None:
+            start_ts = starts_clipped
+            end_ts = ends_clipped
+            timestamp_rel = np.asarray(entry.get('timestamp_sec_global'), dtype=np.float64)
+        else:
+            local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
+            timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
+            # start/end sono riferiti alla timeline locale del task
+            task_duration = entry['task_end_sec'] - entry['task_start_sec']
+            start_ts = local_ts
+            end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
+
         rec_start_unix = float(entry.get('recording_start_unix', np.nan))
         if np.isfinite(rec_start_unix):
             timestamp_unix = rec_start_unix + timestamp_rel
@@ -992,29 +1002,7 @@ def main():
         print("[ABORT] Nessun task valido per l'inferenza.")
         return
 
-    _ORIGINAL_PRINT("[DEBUG] [STEP 1] estrazione raw_tasks")
-    raw_tasks = []
-    for task in sorted(tasks, key=lambda t: t['start_sec']):
-        seg = extract_interval_segment(data, task['start_sec'], task['end_sec'], fs=FS_ORIGINAL)
-        if seg.shape[1] == 0:
-            print(
-                f"  [WARN] Task {task['task_index']} ({task['task_label']}) vuoto dopo il ritaglio. Skippato."
-            )
-            continue
-        raw_tasks.append({**task, 'segment': seg, 'n_samples': seg.shape[1]})
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] raw_tasks={len(raw_tasks)}")
 
-    if not raw_tasks:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] raw_tasks vuoto, ritorno")
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror(
-                "Dati insufficienti",
-                "Nessun segmento valido estratto dal file _intervalMarker.csv.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] Nessun segmento valido per l'inferenza.")
-        return
 
     # 3 — Selezione cartella checkpoint
     print("\n[STEP 2] Selezione cartella checkpoint …")
@@ -1045,52 +1033,32 @@ def main():
 
     print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Finestra: {WINDOW_SEC}s")
 
-    # 4 — Preprocessing su concatenazione dei soli task (esclude gli intervalli intermedi)
-    print("\n[STEP 3] Preprocessing …")
+    # 4 — Preprocessing sull'intera registrazione
+    print("\n[STEP 3] Preprocessing sull'intera registrazione …")
     _ORIGINAL_PRINT("[DEBUG] [STEP 3] inizio preprocessing")
-    concat_raw = np.concatenate([t['segment'] for t in raw_tasks], axis=1)
-    print(
-        f"  [PRE] Concatenazione task: {concat_raw.shape[1]} campioni "
-        f"({concat_raw.shape[1] / FS_ORIGINAL:.2f}s)"
-    )
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] concat_raw.shape={concat_raw.shape}")
-    print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sulla concatenazione …")
+    print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sull'intera registrazione …")
     try:
-        concat_pre = filter_signal(concat_raw)
-        concat_pre = standardize_raw_data(concat_pre)
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] filter_signal() completato, concat_pre.shape={concat_pre.shape}")
+        data_pre = filter_signal(data)
+        data_pre = standardize_raw_data(data_pre)
+        _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] filter_signal() completato, data_pre.shape={data_pre.shape}")
     except Exception as e:
         _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] ERROR in filter_signal(): {e}")
         traceback.print_exc(file=sys.__stdout__)
         return
 
-    valid_tasks = []
-    cursor = 0
-    for task in raw_tasks:
-        n = task['n_samples']
-        seg_pre = concat_pre[:, cursor:cursor + n]
-        cursor += n
+    windows_global, mask_global = sliding_window(data_pre)
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] sliding_window() completato: {len(windows_global)} finestre globali")
 
-        if seg_pre.shape[1] < WINDOW_SAMPLES:
-            print(
-                f"  [WARN] Task {task['task_index']} ({task['task_label']}) troppo corto: "
-                f"{seg_pre.shape[1] / FS_ORIGINAL:.2f}s < finestra {WINDOW_SEC:.2f}s. Skippato."
-            )
-            continue
-
-        valid_tasks.append({**task, 'segment': seg_pre})
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] valid_tasks={len(valid_tasks)}")
-
-    if not valid_tasks:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 3] valid_tasks vuoto, ritorno")
+    if len(windows_global) == 0:
+        _ORIGINAL_PRINT("[DEBUG] [STEP 3] windows_global vuoto, ritorno")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
                 "Dati insufficienti",
-                "Nessun task ha durata sufficiente per creare almeno una finestra.",
+                "Nessuna finestra disponibile dopo il preprocessing della registrazione.",
                 parent=root)
             root.destroy()
-        print("[ABORT] Tutti i task sono troppo corti per l'inferenza.")
+        print("[ABORT] Nessuna finestra disponibile per l'inferenza.")
         return
 
     # 5 — Raccolta file
@@ -1118,30 +1086,59 @@ def main():
         print("[ABORT] Nessun modello selezionato.")
         return
 
-    # 5 — Inferenza (Ensemble dei Folds), task per task
-    print(f"\n[STEP 5] Inferenza su {len(pt_sel)} reti …")
+    # 7 — Inferenza globale
+    print(f"\n[STEP 5] Inferenza globale su {len(pt_sel)} reti …")
     print(f"  Finestra: {WINDOW_SEC}s | Step: {STEP_SEC}s")
-    print(f"  Task validi: {len(valid_tasks)}\n")
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] inizio inferenza, {len(pt_sel)} reti, {len(valid_tasks)} task")
+    print(f"  Finestre globali da elaborare: {len(windows_global)}\n")
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] inizio inferenza globale, {len(pt_sel)} reti, {len(windows_global)} finestre")
+
+    # Raggruppiamo i checkpoint per (dataset, model)
+    from collections import defaultdict
+    pt_groups = defaultdict(list)
+    for p in pt_sel:
+        pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] pt_groups={dict(pt_groups)}")
+
+    global_probs_groups = {}
+    last_metas = {}
+
+    for (ds, mod), paths in pt_groups.items():
+        _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] inferenza globale {mod} ({ds.upper()}), {len(paths)} checkpoint")
+        print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
+        all_fold_probs = []
+        last_meta = {}
+        for fold_idx, ckpt_path in enumerate(paths):
+            try:
+                model, meta = load_pytorch_checkpoint(ckpt_path)
+                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] {mod} fold {fold_idx+1}/{len(paths)}: caricamento OK")
+                probs = infer_pytorch(model, windows_global, return_probs=True)
+                all_fold_probs.append(probs)
+                last_meta = meta
+            except Exception as exc:
+                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] {mod} fold {fold_idx+1}: {exc}")
+                print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
+                traceback.print_exc(file=sys.__stdout__)
+
+        if all_fold_probs:
+            avg_probs = np.mean(all_fold_probs, axis=0)
+            global_probs_groups[(ds, mod)] = avg_probs
+            last_metas[(ds, mod)] = last_meta
+
+    # 8 — Split dei risultati e clamping per ciascun task
+    print(f"\n[STEP 6] Split e Clamping per ciascuno dei {len(tasks)} task …")
+    _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] inizio split per task")
 
     results_sam40 = []
     results_stew  = []
     results_msd   = []
 
-    # Raggruppiamo i checkpoint per (dataset, model)
-    from collections import defaultdict
-    pt_groups = defaultdict(list)
-
-    for p in pt_sel:
-        pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] pt_groups={dict(pt_groups)}")
-
-    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_info):
+    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_info, starts_clipped, ends_clipped):
         num_classes = ensemble_meta['num_classes']
         label_map = get_label_map(ds_name, num_classes)
         vote = majority_vote(ensemble_preds)
-        local_ts = np.arange(len(ensemble_preds), dtype=np.float64) * STEP_SEC
-        global_ts = task_info['start_sec'] + local_ts
+        starts_arr = np.array(starts_clipped, dtype=np.float64)
+        ends_arr = np.array(ends_clipped, dtype=np.float64)
+        global_ts = task_info['start_sec'] + starts_arr
         return {
             **ensemble_meta,
             'vote': vote,
@@ -1151,73 +1148,62 @@ def main():
             'task_label': task_info['task_label'],
             'task_start_sec': task_info['start_sec'],
             'task_end_sec': task_info['end_sec'],
-            'timestamp_sec_local': local_ts,
+            'starts_clipped': starts_arr,
+            'ends_clipped': ends_arr,
+            'timestamp_sec_local': starts_arr,
             'timestamp_sec_global': global_ts,
             'recording_start_unix': rec_start_unix,
         }
 
-    for task_idx, task in enumerate(valid_tasks):
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}/{len(valid_tasks)}: {task['task_label']}")
+    for task_idx, task in enumerate(sorted(tasks, key=lambda t: t['start_sec'])):
+        task_start = task['start_sec']
+        task_end = task['end_sec']
+        task_duration = task_end - task_start
+
+        _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}/{len(tasks)}: {task['task_label']} ({task_start:.2f}s -> {task_end:.2f}s)")
         print(
             f"\n[TASK {task['task_index']}] {task['task_label']} | "
-            f"{task['start_sec']:.2f}s -> {task['end_sec']:.2f}s"
+            f"{task_start:.2f}s -> {task_end:.2f}s (durata: {task_duration:.2f}s)"
         )
 
-        task_data = task['segment']
-        windows, mask = sliding_window(task_data)
+        selected_indices = []
+        starts_clipped = []
+        ends_clipped = []
 
-        if len(windows) == 0:
-            _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}: nessuna finestra, skip")
-            print("  [WARN] Nessuna finestra disponibile dopo il preprocessing. Task skippato.")
+        for i in range(len(windows_global)):
+            w_start = i * STEP_SEC
+            w_end = w_start + WINDOW_SEC
+
+            # Se c'è sovrapposizione tra la finestra globale e il task
+            if w_end > task_start and w_start < task_end:
+                selected_indices.append(i)
+                local_start = max(w_start, task_start) - task_start
+                local_end = min(w_end, task_end) - task_start
+                starts_clipped.append(local_start)
+                ends_clipped.append(local_end)
+
+        if not selected_indices:
+            _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}: nessuna finestra sovrapposta, skip")
+            print("  [WARN] Nessuna finestra si sovrappone a questo task. Skippato.")
             continue
 
-        print(f"  [INFO] Finestre task: {len(windows)}")
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}: {len(windows)} finestre")
+        print(f"  [INFO] Finestre associate (clippate): {len(selected_indices)}")
+        _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}: {len(selected_indices)} finestre associate")
 
-        # — Processamento Reti Neurali —
-        for (ds, mod), paths in pt_groups.items():
-            _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}: processamento {mod} ({ds.upper()}), {len(paths)} checkpoint")
-            print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
-            all_fold_probs = []
-            last_meta = {}
-            for fold_idx, ckpt_path in enumerate(paths):
-                try:
-                    model, meta = load_pytorch_checkpoint(ckpt_path)
-                    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod} fold {fold_idx+1}/{len(paths)}: caricamento OK")
-                    
-                    # mean = meta.get('train_mean')
-                    # std = meta.get('train_std')
-                    # windows_norm = windows.copy()
-                    # if mean is not None and std is not None:
-                    #     std_safe = np.where(std < 1e-8, 1.0, std)
-                    #     windows_norm = (windows_norm - mean) / std_safe
-                    # probs = infer_pytorch(model, windows_norm, return_probs=True)
+        for (ds, mod), avg_probs in global_probs_groups.items():
+            task_probs = avg_probs[selected_indices]
+            ensemble_preds = np.argmax(task_probs, axis=1)
 
-                    probs = infer_pytorch(model, windows, return_probs=True)
-                    all_fold_probs.append(probs)
-                    last_meta = meta
-                except Exception as exc:
-                    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod} fold {fold_idx+1}: {exc}")
-                    print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
-                    traceback.print_exc(file=sys.__stdout__)
+            ensemble_meta = last_metas[(ds, mod)].copy()
+            print_result(ensemble_meta, ensemble_preds)
 
-            if all_fold_probs:
-                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod}: ensemble di {len(all_fold_probs)} fold")
-                avg_probs = np.mean(all_fold_probs, axis=0)
-                ensemble_preds = np.argmax(avg_probs, axis=1)
-
-                ensemble_meta = last_meta.copy()
-                print_result(ensemble_meta, ensemble_preds)
-
-                entry = build_entry(ensemble_meta, ds, ensemble_preds, task)
-                if ds == 'sam40':
-                    results_sam40.append(entry)
-                elif ds == 'stew':
-                    results_stew.append(entry)
-                elif ds == 'msd':
-                    results_msd.append(entry)
-            else:
-                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] task {task_idx+1}, {mod}: nessun fold caricato")
+            entry = build_entry(ensemble_meta, ds, ensemble_preds, task, starts_clipped, ends_clipped)
+            if ds == 'sam40':
+                results_sam40.append(entry)
+            elif ds == 'stew':
+                results_stew.append(entry)
+            elif ds == 'msd':
+                results_msd.append(entry)
 
     # 8 — Riepilogo finale
     _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] riepilogo finale, sam40={len(results_sam40)}, stew={len(results_stew)}, msd={len(results_msd)}")

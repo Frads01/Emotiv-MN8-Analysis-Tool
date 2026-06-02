@@ -91,7 +91,7 @@ RATIOS = {
 }
 
 ALPHA_WEIGHTS = {
-    'tli': 0.6,
+    'tli': 0.2,
     'ei':  1,
     'bar': 0.0
 }
