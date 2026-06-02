@@ -185,8 +185,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         dst_timestamps = [float(epoch.get('start_timestamp', np.nan)) for epoch in metric_data]
 
         raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
-        # Anticipa la serie di 5 secondi aggiungendo 5 secondi all'intervallo delle metriche scaled
-        dst_timestamps_scaled = [t + 3.5 for t in dst_timestamps]
+        dst_timestamps_scaled = [t + 4 for t in dst_timestamps]
         scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps_scaled)
 
         bl_center_key = cst.BASELINE_CENTER_STAT
@@ -347,7 +346,7 @@ def global_winsorization(
     I limiti (percentili) vengono calcolati su un pool globale per banda/ratio,
     coerentemente con la logica di pooling della normalizzazione.
     """
-    if not getattr(cst, "WINSORIZE", False) or cst.GET_LOG_POWER:
+    if not getattr(cst, "WINSORIZE", False) or cst.GET_LOG_POWER or getattr(cst, "WINSOR_ON_BANDS", True):
         return all_task_metrics
 
     from collections import defaultdict

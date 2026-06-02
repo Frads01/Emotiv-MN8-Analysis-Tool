@@ -123,7 +123,7 @@ class ComparisonPlotter:
 
         for i, part in enumerate(parts):
             if part.lower() == 'records':
-                parts[i] = 'results'
+                parts[i] = 'RESULTS'
                 mapped_tail = os.path.join(*parts) if parts else ''
                 if has_root:
                     mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
@@ -143,7 +143,7 @@ class ComparisonPlotter:
 
         for i, part in enumerate(parts):
             if part.lower() == 'results':
-                parts[i] = 'records'
+                parts[i] = 'RECORDS'
                 mapped_tail = os.path.join(*parts) if parts else ''
                 if has_root:
                     mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
@@ -355,7 +355,7 @@ class ComparisonPlotter:
                 return y
         return y
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2):
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
         Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
@@ -513,7 +513,7 @@ class ComparisonPlotter:
                             lines_for_tooltips.append(line)
                             all_x.append(x_vals); plotted += 1
                             
-                            if bl_val is not None:
+                            if show_baseline and bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle='--', linewidth=0.8, alpha=0.6)
 
             # EEG Bands
@@ -545,7 +545,7 @@ class ComparisonPlotter:
                             lines_for_tooltips.append(line)
                             all_x.append(x_vals); plotted += 1
                             
-                            if bl_val is not None:
+                            if show_baseline and bl_val is not None:
                                 ax.axhline(bl_val, color=line.get_color(), linestyle=':', linewidth=0.8, alpha=0.6)
 
             # Emotiv PM
@@ -580,7 +580,7 @@ class ComparisonPlotter:
                         if show_original_bg and trend_method and trend_method != "Originale":
                             ax_secondary.plot(x_vals, pm_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
 
-                        if bl_val is not None:
+                        if show_baseline and bl_val is not None:
                             ax_secondary.axhline(bl_val, color=pm_color, linestyle=':', linewidth=0.8, alpha=0.6)
 
                         lines_for_tooltips.append(line)

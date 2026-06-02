@@ -49,6 +49,14 @@ Nota su Spearman vs Pearson:
 
 import sys
 import os
+
+# Limit OpenBLAS and OMP thread pools to prevent memory/thread exhaustion errors
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+
 import json
 import glob
 import re
@@ -195,9 +203,10 @@ def _normalize_token(value):
 
 
 def _resolve_results_root_dir(base_dir):
-    if 'RESULTS' in os.path.normpath(base_dir).lower().split(os.sep):
+    norm_base = os.path.normpath(base_dir)
+    if 'results' in norm_base.lower().split(os.sep):
         return base_dir
-    mapped = base_dir.replace('RECORDS', 'RESULTS')
+    mapped = base_dir.replace('RECORDS', 'RESULTS').replace('records', 'RESULTS').replace('Results', 'RESULTS')
     if not os.path.isdir(mapped):
         os.makedirs(mapped, exist_ok=True)
     return mapped if mapped else base_dir
@@ -878,6 +887,7 @@ class InteractiveCurveComparisonApp:
         self.cb_bg_widgets = {}
         self.show_stats_var = tk.BooleanVar(value=False)
         self.show_baseline_var = tk.BooleanVar(value=False)
+        self.show_baseline_vars = {}
         
         self._ignore_updates = False
         self._pending_after = {}
@@ -1031,6 +1041,11 @@ class InteractiveCurveComparisonApp:
                                command=lambda t=task: self._on_show_original_bg_changed(t))
         cb_bg.pack(side='left', padx=(15, 5))
         self.cb_bg_widgets[task] = cb_bg
+
+        show_bl_var = tk.BooleanVar(value=True)
+        self.show_baseline_vars[task] = show_bl_var
+        tk.Checkbutton(ctrl_frame, text="Mostra baseline", variable=show_bl_var, font=("Arial", 9),
+                       command=lambda t=task: self._on_show_baseline_changed(t)).pack(side='left', padx=(10, 5))
 
         # Slider per N_COMPONENTS SSA (nascosto di default)
         ssa_var = tk.IntVar(value=2)
@@ -1256,6 +1271,13 @@ class InteractiveCurveComparisonApp:
                 self.show_original_bg_vars[t].set(new_val)
         self._schedule_update(task)
 
+    def _on_show_baseline_changed(self, task):
+        new_val = self.show_baseline_vars[task].get()
+        for t in self.tasks_ordered:
+            if t in self.show_baseline_vars:
+                self.show_baseline_vars[t].set(new_val)
+        self._schedule_update(task)
+
     def _set_metrics_text(self, task, text):
         widget = self.metrics_label_map[task]
         widget.config(state="normal")
@@ -1323,6 +1345,7 @@ class InteractiveCurveComparisonApp:
                 trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
                 show_bg = self.show_original_bg_vars[task].get() if task in self.show_original_bg_vars else False
                 ssa_comps = self.ssa_components_vars[task].get() if task in self.ssa_components_vars else 2
+                show_bl = self.show_baseline_vars[task].get() if task in self.show_baseline_vars else True
                 self.cursors_map[task] = self.plotter.plot_curve_comparison(
                     eeg_norm_global_files=eeg_files,
                     network_path=network_paths,
@@ -1331,7 +1354,8 @@ class InteractiveCurveComparisonApp:
                     embedded_fig=fig,
                     trend_method=trend_meth,
                     show_original_bg=show_bg,
-                    ssa_components=ssa_comps
+                    ssa_components=ssa_comps,
+                    show_baseline=show_bl
                 )
             except Exception as e:
                 print(f"[UI] Errore nel plot: {e}")
@@ -1601,7 +1625,7 @@ class InteractiveCurveComparisonApp:
             self.notebook.add(self.task_tabs[task], text=task.upper())
         self.notebook.add(self.settings_tab, text="SETTINGS")
 
-    def _on_show_baseline_changed(self):
+    def _on_show_baseline_tab_changed(self):
         self._update_notebook_tabs()
 
     def _create_settings_tab(self):
@@ -1618,7 +1642,7 @@ class InteractiveCurveComparisonApp:
         cb_stats.pack(anchor='w')
         
         cb_baseline = tk.Checkbutton(stats_frame, text="Mostra scheda Baseline", 
-                                     variable=self.show_baseline_var, command=self._on_show_baseline_changed)
+                                     variable=self.show_baseline_var, command=self._on_show_baseline_tab_changed)
         cb_baseline.pack(anchor='w')
 
         # Box per le costanti in evidenza
@@ -1646,6 +1670,10 @@ class InteractiveCurveComparisonApp:
         winsor_info = f"{cst.WINSORIZE}"
         if cst.WINSORIZE:
             winsor_info += f" (Lower Q: {cst.WINSOR_LOWER_Q}, Upper Q: {cst.WINSOR_UPPER_Q})"
+            if getattr(cst, "WINSOR_ON_BANDS", True):
+                winsor_info += " [ON BANDS]"
+            else:
+                winsor_info += " [ON VARIATIONS]"
         hl_text += f"WINSORIZE             : {winsor_info}\n"
         hl_text += f"USE_BAND_AVG          : {cst.USE_BAND_AVG}\n"
         hl_text += f"FREQ_RANGE            : {cst.FREQ_RANGE} Hz\n"
@@ -1654,14 +1682,14 @@ class InteractiveCurveComparisonApp:
         hl_text += f"STEP_SEC / SAMPLES    : {cst.STEP_SEC}s / {cst.STEP_SAMPLES} samples\n"
         hl_text += f"OVERLAP_SEC / SAMPLES : {cst.OVERLAP_SEC}s / {cst.OVERLAP_SAMPLES} samples"
         
-        hl_widget = tk.Text(highlight_frame, font=("Consolas", 10, "bold"), bg="#eef2fa", fg="#1a365d", wrap="none", height=11, relief="flat", padx=10, pady=10)
+        hl_widget = tk.Text(highlight_frame, font=("Consolas", 10, "bold"), bg="#eef2fa", fg="#1a365d", wrap="none", height=12, relief="flat", padx=10, pady=10)
         hl_widget.pack(fill='x')
         hl_widget.insert("1.0", hl_text)
         hl_widget.config(state="disabled")
         
         st_frame = tk.LabelFrame(settings_tab, text="Configurazione Corrente (CONSTANTS.py)", padx=10, pady=10)
         st_frame.pack(fill='both', expand=True, padx=10, pady=5)
-
+ 
         groups = {
             "ACQUISITION & CHANNELS": {
                 "Sampling Freq": f"{cst.SAMPLING_FREQ_HZ} Hz",
@@ -1686,6 +1714,7 @@ class InteractiveCurveComparisonApp:
                 "Relative Power":   cst.GET_RELATIVE_POWER,
                 "Winsorize":        cst.WINSORIZE,
                 "Winsor Limits":    f"[{cst.WINSOR_LOWER_Q}, {cst.WINSOR_UPPER_Q}]" if cst.WINSORIZE else "OFF",
+                "Winsor On Bands":  getattr(cst, "WINSOR_ON_BANDS", True),
             },
             "SMOOTHING": {
                 "Enabled": cst.SMOOTH_DATA,
@@ -2117,6 +2146,104 @@ def run_global_aggregate_stats(base_dir):
     print(f"  [OK] Statistiche globali salvate in {global_out_dir}")
 
 
+def run_batch_desktop_plots():
+    import os
+    import re
+    import matplotlib.pyplot as plt
+    from modules import CONSTANTS as cst
+    from modules.plotter.comparison_plotter import ComparisonPlotter
+    
+    records_dir = os.path.join(os.getcwd(), "RECORDS")
+    if not os.path.isdir(records_dir):
+        print("[VALIDATION] Cartella RECORDS non trovata.")
+        return
+        
+    valid_name = re.compile(r"^Sub\d+")
+    records = sorted(
+        os.path.join(records_dir, d)
+        for d in os.listdir(records_dir)
+        if os.path.isdir(os.path.join(records_dir, d)) and valid_name.match(d)
+    )
+    
+    if not records:
+        print("[VALIDATION] Nessun soggetto trovato in RECORDS.")
+        return
+        
+    desktop_dir = os.path.join(os.environ['USERPROFILE'], 'Desktop', 'plots')
+    os.makedirs(desktop_dir, exist_ok=True)
+    print(f"\n[VALIDATION] Avvio generazione batch grafici sul Desktop: {desktop_dir}")
+    
+    w_alpha_tli = cst.ALPHA_WEIGHTS.get('tli', 1)
+    w_alpha_ei = cst.ALPHA_WEIGHTS.get('ei', 1)
+    w_alpha_bar = cst.ALPHA_WEIGHTS.get('bar', 1)
+    
+    # Configure custom selections to pass to the available plot_curve_comparison function
+    selections = {
+        "comb1_theta_tli_stew": {
+            'tli': {'network': True, 'bands': ['band.theta.avg'], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
+            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+        },
+        "comb2_betaL_betaH_beta_stress": {
+            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'bar': {'network': False, 'bands': ['band.betaH.avg', 'band.beta.avg'], 'ratios': [], 'pm_fields': ['pm.stress.scaled']},
+            'ei': {'network': False, 'bands': ['band.betaL.avg'], 'ratios': [], 'pm_fields': []},
+        },
+        "comb3_ei_btr_attention": {
+            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
+            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg', 'ratio.btr.avg'], 'pm_fields': ['pm.attention.scaled']},
+        }
+    }
+    
+    plt.style.use('default')
+    
+    for rec in records:
+        subject = os.path.basename(rec)
+        m = re.match(r"^(Sub\d+)", subject)
+        subj_clean = m.group(1) if m else subject
+        print(f"  Generazione per il soggetto: {subject}...")
+        
+        plotter = ComparisonPlotter(base_dir=rec, reset_dir=False)
+        results_session, task_payloads = _collect_task_plot_payloads(rec)
+        if not task_payloads:
+            continue
+            
+        for task, eeg_files, network_paths in task_payloads:
+            task_dir = os.path.join(desktop_dir, subj_clean, task)
+            os.makedirs(task_dir, exist_ok=True)
+            
+            for comb_name, sel in selections.items():
+                if "comb1" in comb_name:
+                    alpha_w = w_alpha_tli
+                elif "comb3" in comb_name:
+                    alpha_w = w_alpha_ei
+                else:
+                    alpha_w = w_alpha_bar
+
+                fig, ax = plt.subplots(figsize=(10, 5.5))
+                
+                # Use the available plot_curve_comparison method
+                plotter.plot_curve_comparison(
+                    eeg_norm_global_files=eeg_files,
+                    network_path=network_paths,
+                    selected_series=sel,
+                    embedded_ax=ax,
+                    embedded_fig=fig
+                )
+                
+                # Override title with explanatory details
+                ax.set_title(f"Soggetto: {subject} | Task: {task.upper()} | Combinazione: {comb_name.upper()}\nPeso Alpha TLI: {w_alpha_tli} | Peso Alpha EI: {w_alpha_ei}", color='black', pad=12)
+                
+                # Save fig
+                out_name = f"{subject}_{task}_A{alpha_w}_{comb_name}_wTLI_{w_alpha_tli}_wEI_{w_alpha_ei}.png"
+                fig.savefig(os.path.join(task_dir, out_name), dpi=150, bbox_inches='tight')
+                plt.close(fig)
+                
+    print("[VALIDATION] Generazione batch completata con successo.\n")
+
+
+
 # =============================================================================
 # MAIN
 # =============================================================================
@@ -2129,7 +2256,13 @@ def main():
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument("--save-plots", action="store_true", help="Salva i grafici di validazione personalizzati sul Desktop ed esce")
     args = parser.parse_args()
+
+    if args.save_plots:
+        run_batch_desktop_plots()
+        return
+
 
     print("=" * 60)
     print("  ANALISI STATISTICA E VALIDAZIONE")
@@ -2146,6 +2279,7 @@ def main():
             print("  2 -- Confronto validazione (Emotiv Scaled/Raw + Reti Neurali)")
             print("  3 -- Visualizza curve di confronto")
             print("  4 -- Calcola statistiche aggregate e plot su TUTTE le sessioni")
+            print("  5 -- Salva grafici validazione personalizzati sul Desktop (plots)")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -2159,8 +2293,14 @@ def main():
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3', '4'):
+        if scelta not in ('1', '2', '3', '4', '5'):
             print("Scelta non valida."); continue
+
+        if scelta == '5':
+            run_batch_desktop_plots()
+            if args.non_interactive:
+                break
+            continue
 
         # SELEZIONE CARTELLA DOPO LA MODALITA
         base_dir = args.base_dir

@@ -162,15 +162,11 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
     return complete_data
 
 
-def calculate_task_data(epochs, info, pm_row_ctx=None):
+def calculate_bp_only(epochs, info, pm_row_ctx=None):
     """
-    Calcola bandpower e ratio per tutte le epoche.
-
-    Returns:
-        bp, bp_stats, ratio, ratio_stats
+    Calcola solo il bandpower per tutte le epoche.
     """
-    bp, ratio = [], []
-
+    bp = []
     if pm_row_ctx is None and isinstance(info, dict):
         pm_row_ctx = info.get('pm_row_ctx')
 
@@ -237,12 +233,9 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
                              f"[{t_start:.3f}, {t_end:.3f}]")
 
         t_start_global = t_start - float(info['tmin'])
-        step = int(round(cst.SAMPLING_FREQ_HZ/cst.EMOTIVE_BANDS_SFREQ_HZ))  # = 16
+        step = int(round(cst.SAMPLING_FREQ_HZ/cst.EMOTIV_BANDS_SFREQ_HZ))  # = 16
         ts_seg = ts_seg[::step]
         pow_seg = {k: v[::step] for k, v in pow_seg.items()}
-
-        idx_calc = Indexes()
-        _warned_beta = [False]
 
         for epoch_idx, sample_idx in enumerate(range(len(ts_seg))):
             t_abs = float(ts_seg[sample_idx])
@@ -264,32 +257,10 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
 
             bp.append({**meta, 'bandpower': bp_all_data})
 
-            _bp_for_ratios = {
-                b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
-                for b in BANDS_EMOTIV
-            }
-            ratio.append({**meta, 'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)})
-
-        # Statistiche BP (solo bande Emotiv disponibili)
-        bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
-        for ch in ['T7', 'T8', 'avg']:
-            for b in BANDS_EMOTIV:
-                bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
-
-        # Statistiche Ratio (solo ratio calcolati, btr escluso)
-        ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
-        available_ratios = list(ratio[0]['ratios'].keys()) if ratio else []
-        for ch in ['T7', 'T8', 'avg']:
-            for r in available_ratios:
-                vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
-                ratio_stats[ch][r] = _get_stats(vals) if vals else None
-
-        return bp, bp_stats, ratio, ratio_stats
+        return bp
 
     events = epochs.events
     sfreq  = epochs.info['sfreq']
-
-    idx_calc = Indexes()
 
     for i, epoch in enumerate(epochs):
         event_time_sec = events[i, 0] / sfreq
@@ -312,19 +283,73 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
         # Squeeze epoch data (n_channels, n_times)
         data_2d = epoch.squeeze(0) if epoch.ndim == 3 else epoch
 
-        # Calcolo Bandpower (assoluta/relativa)
-        # bp_all_data = { 'T7': { band: float, [band+'_rel': float] }, 'T8': { ... } }
-        # Include potenza relativa se GET_RELATIVE_POWER è True
         bp_all_data = Bandpower().calculate_task_bandpowers(data_2d, sfreq)
 
-        # Formato output pubblico: salva tutti i dati calcolati
         bp.append({
             **meta,
             'bandpower': bp_all_data
         })
 
+    # Interpolazione epoche mancanti
+    if cst.INTERPOLATE_MISSING_EPOCHS:
+        bp = _interpolate_missing_epochs(bp, 'bandpower', pm_row_ctx)
+
+    return bp
+
+
+def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
+    """
+    Calcola ratios e statistiche partendo dai dati bandpower (bp) forniti.
+    """
+    if not bp:
+        return {}, [], {}
+
+    ratio = []
+    idx_calc = Indexes()
+
+    if pm_row_ctx is None and isinstance(info, dict):
+        pm_row_ctx = info.get('pm_row_ctx')
+
+    if cst.USE_EMOTIV_BANDS:
+        POW_BAND_MAP = {
+            'theta': 'POW.{ch}.Theta',
+            'alpha': 'POW.{ch}.Alpha',
+            'betaL': 'POW.{ch}.BetaL',
+            'betaH': 'POW.{ch}.BetaH',
+        }
+        BANDS_EMOTIV = list(POW_BAND_MAP.keys())
+
+        for epoch in bp:
+            meta = {k: v for k, v in epoch.items() if k != 'bandpower'}
+            bp_all_data = epoch['bandpower']
+
+            _bp_for_ratios = {
+                b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
+                for b in BANDS_EMOTIV
+            }
+            ratio.append({**meta, 'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)})
+
+        # Statistiche BP (solo bande Emotiv disponibili)
+        bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+        for ch in ['T7', 'T8', 'avg']:
+            for b in BANDS_EMOTIV:
+                bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
+
+        # Statistiche Ratio (solo ratio calcolati, btr escluso)
+        ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+        available_ratios = list(ratio[0]['ratios'].keys()) if ratio else []
+        for ch in ['T7', 'T8', 'avg']:
+            for r in available_ratios:
+                vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
+                ratio_stats[ch][r] = _get_stats(vals) if vals else None
+
+        return bp_stats, ratio, ratio_stats
+
+    for epoch in bp:
+        meta = {k: v for k, v in epoch.items() if k != 'bandpower'}
+        bp_all_data = epoch['bandpower']
+
         # Calcolo Ratios basato su bande assolute
-        # Crea un dict filtrato con solo le bande base per i calcoli dei ratios
         _bp_for_ratios = {
             b: {'T7': bp_all_data['T7'][b], 'T8': bp_all_data['T8'][b]}
             for b in cst.BANDS
@@ -335,10 +360,9 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
             'ratios': idx_calc.calculate_task_ratios(_bp_for_ratios)
         })
 
-    # Interpolazione epoche mancanti
+    # Interpolazione epoche mancanti per i ratio
     if cst.INTERPOLATE_MISSING_EPOCHS:
-        bp      = _interpolate_missing_epochs(bp,      'bandpower', pm_row_ctx)
-        ratio   = _interpolate_missing_epochs(ratio,   'ratios', pm_row_ctx)
+        ratio = _interpolate_missing_epochs(ratio, 'ratios', pm_row_ctx)
 
     # ---- Statistiche BP ----
     bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
@@ -361,7 +385,76 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
             vals = [e['ratios'][r][ch] for e in ratio if e['ratios'][r][ch] is not None]
             ratio_stats[ch][r] = _get_stats(vals) if vals else None
 
+    return bp_stats, ratio, ratio_stats
+
+
+def calculate_task_data(epochs, info, pm_row_ctx=None):
+    """
+    Calcola bandpower e ratio per tutte le epoche (wrapper retrocompatibile).
+    """
+    bp = calculate_bp_only(epochs, info, pm_row_ctx)
+    bp_stats, ratio, ratio_stats = calculate_ratios_and_stats(bp, info, pm_row_ctx)
     return bp, bp_stats, ratio, ratio_stats
+
+
+def global_winsorize_bands(all_bp: dict):
+    """
+    Applica la winsorizzazione globale ai valori di bandpower grezzi (bp).
+    I limiti (percentili) vengono calcolati su un pool globale per banda e canale.
+    La winsorizzazione viene applicata SOLO a T7 e T8. Successivamente, la chiave 'avg'
+    viene ricalcolata come media di T7 e T8 per consistenza.
+    all_bp è un dict: { task_name: list_of_bp_epochs }
+    """
+    if not getattr(cst, "WINSORIZE", False):
+        return all_bp
+
+    import numpy as np
+    from collections import defaultdict
+    pool = defaultdict(list)
+
+    def _valid(v):
+        return v is not None and not np.isnan(v)
+
+    # 1. Raccolta dati nel pool globale (SOLO T7 e T8, non avg)
+    for task_name, bp_epochs in all_bp.items():
+        for epoch in bp_epochs:
+            bp_all_data = epoch.get('bandpower', {})
+            for ch in ('T7', 'T8'):
+                ch_data = bp_all_data.get(ch, {})
+                for band, val in ch_data.items():
+                    if _valid(val):
+                        pool[(band, ch)].append(val)
+
+    # 2. Calcolo percentili
+    lq, uq = cst.WINSOR_LOWER_Q * 100, cst.WINSOR_UPPER_Q * 100
+    limits = {k: np.percentile(v, [lq, uq]) for k, v in pool.items() if v}
+
+    # 3. Applicazione clipping su T7 e T8 e ricalcolo di avg
+    for task_name, bp_epochs in all_bp.items():
+        for epoch in bp_epochs:
+            bp_all_data = epoch.get('bandpower', {})
+            for ch in ('T7', 'T8'):
+                ch_data = bp_all_data.get(ch, {})
+                for band, val in ch_data.items():
+                    lim = limits.get((band, ch))
+                    if lim is not None and _valid(val):
+                        ch_data[band] = float(np.clip(val, lim[0], lim[1]))
+            
+            # Ricalcola avg = (T7 + T8) / 2
+            t7_data = bp_all_data.get('T7', {})
+            t8_data = bp_all_data.get('T8', {})
+            avg_data = bp_all_data.setdefault('avg', {})
+            
+            for band in t7_data:
+                if band in t8_data:
+                    v7 = t7_data[band]
+                    v8 = t8_data[band]
+                    if _valid(v7) and _valid(v8):
+                        avg_data[band] = round((v7 + v8) / 2.0, 6)
+                    else:
+                        avg_data[band] = np.nan
+
+    return all_bp
 
 
 def calculate_task_variations_from_baseline(baseline_bp_stats,

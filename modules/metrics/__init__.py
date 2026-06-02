@@ -6,7 +6,8 @@ from typing import Optional, Union, Any
 import numpy as np
 import pandas
 import pandas as pd
-from scipy.signal import medfilt, savgol_filter
+from scipy.ndimage import uniform_filter1d, median_filter
+from scipy.signal import lfilter, lfilter_zi, savgol_filter
 from statsmodels.nonparametric.smoothers_lowess import lowess
 from .. import CONSTANTS as cst
 

@@ -27,13 +27,13 @@ CHANS_ENUM = {
 # =============================================================================
 
 # --- Bande pre-calcolate da Emotiv ---
-USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di Welch
+USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di PSD calcolata con MT/Welch
 EMOTIV_PROCESSING = False  # True: usa la pipeline di processing di emotiv
 EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
-EPOCH_SEC = 2.0           # Lunghezza epoca (secondi)
-STEP_SEC = 1 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
+EPOCH_SEC = 4.0           # Lunghezza epoca (secondi)
+STEP_SEC = 1.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
 
 # Epoche in campioni
@@ -43,8 +43,8 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = True
-REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
-
+REJECT_VOLT_V = 250e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 # =============================================================================
 # PARAMETRI BASELINE (3 mins)
@@ -61,7 +61,7 @@ BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
 
 # Definizione delle bande di frequenza EEG (Hz)
 BANDS = {
-    'theta': (4, 7),
+    'theta': (4, 8),
     'alpha': (8, 12),
     'betaL': (12, 16),
     'betaH': (16, 25),
@@ -92,8 +92,8 @@ RATIOS = {
 
 ALPHA_WEIGHTS = {
     'tli': 0.6,
-    'bar': 0.7,
-    'ei':  0.7
+    'ei':  1,
+    'bar': 0.0
 }
 
 # Configurazione metriche cognitive
@@ -132,7 +132,7 @@ METRICS_CONFIG = {
 # Filtri passa-banda
 BUTTER_ORDER = 2
 HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
-LOWPASS_FREQ_HZ = 30.0     # Frequenza taglio filtro passa-basso (Hz)
+LOWPASS_FREQ_HZ = 35.0     # Frequenza taglio filtro passa-basso (Hz)
 NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
 
 # Coefficienti filtro EMOTIV (passa-alto)
@@ -211,9 +211,10 @@ CLIP_DATA     = True
 CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
-WINSORIZE      = True
-WINSOR_LOWER_Q = 0.05  # Percentile inferiore (es. 0.05 = 5%)
-WINSOR_UPPER_Q = 0.95  # Percentile superiore (es. 0.95 = 95%)
+WINSORIZE       = False
+WINSOR_ON_BANDS = False  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande. False: come avviene attualmente.
+WINSOR_LOWER_Q  = 0.05  # Percentile inferiore (es. 0.05 = 5%)
+WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
 
 # =============================================================================
@@ -224,7 +225,7 @@ SMOOTH_DATA = True                               # Abilita smoothing dei dati
 SMOOTH_TYPE = "filter"                             # SSA / Filter
 
 # SSA Params
-SSA_DEGREE = 2
+SSA_DEGREE = 3
 
 # Filter Params
 FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)

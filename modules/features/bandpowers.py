@@ -28,15 +28,25 @@ class Bandpower:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
 
-        psds, freqs = psd_array_multitaper(
-            data_2d, sfreq=sfreq,
-            fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-            bandwidth=2.0,
-            adaptive=True,
-            normalization="full",
-            verbose=False,
-            n_jobs=-1
-        )
+        if cst.EPOCH_SEC < 3.0:
+            psds, freqs = psd_array_multitaper(
+                data_2d, sfreq=sfreq,
+                fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
+                bandwidth=1,
+                adaptive=True,
+                normalization="full",
+                verbose=False,
+                n_jobs=-1
+            )
+        else:
+            psds, freqs = psd_array_welch(
+                data_2d, sfreq=sfreq,
+                fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
+                n_fft= int(2.0 * sfreq),
+                n_overlap= int(1 * sfreq),
+                verbose=False,
+                n_jobs=-1
+            )
 
         band_names = list(cst.BANDS.keys())
         total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)

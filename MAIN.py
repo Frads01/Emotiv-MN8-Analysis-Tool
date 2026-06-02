@@ -225,7 +225,10 @@ def main(raw_path_csv=None):
         raise ValueError("Nessun task trovato nei marker.")
 
     # 2. Segment Processing (Baselines and Tasks)
-    cleaned_epochs_list = [processing.data_loader.MNEProcessing.epoch_data(seg) for seg in cleaned_raws_list]
+    cleaned_epochs_list = [
+        processing.data_loader.MNEProcessing.epoch_data(seg, raw_path_csv, info)
+        for seg, info in zip(cleaned_raws_list, infos_list)
+    ]
 
     all_task_metrics = {}
 
@@ -237,68 +240,154 @@ def main(raw_path_csv=None):
 
     pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline['info'])
 
-    bl_bp, bl_bp_s, bl_ratio, bl_ratio_s = features.calculate_task_data(
-        baseline['epochs'], baseline['info']
-    )
+    if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
+        # 1. Calcolo solo i bandpower per baseline e tutti i task
+        bl_bp = features.calculate_bp_only(baseline['epochs'], baseline['info'])
+        
+        task_infos = [infos_list[i] for i in task_indices]
+        task_raws = [cleaned_raws_list[i] for i in task_indices]
+        task_epochs = [cleaned_epochs_list[i] for i in task_indices]
+        
+        task_bps = {}
+        for idx, (info, raw, epochs) in enumerate(zip(task_infos, task_raws, task_epochs)):
+            name_task = f"{slugify(info['label'])}"
+            task_bps[name_task] = features.calculate_bp_only(epochs, info)
+            
+        # 2. Winsorizzazione globale dei bandpower
+        all_bp = {"baseline": bl_bp}
+        for name_task, bp in task_bps.items():
+            all_bp[name_task] = bp
+            
+        all_bp = features.global_winsorize_bands(all_bp)
+        
+        # Recupero i bp winsorizzati
+        bl_bp = all_bp["baseline"]
+        for name_task in task_bps:
+            task_bps[name_task] = all_bp[name_task]
+            
+        # 3. Calcolo ratio e statistiche per baseline e tasks usando i bp winsorizzati
+        bl_bp_s, bl_ratio, bl_ratio_s = features.calculate_ratios_and_stats(bl_bp, baseline['info'])
+        
+        bl_vars, bl_vars_s = features.calculate_task_variations_from_baseline(
+            bl_bp_s,
+            bl_ratio_s,
+            bl_bp, bl_ratio,
+        )
 
-    bl_vars, bl_vars_s = features.calculate_task_variations_from_baseline(
-        bl_bp_s,
-        bl_ratio_s,
-        bl_bp, bl_ratio,
-    )
+        bl_metrics = metrics.StdMetrics(bl_bp_s, bl_ratio_s).calculate_raw_metrics(bl_vars)
+        metrics.attach_pm_to_metrics(bl_metrics, pm_df_valid, pm_baseline_closed_stats)
 
-    bl_metrics = metrics.StdMetrics(bl_bp_s, bl_ratio_s).calculate_raw_metrics(bl_vars)
-    metrics.attach_pm_to_metrics(bl_metrics, pm_df_valid, pm_baseline_closed_stats)
+        BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
+        metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
+        PM_BL_STATS = pm_baseline_closed_stats
 
-    BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
-
-    metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
-    PM_BL_STATS = pm_baseline_closed_stats
-
-    for base_name, bp, bp_s, ratio, ratio_s, vars_data, vars_s, base_metrics in [
-        ("baseline", bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s, bl_metrics),
-    ]:
-        for name, data, subfolder in [
-            (f"{base_name}_bp", bp, f"{base_name}/bp"),
-            (f"{base_name}_bp_stats", bp_s, f"{base_name}/bp"),
-            (f"{base_name}_ratio", ratio, f"{base_name}/ratio"),
-            (f"{base_name}_ratio_stats", ratio_s, f"{base_name}/ratio"),
-            (f"{base_name}_variations", vars_data, f"{base_name}/variations"),
-            (f"{base_name}_variations_stats", vars_s, f"{base_name}/variations"),
+        for base_name, bp, bp_s, ratio, ratio_s, vars_data, vars_s, base_metrics in [
+            ("baseline", bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s, bl_metrics),
         ]:
-            metrics.save_data_to_file(save_path, subfolder, name, data, "json")
-            metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
+            for name, data, subfolder in [
+                (f"{base_name}_bp", bp, f"{base_name}/bp"),
+                (f"{base_name}_bp_stats", bp_s, f"{base_name}/bp"),
+                (f"{base_name}_ratio", ratio, f"{base_name}/ratio"),
+                (f"{base_name}_ratio_stats", ratio_s, f"{base_name}/ratio"),
+                (f"{base_name}_variations", vars_data, f"{base_name}/variations"),
+                (f"{base_name}_variations_stats", vars_s, f"{base_name}/variations"),
+            ]:
+                metrics.save_data_to_file(save_path, subfolder, name, data, "json")
+                metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
 
-    # 3. Task Loop
-    # Sostituzione dei vettori statici [2:] con quelli dinamici estratti da task_indices
-    task_infos = [infos_list[i] for i in task_indices]
-    task_raws = [cleaned_raws_list[i] for i in task_indices]
-    task_epochs = [cleaned_epochs_list[i] for i in task_indices]
+        # Flusso dei tasks con bp winsorizzati
+        for idx, (info, raw, epochs) in enumerate(zip(task_infos, task_raws, task_epochs)):
+            name_task = f"{slugify(info['label'])}"
+            print(f"\n---- Processing {info['label']} ----")
 
-    for idx, (info, raw, epochs) in enumerate(zip(task_infos, task_raws, task_epochs)):
-        name_task = f"{slugify(info['label'])}"
-        print(f"\n---- Processing {info['label']} ----")
+            t_bp = task_bps[name_task]
+            t_bp_stats, t_ratio, t_ratio_stats = features.calculate_ratios_and_stats(t_bp, info)
+            
+            t_vars, t_vars_stats = features.calculate_task_variations_from_baseline(
+                BL_BP_STATS,
+                BL_RATIO_STATS,
+                t_bp, t_ratio
+            )
 
-        t_bp, t_bp_stats, t_ratio, t_ratio_stats = features.calculate_task_data(epochs, info)
-        t_vars, t_vars_stats = features.calculate_task_variations_from_baseline(
-            BL_BP_STATS,
-            BL_RATIO_STATS,
-            t_bp, t_ratio
+            t_metrics = metric_obj.calculate_raw_metrics(t_vars)
+            metrics.attach_pm_to_metrics(t_metrics, pm_df_valid, PM_BL_STATS)
+
+            metrics.save_task_results(
+                save_path, name_task,
+                t_bp, t_bp_stats,
+                t_ratio, t_ratio_stats,
+                t_vars, t_vars_stats,
+                t_metrics
+            )
+
+            all_task_metrics[name_task] = t_metrics
+            print(f"Export completed for: {name_task}")
+    else:
+        bl_bp, bl_bp_s, bl_ratio, bl_ratio_s = features.calculate_task_data(
+            baseline['epochs'], baseline['info']
         )
 
-        t_metrics = metric_obj.calculate_raw_metrics(t_vars)
-        metrics.attach_pm_to_metrics(t_metrics, pm_df_valid, PM_BL_STATS)
-
-        metrics.save_task_results(
-            save_path, name_task,
-            t_bp, t_bp_stats,
-            t_ratio, t_ratio_stats,
-            t_vars, t_vars_stats,
-            t_metrics
+        bl_vars, bl_vars_s = features.calculate_task_variations_from_baseline(
+            bl_bp_s,
+            bl_ratio_s,
+            bl_bp, bl_ratio,
         )
 
-        all_task_metrics[name_task] = t_metrics
-        print(f"Export completed for: {name_task}")
+        bl_metrics = metrics.StdMetrics(bl_bp_s, bl_ratio_s).calculate_raw_metrics(bl_vars)
+        metrics.attach_pm_to_metrics(bl_metrics, pm_df_valid, pm_baseline_closed_stats)
+
+        BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
+
+        metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
+        PM_BL_STATS = pm_baseline_closed_stats
+
+        for base_name, bp, bp_s, ratio, ratio_s, vars_data, vars_s, base_metrics in [
+            ("baseline", bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s, bl_metrics),
+        ]:
+            for name, data, subfolder in [
+                (f"{base_name}_bp", bp, f"{base_name}/bp"),
+                (f"{base_name}_bp_stats", bp_s, f"{base_name}/bp"),
+                (f"{base_name}_ratio", ratio, f"{base_name}/ratio"),
+                (f"{base_name}_ratio_stats", ratio_s, f"{base_name}/ratio"),
+                (f"{base_name}_variations", vars_data, f"{base_name}/variations"),
+                (f"{base_name}_variations_stats", vars_s, f"{base_name}/variations"),
+            ]:
+                metrics.save_data_to_file(save_path, subfolder, name, data, "json")
+                metrics.save_data_to_file(save_path, subfolder, name, data, "csv")
+
+        # 3. Task Loop
+        # Sostituzione dei vettori statici [2:] con quelli dinamici estratti da task_indices
+        task_infos = [infos_list[i] for i in task_indices]
+        task_raws = [cleaned_raws_list[i] for i in task_indices]
+        task_epochs = [cleaned_epochs_list[i] for i in task_indices]
+
+        for idx, (info, raw, epochs) in enumerate(zip(task_infos, task_raws, task_epochs)):
+            name_task = f"{slugify(info['label'])}"
+            print(f"\n---- Processing {info['label']} ----")
+
+            try:
+                t_bp, t_bp_stats, t_ratio, t_ratio_stats = features.calculate_task_data(epochs, info)
+                t_vars, t_vars_stats = features.calculate_task_variations_from_baseline(
+                    BL_BP_STATS,
+                    BL_RATIO_STATS,
+                    t_bp, t_ratio
+                )
+
+                t_metrics = metric_obj.calculate_raw_metrics(t_vars)
+                metrics.attach_pm_to_metrics(t_metrics, pm_df_valid, PM_BL_STATS)
+
+                metrics.save_task_results(
+                    save_path, name_task,
+                    t_bp, t_bp_stats,
+                    t_ratio, t_ratio_stats,
+                    t_vars, t_vars_stats,
+                    t_metrics
+                )
+
+                all_task_metrics[name_task] = t_metrics
+                print(f"Export completed for: {name_task}")
+            except ValueError as e:
+                print(f"[WARNING] Skipping task {info['label']}: {e}")
 
     # 5. Robust scaling globale + normalizzazione globale [0,1]
     print("\n---- Global normalization ----")

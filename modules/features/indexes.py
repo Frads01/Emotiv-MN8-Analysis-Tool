@@ -1,12 +1,6 @@
 from . import *
 from .bandpowers import Bandpower
 
-ALPHA_W = {
-    'tli': cst.ALPHA_WEIGHTS.get('tli', 1.0),
-    'ei':  cst.ALPHA_WEIGHTS.get('ei', 1.0),
-    'bar': cst.ALPHA_WEIGHTS.get('bar', 1.0)
-}
-
 
 class Indexes:
     """
@@ -43,8 +37,9 @@ class Indexes:
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
 
-        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t7_alpha])
-        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t8_alpha])
+        tli_w = float(cst.ALPHA_WEIGHTS.get('tli', 1.0))
+        t7_alpha = np.interp(tli_w, [0, 1], [1, t7_alpha])
+        t8_alpha = np.interp(tli_w, [0, 1], [1, t8_alpha])
 
         tli_t7 = t7_theta / t7_alpha
         tli_t8 = t8_theta / t8_alpha
@@ -62,8 +57,9 @@ class Indexes:
         t7_alpha, t8_alpha = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH, t8_betaH = self._get_bandpowers(bp_dict, 'betaH')
 
-        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [0, t7_alpha])
-        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [0, t8_alpha])
+        ei_w = float(cst.ALPHA_WEIGHTS.get('ei', 1.0))
+        t7_alpha = np.interp(ei_w, [0, 1], [0, t7_alpha])
+        t8_alpha = np.interp(ei_w, [0, 1], [0, t8_alpha])
 
         ei_t7 = t7_betaH / (t7_alpha + t7_theta)
         ei_t8 = t8_betaH / (t8_alpha + t8_theta)
@@ -83,8 +79,9 @@ class Indexes:
         t7_alpha,  t8_alpha  = self._get_bandpowers(bp_dict, 'alpha')
         t7_betaH,  t8_betaH  = self._get_bandpowers(bp_dict, 'betaH')
 
-        t7_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t7_alpha])
-        t8_alpha = np.interp(float(ALPHA_W['tli']), [0, 1], [1, t8_alpha])
+        bar_w = float(cst.ALPHA_WEIGHTS.get('bar', 1.0))
+        t7_alpha = np.interp(bar_w, [0, 1], [1, t7_alpha])
+        t8_alpha = np.interp(bar_w, [0, 1], [1, t8_alpha])
 
         bar_t7 = t7_betaH / t7_alpha
         bar_t8 = t8_betaH / t8_alpha
