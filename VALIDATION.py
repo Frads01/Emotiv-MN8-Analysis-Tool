@@ -318,517 +318,877 @@ def _format_csv_numeric_columns(df, numeric_cols):
     return out
 
 
-def interpret_correlation(val):
-    if pd.isna(val): return "N/D"
-    if   val >=  0.7: return "Forte positiva"
-    elif val >=  0.3: return "Moderata positiva"
-    elif val >  -0.3: return "Debole/Assente"
-    elif val >  -0.7: return "Moderata negativa"
-    else:             return "Forte negativa"
-
 
 # =============================================================================
-# FILTRAGGIO EPOCHE INDIPENDENTI
+# COHERENCE EVALUATION (opzione 2)
 # =============================================================================
+import os
+import sys
+import pandas as pd
+import numpy as np
+import glob
+from pathlib import Path
+from scipy.stats import pearsonr, spearmanr, pointbiserialr, rankdata
+import matplotlib.pyplot as plt
+import seaborn as sns
 
-def _filter_independent_epochs(df, epoch_sec=None):
+# Configurazione percorsi
+BASE_DIR = Path(r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool")
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+import modules.CONSTANTS as cst
+RESULTS_DIR = BASE_DIR / "RESULTS"
+
+# Registrazioni da ignorare (es. ["Sub20__030030_26mag12"])
+IGNORE_RECORDINGS = []
+
+CALCULATE_CORRELATIONS = False
+
+# Mapping dei compiti
+TASK_MAPPING = {
+    'arithmetic': {
+        'inf_suffix': 'Arithmetic',
+        'c_load_prefix': '1_arithmetic_cognitive_load',
+        'att_prefix': '2_arithmetic_attention',
+        'str_prefix': '3_arithmetic_stress'
+    },
+    'sart': {
+        'inf_suffix': 'SART',
+        'c_load_prefix': '1_sart_cognitive_load',
+        'att_prefix': '2_sart_attention',
+        'str_prefix': '3_sart_stress'
+    },
+    'stroop': {
+        'inf_suffix': 'Stroop',
+        'c_load_prefix': '1_stroop_cognitive_load',
+        'att_prefix': '2_stroop_attention',
+        'str_prefix': '3_stroop_stress'
+    }
+}
+
+def align_metrics_with_inference(df_metrics, df_inference):
     """
-    Seleziona epoche non sovrapposte per garantire l'indipendenza statistica.
-
-    Con overlap del 75% (shift=0.5s, finestra=2s), N nominale ~170 ma
-    N_eff ~42. Questa funzione restituisce solo le epoche distanziate almeno
-    epoch_sec, eliminando la dipendenza seriale prima dei test inferenziali.
-
-    Le epoche con overlap vengono mantenute SOLO per la visualizzazione (opz.5).
-
-    Parametri
-    ----------
-    df         : DataFrame con colonna timestamp (start_timestamp_rel,
-                 start_timestamp o tmin) oppure epoch_idx.
-    epoch_sec  : durata di una finestra in secondi (default: cst.EPOCH_SEC).
-
-    Ritorna
-    -------
-    DataFrame filtrato (reset_index).
+    Allinea le metriche ad alta risoluzione (1s) con le predizioni del modello.
     """
-    if epoch_sec is None:
-        epoch_sec = getattr(cst, 'EPOCH_SEC', 2.0)
-
-    # Prova a usare il timestamp relativo per un filtraggio preciso
-    ts_col = next(
-        (c for c in ('start_timestamp_rel', 'start_timestamp', 'tmin')
-         if c in df.columns),
-        None
-    )
-
-    if ts_col is not None:
-        df_sorted = df.sort_values(ts_col).reset_index(drop=True)
-        kept = [0]
-        last_ts = float(df_sorted[ts_col].iloc[0])
-        for i in range(1, len(df_sorted)):
-            ts = float(df_sorted[ts_col].iloc[i])
-            if (ts - last_ts) >= epoch_sec:
-                kept.append(i)
-                last_ts = ts
-        return df_sorted.iloc[kept].reset_index(drop=True)
-
-    # Fallback: stride fisso basato su STEP_SEC
-    step_sec = getattr(cst, 'STEP_SEC', 0.5)
-    stride = max(1, round(epoch_sec / step_sec))
-    return df.iloc[::stride].reset_index(drop=True)
-
-
-# =============================================================================
-# 1 -- CONFRONTO BASELINE VS TASK
-# =============================================================================
-
-def _find_stats_csv(data_csv_path):
-    if not data_csv_path:
-        return None
-    stem, _ = os.path.splitext(data_csv_path)
-    stats_path = f'{stem}_stats.csv'
-    return stats_path if os.path.isfile(stats_path) else None
-
-
-def run_baseline_vs_task(base_dir, out_dir):
-    """
-    Wilcoxon signed-rank one-sample rispetto alla MEDIANA della baseline.
-
-    Per ogni metrica e ogni task, testa se la distribuzione delle epoche NON
-    sovrapposte del task si discosta significativamente dalla mediana della
-    baseline (open e closed separatamente).
-
-    NOTA METODOLOGICA
-    -----------------
-    - Le epoche vengono filtrate con _filter_independent_epochs() prima del
-      test per rispettare l'assunzione di indipendenza. L'N_eff riportato e'
-      quello reale post-filtraggio (~42 per task di ~85s con epoch=2s).
-    - Il test confronta i residui (epoche_task - mediana_baseline) contro 0.
-    - Effect size: r = |Z| / sqrt(N_eff), con Z stimato dalla statistica W.
-    - FDR Benjamini-Hochberg applicato su tutti i p-value di questa sezione.
-    """
-    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
-    epoch_sec = getattr(cst, 'EPOCH_SEC', 2.0)
-    results = []
-    search_root = _resolve_results_root_dir(base_dir)
-
-    try:
-        tasks_ordered = _get_dynamic_tasks(search_root)
-        bl = tasks_ordered[0]
-    except ValueError as e:
-        print(f"  [ERRORE] {e}")
+    if df_metrics.empty or df_inference.empty:
         return pd.DataFrame()
-
-    bp_bl_path = _find(search_root, f'{bl}_bp.csv')
-    ratio_bl_path = _find(search_root, f'{bl}_ratio.csv')
-
-    if not bp_bl_path:
-        raise FileNotFoundError(f"Mancante: {bl}_bp.csv")
-    if not ratio_bl_path:
-        raise FileNotFoundError(f"Mancante: {bl}_ratio.csv")
-
-    bp_bl_stats = _find_stats_csv(bp_bl_path)
-    ratio_bl_stats = _find_stats_csv(ratio_bl_path)
-
-    if not bp_bl_stats:
-        raise FileNotFoundError(f"Mancante stats: {bl}_bp_stats.csv")
-    if not ratio_bl_stats:
-        raise FileNotFoundError(f"Mancante stats: {bl}_ratio_stats.csv")
-
-    df_bl_bp_stats = pd.read_csv(bp_bl_stats)
-    df_bl_ratio_stats = pd.read_csv(ratio_bl_stats)
-
-    for task in TASKS:
-        bp_task_path = _find(search_root, f'{task}_bp.csv')
-        ratio_task_path = _find(search_root, f'{task}_ratio.csv')
-        if not bp_task_path:
-            raise FileNotFoundError(f"Mancante: {task}_bp.csv")
-        if not ratio_task_path:
-            raise FileNotFoundError(f"Mancante: {task}_ratio.csv")
-
-        df_task_bp_full    = pd.read_csv(bp_task_path)
-        df_task_ratio_full = pd.read_csv(ratio_task_path)
-
-        # --- Filtraggio per indipendenza statistica (no overlap) ---
-        df_task_bp    = _filter_independent_epochs(df_task_bp_full,    epoch_sec)
-        df_task_ratio = _filter_independent_epochs(df_task_ratio_full, epoch_sec)
-
-        pairs = (
-            [(m, df_task_bp,    'Bandpower', df_bl_bp_stats,    BP_STATS_MEDIAN_COL[m])    for m in BP_METRICS_RAW] +
-            [(m, df_task_ratio, 'Ratio',     df_bl_ratio_stats, RATIO_STATS_MEDIAN_COL[m]) for m in RATIO_METRICS_RAW]
-        )
-
-        for metric, df_task, dtype, df_stats, stats_median_col in pairs:
-            if metric not in df_task.columns:
-                continue
-            if stats_median_col not in df_stats.columns:
-                continue
-
-            t = pd.to_numeric(df_task[metric], errors='coerce').dropna().to_numpy()
-            if len(t) < 3:
-                continue
-
-            # Usa la MEDIANA della baseline (coerente con Wilcoxon)
-            baseline_median = pd.to_numeric(
-                df_stats.iloc[0][stats_median_col], errors='coerce'
-            )
-            if pd.isna(baseline_median):
-                continue
-
-            t_finite = t[np.isfinite(t)]
-            if len(t_finite) < 3:
-                continue
-
-            try:
-                diffs = t_finite - float(baseline_median)
-                if np.all(diffs == 0):
-                    continue
-                res_w = wilcoxon(diffs)
-                w_stat, p_val = res_w.statistic, res_w.pvalue
-
-                # Effect size r = |Z| / sqrt(N_eff)
-                # N_eff e' gia' quello post-filtraggio (epoche indipendenti)
-                n_eff = len(t_finite)
-                mu_w    = n_eff * (n_eff + 1) / 4
-                sigma_w = np.sqrt(n_eff * (n_eff + 1) * (2 * n_eff + 1) / 24)
-                z_val   = (w_stat - mu_w) / (sigma_w + 1e-10)
-                eff_size = abs(z_val) / np.sqrt(n_eff)
-            except Exception:
-                continue
-
-            results.append({
-                'analysis':         'wilcoxon_baseline_vs_task',
-                'Comparison':       f'{bl} vs {task}',
-                'Type':             dtype,
-                'Metric':           metric,
-                'W_stat':           round(float(w_stat), 4),
-                'p_value':          p_val,
-                'effect_size_r':    round(eff_size, 4),
-                'baseline_median':  float(baseline_median),  # FIX: era "baseline_mean"
-                'task_mean':        float(np.mean(t_finite)),
-                'n_eff':            n_eff,                   # N effettivo post-filtraggio
-            })
-
-    df = pd.DataFrame(results)
-    if df.empty:
-        print("  Nessun risultato Wilcoxon.")
-        return df
-
-    _, df['p_fdr'], _, _ = multipletests(df['p_value'], method='fdr_bh')
-
-    sig = df[df['p_fdr'] < alpha]
-    print(f"  Confronti totali: {len(df)} | Significativi (p_fdr<{alpha}): {len(sig)}")
-
-    df_export = _format_csv_numeric_columns(
-        df, ['W_stat', 'p_value', 'p_fdr', 'effect_size_r', 'baseline_median', 'task_mean']
-    )
-    _save_csv(df_export, out_dir, 'statistical_comparison_results.csv')
-    return df
-
-
-# =============================================================================
-# 2 -- CONFRONTO TASK VS EMOTIV PM SCALED
-# =============================================================================
-
-def _compute_emotiv_vs_eeg(df_m, pm_prefix, task, metric_key,
-                            allowed_suffixes=None, suffix=""):
-    """
-    Analisi EEG vs Emotiv su epoche NON sovrapposte.
-
-    Metriche calcolate
-    ------------------
-    - Spearman rho  [principale, FDR]: concordanza monotonica tra sistemi
-                    con scale diverse. Non assume linearita' ne' normalita'.
-    - Pearson r     [descrittivo]: covariazione lineare. Sensibile a offset
-                    di scala; riportato a titolo informativo.
-    - DTW distance  [descrittivo]: distanza di forma su serie z-scored.
-                    Non e' un test inferenziale, non entra in FDR.
-    """
-    results = []
-
-    if allowed_suffixes is None:
-        allowed_suffixes = ['raw_norm', 'scaled']
-
-    pm_cols = [f"{pm_prefix}.{s}" for s in allowed_suffixes
-               if f"{pm_prefix}.{s}" in df_m.columns]
-    if not pm_cols:
-        return []
-
-    mcfg = cst.METRICS_CONFIG.get(metric_key, {})
-    ratio_name = mcfg.get('ratios', [None])[0]
-    if not ratio_name:
-        return []
-
-    eeg_col = f"ratio.{ratio_name}.avg"
-    if eeg_col not in df_m.columns:
-        candidates = [c for c in df_m.columns if c.startswith('ratio.') and c.endswith('.avg')]
-        if candidates:
-            eeg_col = candidates[0]
+        
+    df_inf_sorted = df_inference.sort_values('timestamp_rel')
+    
+    if 'start' in df_inf_sorted.columns and 'end' in df_inf_sorted.columns:
+        durations = df_inf_sorted['end'] - df_inf_sorted['start']
+    else:
+        durations = 4.0
+        
+    aligned_preds = []
+    for _, row in df_metrics.iterrows():
+        t = row['start_timestamp_rel']
+        match = df_inf_sorted[(df_inf_sorted['timestamp_rel'] <= t + 0.01) & 
+                              (t < df_inf_sorted['timestamp_rel'] + durations - 0.01)]
+        
+        if not match.empty:
+            aligned_preds.append(match.iloc[0]['PREDICTION'])
         else:
-            return []
+            closest_idx = (df_inf_sorted['timestamp_rel'] - t).abs().idxmin()
+            aligned_preds.append(df_inf_sorted.loc[closest_idx, 'PREDICTION'])
+            
+    df_aligned = df_metrics.copy()
+    df_aligned['PREDICTION'] = aligned_preds
+    return df_aligned
+def compute_coherence(df, col1, col2, is_inference=False):
+    """
+    Calcola Pearson (r, p-value, CI95%), Spearman (rho, p-value, CI95% via bootstrap),
+    e metriche di errore/similitudine (MSE, RMSE, MAE, Cross-Correlation, Confronto delle derivate)
+    su serie z-scored. Per l'inferenza calcola la correlazione Punto-Biseriale, ROC-AUC, e Cohen's d.
+    """
+    c1 = pd.to_numeric(df[col1], errors='coerce').to_numpy(dtype=float)
+    c2 = pd.to_numeric(df[col2], errors='coerce').to_numpy(dtype=float)
+    
+    valid = pd.DataFrame({'c1': c1, 'c2': c2}).dropna()
+    n = len(valid)
+    if n < 5:
+        if is_inference:
+            return {
+                'pb_r': np.nan, 'pb_p': np.nan, 'pb_ic': (np.nan, np.nan),
+                'spearman_r': np.nan, 'spearman_p': np.nan, 'spearman_ic': (np.nan, np.nan),
+                'auc': np.nan, 'deriv_corr': np.nan, 'cohens_d': np.nan
+            }
+        else:
+            return {
+                'pearson_r': np.nan, 'pearson_p': np.nan, 'pearson_ic': (np.nan, np.nan),
+                'spearman_r': np.nan, 'spearman_p': np.nan, 'spearman_ic': (np.nan, np.nan),
+                'mse': np.nan, 'rmse': np.nan, 'mae': np.nan, 'deriv_corr': np.nan
+            }
+        
+    v1, v2 = valid['c1'].values, valid['c2'].values
+    
+    # 2. Spearman
+    if CALCULATE_CORRELATIONS:
+        rho, p_spearman = spearmanr(v1, v2)
+        # Spearman CI95% via bootstrap (1000 iterations, rng seed 42)
+        rng = np.random.default_rng(42)
+        boot_rhos = []
+        for _ in range(1000):
+            indices = rng.choice(n, size=n, replace=True)
+            bv1 = v1[indices]
+            bv2 = v2[indices]
+            if np.var(bv1) > 0 and np.var(bv2) > 0:
+                brho, _ = spearmanr(bv1, bv2)
+                boot_rhos.append(brho)
+            else:
+                boot_rhos.append(np.nan)
+        boot_rhos = np.array(boot_rhos)
+        boot_rhos_clean = boot_rhos[~np.isnan(boot_rhos)]
+        if len(boot_rhos_clean) > 0:
+            spearman_ic = (np.percentile(boot_rhos_clean, 2.5), np.percentile(boot_rhos_clean, 97.5))
+        else:
+            spearman_ic = (np.nan, np.nan)
+    else:
+        rho, p_spearman = np.nan, np.nan
+        spearman_ic = (np.nan, np.nan)
+        
+    # Confronto delle derivate (correlazione di Pearson delle differenze prime)
+    z1 = (v1 - np.mean(v1)) / (np.std(v1) + 1e-8)
+    z2 = (v2 - np.mean(v2)) / (np.std(v2) + 1e-8)
+    
+    d1 = np.diff(z1)
+    d2 = np.diff(z2)
+    if len(d1) > 1 and np.std(d1) > 0 and np.std(d2) > 0:
+        deriv_corr, _ = pearsonr(d1, d2)
+    else:
+        deriv_corr = np.nan
+        
+    if is_inference:
+        unique_vals = np.unique(v2)
+        if len(unique_vals) == 2:
+            v2_bin = np.where(v2 == unique_vals[1], 1, 0)
+        elif len(unique_vals) == 1:
+            v2_bin = np.zeros_like(v2, dtype=int)
+        else:
+            v2_bin = np.where(v2 >= np.median(v2), 1, 0)
+            
+        if CALCULATE_CORRELATIONS:
+            if len(np.unique(v2_bin)) < 2:
+                pb_r, pb_p = np.nan, np.nan
+                pb_ic = (np.nan, np.nan)
+            else:
+                try:
+                    pb_r, pb_p = pointbiserialr(v2_bin, v1)
+                except Exception:
+                    pb_r, pb_p = np.nan, np.nan
+                if n > 3 and not np.isnan(pb_r) and abs(pb_r) < 1.0:
+                    z = np.arctanh(pb_r)
+                    se = 1.0 / np.sqrt(n - 3)
+                    lower_z = z - 1.96 * se
+                    upper_z = z + 1.96 * se
+                    pb_ic = (np.tanh(lower_z), np.tanh(upper_z))
+                else:
+                    pb_ic = (pb_r, pb_r) if not np.isnan(pb_r) and abs(pb_r) == 1.0 else (np.nan, np.nan)
+        else:
+            pb_r, pb_p = np.nan, np.nan
+            pb_ic = (np.nan, np.nan)
+                
+        # Calcola ROC-AUC manualmente con ranksum
+        pos_samples = v1[v2_bin == 1]
+        neg_samples = v1[v2_bin == 0]
+        n_pos = len(pos_samples)
+        n_neg = len(neg_samples)
+        if n_pos > 0 and n_neg > 0:
+            combined = np.concatenate([pos_samples, neg_samples])
+            ranks = rankdata(combined)
+            r_pos = np.sum(ranks[:n_pos])
+            u_pos = r_pos - n_pos * (n_pos + 1) / 2.0
+            auc = u_pos / (n_pos * n_neg)
+        else:
+            auc = np.nan
+            
+        # Cohen's d
+        if n_pos > 1 and n_neg > 1:
+            mean_pos = np.mean(pos_samples)
+            mean_neg = np.mean(neg_samples)
+            var_pos = np.var(pos_samples, ddof=1)
+            var_neg = np.var(neg_samples, ddof=1)
+            s_pooled = np.sqrt(((n_pos - 1) * var_pos + (n_neg - 1) * var_neg) / (n_pos + n_neg - 2))
+            if s_pooled > 0:
+                cohens_d = (mean_pos - mean_neg) / s_pooled
+            else:
+                cohens_d = np.nan
+        else:
+            cohens_d = np.nan
+            
+        return {
+            'pb_r': pb_r, 'pb_p': pb_p, 'pb_ic': pb_ic,
+            'spearman_r': rho, 'spearman_p': p_spearman, 'spearman_ic': spearman_ic,
+            'auc': auc, 'deriv_corr': deriv_corr, 'cohens_d': cohens_d
+        }
+    else:
+        if CALCULATE_CORRELATIONS:
+            # 1. Pearson
+            r, p_pearson = pearsonr(v1, v2)
+            # Pearson CI95% via Fisher
+            if n > 3 and not np.isnan(r) and abs(r) < 1.0:
+                z = np.arctanh(r)
+                se = 1.0 / np.sqrt(n - 3)
+                lower_z = z - 1.96 * se
+                upper_z = z + 1.96 * se
+                pearson_ic = (np.tanh(lower_z), np.tanh(upper_z))
+            else:
+                pearson_ic = (r, r) if not np.isnan(r) and abs(r) == 1.0 else (np.nan, np.nan)
+        else:
+            r, p_pearson = np.nan, np.nan
+            pearson_ic = (np.nan, np.nan)
+            
+        mse = np.mean((v1 - v2) ** 2)
+        rmse = np.sqrt(mse)
+        mae = np.mean(np.abs(v1 - v2))
+        
+        return {
+            'pearson_r': r, 'pearson_p': p_pearson, 'pearson_ic': pearson_ic,
+            'spearman_r': rho, 'spearman_p': p_spearman, 'spearman_ic': spearman_ic,
+            'mse': mse, 'rmse': rmse, 'mae': mae, 'deriv_corr': deriv_corr
+        }
 
-    # Filtra epoche indipendenti prima dei test
-    df_ind = _filter_independent_epochs(df_m)
 
-    for pm_col in pm_cols:
-        temp_df = df_ind[[eeg_col, pm_col]].dropna()
-        if len(temp_df) < 5:
+def evaluate_and_print_comparison(df, col_candidates, target_col, target_label, is_inference=False):
+    """
+    Valuta e stampa il confronto tra candidati e target, decidendo il vincitore
+    basato su Pearson, Spearman, MSE, RMSE e MAE. Per l'inferenza usa Point-Biserial, ROC-AUC, e Cohen's d.
+    """
+    results_pearson = {}
+    results_spearman = {}
+    results_mse = {}
+    results_rmse = {}
+    results_mae = {}
+    results_pb = {}
+    results_auc = {}
+    results_d = {}
+    sig_info = {}
+    
+    for label, col in col_candidates:
+        if col and col in df.columns:
+            res = compute_coherence(df, col, target_col, is_inference=is_inference)
+            
+            def get_p_flag(p):
+                if np.isnan(p): return ""
+                if p < 0.001: return "***"
+                if p < 0.01: return "**"
+                if p < 0.05: return "*"
+                return ""
+                
+            s_r = res['spearman_r']
+            s_p = res['spearman_p']
+            s_ci = res['spearman_ic']
+            s_flag = get_p_flag(s_p)
+            sign_s = f"{s_r:+.4f}{s_flag} (p={s_p:.4f})" if not np.isnan(s_r) else "NaN"
+            ci_s_str = f"[{s_ci[0]:+.4f}, {s_ci[1]:+.4f}]" if not np.isnan(s_ci[0]) else "NaN"
+            
+            deriv_corr = res['deriv_corr']
+            
+            if is_inference:
+                pb_r = res['pb_r']
+                pb_p = res['pb_p']
+                pb_ci = res['pb_ic']
+                auc = res['auc']
+                cohens_d = res['cohens_d']
+                pb_flag = get_p_flag(pb_p)
+                sign_pb = f"{pb_r:+.4f}{pb_flag} (p={pb_p:.4f})" if not np.isnan(pb_r) else "NaN"
+                ci_pb_str = f"[{pb_ci[0]:+.4f}, {pb_ci[1]:+.4f}]" if not np.isnan(pb_ci[0]) else "NaN"
+                
+                print(f"      - {label} vs {target_label}")
+                if CALCULATE_CORRELATIONS:
+                    print(f"        PT-BISERIAL: {sign_pb:<23s}IC95%: {ci_pb_str}")
+                    print(f"        SPEARMAN:    {sign_s:<23s}IC95%: {ci_s_str}")
+                print(f"        ROC-AUC:     {auc:.4f}")
+                print(f"        COHEN'S D:   {cohens_d:+.4f}" if not np.isnan(cohens_d) else "        COHEN'S D:   NaN")
+                print(f"        Deriv-Corr:  {deriv_corr:+.4f}")
+                
+                if CALCULATE_CORRELATIONS:
+                    if not np.isnan(pb_r):
+                        results_pb[label] = pb_r
+                    if not np.isnan(s_r):
+                        results_spearman[label] = s_r
+                if not np.isnan(auc):
+                    results_auc[label] = auc
+                if not np.isnan(cohens_d):
+                    results_d[label] = cohens_d
+                    
+                sig_info[label] = {
+                    'pb_sig': (pb_p < 0.05) if CALCULATE_CORRELATIONS else False,
+                    'spearman_sig': (s_p < 0.05) if CALCULATE_CORRELATIONS else False
+                }
+            else:
+                p_r = res['pearson_r']
+                p_p = res['pearson_p']
+                p_ci = res['pearson_ic']
+                mse = res['mse']
+                rmse = res['rmse']
+                mae = res['mae']
+                p_flag = get_p_flag(p_p)
+                sign_p = f"{p_r:+.4f}{p_flag} (p={p_p:.4f})" if not np.isnan(p_r) else "NaN"
+                ci_p_str = f"[{p_ci[0]:+.4f}, {p_ci[1]:+.4f}]" if not np.isnan(p_ci[0]) else "NaN"
+                
+                print(f"      - {label} vs {target_label}")
+                if CALCULATE_CORRELATIONS:
+                    print(f"        PEARSON:  {sign_p:<24s}IC95%: {ci_p_str}")
+                    print(f"        SPEARMAN: {sign_s:<23s}IC95%: {ci_s_str}")
+                print(f"        MSE:      {mse:.4f} | RMSE: {rmse:.4f} | MAE: {mae:.4f}")
+                print(f"        Deriv-Corr: {deriv_corr:+.4f}")
+                
+                if CALCULATE_CORRELATIONS:
+                    if not np.isnan(p_r):
+                        results_pearson[label] = p_r
+                    if not np.isnan(s_r):
+                        results_spearman[label] = s_r
+                if not np.isnan(mse):
+                    results_mse[label] = mse
+                if not np.isnan(rmse):
+                    results_rmse[label] = rmse
+                if not np.isnan(mae):
+                    results_mae[label] = mae
+                    
+                sig_info[label] = {
+                    'pearson_sig': (p_p < 0.05) if CALCULATE_CORRELATIONS else False,
+                    'spearman_sig': (s_p < 0.05) if CALCULATE_CORRELATIONS else False
+                }
+                
+    if is_inference:
+        winner_pb = "Nessuno"
+        winner_pb_sig = False
+        if CALCULATE_CORRELATIONS and results_pb:
+            winner_pb = max(results_pb, key=results_pb.get)
+            print(f"      => Vincitore PT-BISERIAL: {winner_pb} (Pt-Biserial: {results_pb[winner_pb]:+.4f})")
+            winner_pb_sig = sig_info.get(winner_pb, {}).get('pb_sig', False)
+        elif CALCULATE_CORRELATIONS:
+            print("      => Vincitore PT-BISERIAL: Nessuno")
+            
+        winner_spearman = "Nessuno"
+        winner_spearman_sig = False
+        if CALCULATE_CORRELATIONS and results_spearman:
+            winner_spearman = max(results_spearman, key=results_spearman.get)
+            print(f"      => Vincitore SPEARMAN: {winner_spearman} (Spearman: {results_spearman[winner_spearman]:+.4f})")
+            winner_spearman_sig = sig_info.get(winner_spearman, {}).get('spearman_sig', False)
+        elif CALCULATE_CORRELATIONS:
+            print("      => Vincitore SPEARMAN: Nessuno")
+            
+        winner_auc = "Nessuno"
+        if results_auc:
+            winner_auc = max(results_auc, key=results_auc.get)
+            print(f"      => Vincitore ROC-AUC: {winner_auc} (ROC-AUC: {results_auc[winner_auc]:.4f})")
+        else:
+            print("      => Vincitore ROC-AUC: Nessuno")
+            
+        winner_d = "Nessuno"
+        if results_d:
+            winner_d = max(results_d, key=results_d.get)
+            print(f"      => Vincitore COHEN'S D: {winner_d} (Cohen's d: {results_d[winner_d]:+.4f})")
+        else:
+            print("      => Vincitore COHEN'S D: Nessuno")
+            
+        return (winner_pb, winner_pb_sig), (winner_spearman, winner_spearman_sig), (winner_auc, False), (winner_d, False), ("Nessuno", False)
+    else:
+        winner_pearson = "Nessuno"
+        winner_pearson_sig = False
+        if CALCULATE_CORRELATIONS and results_pearson:
+            winner_pearson = max(results_pearson, key=results_pearson.get)
+            print(f"      => Vincitore PEARSON: {winner_pearson} (Pearson: {results_pearson[winner_pearson]:+.4f})")
+            winner_pearson_sig = sig_info.get(winner_pearson, {}).get('pearson_sig', False)
+        elif CALCULATE_CORRELATIONS:
+            print("      => Vincitore PEARSON: Nessuno")
+            
+        winner_spearman = "Nessuno"
+        winner_spearman_sig = False
+        if CALCULATE_CORRELATIONS and results_spearman:
+            winner_spearman = max(results_spearman, key=results_spearman.get)
+            print(f"      => Vincitore SPEARMAN: {winner_spearman} (Spearman: {results_spearman[winner_spearman]:+.4f})")
+            winner_spearman_sig = sig_info.get(winner_spearman, {}).get('spearman_sig', False)
+        elif CALCULATE_CORRELATIONS:
+            print("      => Vincitore SPEARMAN: Nessuno")
+            
+        winner_mse = "Nessuno"
+        if results_mse:
+            winner_mse = min(results_mse, key=results_mse.get)
+            print(f"      => Vincitore MSE: {winner_mse} (MSE: {results_mse[winner_mse]:.4f})")
+        else:
+            print("      => Vincitore MSE: Nessuno")
+            
+        winner_rmse = "Nessuno"
+        if results_rmse:
+            winner_rmse = min(results_rmse, key=results_rmse.get)
+            print(f"      => Vincitore RMSE: {winner_rmse} (RMSE: {results_rmse[winner_rmse]:.4f})")
+        else:
+            print("      => Vincitore RMSE: Nessuno")
+            
+        winner_mae = "Nessuno"
+        if results_mae:
+            winner_mae = min(results_mae, key=results_mae.get)
+            print(f"      => Vincitore MAE: {winner_mae} (MAE: {results_mae[winner_mae]:.4f})")
+        else:
+            print("      => Vincitore MAE: Nessuno")
+            
+        return (winner_pearson, winner_pearson_sig), (winner_spearman, winner_spearman_sig), (winner_mse, False), (winner_rmse, False), (winner_mae, False)
+
+class Tee:
+    def __init__(self, filename):
+        self.file = open(filename, 'w', encoding='utf-8')
+        self.stdout = sys.stdout
+
+    def write(self, message):
+        self.file.write(message)
+        self.stdout.write(message)
+
+    def flush(self):
+        self.file.flush()
+        self.stdout.flush()
+
+def run_coherence_evaluation():
+    log_dir = RESULTS_DIR / "GLOBAL_VALIDATION"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "coherence_evaluation.log"
+    sys.stdout = Tee(log_file)
+
+    print("================================================================================")
+    print("      VALUTAZIONE DI COERENZA CON METRICHE DI ERRORE E CORRELAZIONE")
+    print("================================================================================")
+    
+    if not RESULTS_DIR.exists():
+        print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
+        return
+        
+    recordings = [d for d in os.listdir(RESULTS_DIR) if os.path.isdir(RESULTS_DIR / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS]
+    
+    if not recordings:
+        print("Nessuna registrazione trovata in RESULTS.")
+        return
+        
+    print(f"Trovate {len(recordings)} registrazioni:")
+    for r in sorted(recordings):
+        print(f" - {r}")
+    print("================================================================================\n")
+    
+    global_results = []
+    
+    for rec in sorted(recordings):
+        rec_path = RESULTS_DIR / rec
+        print(f"\n>>> REGISTRAZIONE: {rec}")
+        print("-" * 80)
+        
+        analysis_res_dir = rec_path / "ANALYSIS_RES"
+        inference_dir = rec_path / "INFERENCE"
+        
+        if not analysis_res_dir.exists():
+            print(f" Cartella ANALYSIS_RES non trovata per {rec}. Salto.")
             continue
+            
+        available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
+        
+        for task in available_tasks:
+            print(f"\n  Task: {task.upper()}")
+            print("  " + "~" * 40)
+            
+            task_info = TASK_MAPPING[task]
+            task_path = analysis_res_dir / task
+            
+            #---------------------------------------------------------------------------
+            # 1. ATTENTION EVALUATION
+            #---------------------------------------------------------------------------
+            print("  [1] Confronto BTR / EI vs pm.attention.scaled:")
+            att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
+            att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
+            
+            w_att_scaled_pearson = w_att_scaled_spearman = w_att_scaled_mse = w_att_scaled_rmse = w_att_scaled_mae = "Nessuno"
+            w_att_scaled_pearson_sig = w_att_scaled_spearman_sig = False
+            
+            if att_file:
+                df_att = pd.read_csv(att_file)
+                candidates = [('ratio.btr.avg', 'ratio.btr.avg'), ('ratio.ei.avg', 'ratio.ei.avg')]
+                
+                # Attention Scaled
+                if 'pm.attention.scaled' in df_att.columns:
+                    print("    * Confronto con pm.attention.scaled:")
+                    (w_att_scaled_pearson, w_att_scaled_pearson_sig), (w_att_scaled_spearman, w_att_scaled_spearman_sig), (w_att_scaled_mse, _), (w_att_scaled_rmse, _), (w_att_scaled_mae, _) = evaluate_and_print_comparison(df_att, candidates, 'pm.attention.scaled', 'Att Scaled')
+                else:
+                    print("      WARNING: pm.attention.scaled non trovato.")
+            else:
+                print("      WARNING: File attention non trovato.")
+                
+            #---------------------------------------------------------------------------
+            # 2. COGNITIVE LOAD EVALUATION (TLI, Theta vs STEW Inference)
+            #---------------------------------------------------------------------------
+            print("\n  [2] Confronto TLI / Theta vs Inferenza STEW (TSception):")
+            cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
+            cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
+            stew_inf_file = inference_dir / f"inference_results_stew_TSception_{task_info['inf_suffix']}.csv"
+            
+            w_cl_pearson = w_cl_spearman = w_cl_mse = w_cl_rmse = w_cl_mae = "Nessuno"
+            w_cl_pearson_sig = w_cl_spearman_sig = False
+            if cl_file and Path(cl_file).exists() and stew_inf_file.exists():
+                df_cl = pd.read_csv(cl_file)
+                df_stew = pd.read_csv(stew_inf_file)
+                df_aligned_stew = align_metrics_with_inference(df_cl, df_stew)
+                
+                if not df_aligned_stew.empty and 'PREDICTION' in df_aligned_stew.columns:
+                    candidates = [('ratio.tli.avg', 'ratio.tli.avg'), ('band.theta.avg', 'band.theta.avg')]
+                    (w_cl_pearson, w_cl_pearson_sig), (w_cl_spearman, w_cl_spearman_sig), (w_cl_mse, _), (w_cl_rmse, _), (w_cl_mae, _) = evaluate_and_print_comparison(df_aligned_stew, candidates, 'PREDICTION', 'STEW Pred', is_inference=True)
 
-        eeg_s    = temp_df[eeg_col].to_numpy()
-        emotiv_s = temp_df[pm_col].to_numpy()
-        n = len(eeg_s)
+                else:
+                    print("      WARNING: Dati di allineamento STEW vuoti o senza PREDICTION.")
+            else:
+                print("      WARNING: File cognitive load o inferenza STEW non trovato.")
+                
+            #---------------------------------------------------------------------------
+            # 3. STRESS EVALUATION
+            #---------------------------------------------------------------------------
+            print("\n  [3] Confronto BetaH / BetaL / Beta vs pm.stress.scaled e Inferenza MSD:")
+            str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
+            str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
+            bp_files = glob.glob(str(task_path / "bp" / "*_bp.csv"))
+            bp_file = bp_files[0] if bp_files else None
+            msd_inf_file = inference_dir / f"inference_results_msd_TSception_{task_info['inf_suffix']}.csv"
+            
+            w_str_scaled_pearson = w_str_scaled_spearman = w_str_scaled_mse = w_str_scaled_rmse = w_str_scaled_mae = "Nessuno"
+            w_str_scaled_pearson_sig = w_str_scaled_spearman_sig = False
+            w_msd_pearson = w_msd_spearman = w_msd_mse = w_msd_rmse = w_msd_mae = "Nessuno"
+            w_msd_pearson_sig = w_msd_spearman_sig = False
+            
+            if str_file and bp_file:
+                df_str = pd.read_csv(str_file)
+                df_bp = pd.read_csv(bp_file)
+                common_cols = [c for c in df_str.columns if c in df_bp.columns]
+                df_stress_merged = pd.merge(df_str, df_bp, on=common_cols)
+                
+                betaH_col = 'band.betaH.avg' if 'band.betaH.avg' in df_stress_merged.columns else ('betaH.avg' if 'betaH.avg' in df_stress_merged.columns else None)
+                betaL_col = 'betaL.avg' if 'betaL.avg' in df_stress_merged.columns else ('band.betaL.avg' if 'band.betaL.avg' in df_stress_merged.columns else None)
+                beta_col = 'beta.avg' if 'beta.avg' in df_stress_merged.columns else ('band.beta.avg' if 'band.beta.avg' in df_stress_merged.columns else None)
+                
+                candidates = [('BetaH', betaH_col), ('BetaL', betaL_col), ('Beta', beta_col)]
+                candidates = [(label, col) for label, col in candidates if col]
+                
+                # Stress Scaled
+                stress_col = 'pm.stress.scaled'
+                if stress_col in df_stress_merged.columns:
+                    print("    * Confronto con pm.stress.scaled:")
+                    (w_str_scaled_pearson, w_str_scaled_pearson_sig), (w_str_scaled_spearman, w_str_scaled_spearman_sig), (w_str_scaled_mse, _), (w_str_scaled_rmse, _), (w_str_scaled_mae, _) = evaluate_and_print_comparison(df_stress_merged, candidates, stress_col, 'Stress Scaled')
+                else:
+                    print("      WARNING: pm.stress.scaled non trovato.")
+                    
+                # MSD Inference
+                if msd_inf_file.exists():
+                    df_msd = pd.read_csv(msd_inf_file)
+                    df_aligned_msd = align_metrics_with_inference(df_stress_merged, df_msd)
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        print("    * Confronto con Inferenza MSD:")
+                        (w_msd_pearson, w_msd_pearson_sig), (w_msd_spearman, w_msd_spearman_sig), (w_msd_mse, _), (w_msd_rmse, _), (w_msd_mae, _) = evaluate_and_print_comparison(df_aligned_msd, candidates, 'PREDICTION', 'MSD Pred', is_inference=True)
+                    else:
+                        print("      WARNING: Dati allineati MSD vuoti.")
+                else:
+                    print("      WARNING: File msd inference non trovato.")
+            else:
+                print("      WARNING: File stress o bp non trovato.")
+                
+            global_results.append({
+                'recording': rec,
+                'task': task,
+                
+                'att_scaled_pearson': w_att_scaled_pearson,
+                'att_scaled_pearson_sig': w_att_scaled_pearson_sig,
+                'att_scaled_spearman': w_att_scaled_spearman,
+                'att_scaled_spearman_sig': w_att_scaled_spearman_sig,
+                'att_scaled_mse': w_att_scaled_mse,
+                'att_scaled_rmse': w_att_scaled_rmse,
+                'att_scaled_mae': w_att_scaled_mae,
+                
+                'cl_pearson': w_cl_pearson,
+                'cl_pearson_sig': w_cl_pearson_sig,
+                'cl_spearman': w_cl_spearman,
+                'cl_spearman_sig': w_cl_spearman_sig,
+                'cl_mse': w_cl_mse,
+                'cl_rmse': w_cl_rmse,
+                'cl_mae': w_cl_mae,
+                
+                'str_scaled_pearson': w_str_scaled_pearson,
+                'str_scaled_pearson_sig': w_str_scaled_pearson_sig,
+                'str_scaled_spearman': w_str_scaled_spearman,
+                'str_scaled_spearman_sig': w_str_scaled_spearman_sig,
+                'str_scaled_mse': w_str_scaled_mse,
+                'str_scaled_rmse': w_str_scaled_rmse,
+                'str_scaled_mae': w_str_scaled_mae,
+                
+                'msd_pearson': w_msd_pearson,
+                'msd_pearson_sig': w_msd_pearson_sig,
+                'msd_spearman': w_msd_spearman,
+                'msd_spearman_sig': w_msd_spearman_sig,
+                'msd_mse': w_msd_mse,
+                'msd_rmse': w_msd_rmse,
+                'msd_mae': w_msd_mae,
+            })
+    print("\n" + "=" * 80)
+    print("                  RIASSUNTO GLOBALE DI COERENZA")
+    print("=" * 80)
+    
+    def print_metric_summary(title, prefix):
+        is_inf = prefix in ('cl', 'msd')
+        pearson_wins_info = {}
+        spearman_wins_info = {}
+        mse_wins_info = {}
+        rmse_wins_info = {}
+        mae_wins_info = {}
+        
+        pearson_sig_count = 0
+        pearson_total_wins = 0
+        spearman_sig_count = 0
+        spearman_total_wins = 0
+        mse_total_wins = 0
+        rmse_total_wins = 0
+        mae_total_wins = 0
+        
+        for r in global_results:
+            w_pearson = r[f"{prefix}_pearson"]
+            w_pearson_sig = r[f"{prefix}_pearson_sig"]
+            w_spearman = r[f"{prefix}_spearman"]
+            w_spearman_sig = r[f"{prefix}_spearman_sig"]
+            w_mse = r[f"{prefix}_mse"]
+            w_rmse = r[f"{prefix}_rmse"]
+            w_mae = r[f"{prefix}_mae"]
+            
+            info_str = f"{r['recording']} ({r['task'].upper()})"
+            
+            if w_pearson != 'Nessuno':
+                pearson_wins_info.setdefault(w_pearson, []).append(info_str)
+                pearson_total_wins += 1
+                if w_pearson_sig:
+                     pearson_sig_count += 1
+                     
+            if w_spearman != 'Nessuno':
+                spearman_wins_info.setdefault(w_spearman, []).append(info_str)
+                spearman_total_wins += 1
+                if w_spearman_sig:
+                     spearman_sig_count += 1
+                     
+            if w_mse != 'Nessuno':
+                mse_wins_info.setdefault(w_mse, []).append(info_str)
+                mse_total_wins += 1
 
-        # Spearman (principale)
-        try:
-            rho, p_spearman = spearmanr(eeg_s, emotiv_s)
-        except Exception:
-            rho, p_spearman = np.nan, np.nan
+            if w_rmse != 'Nessuno':
+                rmse_wins_info.setdefault(w_rmse, []).append(info_str)
+                rmse_total_wins += 1
 
-        # Pearson (descrittivo)
-        try:
-            r_pearson, p_pearson = pearsonr(eeg_s, emotiv_s)
-        except Exception:
-            r_pearson, p_pearson = np.nan, np.nan
+            if not is_inf:
+                if w_mae != 'Nessuno':
+                    mae_wins_info.setdefault(w_mae, []).append(info_str)
+                    mae_total_wins += 1
+                
+        print(f"\n  {title}:")
+        if CALCULATE_CORRELATIONS:
+            if is_inf:
+                sig_pearson_pct = f"({pearson_sig_count}/{pearson_total_wins} sig. p<0.05)" if pearson_total_wins > 0 else "(0/0 sig. p<0.05)"
+                print(f"    * Per PT-BISERIAL {sig_pearson_pct}:")
+                if pearson_wins_info:
+                    for w, occurrences in pearson_wins_info.items():
+                        print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+                else:
+                    print("      - Nessun vincitore")
+            else:
+                sig_pearson_pct = f"({pearson_sig_count}/{pearson_total_wins} sig. p<0.05)" if pearson_total_wins > 0 else "(0/0 sig. p<0.05)"
+                print(f"    * Per PEARSON {sig_pearson_pct}:")
+                if pearson_wins_info:
+                    for w, occurrences in pearson_wins_info.items():
+                        print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+                else:
+                    print("      - Nessun vincitore")
+            
+            sig_spearman_pct = f"({spearman_sig_count}/{spearman_total_wins} sig. p<0.05)" if spearman_total_wins > 0 else "(0/0 sig. p<0.05)"
+            print(f"    * Per SPEARMAN {sig_spearman_pct}:")
+            if spearman_wins_info:
+                for w, occurrences in spearman_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
 
-        # DTW (descrittivo, su serie z-scored per confronto di forma)
-        try:
-            eeg_z = (eeg_s - np.mean(eeg_s)) / (np.std(eeg_s) + 1e-8)
-            em_z  = (emotiv_s - np.mean(emotiv_s)) / (np.std(emotiv_s) + 1e-8)
-            dtw_dist, _ = fastdtw(eeg_z, em_z, dist=lambda a, b: abs(a - b))
-            dtw_dist = round(float(dtw_dist), 4)
-        except Exception:
-            dtw_dist = np.nan
+        if is_inf:
+            print("    * Per ROC-AUC:")
+            if mse_wins_info:
+                for w, occurrences in mse_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
+                
+            print("    * Per COHEN'S D:")
+            if rmse_wins_info:
+                for w, occurrences in rmse_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
+        else:
+            print("    * Per MSE:")
+            if mse_wins_info:
+                for w, occurrences in mse_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
 
-        results.append({
-            'analysis':        'vs_emotiv_internal',
-            'Task':            task,
-            'Metric':          f"{metric_key}{suffix}",
-            'Column':          eeg_col,
-            'Emotiv_ref':      pm_col,
-            'n_samples':       n,
-            'spearman_rho':    round(float(rho), 4),
-            'spearman_p':      p_spearman,
-            'spearman_interp': interpret_correlation(rho),
-            'pearson_r':       round(float(r_pearson), 4),
-            'pearson_p':       p_pearson,
-            'dtw_distance':    dtw_dist,
-        })
+            print("    * Per RMSE:")
+            if rmse_wins_info:
+                for w, occurrences in rmse_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
 
-    return results
+            print("    * Per MAE:")
+            if mae_wins_info:
+                for w, occurrences in mae_wins_info.items():
+                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
+            else:
+                print("      - Nessun vincitore")
 
+    print_metric_summary("[1] ATTENTION COHERENCE (BTR vs EI con pm.attention.scaled)", 'att_scaled')
+    print_metric_summary("[2] COGNITIVE LOAD COHERENCE (TLI vs Theta con Inferenza STEW)", 'cl')
+    print_metric_summary("[3] STRESS COHERENCE (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
+    print_metric_summary("[4] STRESS COHERENCE (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
+    
+    #---------------------------------------------------------------------------
+    # RIASSUNTO PER SOGGETTO (MEDIA TRA TUTTI I COMPITI)
+    #---------------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print("             RIASSUNTO PER SOGGETTO (MEDIA TRA TUTTI I COMPITI)")
+    print("=" * 80)
+    
+    rec_groups = {}
+    for r in global_results:
+        rec = r['recording']
+        rec_groups.setdefault(rec, []).append(r)
+        
+    for rec in sorted(rec_groups.keys()):
+        print(f"\n  SOGGETTO: {rec}")
+        print("  " + "-" * 40)
+        
+        results_list = rec_groups[rec]
+        n_tasks = len(results_list)
+        print(f"    (Media calcolata su {n_tasks} task disponibili)")
+        
+        def print_subject_consensus(label, prefix):
+            is_inf = prefix in ('cl', 'msd')
+            pearson_votes = [r[f"{prefix}_pearson"] for r in results_list if r[f"{prefix}_pearson"] != 'Nessuno']
+            pearson_sig_votes = [r[f"{prefix}_pearson_sig"] for r in results_list if r[f"{prefix}_pearson"] != 'Nessuno']
+            
+            spearman_votes = [r[f"{prefix}_spearman"] for r in results_list if r[f"{prefix}_spearman"] != 'Nessuno']
+            spearman_sig_votes = [r[f"{prefix}_spearman_sig"] for r in results_list if r[f"{prefix}_spearman"] != 'Nessuno']
+            
+            mse_votes = [r[f"{prefix}_mse"] for r in results_list if r[f"{prefix}_mse"] != 'Nessuno']
+            rmse_votes = [r[f"{prefix}_rmse"] for r in results_list if r[f"{prefix}_rmse"] != 'Nessuno']
+            if not is_inf:
+                mae_votes = [r[f"{prefix}_mae"] for r in results_list if r[f"{prefix}_mae"] != 'Nessuno']
+            
+            def get_winner_from_votes(votes, sig_votes=None, sig_label=None):
+                if not votes:
+                    return "Nessuno"
+                counts = {v: votes.count(v) for v in set(votes)}
+                max_count = max(counts.values())
+                winners = [v for v, count in counts.items() if count == max_count]
+                
+                sig_str = ""
+                if sig_votes is not None and sig_label is not None:
+                    sig_count = sum(1 for sig in sig_votes if sig)
+                    total_votes = len(votes)
+                    sig_str = f" ({sig_count}/{total_votes} {sig_label})"
+                
+                if len(winners) == 1:
+                    return f"{winners[0]} ({max_count}/{n_tasks} task){sig_str}"
+                else:
+                    return f"Pareggio: {', '.join(winners)} ({max_count}/{n_tasks} task){sig_str}"
+            
+            print(f"    * {label}:")
+            if CALCULATE_CORRELATIONS:
+                if is_inf:
+                    print(f"      - PT-BISERIAL: {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
+                    print(f"      - SPEARMAN:    {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
+                else:
+                    print(f"      - PEARSON:  {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
+                    print(f"      - SPEARMAN: {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
+            
+            if is_inf:
+                print(f"      - ROC-AUC:     {get_winner_from_votes(mse_votes)}")
+                print(f"      - COHEN'S D:   {get_winner_from_votes(rmse_votes)}")
+            else:
+                print(f"      - MSE:      {get_winner_from_votes(mse_votes)}")
+                print(f"      - RMSE:     {get_winner_from_votes(rmse_votes)}")
+                print(f"      - MAE:      {get_winner_from_votes(mae_votes)}")
+            
+        print_subject_consensus("Attention (BTR vs EI vs pm.attention.scaled)", 'att_scaled')
+        print_subject_consensus("Cognitive Load (TLI vs Theta con Inferenza STEW)", 'cl')
+        print_subject_consensus("Stress (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
+        print_subject_consensus("Stress (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
+        
+    #---------------------------------------------------------------------------
+    # CONSENSO GENERALE / GLOBALE (TUTTI I SOGGETTI E COMPITI ACCUMULATI)
+    #---------------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print("      CONSENSO GENERALE / GLOBALE (TUTTI I SOGGETTI E COMPITI ACCUMULATI)")
+    print("=" * 80)
+    
+    n_total_runs = len(global_results)
+    print(f"  (Consenso calcolato su un totale di {n_total_runs} combinazioni soggetto-task)")
+    
+    def print_global_consensus(label, prefix):
+        is_inf = prefix in ('cl', 'msd')
+        pearson_votes = [r[f"{prefix}_pearson"] for r in global_results if r[f"{prefix}_pearson"] != 'Nessuno']
+        pearson_sig_votes = [r[f"{prefix}_pearson_sig"] for r in global_results if r[f"{prefix}_pearson"] != 'Nessuno']
+        
+        spearman_votes = [r[f"{prefix}_spearman"] for r in global_results if r[f"{prefix}_spearman"] != 'Nessuno']
+        spearman_sig_votes = [r[f"{prefix}_spearman_sig"] for r in global_results if r[f"{prefix}_spearman"] != 'Nessuno']
+        
+        mse_votes = [r[f"{prefix}_mse"] for r in global_results if r[f"{prefix}_mse"] != 'Nessuno']
+        rmse_votes = [r[f"{prefix}_rmse"] for r in global_results if r[f"{prefix}_rmse"] != 'Nessuno']
+        if not is_inf:
+            mae_votes = [r[f"{prefix}_mae"] for r in global_results if r[f"{prefix}_mae"] != 'Nessuno']
+        
+        def get_winner_from_votes(votes, sig_votes=None, sig_label=None):
+            if not votes:
+                return "Nessuno"
+            counts = {v: votes.count(v) for v in set(votes)}
+            max_count = max(counts.values())
+            winners = [v for v, count in counts.items() if count == max_count]
+            
+            sig_str = ""
+            if sig_votes is not None and sig_label is not None:
+                sig_count = sum(1 for sig in sig_votes if sig)
+                total_votes = len(votes)
+                sig_str = f" ({sig_count}/{total_votes} {sig_label})"
+            
+            if len(winners) == 1:
+                return f"{winners[0]} ({max_count}/{n_total_runs} combinazioni){sig_str}"
+            else:
+                return f"Pareggio: {', '.join(winners)} ({max_count}/{n_total_runs} combinazioni){sig_str}"
+        
+        print(f"\n    * {label}:")
+        if CALCULATE_CORRELATIONS:
+            if is_inf:
+                print(f"      - PT-BISERIAL: {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
+                print(f"      - SPEARMAN:    {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
+            else:
+                print(f"      - PEARSON:  {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
+                print(f"      - SPEARMAN: {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
+        
+        if is_inf:
+            print(f"      - ROC-AUC:     {get_winner_from_votes(mse_votes)}")
+            print(f"      - COHEN'S D:   {get_winner_from_votes(rmse_votes)}")
+        else:
+            print(f"      - MSE:      {get_winner_from_votes(mse_votes)}")
+            print(f"      - RMSE:     {get_winner_from_votes(rmse_votes)}")
+            print(f"      - MAE:      {get_winner_from_votes(mae_votes)}")
+        
+    print_global_consensus("Attention (BTR vs EI vs pm.attention.scaled)", 'att_scaled')
+    print_global_consensus("Cognitive Load (TLI vs Theta con Inferenza STEW)", 'cl')
+    print_global_consensus("Stress (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
+    print_global_consensus("Stress (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
 
-def run_vs_emotiv_scaled(base_dir, out_dir, emotiv_path=None):
-    """
-    Confronto EEG vs PM Emotiv scaled (scaled).
-    Spearman e' la metrica principale; FDR applicato sui suoi p-value.
-    """
-    results = []
-    for task in TASKS:
-        for metric_key, pm_prefix in METRIC_EMOTIV_REF.items():
-            if metric_key not in cst.METRICS_CONFIG:
-                continue
-            mcfg = cst.METRICS_CONFIG[metric_key]
-            fpath = _find_metric_norm(base_dir, task, mcfg['idx'], mcfg['fname'])
-            if not fpath:
-                continue
-            df_m = pd.read_csv(fpath)
-            results.extend(_compute_emotiv_vs_eeg(
-                df_m, pm_prefix, task, metric_key,
-                allowed_suffixes=['scaled']
-            ))
-
-    df = pd.DataFrame(results)
-    if df.empty:
-        print("  [WARN] Nessun dato PM (scaled) trovato.")
-        return df
-
-    valid_sp = df['spearman_p'].notna()
-    df['p_fdr'] = np.nan
-    if valid_sp.sum() > 0:
-        _, p_fdr_vals, _, _ = multipletests(df.loc[valid_sp, 'spearman_p'], method='fdr_bh')
-        df.loc[valid_sp, 'p_fdr'] = p_fdr_vals
-
-    numeric_cols = ['spearman_rho', 'spearman_p', 'p_fdr', 'pearson_r', 'pearson_p', 'dtw_distance']
-    _save_csv(_format_csv_numeric_columns(df, numeric_cols), out_dir, 'comparison_emotiv.csv')
-
-    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
-    sig = df[df['p_fdr'] < alpha]
-    print(f"  Totali (Scaled): {len(df)} | Spearman sign. (p_fdr<{alpha}): {len(sig)}")
-    return df
-
-
-# =============================================================================
-# 3 -- CONFRONTO TASK VS EMOTIV PM RAW (norm 0-1)
-# =============================================================================
-
-def run_vs_emotiv_raw(base_dir, out_dir, emotiv_path=None):
-    """
-    Confronto EEG vs PM Emotiv raw (colonna pm.scaled, range 0-1 sessione).
-    Metodologia identica a run_vs_emotiv_scaled; differisce solo nel riferimento.
-    """
-    results = []
-    for task in TASKS:
-        for metric_key, pm_prefix in METRIC_EMOTIV_REF.items():
-            if metric_key not in cst.METRICS_CONFIG:
-                continue
-            mcfg = cst.METRICS_CONFIG[metric_key]
-            fpath = _find_metric_norm(base_dir, task, mcfg['idx'], mcfg['fname'])
-            if not fpath:
-                continue
-            df_m = pd.read_csv(fpath)
-            results.extend(_compute_emotiv_vs_eeg(
-                df_m, pm_prefix, task, metric_key,
-                allowed_suffixes=['raw_norm']
-            ))
-
-    df = pd.DataFrame(results)
-    if df.empty:
-        print("  [WARN] Nessun dato PM (scaled) trovato.")
-        return df
-
-    valid_sp = df['spearman_p'].notna()
-    df['p_fdr'] = np.nan
-    if valid_sp.sum() > 0:
-        _, p_fdr_vals, _, _ = multipletests(df.loc[valid_sp, 'spearman_p'], method='fdr_bh')
-        df.loc[valid_sp, 'p_fdr'] = p_fdr_vals
-
-    numeric_cols = ['spearman_rho', 'spearman_p', 'p_fdr', 'pearson_r', 'pearson_p', 'dtw_distance']
-    _save_csv(_format_csv_numeric_columns(df, numeric_cols), out_dir, 'comparison_emotiv_raw.csv')
-
-    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
-    sig = df[df['p_fdr'] < alpha]
-    print(f"  Totali (Raw/0-1): {len(df)} | Spearman sign. (p_fdr<{alpha}): {len(sig)}")
-    return df
-
-
-# =============================================================================
-# 4 -- CONFRONTO TASK VS INFERENZA RETE NEURALE
-# =============================================================================
-
-def run_vs_network(base_dir, out_dir, network_paths=None):
-    """
-    Spearman rho [principale, FDR] + MAE + RMSE + Pearson r [descrittivi]
-    tra metriche EEG e labels predette dalla rete neurale.
-
-    NOTA METODOLOGICA
-    -----------------
-    - Spearman e' la metrica principale: le labels di rete sono discrete/
-      ordinali (0,1,2,3), e la concordanza monotonica e' piu' robusta della
-      covariazione lineare di Pearson in questo contesto.
-    - MAE e RMSE sono metriche di errore descrittive; non entrano in FDR.
-    - Pearson r e' riportato come descrittivo aggiuntivo.
-    - FDR Benjamini-Hochberg su tutti i p-value Spearman dell'analisi.
-    - Le epoche vengono filtrate con _filter_independent_epochs() prima
-      del confronto.
-    """
-    if network_paths is None:
-        network_paths = {}
-
-    results = []
-
-    for task in TASKS:
-        loaded_nets = {}
-        for net_key in ('sam40', 'stew', 'msd'):
-            path = (network_paths.get(net_key) if isinstance(network_paths, dict) else None) \
-                   or _find_inference_csv(base_dir, net_key, task)
-            if not path or not os.path.isfile(path):
-                print(f"  [WARN] {task}: rete '{net_key}' non trovata")
-                continue
-            df_net = pd.read_csv(path)
-            label_col = next((c for c in ('PREDICTION', 'prediction', 'LABEL', 'label')
-                              if c in df_net.columns), None)
-            if not label_col:
-                print(f"  [WARN] {os.path.basename(path)}: colonna label assente")
-                continue
-            loaded_nets[net_key] = df_net[label_col].dropna().values
-            print(f"  Rete [{net_key}/{task}]: {len(loaded_nets[net_key])} campioni")
-
-        if not loaded_nets:
-            continue
-
-        for metric_key, mcfg in cst.METRICS_CONFIG.items():
-            fpath = _find_metric_norm(base_dir, task, mcfg['idx'], mcfg['fname'])
-            if not fpath:
-                continue
-            df_m_full = pd.read_csv(fpath)
-
-            # Filtra epoche indipendenti prima del confronto
-            df_m = _filter_independent_epochs(df_m_full)
-            value_cols = _metric_value_columns(df_m)
-
-            net_keys = ['sam40', 'msd'] if metric_key == 'stress' else ['stew'] if metric_key == 'load' else []
-            for net_key in net_keys:
-                if net_key not in loaded_nets:
-                    continue
-                nn_labels = loaded_nets[net_key]
-
-                for col in value_cols:
-                    eeg_vals = df_m[col].dropna().values
-                    n = min(len(eeg_vals), len(nn_labels))
-                    if n < 5:
-                        continue
-                    eeg_s = eeg_vals[:n]
-                    nn_s  = nn_labels[:n].astype(float)
-
-                    if np.std(eeg_s) < 1e-10:
-                        continue
-
-                    mae  = float(np.mean(np.abs(eeg_s - nn_s)))
-                    rmse = float(np.sqrt(np.mean((eeg_s - nn_s) ** 2)))
-
-                    # Spearman (principale)
-                    try:
-                        rho, p_spearman = spearmanr(eeg_s, nn_s)
-                    except Exception:
-                        rho, p_spearman = np.nan, np.nan
-
-                    # Pearson (descrittivo)
-                    try:
-                        r, p_r = pearsonr(eeg_s, nn_s) if np.std(nn_s) >= 1e-10 else (np.nan, np.nan)
-                    except Exception:
-                        r, p_r = np.nan, np.nan
-
-                    results.append({
-                        'analysis':        'spearman_mae_rmse_vs_network',
-                        'Task':            task,
-                        'Metric':          metric_key,
-                        'Column':          col,
-                        'Network':         net_key,
-                        'n_samples':       n,
-                        'spearman_rho':    round(float(rho), 4),
-                        'spearman_p':      p_spearman,
-                        'spearman_interp': interpret_correlation(rho),
-                        'mae':             round(mae, 4),
-                        'rmse':            round(rmse, 4),
-                        'pearson_r':       round(float(r), 4) if not np.isnan(r) else np.nan,
-                        'pearson_p':       p_r,
-                    })
-
-    df = pd.DataFrame(results)
-    if df.empty:
-        return df
-
-    valid_sp = df['spearman_p'].notna()
-    df['p_fdr'] = np.nan
-    if valid_sp.sum() > 0:
-        _, p_fdr_vals, _, _ = multipletests(df.loc[valid_sp, 'spearman_p'], method='fdr_bh')
-        df.loc[valid_sp, 'p_fdr'] = p_fdr_vals
-
-    alpha = getattr(cst, 'STAT_ALPHA', 0.05)
-    sig = df[df['p_fdr'] < alpha]
-    print(f"  Totali (Network): {len(df)} | Spearman sign. (p_fdr<{alpha}): {len(sig)}")
-
-    _save_csv(
-        _format_csv_numeric_columns(
-            df, ['spearman_rho', 'spearman_p', 'p_fdr', 'mae', 'rmse', 'pearson_r', 'pearson_p']
-        ),
-        out_dir, 'comparison_network.csv'
-    )
-    return df
+    print("\n" + "=" * 80)
+    print(" Elaborazione completata.")
+    
+    sys.stdout.file.close()
+    sys.stdout = sys.stdout.stdout
 
 
-# =============================================================================
+
 # VISUALIZZAZIONE CURVE (opzione 5)
 # =============================================================================
 
@@ -888,6 +1248,8 @@ class InteractiveCurveComparisonApp:
         self.show_stats_var = tk.BooleanVar(value=False)
         self.show_baseline_var = tk.BooleanVar(value=False)
         self.show_baseline_vars = {}
+        self.trend_pm_vars = {}
+        self.prob_class_1_vars = {}
         
         self._ignore_updates = False
         self._pending_after = {}
@@ -919,7 +1281,7 @@ class InteractiveCurveComparisonApp:
                             task_info['bands'][col] = mk
                         elif col_str.startswith('ratio.'):
                             task_info['ratios'][col] = mk
-                        elif col_str.startswith('pm.') and col_str.endswith(('.scaled', '.raw_norm')):
+                        elif col_str.startswith('pm.') and col_str.endswith('.scaled'):
                             task_info['pm_fields'][col] = mk
                 except Exception: pass
             
@@ -1027,7 +1389,7 @@ class InteractiveCurveComparisonApp:
         
         tk.Label(ctrl_frame, text="Trend Method:", font=("Arial", 10, "bold")).pack(side='left', padx=(5, 5))
         
-        trend_methods = ["Originale", "Regressione", "Singular Spectrum Analysis (SSA)"]
+        trend_methods = ["Originale", "Regressione"]
         trend_var = tk.StringVar(value="Originale")
         self.trend_vars[task] = trend_var
         
@@ -1046,6 +1408,16 @@ class InteractiveCurveComparisonApp:
         self.show_baseline_vars[task] = show_bl_var
         tk.Checkbutton(ctrl_frame, text="Mostra baseline", variable=show_bl_var, font=("Arial", 9),
                        command=lambda t=task: self._on_show_baseline_changed(t)).pack(side='left', padx=(10, 5))
+
+        trend_pm_var = tk.BooleanVar(value=False)
+        self.trend_pm_vars[task] = trend_pm_var
+        tk.Checkbutton(ctrl_frame, text="Trend per PM", variable=trend_pm_var, font=("Arial", 9),
+                       command=lambda t=task: self._on_trend_pm_changed(t)).pack(side='left', padx=(10, 5))
+
+        prob_class_1_var = tk.BooleanVar(value=False)
+        self.prob_class_1_vars[task] = prob_class_1_var
+        tk.Checkbutton(ctrl_frame, text="Predizioni come PROB_CLASS_1", variable=prob_class_1_var, font=("Arial", 9),
+                       command=lambda t=task: self._on_prob_class_1_changed(t)).pack(side='left', padx=(10, 5))
 
         # Slider per N_COMPONENTS SSA (nascosto di default)
         ssa_var = tk.IntVar(value=2)
@@ -1278,6 +1650,20 @@ class InteractiveCurveComparisonApp:
                 self.show_baseline_vars[t].set(new_val)
         self._schedule_update(task)
 
+    def _on_trend_pm_changed(self, task):
+        new_val = self.trend_pm_vars[task].get()
+        for t in self.tasks_ordered:
+            if t in self.trend_pm_vars:
+                self.trend_pm_vars[t].set(new_val)
+        self._schedule_update(task)
+
+    def _on_prob_class_1_changed(self, task):
+        new_val = self.prob_class_1_vars[task].get()
+        for t in self.tasks_ordered:
+            if t in self.prob_class_1_vars:
+                self.prob_class_1_vars[t].set(new_val)
+        self._schedule_update(task)
+
     def _set_metrics_text(self, task, text):
         widget = self.metrics_label_map[task]
         widget.config(state="normal")
@@ -1346,6 +1732,8 @@ class InteractiveCurveComparisonApp:
                 show_bg = self.show_original_bg_vars[task].get() if task in self.show_original_bg_vars else False
                 ssa_comps = self.ssa_components_vars[task].get() if task in self.ssa_components_vars else 2
                 show_bl = self.show_baseline_vars[task].get() if task in self.show_baseline_vars else True
+                trend_pm_val = self.trend_pm_vars[task].get() if task in self.trend_pm_vars else False
+                prob_class_1_val = self.prob_class_1_vars[task].get() if task in self.prob_class_1_vars else False
                 self.cursors_map[task] = self.plotter.plot_curve_comparison(
                     eeg_norm_global_files=eeg_files,
                     network_path=network_paths,
@@ -1355,7 +1743,9 @@ class InteractiveCurveComparisonApp:
                     trend_method=trend_meth,
                     show_original_bg=show_bg,
                     ssa_components=ssa_comps,
-                    show_baseline=show_bl
+                    show_baseline=show_bl,
+                    trend_pm=trend_pm_val,
+                    prob_class_1=prob_class_1_val
                 )
             except Exception as e:
                 print(f"[UI] Errore nel plot: {e}")
@@ -1368,6 +1758,7 @@ class InteractiveCurveComparisonApp:
         _, eeg_files, network_paths = task_data_info
         
         trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
+        trend_pm_val = self.trend_pm_vars[task].get() if task in self.trend_pm_vars else False
         
         # Calculate t_global_start
         t_global_start = None
@@ -1426,7 +1817,7 @@ class InteractiveCurveComparisonApp:
                             cols.append('start_timestamp_rel')
                         sub_df = df[cols].dropna()
                         is_scaled = col.endswith('.scaled')
-                        if not sub_df.empty and trend_meth != "Originale" and not is_scaled:
+                        if not sub_df.empty and trend_meth != "Originale" and (trend_pm_val or not is_scaled):
                             x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
                             y_vals = pd.to_numeric(sub_df[col]).to_numpy()
                             y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
@@ -1775,494 +2166,15 @@ def run_plot_curve_comparison(base_dir=None):
     app.root.mainloop()
 
 # =============================================================================
-def run_plot_ratio_by_task(base_dir, out_dir):
-    """
-    Bar plot con media ± std delle metriche ratio normalizzate per task.
-    Le soglie da thresholds.json sono linee di riferimento normative,
-    NON soglie statisticamente testate in questa sezione.
-    """
-    search_root = _resolve_results_root_dir(base_dir)
-
-    thresholds_path = os.path.join(search_root, 'ANALYSIS_RES', 'thresholds.json')
-    global_thresholds = None
-    if os.path.isfile(thresholds_path):
-        try:
-            with open(thresholds_path, 'r', encoding='utf-8') as f:
-                global_thresholds = json.load(f)
-        except Exception as e:
-            print(f"  [WARN] caricamento thresholds.json fallito: {e}")
-
-    try:
-        tasks_ordered = _get_dynamic_tasks(search_root)
-    except ValueError:
-        tasks_ordered = ALL_TASKS_ORDERED
-
-    collected = {mk: {} for mk in RATIO_METRIC_CFG}
-    for task in tasks_ordered:
-        for mk, cfg in RATIO_METRIC_CFG.items():
-            pattern = os.path.join(search_root, 'ANALYSIS_RES', task, '**', cfg['file_glob'])
-            matches = [p for p in glob.glob(pattern, recursive=True)
-                       if not p.lower().endswith('_norm_global.csv')]
-            if not matches:
-                pattern2 = os.path.join(search_root, '**', cfg['file_glob'])
-                matches = [p for p in glob.glob(pattern2, recursive=True)
-                           if task in os.path.normpath(p).split(os.sep)
-                           and not p.lower().endswith('_norm_global.csv')]
-            if not matches:
-                continue
-            
-            all_vals = []
-            for m in matches:
-                try:
-                    df = pd.read_csv(m)
-                    col_name = _resolve_metric_column(df, cfg['column'])
-                    if col_name:
-                        vals = pd.to_numeric(df[col_name], errors='coerce').dropna().values
-                        all_vals.extend(vals)
-                except Exception:
-                    pass
-            
-            if all_vals:
-                collected[mk][task] = np.array(all_vals)
-
-    if all(not d for d in collected.values()):
-        print("  [WARN] Nessun dato ratio trovato.")
-        return
-
-    fig, axes = plt.subplots(1, 3, figsize=(13, 5))
-    fig.suptitle(
-        "Metriche ratio per task  --  distribuzioni aggregate (epoche normalizzate [0-1])",
-        fontsize=12, fontweight='bold', y=1.02
-    )
-
-    for ax, (mk, cfg) in zip(axes, RATIO_METRIC_CFG.items()):
-        task_data = collected[mk]
-        present   = [t for t in ALL_TASKS_ORDERED if t in task_data and len(task_data[t]) > 0]
-        if not present:
-            ax.set_title(cfg['label'])
-            ax.text(0.5, 0.5, 'Nessun dato', ha='center', va='center',
-                    transform=ax.transAxes, color='gray')
-            continue
-
-        positions = np.arange(1, len(present) + 1)
-        all_vals  = [task_data[t] for t in present]
-        color     = cfg['color']
-        means = [np.nanmean(v) for v in all_vals]
-        stds  = [np.nanstd(v)  for v in all_vals]
-
-        bars = ax.bar(positions, means, yerr=stds, color=color, alpha=0.7,
-                      capsize=5, edgecolor='black', linewidth=0.8, width=0.6)
-
-        for bar in bars:
-            height = bar.get_height()
-            ax.text(bar.get_x() + bar.get_width() / 2., height + 0.02,
-                    f'{height:.2f}', ha='center', va='bottom', fontsize=8, fontweight='bold')
-
-        thr_map = None
-        if global_thresholds:
-            thr_map = global_thresholds.get('ratio', {}).get(mk, {}).get('avg')
-        
-        if not thr_map:
-            # Fallback: calcola le soglie dinamicamente se thresholds.json è assente
-            all_vals_for_mk = np.concatenate([v for v in task_data.values() if len(v) > 0])
-            if len(all_vals_for_mk) >= 4:
-                mode = getattr(cst, "THRESH_MODE", "tertile")
-                if mode == "kmeans":
-                    try:
-                        from sklearn.cluster import KMeans
-                        arr = all_vals_for_mk.reshape(-1, 1)
-                        km = KMeans(n_clusters=4, random_state=42, n_init=10)
-                        km.fit(arr)
-                        pts = np.sort(km.cluster_centers_.ravel())
-                    except ImportError:
-                        pts = np.percentile(all_vals_for_mk, [0, 33.33, 66.66, 100])
-                else:
-                    pts = np.percentile(all_vals_for_mk, [0, 33.33, 66.66, 100])
-                
-                thr_map = {"low": pts[0], "normal": pts[1], "moderate": pts[2], "high": pts[3]}
-
-        if thr_map:
-            for key, val in thr_map.items():
-                if val is not None:
-                    ax.axhline(val, color='black', linestyle='--', alpha=0.3, linewidth=0.8)
-                    # Aggiunge etichetta testuale (es. "Low", "Normal", ...)
-                    ax.text(0.4, val, f"{key.capitalize()}", 
-                            color='black', fontsize=7, va='bottom', ha='left', alpha=0.5)
-
-        ax.set_title(cfg['label'], fontsize=11, fontweight='semibold', pad=8)
-        ax.set_xticks(positions)
-        ax.set_xticklabels([TASK_SHORT_LABELS.get(t, t) for t in present], fontsize=9)
-        ax.set_ylabel('Valore normalizzato [0-1]', fontsize=8.5)
-        ax.set_ylim(-0.02, 1.05)
-        ax.set_xlim(0.35, len(present) + 0.65)
-        ax.yaxis.grid(True, linestyle=':', linewidth=0.6, alpha=0.6)
-        ax.set_axisbelow(True)
-        ax.spines[['top', 'right']].set_visible(False)
-
-    legend_elements = [
-        mpatches.Patch(facecolor='#888', alpha=0.7, label='Media epoche'),
-        Line2D([0], [0], color='#888', linewidth=1.5, label='Deviazione Standard (std)'),
-        Line2D([0], [0], color='black', linewidth=0.8, linestyle='--', alpha=0.5,
-               label='Soglie di riferimento (Low/Normal/Moderate/High)'),
-    ]
-    fig.legend(handles=legend_elements, loc='lower center', ncol=3,
-               fontsize=8.5, frameon=False, bbox_to_anchor=(0.5, -0.08))
-    plt.tight_layout()
-
-    save_path = os.path.join(out_dir, 'ratio_metrics_by_task.png')
-    fig.savefig(save_path, dpi=180, bbox_inches='tight')
-    print(f"  Salvato: {save_path}")
-    if "--non-interactive" not in sys.argv:
-        plt.show()
-    plt.close(fig)
-    return fig
-
-
-# =============================================================================
-# 8 -- PLOT METRICHE BANDPOWER PER TASK (bar plot aggregato)
-# =============================================================================
-
-def run_plot_bands_by_task(base_dir, out_dir):
-    """
-    Bar plot con media ± std delle potenze di banda normalizzate per task.
-    Crea 2 righe (canale T7 e T8) x 3 colonne (Metriche: Load, Att, Stress).
-    Ogni subplot mostra le bande associate alla metrica per tutti i task.
-    """
-    search_root = _resolve_results_root_dir(base_dir)
-
-    # Mappatura metrica -> bande (seguendo suggerimenti utente e METRICS_CONFIG)
-    BAND_METRIC_MAP = {
-        'load':   ['theta', 'alpha'],
-        'att':    ['betaL', 'betaH'],
-        'stress': ['betaH', 'alpha']
-    }
-    
-    # Colori distintivi per le bande
-    BAND_COLORS = {
-        'theta': '#4C72B0', # Blu
-        'alpha': '#DD8452', # Arancio
-        'betaL': '#55A868', # Verde
-        'betaH': '#C44E52', # Rosso
-    }
-
-    try:
-        tasks_ordered = _get_dynamic_tasks(search_root)
-    except ValueError:
-        tasks_ordered = ALL_TASKS_ORDERED
-
-    collected = {}
-    for task in tasks_ordered:
-        for m_key, bands in BAND_METRIC_MAP.items():
-            mcfg = cst.METRICS_CONFIG.get(m_key)
-            if not mcfg: continue
-            
-            fpath = _find_metric_norm(base_dir, task, mcfg['idx'], mcfg['fname'])
-            fpaths = []
-            if fpath:
-                fpaths.append(fpath)
-            else:
-                pattern = os.path.join(search_root, 'ANALYSIS_RES', task, '**', f"*{mcfg['fname']}*_norm.csv")
-                matches = [p for p in glob.glob(pattern, recursive=True) if not p.lower().endswith('_norm_global.csv')]
-                if not matches:
-                    pattern2 = os.path.join(search_root, '**', f"*{mcfg['fname']}*_norm.csv")
-                    matches = [p for p in glob.glob(pattern2, recursive=True) if task in os.path.normpath(p).split(os.sep) and not p.lower().endswith('_norm_global.csv')]
-                fpaths.extend(matches)
-            
-            if not fpaths: continue
-            
-            for fp in fpaths:
-                try:
-                    df = pd.read_csv(fp)
-                    if m_key not in collected: collected[m_key] = {}
-                    for ch in ['T7', 'T8']:
-                        if ch not in collected[m_key]: collected[m_key][ch] = {}
-                        for b in bands:
-                            if b not in collected[m_key][ch]: collected[m_key][ch][b] = {}
-                            col = f'band.{b}.{ch}'
-                            if col in df.columns:
-                                vals = pd.to_numeric(df[col], errors='coerce').dropna().values
-                                if len(vals) > 0:
-                                    if task not in collected[m_key][ch][b]:
-                                        collected[m_key][ch][b][task] = []
-                                    collected[m_key][ch][b][task].extend(vals)
-                except Exception:
-                    pass
-
-    if not collected:
-        print("  [WARN] Nessun dato banda trovato.")
-        return
-
-    fig, axes = plt.subplots(2, 3, figsize=(16, 10), sharey=True)
-    fig.suptitle(
-        "Distribuzione bande EEG per metrica e task  --  (epoche normalizzate [0-1])",
-        fontsize=14, fontweight='bold', y=1.02
-    )
-
-    metrics_order = ['load', 'att', 'stress']
-    channels_order = ['T7', 'T8']
-    
-    for row_idx, ch in enumerate(channels_order):
-        for col_idx, m_key in enumerate(metrics_order):
-            ax = axes[row_idx, col_idx]
-            m_bands = BAND_METRIC_MAP[m_key]
-            m_label = cst.METRICS_CONFIG[m_key]['label']
-            
-            # Identifica quali task hanno dati
-            present_tasks = [t for t in ALL_TASKS_ORDERED 
-                             if m_key in collected and ch in collected[m_key] 
-                             and any(t in collected[m_key][ch][b] for b in m_bands)]
-            
-            if not present_tasks:
-                ax.set_title(f"Canale {ch} - {m_label}")
-                ax.text(0.5, 0.5, 'Nessun dato', ha='center', va='center', transform=ax.transAxes, color='gray')
-                continue
-
-            x = np.arange(len(present_tasks))
-            num_bands = len(m_bands)
-            width = 0.8 / num_bands
-            
-            for i, b in enumerate(m_bands):
-                means = [np.nanmean(collected[m_key][ch][b].get(t, [0])) for t in present_tasks]
-                stds  = [np.nanstd(collected[m_key][ch][b].get(t, [0]))  for t in present_tasks]
-                
-                offset = (i - (num_bands - 1) / 2) * width
-                ax.bar(x + offset, means, yerr=stds, width=width, label=b.capitalize(),
-                       color=BAND_COLORS.get(b, '#888'), alpha=0.7, capsize=3, 
-                       edgecolor='black', linewidth=0.8)
-
-            ax.set_title(f"Canale {ch} - {m_label}", fontsize=12, fontweight='semibold')
-            ax.set_xticks(x)
-            ax.set_xticklabels([TASK_SHORT_LABELS.get(t, t) for t in present_tasks], fontsize=9)
-            if col_idx == 0:
-                ax.set_ylabel('Valore normalizzato [0-1]', fontsize=10)
-            ax.set_ylim(-0.02, 1.1)
-            ax.legend(fontsize=8, loc='upper right')
-            ax.yaxis.grid(True, linestyle=':', alpha=0.6)
-            ax.set_axisbelow(True)
-
-    plt.tight_layout()
-    save_path = os.path.join(out_dir, 'band_metrics_by_task.png')
-    fig.savefig(save_path, dpi=180, bbox_inches='tight')
-    print(f"  Salvato: {save_path}")
-    if "--non-interactive" not in sys.argv:
-        plt.show()
-    plt.close(fig)
-    return fig
-
-
-# =============================================================================
-# WRAPPER METHODS & GLOBAL STATS
-# =============================================================================
-
-def run_band_and_ratio_task_comparison(base_dir, out_dir):
-    print("\n--- Esecuzione: Baseline vs Task ---")
-    run_baseline_vs_task(base_dir, out_dir)
-
-
-def run_dataserie_comparison(base_dir, out_dir):
-    print("\n--- Esecuzione: Confronto Emotiv (Scaled/Raw) e Reti Neurali ---")
-    run_vs_emotiv_scaled(base_dir, out_dir)
-    run_vs_emotiv_raw(base_dir, out_dir)
-    run_vs_network(base_dir, out_dir)
-
-
-def run_global_aggregate_stats(base_dir):
-    results_root = _resolve_results_root_dir(base_dir)
-    if not results_root:
-        print("Impossibile risolvere RESULTS.")
-        return
-    global_out_dir = _ensure_dir(os.path.join(results_root, 'GLOBAL_VALIDATION'))
-    print(f"\n=== CALCOLO STATISTICHE AGGREGATE (TUTTE LE SESSIONI) ===")
-    print(f"Cartella di output globale: {global_out_dir}")
-
-    print("\n--- Generazione Plot Globali (Band & Ratio) ---")
-    run_plot_ratio_by_task(results_root, global_out_dir)
-    run_plot_bands_by_task(results_root, global_out_dir)
-
-    print("\n--- Aggregazione Statistiche (CSV) ---")
-    csv_types = [
-        'statistical_comparison_results.csv',
-        'comparison_emotiv.csv',
-        'comparison_emotiv_raw.csv',
-        'comparison_network.csv'
-    ]
-
-    for csv_file in csv_types:
-        pattern = os.path.join(results_root, '**', 'VALIDATION', csv_file)
-        matches = glob.glob(pattern, recursive=True)
-        if not matches:
-            continue
-        
-        all_dfs = []
-        for m in matches:
-            try:
-                df = pd.read_csv(m)
-                if not df.empty:
-                    all_dfs.append(df)
-            except Exception:
-                pass
-        
-        if not all_dfs:
-            continue
-        
-        merged = pd.concat(all_dfs, ignore_index=True)
-        
-        group_cols = [c for c in merged.columns if merged[c].dtype == object and c not in ['spearman_interp', 'analysis']]
-        num_cols = [c for c in merged.columns if c not in group_cols and c not in ['spearman_interp', 'analysis']]
-        
-        agg_funcs = {}
-        for c in num_cols:
-            if c.startswith('p_'):
-                agg_funcs[c] = lambda x: (x < 0.05).mean() * 100
-            elif c in ['n_samples', 'n_eff']:
-                agg_funcs[c] = 'sum'
-            else:
-                agg_funcs[c] = ['mean', 'median']
-        
-        try:
-            grouped = merged.groupby(group_cols).agg(agg_funcs)
-            
-            new_cols = []
-            for c in grouped.columns:
-                if isinstance(c, tuple):
-                    if c[1] == '<lambda>':
-                        new_cols.append(f"{c[0]}_pct_sig_05")
-                    elif c[1] == 'sum':
-                        new_cols.append(f"{c[0]}_total")
-                    else:
-                        new_cols.append(f"{c[0]}_{c[1]}")
-                else:
-                    new_cols.append(c)
-            grouped.columns = new_cols
-            grouped = grouped.reset_index()
-            
-            n_subj = merged.groupby(group_cols).size().reset_index(name='N_sessions')
-            grouped = pd.merge(grouped, n_subj, on=group_cols)
-            
-            _save_csv(grouped, global_out_dir, f'global_{csv_file}')
-        except Exception as e:
-            print(f"  [Errore] aggregazione {csv_file}: {e}")
-
-    print(f"  [OK] Statistiche globali salvate in {global_out_dir}")
-
-
-def run_batch_desktop_plots():
-    import os
-    import re
-    import matplotlib.pyplot as plt
-    from modules import CONSTANTS as cst
-    from modules.plotter.comparison_plotter import ComparisonPlotter
-    
-    records_dir = os.path.join(os.getcwd(), "RECORDS")
-    if not os.path.isdir(records_dir):
-        print("[VALIDATION] Cartella RECORDS non trovata.")
-        return
-        
-    valid_name = re.compile(r"^Sub\d+")
-    records = sorted(
-        os.path.join(records_dir, d)
-        for d in os.listdir(records_dir)
-        if os.path.isdir(os.path.join(records_dir, d)) and valid_name.match(d)
-    )
-    
-    if not records:
-        print("[VALIDATION] Nessun soggetto trovato in RECORDS.")
-        return
-        
-    desktop_dir = os.path.join(os.environ['USERPROFILE'], 'Desktop', 'plots')
-    os.makedirs(desktop_dir, exist_ok=True)
-    print(f"\n[VALIDATION] Avvio generazione batch grafici sul Desktop: {desktop_dir}")
-    
-    w_alpha_tli = cst.ALPHA_WEIGHTS.get('tli', 1)
-    w_alpha_ei = cst.ALPHA_WEIGHTS.get('ei', 1)
-    w_alpha_bar = cst.ALPHA_WEIGHTS.get('bar', 1)
-    
-    # Configure custom selections to pass to the available plot_curve_comparison function
-    selections = {
-        "comb1_theta_tli_stew": {
-            'tli': {'network': True, 'bands': ['band.theta.avg'], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
-            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'ei': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-        },
-        "comb2_betaL_betaH_beta_stress": {
-            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'bar': {'network': False, 'bands': ['band.betaH.avg', 'band.beta.avg'], 'ratios': [], 'pm_fields': ['pm.stress.scaled']},
-            'ei': {'network': False, 'bands': ['band.betaL.avg'], 'ratios': [], 'pm_fields': []},
-        },
-        "comb3_ei_btr_attention": {
-            'tli': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'bar': {'network': False, 'bands': [], 'ratios': [], 'pm_fields': []},
-            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg', 'ratio.btr.avg'], 'pm_fields': ['pm.attention.scaled']},
-        }
-    }
-    
-    plt.style.use('default')
-    
-    for rec in records:
-        subject = os.path.basename(rec)
-        m = re.match(r"^(Sub\d+)", subject)
-        subj_clean = m.group(1) if m else subject
-        print(f"  Generazione per il soggetto: {subject}...")
-        
-        plotter = ComparisonPlotter(base_dir=rec, reset_dir=False)
-        results_session, task_payloads = _collect_task_plot_payloads(rec)
-        if not task_payloads:
-            continue
-            
-        for task, eeg_files, network_paths in task_payloads:
-            task_dir = os.path.join(desktop_dir, subj_clean, task)
-            os.makedirs(task_dir, exist_ok=True)
-            
-            for comb_name, sel in selections.items():
-                if "comb1" in comb_name:
-                    alpha_w = w_alpha_tli
-                elif "comb3" in comb_name:
-                    alpha_w = w_alpha_ei
-                else:
-                    alpha_w = w_alpha_bar
-
-                fig, ax = plt.subplots(figsize=(10, 5.5))
-                
-                # Use the available plot_curve_comparison method
-                plotter.plot_curve_comparison(
-                    eeg_norm_global_files=eeg_files,
-                    network_path=network_paths,
-                    selected_series=sel,
-                    embedded_ax=ax,
-                    embedded_fig=fig
-                )
-                
-                # Override title with explanatory details
-                ax.set_title(f"Soggetto: {subject} | Task: {task.upper()} | Combinazione: {comb_name.upper()}\nPeso Alpha TLI: {w_alpha_tli} | Peso Alpha EI: {w_alpha_ei}", color='black', pad=12)
-                
-                # Save fig
-                out_name = f"{subject}_{task}_A{alpha_w}_{comb_name}_wTLI_{w_alpha_tli}_wEI_{w_alpha_ei}.png"
-                fig.savefig(os.path.join(task_dir, out_name), dpi=150, bbox_inches='tight')
-                plt.close(fig)
-                
-    print("[VALIDATION] Generazione batch completata con successo.\n")
-
-
-
-# =============================================================================
-# MAIN
-# =============================================================================
-
 def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","3","4","all"],
+        choices=["1","2"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
-    parser.add_argument("--save-plots", action="store_true", help="Salva i grafici di validazione personalizzati sul Desktop ed esce")
     args = parser.parse_args()
-
-    if args.save_plots:
-        run_batch_desktop_plots()
-        return
-
 
     print("=" * 60)
     print("  ANALISI STATISTICA E VALIDAZIONE")
@@ -2275,11 +2187,8 @@ def main():
     while True:
         if not args.non_interactive:
             print("\nOperazioni disponibili:")
-            print("  1 -- Analisi ed esplorazione base (Baseline vs Task + Plot Ratio/Bande)")
-            print("  2 -- Confronto validazione (Emotiv Scaled/Raw + Reti Neurali)")
-            print("  3 -- Visualizza curve di confronto")
-            print("  4 -- Calcola statistiche aggregate e plot su TUTTE le sessioni")
-            print("  5 -- Salva grafici validazione personalizzati sul Desktop (plots)")
+            print("  1 -- Visualizza curve di confronto")
+            print("  2 -- Valutazione di coerenza con metriche di errore e correlazione")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -2287,45 +2196,30 @@ def main():
             args.mode = None
         else:
             if args.non_interactive: break
-            scelta = input("Scegli operazione [default 3]: ").strip().lower() or "3"
+            scelta = input("Scegli operazione [default 1]: ").strip().lower() or "1"
 
         scelta = mode_alias.get(scelta, scelta)
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3', '4', '5'):
+        if scelta not in ('1', '2'):
             print("Scelta non valida."); continue
 
-        if scelta == '5':
-            run_batch_desktop_plots()
+        if scelta == '1':
+            base_dir = args.base_dir
+            if not base_dir:
+                print("\n[OPZIONE 1] Seleziona la cartella di una sessione in RECORDS (es. RECORDS/Subject1)...")
+                base_dir = _select_folder("Seleziona cartella sessione (RECORDS)")
+            
+            if not base_dir:
+                print("Selezione annullata, ritorno al menu."); continue
+
             if args.non_interactive:
-                break
-            continue
-
-        # SELEZIONE CARTELLA DOPO LA MODALITA
-        base_dir = args.base_dir
-        if not base_dir:
-            print(f"\n[OPZIONE {scelta}] Seleziona la cartella di una sessione in RECORDS (es. RECORDS/Subject1)...")
-            base_dir = _select_folder("Seleziona cartella sessione (RECORDS)")
-        
-        if not base_dir:
-            print("Selezione annullata, ritorno al menu."); continue
-
-        results_root_dir = _resolve_results_root_dir(base_dir)
-        if not results_root_dir.endswith("RESULTS"):
-            out_dir = _ensure_dir(os.path.join(results_root_dir, 'VALIDATION'))
-        print(f"  Analisi sessione : {os.path.basename(base_dir)}")
-        print(f"  Cartella RESULTS : {results_root_dir}\n")
-
-        if   scelta == '1': run_band_and_ratio_task_comparison(base_dir, out_dir)
-        elif scelta == '2': run_dataserie_comparison(base_dir, out_dir)
-        elif scelta == '3':
-            if args.non_interactive:
-                print("  [SKIP] Opzione 3 non supportata in --non-interactive")
+                print("  [SKIP] Opzione 1 non supportata in --non-interactive")
             else:
                 run_plot_curve_comparison(base_dir)
-        elif scelta == '4':
-            run_global_aggregate_stats(base_dir)
+        elif scelta == '2':
+            run_coherence_evaluation()
 
         if args.non_interactive:
             break
@@ -2335,5 +2229,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-

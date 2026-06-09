@@ -1,7 +1,7 @@
 """
 inference.py — Inferenza EEG su file EDF / CSV da Emotiv MN8.
 
-Reti supportate: TSception, EEG-Deformer.
+Reti supportate: TSception.
 
 Flusso operativo:
 1) seleziona il file EEG e il relativo *_intervalMarker.csv nella stessa cartella;
@@ -58,7 +58,7 @@ import pandas as pd
 # ─────────────────────────────────────────────────────────────────────────────
 FS_ORIGINAL    = 128
 WINDOW_SEC     = 4.0
-STEP_SEC       = 4.0
+STEP_SEC       = 1.0
 WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)   # 512
 STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)   # 128
 INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
@@ -116,8 +116,7 @@ def configure_output():
 # MODELLI
 # ─────────────────────────────────────────────────────────────────────────────
 
-from networks import TSception, EEGDeformer
-
+from networks import TSception
 
 # ─────────────────────────────────────────────────────────────────────────────
 # FACTORY
@@ -139,27 +138,12 @@ def get_model(model_name: str, num_classes: int,
         return TSception(num_classes, input_size, FS_ORIGINAL,
                          hp.get('num_T', 15), hp.get('num_S', 6),
                          hp.get('hidden', 32), hp.get('dropout', 0.5))
-    elif model_name in ('EEGDeformer', 'eegdeformer', 'eeg-deformer', 'Deformer'):
-        return EEGDeformer(
-            num_chan=input_size[1],
-            num_time=input_size[2],
-            temporal_kernel=hp.get('temporal_kernel', 13),
-            num_kernel=hp.get('num_kernel', 16),
-            num_classes=num_classes,
-            depth=hp.get('depth', 2),
-            heads=hp.get('heads', 4),
-            mlp_dim=16,
-            dim_head=16,
-            dropout=hp.get('dropout', 0.5)
-        )
     raise ValueError(f'Modello non riconosciuto: {model_name} '
-                     f'(supportati: TSception, EEGDeformer)')
-
+                     f'(supportati: TSception)')
 
 # ─────────────────────────────────────────────────────────────────────────────
 # PREPROCESSING — identico al notebook
 # ─────────────────────────────────────────────────────────────────────────────
-
 
 def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
     """
@@ -270,7 +254,6 @@ def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
                                     np.log1p(ch_powers[1][b]))
     return feats
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # LETTURA FILE EDF / CSV
 # ─────────────────────────────────────────────────────────────────────────────
@@ -306,7 +289,6 @@ def load_edf(path: str) -> np.ndarray:
     fs  = raw.info['sfreq']
     ch_names_lower = [c.lower() for c in raw.ch_names]
 
-    # Cerca T7 / T8 (nomi Emotiv possono avere prefissi come "EEG T7" o "AF3")
     t7_idx = next((i for i, n in enumerate(ch_names_lower)
                    if 't7' in n), None)
     t8_idx = next((i for i, n in enumerate(ch_names_lower)
@@ -336,7 +318,6 @@ def load_csv(path: str) -> np.ndarray:
     import pandas as pd
 
     df = pd.read_csv(path, header=1)
-    # Prova a trovare T7 / T8
     cols_lower = {c.lower(): c for c in df.columns}
     t7_col = next((cols_lower[k] for k in cols_lower if 't7' in k), None)
     t8_col = next((cols_lower[k] for k in cols_lower if 't8' in k), None)
@@ -352,7 +333,6 @@ def load_csv(path: str) -> np.ndarray:
               f"Uso: [{numeric_cols[0]}, {numeric_cols[1]}]")
         data = df[numeric_cols[:2]].to_numpy(dtype=np.float32).T
 
-    # Gestione frequenza: cerca colonna 'Timestamp' o 'time' per calcolarla
     fs_in = FS_ORIGINAL
     time_col = next((cols_lower[k] for k in cols_lower
                      if k in ('timestamp', 'time', 'times', 't')), None)
@@ -439,16 +419,6 @@ def _recording_start_unix_from_marker(marker_path: str):
 def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs: int = FS_ORIGINAL):
     """
     Legge i task validi da *_intervalMarker.csv.
-
-    Restituisce una lista di dict con:
-    - task_index, task_label
-    - start_sec, end_sec (clippati dentro la durata del segnale)
-
-    Note:
-    - richiede le colonne latency e duration;
-    - se disponibile timestamp (EDF), applica riallineamento automatico
-      quando rileva offset vicino a ~3600s;
-    - se trova sovrapposizioni tra task, solleva ValueError.
     """
     if not os.path.exists(marker_path):
         return []
@@ -465,7 +435,6 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
     starts = lat.copy()
     ext = os.path.splitext(eeg_path)[1].lower()
 
-    # Per EDF, preferiamo latenza da timestamp assoluto se disponibile, con correzione timezone.
     if ext == '.edf' and 'timestamp' in df.columns:
         rec_start_unix = _edf_start_unix(eeg_path)
         ts = np.asarray(pd.to_numeric(df['timestamp'], errors='coerce'), dtype=np.float64)
@@ -508,7 +477,6 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
             'end_sec': end_sec,
         })
 
-    # Se i marker si sovrappongono, fermiamo il flusso (input non coerente).
     sorted_tasks = sorted(tasks, key=lambda t: t['start_sec'])
     for i in range(1, len(sorted_tasks)):
         prev = sorted_tasks[i - 1]
@@ -533,16 +501,12 @@ def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float,
         return np.empty((data.shape[0], 0), dtype=np.float32)
     return data[:, i0:i1].astype(np.float32)
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # CARICAMENTO CHECKPOINT
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _dataset_from_path(ckpt_path: str) -> str:
-    """
-    Inferisce il dataset (sam40 / stew / msd) dal percorso del checkpoint.
-    Cerca le stringhe 'sam40', 'stew' e 'msd' (case-insensitive) nella path.
-    """
+    """Inferisce il dataset (sam40 / stew / msd) dal percorso del checkpoint."""
     p = ckpt_path.lower()
     if 'sam40' in p:
         return 'sam40'
@@ -558,23 +522,18 @@ def _model_from_path(ckpt_path: str) -> str:
     p = ckpt_path.lower()
     if 'tsception' in p:
         return 'TSception'
-    if 'eegdeformer' in p or 'eeg-deformer' in p or 'eeg_deformer' in p or 'deformer' in p:
-        return 'EEGDeformer'
     return 'unknown'
 
 
 def load_pytorch_checkpoint(ckpt_path: str):
     """
     Carica un checkpoint .pt e ricrea il modello.
-    Il checkpoint è un dict con chiavi: model_state, model_name, hp, fold,
-    accuracy, macro_f1, stopped_epoch  (formato salvato da train_fold).
     """
     ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
     model_name  = ckpt.get('model_name',  _model_from_path(ckpt_path))
     hp          = ckpt.get('hp',          {})
     dataset     = _dataset_from_path(ckpt_path)
 
-    # Prova a dedurre num_classes dal peso dell'ultimo layer se presente
     state_dict = ckpt['state_dict']
     num_classes = 2 if dataset == 'sam40' else 3
     for k in reversed(list(state_dict.keys())):
@@ -601,14 +560,16 @@ def load_pytorch_checkpoint(ckpt_path: str):
     }
     return model, meta
 
-
-
 # ─────────────────────────────────────────────────────────────────────────────
-# INFERENZA
+# INFERENZA E PROBABILITÀ CONTINUA
 # ─────────────────────────────────────────────────────────────────────────────
 
 def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = False) -> np.ndarray:
-    """Esegue l'inferenza su tutti i windows e restituisce le predizioni o le probabilità."""
+    """
+    Esegue l'inferenza su tutti i windows.
+    Se return_probs=True, restituisce le probabilità continue estratte
+    applicando Softmax ai logit grezzi della rete.
+    """
     model.eval()
     all_outputs = []
     batch_size = 32
@@ -617,16 +578,17 @@ def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = Fa
             xb = torch.from_numpy(windows[i:i + batch_size]).float()
             if CUDA:
                 xb = xb.cuda()
-            out = model(xb)
+            out = model(xb) # out contiene i logit crudi
+
             if return_probs:
-                # Softmax per ottenere le probabilità
+                # Applica Softmax per estrarre le probabilità continue (da 0.0 a 1.0)
                 probs = torch.softmax(out, dim=1).cpu().numpy()
                 all_outputs.append(probs)
             else:
                 pred = torch.argmax(out, dim=1).cpu().numpy()
                 all_outputs.append(pred)
-    return np.concatenate(all_outputs)
 
+    return np.concatenate(all_outputs)
 
 
 def majority_vote(preds: np.ndarray) -> int:
@@ -640,7 +602,6 @@ def print_result(meta: dict, preds: np.ndarray):
     num_classes = meta['num_classes']
     label_map = get_label_map(meta['dataset'], num_classes)
 
-    # Distribuzione predizioni
     counts = np.bincount(preds, minlength=num_classes)
     total  = len(preds)
     vote   = majority_vote(preds)
@@ -664,50 +625,31 @@ def print_result(meta: dict, preds: np.ndarray):
           f"[{vote}] {label.upper()}")
     print(border)
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # RACCOLTA CHECKPOINT
 # ─────────────────────────────────────────────────────────────────────────────
 
-
-
-
 def _extract_ds_model(text: str):
-    """
-    Estrae (dataset, model) da una stringa (nome file o cartella).
-    Ritorna (None, None) se non trovati.
-    """
+    """Estrae (dataset, model) da una stringa."""
     t = text.lower()
     dataset = 'sam40' if 'sam40' in t else ('stew' if 'stew' in t else ('msd' if 'msd' in t else None))
     model = None
     if 'tsception' in t:
         model = 'TSception'
-    elif 'eegdeformer' in t or 'eeg-deformer' in t or 'eeg_deformer' in t or 'deformer' in t:
-        model = 'EEGDeformer'
     return dataset, model
 
 
 def deduce_params_from_path(path: str):
-    """
-    Deduce dataset e modello dal percorso del checkpoint/cartella.
-    Strategia:
-      1) Prova dal nome del file (basename senza estensione);
-      2) Se mancano valori, prova dal nome della cartella padre immediata.
-      3) Se mancano valori, prova dalla cartella nonna.
-    Ritorna (dataset, model).
-    """
-    # 1 — Nome file
+    """Deduce dataset e modello dal percorso."""
     basename = os.path.splitext(os.path.basename(path))[0]
     ds, mod = _extract_ds_model(basename)
 
-    # 2 — Cartella padre (solo per i valori ancora mancanti)
     if not ds or not mod:
         parent_name = os.path.basename(os.path.normpath(path))
         ds2, mod2 = _extract_ds_model(parent_name)
         ds  = ds  or ds2
         mod = mod or mod2
 
-    # 3 — Cartella nonna (se mancano ancora valori)
     if not ds or not mod:
         grandparent_name = os.path.basename(os.path.dirname(os.path.normpath(path)))
         ds3, mod3 = _extract_ds_model(grandparent_name)
@@ -734,33 +676,25 @@ def ask_missing_params(dataset, model):
 
     if not model:
         print("\n[?] Modello non rilevato automaticamente.")
-        m_idx = input("Scegli modello (1: TSception, 2: EEGDeformer): ")
-        model = {'1': 'TSception', '2': 'EEGDeformer'}.get(m_idx, 'TSception')
+        model = 'TSception'
 
     root.destroy()
     return dataset, model
 
 
 def collect_checkpoints(ckpt_dir: str):
-    """
-    Raccoglie tutti i .pt nella cartella (ricorsiva).
-    Filtra solo i checkpoint validi (TSception e EEGDeformer).
-    """
+    """Raccoglie tutti i .pt per TSception."""
     pt_all = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pt'), recursive=True))
-    # Filtra solo modelli supportati
-    pt_all = [p for p in pt_all
-              if _model_from_path(p) in ('TSception', 'EEGDeformer')]
+    pt_all = [p for p in pt_all if _model_from_path(p) == 'TSception']
 
     print(f"  [INFO] Checkpoint validi trovati: {len(pt_all)} .pt")
     return pt_all, []
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UI TKINTER
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _make_root() -> tk.Tk:
-    """Crea una finestra Tk invisibile sempre-in-primo-piano."""
     root = tk.Tk()
     root.withdraw()
     root.attributes('-topmost', True)
@@ -768,9 +702,7 @@ def _make_root() -> tk.Tk:
     root.focus_force()
     return root
 
-
 def ask_record_dir() -> str:
-    """Dialogo di selezione cartella della registrazione."""
     root = _make_root()
     records_dir = os.path.join(os.getcwd(), 'RECORDS')
     path = filedialog.askdirectory(
@@ -781,9 +713,7 @@ def ask_record_dir() -> str:
     root.destroy()
     return path
 
-
 def ask_checkpoint_dir() -> str:
-    """Dialogo di selezione cartella checkpoint."""
     root = _make_root()
     weights_dir = os.path.join(os.getcwd(), 'network', 'weights')
     path = filedialog.askdirectory(
@@ -794,25 +724,20 @@ def ask_checkpoint_dir() -> str:
     root.destroy()
     return path
 
-
-
 # ─────────────────────────────────────────────────────────────────────────────
-# MAIN
+# MAIN E ESPORTAZIONE CSV CON PROBABILITÀ CONTINUE
 # ─────────────────────────────────────────────────────────────────────────────
 
 def save_inference_csv(results, eeg_path):
     """
-    Salva un CSV per risultato task/modello in RESULTS/<registrazione>/INFERENCE.
-
-    Filename: inference_results_<dataset>_<model>_<task_label>.csv
+    Salva un CSV in RESULTS/<registrazione>/INFERENCE.
+    Include le inferenze binarie classiche e le nuove probabilità continue
+    dedotte via Softmax per la validazione incrociata.
     """
     if not results:
         return
 
-    # Ricaviamo la directory di base del file EEG
     session_dir = os.path.dirname(eeg_path)
-
-    # Sostituiamo RECORDS con RESULTS se presente nel path
     norm_path = os.path.normpath(session_dir)
     drive, tail = os.path.splitdrive(norm_path)
     has_root = tail.startswith(os.sep)
@@ -829,13 +754,10 @@ def save_inference_csv(results, eeg_path):
             break
 
     if base_results_dir is None:
-        # Fallback
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
     out_dir = os.path.join(base_results_dir, "INFERENCE")
-
-    # Non puliamo la cartella: eventuali file con lo stesso nome verranno sovrascritti.
     os.makedirs(out_dir, exist_ok=True)
 
     for entry in results:
@@ -849,8 +771,8 @@ def save_inference_csv(results, eeg_path):
         filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
         out_path = os.path.join(out_dir, filename)
 
-        # Preparazione dati
         preds = entry['preds']
+        probs = entry['probs']  # Probabilità continue estratte
         label_map = get_label_map(dataset, num_classes)
         pred_labels = [label_map.get(int(p), str(p)) for p in preds]
 
@@ -864,7 +786,6 @@ def save_inference_csv(results, eeg_path):
         else:
             local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
             timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
-            # start/end sono riferiti alla timeline locale del task
             task_duration = entry['task_end_sec'] - entry['task_start_sec']
             start_ts = local_ts
             end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
@@ -885,7 +806,10 @@ def save_inference_csv(results, eeg_path):
             'LABEL': pred_labels,
         })
 
-        # Formatta le colonne timestamp, timestamp_rel, start, end alla 5ta cifra decimale
+        # Aggiunta colonne per probabilità continue: perfette per Spearman contro PM Emotiv
+        for c in range(num_classes):
+            df[f'PROB_CLASS_{c}'] = probs[:, c]
+
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
             df_out[col] = df_out[col].map(
@@ -894,42 +818,31 @@ def save_inference_csv(results, eeg_path):
         df_out.to_csv(out_path, index=False)
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
+
 def main():
-    """
-    Funzione principale per l'inferenza EEG tramite modelli di rete neurale o SVM.
-    Esegue il caricamento del file EEG, il preprocessing, l'estrazione delle finestre
-    e l'inferenza utilizzando i checkpoint migliori.
-    """
     _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
     parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8")
-    parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi (es. 2.0, 3.0)")
+    parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi")
     parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
     parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
     parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Dataset forzato")
-    parser.add_argument("--model", type=str, default=None, choices=["TSception", "EEGDeformer"], help="Modello forzato")
+    parser.add_argument("--model", type=str, default=None, choices=["TSception"], help="Modello forzato")
     parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
     args, unknown = parser.parse_known_args()
-    _ORIGINAL_PRINT(f"[DEBUG] args parsed: non_interactive={args.non_interactive}, record_dir={args.record_dir}, checkpoint_dir={args.checkpoint_dir}")
 
     configure_output()
-    _ORIGINAL_PRINT("[DEBUG] configure_output() completato")
 
     if args.window != 4.0:
         update_constants(args.window)
-        _ORIGINAL_PRINT(f"[DEBUG] update_constants({args.window}) completato")
 
     print("=" * 70)
     print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW + MSD")
     print("=" * 70)
 
-    # 1 — Selezione cartella registrazione e file EEG
-    _ORIGINAL_PRINT("[DEBUG] [STEP 1] inizio selezione cartella registrazione")
     record_dir = args.record_dir if args.record_dir else ask_record_dir()
     if not record_dir:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] record_dir vuoto, ritorno")
         print("[ABORT] Nessuna cartella selezionata.")
         return
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] record_dir={record_dir}")
 
     eeg_path = None
     if os.path.isdir(record_dir):
@@ -939,28 +852,19 @@ def main():
                 break
 
     if not eeg_path:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] file EEG non trovato, ritorno")
         print("[ABORT] Nessun file EEG valido trovato nella cartella.")
         return
 
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] eeg_path={eeg_path}")
     print(f"\n[FILE] {eeg_path}")
-
-    # 2 — Caricamento segnale
     print("\n[STEP 1] Caricamento segnale …")
-    _ORIGINAL_PRINT("[DEBUG] [STEP 1] chiamata load_signal()")
     try:
-        data = load_signal(eeg_path)            # (2, n_samples)
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] load_signal() completato, data.shape={data.shape}")
+        data = load_signal(eeg_path)
     except Exception as e:
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] ERROR in load_signal(): {e}")
         traceback.print_exc(file=sys.__stdout__)
         return
 
-    _ORIGINAL_PRINT("[DEBUG] [STEP 1] ricerca marker")
     marker_path = find_interval_marker_file(eeg_path)
     if not marker_path:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] marker_path vuoto, ritorno")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
@@ -972,26 +876,21 @@ def main():
         return
 
     print(f"  [MARKER] {marker_path}")
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] marker_path={marker_path}")
     rec_start_unix = _edf_start_unix(eeg_path)
     if rec_start_unix is None:
         rec_start_unix = _recording_start_unix_from_marker(marker_path)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] rec_start_unix={rec_start_unix}")
 
     try:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] load_valid_intervals() in corso")
         tasks = load_valid_intervals(marker_path, eeg_path, total_samples=data.shape[1], fs=FS_ORIGINAL)
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] load_valid_intervals() completato, tasks={len(tasks)}")
     except ValueError as exc:
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 1] ValueError in load_valid_intervals(): {exc}")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror("Marker non validi", str(exc), parent=root)
             root.destroy()
         print(f"[ABORT] {exc}")
         return
+
     if not tasks:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 1] tasks vuoto, ritorno")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
@@ -1002,21 +901,13 @@ def main():
         print("[ABORT] Nessun task valido per l'inferenza.")
         return
 
-
-
-    # 3 — Selezione cartella checkpoint
     print("\n[STEP 2] Selezione cartella checkpoint …")
-    _ORIGINAL_PRINT("[DEBUG] [STEP 2] inizio selezione checkpoint")
     ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
     if not ckpt_dir:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 2] ckpt_dir vuoto, ritorno")
         print("[ABORT] Nessuna cartella selezionata.")
         return
     print(f"  Cartella: {ckpt_dir}")
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 2] ckpt_dir={ckpt_dir}")
 
-    # --- DEDUZIONE PARAMETRI dal nome file, poi dalla cartella padre ---
-    _ORIGINAL_PRINT("[DEBUG] [STEP 2] deduzione parametri")
     ds, mod = deduce_params_from_path(ckpt_dir)
     if args.dataset:
         ds = args.dataset
@@ -1029,28 +920,21 @@ def main():
             print(f"[INFO] Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}")
         else:
             ds, mod = ask_missing_params(ds, mod)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 2] parametri: ds={ds}, mod={mod}")
 
     print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Finestra: {WINDOW_SEC}s")
 
-    # 4 — Preprocessing sull'intera registrazione
     print("\n[STEP 3] Preprocessing sull'intera registrazione …")
-    _ORIGINAL_PRINT("[DEBUG] [STEP 3] inizio preprocessing")
     print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sull'intera registrazione …")
     try:
         data_pre = filter_signal(data)
         data_pre = standardize_raw_data(data_pre)
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] filter_signal() completato, data_pre.shape={data_pre.shape}")
     except Exception as e:
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] ERROR in filter_signal(): {e}")
         traceback.print_exc(file=sys.__stdout__)
         return
 
     windows_global, mask_global = sliding_window(data_pre)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 3] sliding_window() completato: {len(windows_global)} finestre globali")
 
     if len(windows_global) == 0:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 3] windows_global vuoto, ritorno")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
@@ -1061,13 +945,9 @@ def main():
         print("[ABORT] Nessuna finestra disponibile per l'inferenza.")
         return
 
-    # 5 — Raccolta file
     print("\n[STEP 4] Raccolta checkpoint …")
-    _ORIGINAL_PRINT("[DEBUG] [STEP 4] collect_checkpoints() in corso")
     pt_files, _ = collect_checkpoints(ckpt_dir)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 4] collect_checkpoints() completato: pt_files={len(pt_files)}")
     if not pt_files:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 4] nessun checkpoint trovato, ritorno")
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
@@ -1078,44 +958,33 @@ def main():
         return
     print(f"  Trovati: {len(pt_files)} .pt")
 
-    # 6 — Usa sempre tutti i checkpoint trovati nella cartella selezionata
     pt_sel = pt_files
 
-    if not pt_sel:
-        _ORIGINAL_PRINT("[DEBUG] [STEP 4] nessun modello selezionato, ritorno")
-        print("[ABORT] Nessun modello selezionato.")
-        return
-
-    # 7 — Inferenza globale
     print(f"\n[STEP 5] Inferenza globale su {len(pt_sel)} reti …")
     print(f"  Finestra: {WINDOW_SEC}s | Step: {STEP_SEC}s")
     print(f"  Finestre globali da elaborare: {len(windows_global)}\n")
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] inizio inferenza globale, {len(pt_sel)} reti, {len(windows_global)} finestre")
 
-    # Raggruppiamo i checkpoint per (dataset, model)
     from collections import defaultdict
     pt_groups = defaultdict(list)
     for p in pt_sel:
         pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] pt_groups={dict(pt_groups)}")
 
     global_probs_groups = {}
     last_metas = {}
 
     for (ds, mod), paths in pt_groups.items():
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] inferenza globale {mod} ({ds.upper()}), {len(paths)} checkpoint")
         print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
         all_fold_probs = []
         last_meta = {}
         for fold_idx, ckpt_path in enumerate(paths):
             try:
                 model, meta = load_pytorch_checkpoint(ckpt_path)
-                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] {mod} fold {fold_idx+1}/{len(paths)}: caricamento OK")
+
+                # Attivazione dell'estrazione di probabilità
                 probs = infer_pytorch(model, windows_global, return_probs=True)
                 all_fold_probs.append(probs)
                 last_meta = meta
             except Exception as exc:
-                _ORIGINAL_PRINT(f"[DEBUG] [STEP 5] {mod} fold {fold_idx+1}: {exc}")
                 print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
                 traceback.print_exc(file=sys.__stdout__)
 
@@ -1124,15 +993,13 @@ def main():
             global_probs_groups[(ds, mod)] = avg_probs
             last_metas[(ds, mod)] = last_meta
 
-    # 8 — Split dei risultati e clamping per ciascun task
     print(f"\n[STEP 6] Split e Clamping per ciascuno dei {len(tasks)} task …")
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] inizio split per task")
 
     results_sam40 = []
     results_stew  = []
     results_msd   = []
 
-    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_info, starts_clipped, ends_clipped):
+    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_info, starts_clipped, ends_clipped):
         num_classes = ensemble_meta['num_classes']
         label_map = get_label_map(ds_name, num_classes)
         vote = majority_vote(ensemble_preds)
@@ -1144,6 +1011,7 @@ def main():
             'vote': vote,
             'label': label_map.get(vote, str(vote)),
             'preds': ensemble_preds,
+            'probs': task_probs, # Vettore continuo introdotto qui
             'task_index': task_info['task_index'],
             'task_label': task_info['task_label'],
             'task_start_sec': task_info['start_sec'],
@@ -1160,7 +1028,6 @@ def main():
         task_end = task['end_sec']
         task_duration = task_end - task_start
 
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}/{len(tasks)}: {task['task_label']} ({task_start:.2f}s -> {task_end:.2f}s)")
         print(
             f"\n[TASK {task['task_index']}] {task['task_label']} | "
             f"{task_start:.2f}s -> {task_end:.2f}s (durata: {task_duration:.2f}s)"
@@ -1174,7 +1041,6 @@ def main():
             w_start = i * STEP_SEC
             w_end = w_start + WINDOW_SEC
 
-            # Se c'è sovrapposizione tra la finestra globale e il task
             if w_end > task_start and w_start < task_end:
                 selected_indices.append(i)
                 local_start = max(w_start, task_start) - task_start
@@ -1183,12 +1049,10 @@ def main():
                 ends_clipped.append(local_end)
 
         if not selected_indices:
-            _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}: nessuna finestra sovrapposta, skip")
             print("  [WARN] Nessuna finestra si sovrappone a questo task. Skippato.")
             continue
 
         print(f"  [INFO] Finestre associate (clippate): {len(selected_indices)}")
-        _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] task {task_idx+1}: {len(selected_indices)} finestre associate")
 
         for (ds, mod), avg_probs in global_probs_groups.items():
             task_probs = avg_probs[selected_indices]
@@ -1197,7 +1061,7 @@ def main():
             ensemble_meta = last_metas[(ds, mod)].copy()
             print_result(ensemble_meta, ensemble_preds)
 
-            entry = build_entry(ensemble_meta, ds, ensemble_preds, task, starts_clipped, ends_clipped)
+            entry = build_entry(ensemble_meta, ds, ensemble_preds, task_probs, task, starts_clipped, ends_clipped)
             if ds == 'sam40':
                 results_sam40.append(entry)
             elif ds == 'stew':
@@ -1205,8 +1069,6 @@ def main():
             elif ds == 'msd':
                 results_msd.append(entry)
 
-    # 8 — Riepilogo finale
-    _ORIGINAL_PRINT(f"[DEBUG] [STEP 6] riepilogo finale, sam40={len(results_sam40)}, stew={len(results_stew)}, msd={len(results_msd)}")
     print("\n" + "═" * 70)
     print("  RIEPILOGO FINALE")
     print("═" * 70)
@@ -1224,7 +1086,6 @@ def main():
             all_preds = np.concatenate([r['preds'] for r in task_rows])
             ensemble_vote = majority_vote(all_preds)
 
-            # Prendi la mappa dal primo modello del gruppo
             first_entry = task_rows[0]
             label_map = get_label_map(dataset_name, first_entry['num_classes'])
 
@@ -1240,26 +1101,17 @@ def main():
     print_summary(results_msd,   'msd')
     print("\n" + "═" * 70)
 
-    # 9 — Salvataggio CSV
     print("\n[STEP 7] Salvataggio risultati …")
-    _ORIGINAL_PRINT("[DEBUG] [STEP 7] inizio salvataggio CSV")
     save_inference_csv(results_sam40, eeg_path)
     save_inference_csv(results_stew,  eeg_path)
     save_inference_csv(results_msd,   eeg_path)
-    _ORIGINAL_PRINT("[DEBUG] [STEP 7] salvataggio completato")
     print("\n" + "═" * 70)
-    _ORIGINAL_PRINT("[DEBUG] === FINE main() ===")
-
 
 if __name__ == '__main__':
     try:
-        _ORIGINAL_PRINT("[DEBUG] Avvio dello script")
         main()
-        _ORIGINAL_PRINT("[DEBUG] Script completato senza eccezioni")
     except SystemExit as e:
-        _ORIGINAL_PRINT(f"[DEBUG] SystemExit con codice: {e.code}")
         raise
     except Exception as e:
-        _ORIGINAL_PRINT(f"[DEBUG] ECCEZIONE NON GESTITA: {type(e).__name__}: {e}")
         traceback.print_exc(file=sys.__stdout__)
         sys.exit(1)

@@ -129,52 +129,53 @@ def run_inference_with_details(record_dir, checkpoint_dir):
 
 
 def run_validation(record_dir):
-    ok1 = _run([
-        sys.executable,
-        "VALIDATION.py",
-        "--mode",
-        "1",
-        "--base-dir",
-        record_dir,
-    ])
-    if not ok1: return False
-    
-    return _run([
-        sys.executable,
-        "VALIDATION.py",
-        "--mode",
-        "2",
-        "--base-dir",
-        record_dir,
-    ])
+    # ok1 = _run([
+    #     sys.executable,
+    #     "VALIDATION.py",
+    #     "--mode",
+    #     "1",
+    #     "--base-dir",
+    #     record_dir,
+    # ])
+    # if not ok1: return False
+    # 
+    # return _run([
+    #     sys.executable,
+    #     "VALIDATION.py",
+    #     "--mode",
+    #     "2",
+    #     "--base-dir",
+    #     record_dir,
+    # ])
+    return True
 
 
 def run_validation_with_details(record_dir):
-    ok1, det1 = _run_with_details([
-        sys.executable,
-        "VALIDATION.py",
-        "--mode",
-        "1",
-        "--base-dir",
-        record_dir,
-        "--non-interactive",
-    ])
-    if not ok1:
-        return False, f"mode1: {det1}"
+    # ok1, det1 = _run_with_details([
+    #     sys.executable,
+    #     "VALIDATION.py",
+    #     "--mode",
+    #     "1",
+    #     "--base-dir",
+    #     record_dir,
+    #     "--non-interactive",
+    # ])
+    # if not ok1:
+    #     return False, f"mode1: {det1}"
+    #     
+    # ok2, det2 = _run_with_details([
+    #     sys.executable,
+    #     "VALIDATION.py",
+    #     "--mode",
+    #     "2",
+    #     "--base-dir",
+    #     record_dir,
+    #     "--non-interactive",
+    # ])
+    # if not ok2:
+    #     return False, f"mode2: {det2}"
         
-    ok2, det2 = _run_with_details([
-        sys.executable,
-        "VALIDATION.py",
-        "--mode",
-        "2",
-        "--base-dir",
-        record_dir,
-        "--non-interactive",
-    ])
-    if not ok2:
-        return False, f"mode2: {det2}"
-        
-    return True, "mode 1 and 2 OK"
+    return True, "validation skipped (commented)"
 
 
 def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why):
@@ -362,20 +363,20 @@ def main():
             idx, rec_name, status, detail, why = future.result()
             report[idx - 1] = (rec_name, status, detail, why)
 
-    print("\n" + "=" * 70)
-    print("ESECUZIONE AGGREGAZIONE GLOBALE (Mode 4)")
-    print("=" * 70)
-    ok_g, det_g = _run_with_details([
-        sys.executable, 
-        "VALIDATION.py", 
-        "--mode", "4", 
-        "--base-dir", RECORDS_DIR,
-        "--non-interactive"
-    ])
-    if not ok_g:
-        print(f"[FAIL] Aggregazione globale fallita: {det_g}")
-    else:
-        print("[OK] Aggregazione globale completata con successo.")
+    # print("\n" + "=" * 70)
+    # print("ESECUZIONE AGGREGAZIONE GLOBALE (Mode 4)")
+    # print("=" * 70)
+    # ok_g, det_g = _run_with_details([
+    #     sys.executable, 
+    #     "VALIDATION.py", 
+    #     "--mode", "4", 
+    #     "--base-dir", RECORDS_DIR,
+    #     "--non-interactive"
+    # ])
+    # if not ok_g:
+    #     print(f"[FAIL] Aggregazione globale fallita: {det_g}")
+    # else:
+    #     print("[OK] Aggregazione globale completata con successo.")
 
     print("\n" + "=" * 70)
     print("REPORT FINALE")

@@ -611,10 +611,30 @@ def global_normalization(
 
     # 2) Ranges globali
     global_range = {}
-    for k, vals in global_vals.items():
-        if vals:
-            arr = np.asarray(vals, dtype=float)
-            global_range[k] = (float(arr.min()), float(arr.max()))
+    if getattr(cst, "NORM_RANGE", None) == "all":
+        eeg_vals = []
+        for k, vals in global_vals.items():
+            if k[0] not in ("pm", "pm_scaled") and vals:
+                eeg_vals.extend(vals)
+        if eeg_vals:
+            arr = np.asarray(eeg_vals, dtype=float)
+            eeg_rng = (float(arr.min()), float(arr.max()))
+        else:
+            eeg_rng = None
+
+        for k, vals in global_vals.items():
+            if vals:
+                if k[0] not in ("pm", "pm_scaled"):
+                    if eeg_rng is not None:
+                        global_range[k] = eeg_rng
+                else:
+                    arr = np.asarray(vals, dtype=float)
+                    global_range[k] = (float(arr.min()), float(arr.max()))
+    else:
+        for k, vals in global_vals.items():
+            if vals:
+                arr = np.asarray(vals, dtype=float)
+                global_range[k] = (float(arr.min()), float(arr.max()))
 
     # 3) Applicazione normalizzazione
     def _to01(v, p1, p2):

@@ -1,6 +1,8 @@
 from . import *
 from .bandpowers import Bandpower
 
+btr_wt = 1
+
 
 class Indexes:
     """
@@ -19,6 +21,9 @@ class Indexes:
         """Beta/Theta Ratio (BTR) — associato all'attenzione."""
         t7_theta, t8_theta = self._get_bandpowers(bp_dict, 'theta')
         t7_betaH, t8_betaH = self._get_bandpowers(bp_dict, 'betaH')
+
+        t7_theta = np.interp(btr_wt, [0, 1], [1, t7_theta])
+        t8_theta = np.interp(btr_wt, [0, 1], [1, t8_theta])
 
         btr_t7 = t7_betaH / t7_theta
         btr_t8 = t8_betaH / t8_theta

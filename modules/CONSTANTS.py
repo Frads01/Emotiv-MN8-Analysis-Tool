@@ -85,15 +85,15 @@ pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
 # Definizione dei rapporti tra bande
 RATIOS = {
     'tli': ('theta', 'alpha'),           # Theta/Alpha Index
-    'btr': ('betaH', 'theta'),           # Beta High/Theta Ratio
-    'ei': ('alpha', 'betaH', 'theta'),   # Engagement Index
-    'bar': ('betaH', 'alpha')            # Beta High/Alpha Ratio
+    'btr': ('beta', 'theta'),           # Beta High/Theta Ratio
+    'ei': ('alpha', 'beta', 'theta'),   # Engagement Index
+    'bar': ('beta', 'alpha')            # Beta High/Alpha Ratio
 }
 
 ALPHA_WEIGHTS = {
-    'tli': 0.2,
+    'tli': 1,
     'ei':  1,
-    'bar': 0.0
+    'bar': 1
 }
 
 # Configurazione metriche cognitive
@@ -160,7 +160,7 @@ Aggregazione ratios
 # Calcolo bandpower (potenza relativa)
 #   True: potenza relativa
 #   False: potenza assoluta
-GET_RELATIVE_POWER = False
+GET_RELATIVE_POWER = True
 
 # Calcolo bandpower (logaritmica)
 #   True: potenza assoluta lineare + logaritmica
@@ -197,6 +197,7 @@ THRESH_MODE = "tertile"
 #   center: Centrata sullo zero/mediana (= 0.5)
 #   exp: Logistica (simil-Emotiv)
 NORM_TYPE = "minmax"
+NORM_RANGE = None
 
 # Inclusione baseline nel pool globale della normalizzazione:
 #   True  -> task + baseline
@@ -211,8 +212,8 @@ CLIP_DATA     = True
 CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
-WINSORIZE       = False
-WINSOR_ON_BANDS = False  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande. False: come avviene attualmente.
+WINSORIZE       = True
+WINSOR_ON_BANDS = True  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande. False: come avviene attualmente.
 WINSOR_LOWER_Q  = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
@@ -225,7 +226,7 @@ SMOOTH_DATA = True                               # Abilita smoothing dei dati
 SMOOTH_TYPE = "filter"                             # SSA / Filter
 
 # SSA Params
-SSA_DEGREE = 3
+SSA_DEGREE = 2
 
 # Filter Params
 FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)

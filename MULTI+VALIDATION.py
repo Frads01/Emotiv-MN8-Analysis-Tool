@@ -6,11 +6,11 @@ import subprocess
 # Add current directory to sys.path to ensure correct imports
 sys.path.insert(0, os.getcwd())
 
-import ALL_IN_ONE
+import ANALYSIS_MULTI
 
-# Monkey-patch ALL_IN_ONE weights selection to avoid Tkinter popup
+# Monkey-patch ANALYSIS_MULTI weights selection to avoid Tkinter popup
 WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\fixed_csv_best"
-ALL_IN_ONE._ask_checkpoint_dir = lambda: WEIGHTS_DIR
+ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
 
 def get_records():
     records_dir = os.path.join(os.getcwd(), "RECORDS")
@@ -24,8 +24,8 @@ def get_records():
     )
 
 def main():
-    print(f"Avvio di ALL_IN_ONE con directory pesi: {WEIGHTS_DIR}")
-    ALL_IN_ONE.main()
+    print(f"Avvio di ANALYSIS_MULTI con directory pesi: {WEIGHTS_DIR}")
+    ANALYSIS_MULTI.main()
 
     records = get_records()
     if not records:
@@ -33,7 +33,7 @@ def main():
         return
 
     while True:
-        print("\nSoggetti disponibili per la visualizzazione delle curve (VALIDATION.py opzione 3):")
+        print("\nSoggetti disponibili per la visualizzazione delle curve (VALIDATION.py opzione 1):")
         for idx, rec in enumerate(records, start=1):
             print(f"  {idx} -- {os.path.basename(rec)}")
         print(f"  {len(records) + 1} -- Esegui per tutti i soggetti")
@@ -64,7 +64,7 @@ def main():
             subprocess.run([
                 sys.executable,
                 "VALIDATION.py",
-                "--mode", "3",
+                "--mode", "1",
                 "--base-dir", rec
             ])
 
