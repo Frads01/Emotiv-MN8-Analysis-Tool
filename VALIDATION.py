@@ -328,9 +328,6 @@ import pandas as pd
 import numpy as np
 import glob
 from pathlib import Path
-from scipy.stats import pearsonr, spearmanr, pointbiserialr, rankdata
-import matplotlib.pyplot as plt
-import seaborn as sns
 
 # Configurazione percorsi
 BASE_DIR = Path(r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool")
@@ -341,8 +338,6 @@ RESULTS_DIR = BASE_DIR / "RESULTS"
 
 # Registrazioni da ignorare (es. ["Sub20__030030_26mag12"])
 IGNORE_RECORDINGS = []
-
-CALCULATE_CORRELATIONS = False
 
 # Mapping dei compiti
 TASK_MAPPING = {
@@ -366,10 +361,7 @@ TASK_MAPPING = {
     }
 }
 
-def align_metrics_with_inference(df_metrics, df_inference):
-    """
-    Allinea le metriche ad alta risoluzione (1s) con le predizioni del modello.
-    """
+def _align_metrics(df_metrics, df_inference):
     if df_metrics.empty or df_inference.empty:
         return pd.DataFrame()
         
@@ -395,359 +387,54 @@ def align_metrics_with_inference(df_metrics, df_inference):
     df_aligned = df_metrics.copy()
     df_aligned['PREDICTION'] = aligned_preds
     return df_aligned
-def compute_coherence(df, col1, col2, is_inference=False):
-    """
-    Calcola Pearson (r, p-value, CI95%), Spearman (rho, p-value, CI95% via bootstrap),
-    e metriche di errore/similitudine (MSE, RMSE, MAE, Cross-Correlation, Confronto delle derivate)
-    su serie z-scored. Per l'inferenza calcola la correlazione Punto-Biseriale, ROC-AUC, e Cohen's d.
-    """
-    c1 = pd.to_numeric(df[col1], errors='coerce').to_numpy(dtype=float)
-    c2 = pd.to_numeric(df[col2], errors='coerce').to_numpy(dtype=float)
-    
-    valid = pd.DataFrame({'c1': c1, 'c2': c2}).dropna()
-    n = len(valid)
-    if n < 5:
-        if is_inference:
-            return {
-                'pb_r': np.nan, 'pb_p': np.nan, 'pb_ic': (np.nan, np.nan),
-                'spearman_r': np.nan, 'spearman_p': np.nan, 'spearman_ic': (np.nan, np.nan),
-                'auc': np.nan, 'deriv_corr': np.nan, 'cohens_d': np.nan
-            }
-        else:
-            return {
-                'pearson_r': np.nan, 'pearson_p': np.nan, 'pearson_ic': (np.nan, np.nan),
-                'spearman_r': np.nan, 'spearman_p': np.nan, 'spearman_ic': (np.nan, np.nan),
-                'mse': np.nan, 'rmse': np.nan, 'mae': np.nan, 'deriv_corr': np.nan
-            }
+
+def calculate_metric_distances(series1, series2, euclidean_calc, frechet_calc, dtw_calc):
+    s1 = np.asarray(series1, dtype=float)
+    s2 = np.asarray(series2, dtype=float)
+    mask = np.isfinite(s1) & np.isfinite(s2)
+    if np.sum(mask) < 2:
+        return np.nan, np.nan, np.nan
         
-    v1, v2 = valid['c1'].values, valid['c2'].values
+    s1_clean = s1[mask]
+    s2_clean = s2[mask]
     
-    # 2. Spearman
-    if CALCULATE_CORRELATIONS:
-        rho, p_spearman = spearmanr(v1, v2)
-        # Spearman CI95% via bootstrap (1000 iterations, rng seed 42)
-        rng = np.random.default_rng(42)
-        boot_rhos = []
-        for _ in range(1000):
-            indices = rng.choice(n, size=n, replace=True)
-            bv1 = v1[indices]
-            bv2 = v2[indices]
-            if np.var(bv1) > 0 and np.var(bv2) > 0:
-                brho, _ = spearmanr(bv1, bv2)
-                boot_rhos.append(brho)
-            else:
-                boot_rhos.append(np.nan)
-        boot_rhos = np.array(boot_rhos)
-        boot_rhos_clean = boot_rhos[~np.isnan(boot_rhos)]
-        if len(boot_rhos_clean) > 0:
-            spearman_ic = (np.percentile(boot_rhos_clean, 2.5), np.percentile(boot_rhos_clean, 97.5))
-        else:
-            spearman_ic = (np.nan, np.nan)
-    else:
-        rho, p_spearman = np.nan, np.nan
-        spearman_ic = (np.nan, np.nan)
-        
-    # Confronto delle derivate (correlazione di Pearson delle differenze prime)
-    z1 = (v1 - np.mean(v1)) / (np.std(v1) + 1e-8)
-    z2 = (v2 - np.mean(v2)) / (np.std(v2) + 1e-8)
+    std1 = np.std(s1_clean)
+    std2 = np.std(s2_clean)
     
-    d1 = np.diff(z1)
-    d2 = np.diff(z2)
-    if len(d1) > 1 and np.std(d1) > 0 and np.std(d2) > 0:
-        deriv_corr, _ = pearsonr(d1, d2)
+    if std1 == 0 or std2 == 0:
+        z1 = s1_clean - np.mean(s1_clean)
+        z2 = s2_clean - np.mean(s2_clean)
     else:
-        deriv_corr = np.nan
+        z1 = (s1_clean - np.mean(s1_clean)) / std1
+        z2 = (s2_clean - np.mean(s2_clean)) / std2
         
-    if is_inference:
-        unique_vals = np.unique(v2)
-        if len(unique_vals) == 2:
-            v2_bin = np.where(v2 == unique_vals[1], 1, 0)
-        elif len(unique_vals) == 1:
-            v2_bin = np.zeros_like(v2, dtype=int)
-        else:
-            v2_bin = np.where(v2 >= np.median(v2), 1, 0)
-            
-        if CALCULATE_CORRELATIONS:
-            if len(np.unique(v2_bin)) < 2:
-                pb_r, pb_p = np.nan, np.nan
-                pb_ic = (np.nan, np.nan)
-            else:
-                try:
-                    pb_r, pb_p = pointbiserialr(v2_bin, v1)
-                except Exception:
-                    pb_r, pb_p = np.nan, np.nan
-                if n > 3 and not np.isnan(pb_r) and abs(pb_r) < 1.0:
-                    z = np.arctanh(pb_r)
-                    se = 1.0 / np.sqrt(n - 3)
-                    lower_z = z - 1.96 * se
-                    upper_z = z + 1.96 * se
-                    pb_ic = (np.tanh(lower_z), np.tanh(upper_z))
-                else:
-                    pb_ic = (pb_r, pb_r) if not np.isnan(pb_r) and abs(pb_r) == 1.0 else (np.nan, np.nan)
-        else:
-            pb_r, pb_p = np.nan, np.nan
-            pb_ic = (np.nan, np.nan)
-                
-        # Calcola ROC-AUC manualmente con ranksum
-        pos_samples = v1[v2_bin == 1]
-        neg_samples = v1[v2_bin == 0]
-        n_pos = len(pos_samples)
-        n_neg = len(neg_samples)
-        if n_pos > 0 and n_neg > 0:
-            combined = np.concatenate([pos_samples, neg_samples])
-            ranks = rankdata(combined)
-            r_pos = np.sum(ranks[:n_pos])
-            u_pos = r_pos - n_pos * (n_pos + 1) / 2.0
-            auc = u_pos / (n_pos * n_neg)
-        else:
-            auc = np.nan
-            
-        # Cohen's d
-        if n_pos > 1 and n_neg > 1:
-            mean_pos = np.mean(pos_samples)
-            mean_neg = np.mean(neg_samples)
-            var_pos = np.var(pos_samples, ddof=1)
-            var_neg = np.var(neg_samples, ddof=1)
-            s_pooled = np.sqrt(((n_pos - 1) * var_pos + (n_neg - 1) * var_neg) / (n_pos + n_neg - 2))
-            if s_pooled > 0:
-                cohens_d = (mean_pos - mean_neg) / s_pooled
-            else:
-                cohens_d = np.nan
-        else:
-            cohens_d = np.nan
-            
-        return {
-            'pb_r': pb_r, 'pb_p': pb_p, 'pb_ic': pb_ic,
-            'spearman_r': rho, 'spearman_p': p_spearman, 'spearman_ic': spearman_ic,
-            'auc': auc, 'deriv_corr': deriv_corr, 'cohens_d': cohens_d
-        }
-    else:
-        if CALCULATE_CORRELATIONS:
-            # 1. Pearson
-            r, p_pearson = pearsonr(v1, v2)
-            # Pearson CI95% via Fisher
-            if n > 3 and not np.isnan(r) and abs(r) < 1.0:
-                z = np.arctanh(r)
-                se = 1.0 / np.sqrt(n - 3)
-                lower_z = z - 1.96 * se
-                upper_z = z + 1.96 * se
-                pearson_ic = (np.tanh(lower_z), np.tanh(upper_z))
-            else:
-                pearson_ic = (r, r) if not np.isnan(r) and abs(r) == 1.0 else (np.nan, np.nan)
-        else:
-            r, p_pearson = np.nan, np.nan
-            pearson_ic = (np.nan, np.nan)
-            
-        mse = np.mean((v1 - v2) ** 2)
-        rmse = np.sqrt(mse)
-        mae = np.mean(np.abs(v1 - v2))
+    try:
+        dtw_val = dtw_calc.calculate(z1.tolist(), z2.tolist())
+    except Exception:
+        dtw_val = np.nan
         
-        return {
-            'pearson_r': r, 'pearson_p': p_pearson, 'pearson_ic': pearson_ic,
-            'spearman_r': rho, 'spearman_p': p_spearman, 'spearman_ic': spearman_ic,
-            'mse': mse, 'rmse': rmse, 'mae': mae, 'deriv_corr': deriv_corr
-        }
-
-
-def evaluate_and_print_comparison(df, col_candidates, target_col, target_label, is_inference=False):
-    """
-    Valuta e stampa il confronto tra candidati e target, decidendo il vincitore
-    basato su Pearson, Spearman, MSE, RMSE e MAE. Per l'inferenza usa Point-Biserial, ROC-AUC, e Cohen's d.
-    """
-    results_pearson = {}
-    results_spearman = {}
-    results_mse = {}
-    results_rmse = {}
-    results_mae = {}
-    results_pb = {}
-    results_auc = {}
-    results_d = {}
-    sig_info = {}
-    
-    for label, col in col_candidates:
-        if col and col in df.columns:
-            res = compute_coherence(df, col, target_col, is_inference=is_inference)
-            
-            def get_p_flag(p):
-                if np.isnan(p): return ""
-                if p < 0.001: return "***"
-                if p < 0.01: return "**"
-                if p < 0.05: return "*"
-                return ""
-                
-            s_r = res['spearman_r']
-            s_p = res['spearman_p']
-            s_ci = res['spearman_ic']
-            s_flag = get_p_flag(s_p)
-            sign_s = f"{s_r:+.4f}{s_flag} (p={s_p:.4f})" if not np.isnan(s_r) else "NaN"
-            ci_s_str = f"[{s_ci[0]:+.4f}, {s_ci[1]:+.4f}]" if not np.isnan(s_ci[0]) else "NaN"
-            
-            deriv_corr = res['deriv_corr']
-            
-            if is_inference:
-                pb_r = res['pb_r']
-                pb_p = res['pb_p']
-                pb_ci = res['pb_ic']
-                auc = res['auc']
-                cohens_d = res['cohens_d']
-                pb_flag = get_p_flag(pb_p)
-                sign_pb = f"{pb_r:+.4f}{pb_flag} (p={pb_p:.4f})" if not np.isnan(pb_r) else "NaN"
-                ci_pb_str = f"[{pb_ci[0]:+.4f}, {pb_ci[1]:+.4f}]" if not np.isnan(pb_ci[0]) else "NaN"
-                
-                print(f"      - {label} vs {target_label}")
-                if CALCULATE_CORRELATIONS:
-                    print(f"        PT-BISERIAL: {sign_pb:<23s}IC95%: {ci_pb_str}")
-                    print(f"        SPEARMAN:    {sign_s:<23s}IC95%: {ci_s_str}")
-                print(f"        ROC-AUC:     {auc:.4f}")
-                print(f"        COHEN'S D:   {cohens_d:+.4f}" if not np.isnan(cohens_d) else "        COHEN'S D:   NaN")
-                print(f"        Deriv-Corr:  {deriv_corr:+.4f}")
-                
-                if CALCULATE_CORRELATIONS:
-                    if not np.isnan(pb_r):
-                        results_pb[label] = pb_r
-                    if not np.isnan(s_r):
-                        results_spearman[label] = s_r
-                if not np.isnan(auc):
-                    results_auc[label] = auc
-                if not np.isnan(cohens_d):
-                    results_d[label] = cohens_d
-                    
-                sig_info[label] = {
-                    'pb_sig': (pb_p < 0.05) if CALCULATE_CORRELATIONS else False,
-                    'spearman_sig': (s_p < 0.05) if CALCULATE_CORRELATIONS else False
-                }
-            else:
-                p_r = res['pearson_r']
-                p_p = res['pearson_p']
-                p_ci = res['pearson_ic']
-                mse = res['mse']
-                rmse = res['rmse']
-                mae = res['mae']
-                p_flag = get_p_flag(p_p)
-                sign_p = f"{p_r:+.4f}{p_flag} (p={p_p:.4f})" if not np.isnan(p_r) else "NaN"
-                ci_p_str = f"[{p_ci[0]:+.4f}, {p_ci[1]:+.4f}]" if not np.isnan(p_ci[0]) else "NaN"
-                
-                print(f"      - {label} vs {target_label}")
-                if CALCULATE_CORRELATIONS:
-                    print(f"        PEARSON:  {sign_p:<24s}IC95%: {ci_p_str}")
-                    print(f"        SPEARMAN: {sign_s:<23s}IC95%: {ci_s_str}")
-                print(f"        MSE:      {mse:.4f} | RMSE: {rmse:.4f} | MAE: {mae:.4f}")
-                print(f"        Deriv-Corr: {deriv_corr:+.4f}")
-                
-                if CALCULATE_CORRELATIONS:
-                    if not np.isnan(p_r):
-                        results_pearson[label] = p_r
-                    if not np.isnan(s_r):
-                        results_spearman[label] = s_r
-                if not np.isnan(mse):
-                    results_mse[label] = mse
-                if not np.isnan(rmse):
-                    results_rmse[label] = rmse
-                if not np.isnan(mae):
-                    results_mae[label] = mae
-                    
-                sig_info[label] = {
-                    'pearson_sig': (p_p < 0.05) if CALCULATE_CORRELATIONS else False,
-                    'spearman_sig': (s_p < 0.05) if CALCULATE_CORRELATIONS else False
-                }
-                
-    if is_inference:
-        winner_pb = "Nessuno"
-        winner_pb_sig = False
-        if CALCULATE_CORRELATIONS and results_pb:
-            winner_pb = max(results_pb, key=results_pb.get)
-            print(f"      => Vincitore PT-BISERIAL: {winner_pb} (Pt-Biserial: {results_pb[winner_pb]:+.4f})")
-            winner_pb_sig = sig_info.get(winner_pb, {}).get('pb_sig', False)
-        elif CALCULATE_CORRELATIONS:
-            print("      => Vincitore PT-BISERIAL: Nessuno")
-            
-        winner_spearman = "Nessuno"
-        winner_spearman_sig = False
-        if CALCULATE_CORRELATIONS and results_spearman:
-            winner_spearman = max(results_spearman, key=results_spearman.get)
-            print(f"      => Vincitore SPEARMAN: {winner_spearman} (Spearman: {results_spearman[winner_spearman]:+.4f})")
-            winner_spearman_sig = sig_info.get(winner_spearman, {}).get('spearman_sig', False)
-        elif CALCULATE_CORRELATIONS:
-            print("      => Vincitore SPEARMAN: Nessuno")
-            
-        winner_auc = "Nessuno"
-        if results_auc:
-            winner_auc = max(results_auc, key=results_auc.get)
-            print(f"      => Vincitore ROC-AUC: {winner_auc} (ROC-AUC: {results_auc[winner_auc]:.4f})")
-        else:
-            print("      => Vincitore ROC-AUC: Nessuno")
-            
-        winner_d = "Nessuno"
-        if results_d:
-            winner_d = max(results_d, key=results_d.get)
-            print(f"      => Vincitore COHEN'S D: {winner_d} (Cohen's d: {results_d[winner_d]:+.4f})")
-        else:
-            print("      => Vincitore COHEN'S D: Nessuno")
-            
-        return (winner_pb, winner_pb_sig), (winner_spearman, winner_spearman_sig), (winner_auc, False), (winner_d, False), ("Nessuno", False)
-    else:
-        winner_pearson = "Nessuno"
-        winner_pearson_sig = False
-        if CALCULATE_CORRELATIONS and results_pearson:
-            winner_pearson = max(results_pearson, key=results_pearson.get)
-            print(f"      => Vincitore PEARSON: {winner_pearson} (Pearson: {results_pearson[winner_pearson]:+.4f})")
-            winner_pearson_sig = sig_info.get(winner_pearson, {}).get('pearson_sig', False)
-        elif CALCULATE_CORRELATIONS:
-            print("      => Vincitore PEARSON: Nessuno")
-            
-        winner_spearman = "Nessuno"
-        winner_spearman_sig = False
-        if CALCULATE_CORRELATIONS and results_spearman:
-            winner_spearman = max(results_spearman, key=results_spearman.get)
-            print(f"      => Vincitore SPEARMAN: {winner_spearman} (Spearman: {results_spearman[winner_spearman]:+.4f})")
-            winner_spearman_sig = sig_info.get(winner_spearman, {}).get('spearman_sig', False)
-        elif CALCULATE_CORRELATIONS:
-            print("      => Vincitore SPEARMAN: Nessuno")
-            
-        winner_mse = "Nessuno"
-        if results_mse:
-            winner_mse = min(results_mse, key=results_mse.get)
-            print(f"      => Vincitore MSE: {winner_mse} (MSE: {results_mse[winner_mse]:.4f})")
-        else:
-            print("      => Vincitore MSE: Nessuno")
-            
-        winner_rmse = "Nessuno"
-        if results_rmse:
-            winner_rmse = min(results_rmse, key=results_rmse.get)
-            print(f"      => Vincitore RMSE: {winner_rmse} (RMSE: {results_rmse[winner_rmse]:.4f})")
-        else:
-            print("      => Vincitore RMSE: Nessuno")
-            
-        winner_mae = "Nessuno"
-        if results_mae:
-            winner_mae = min(results_mae, key=results_mae.get)
-            print(f"      => Vincitore MAE: {winner_mae} (MAE: {results_mae[winner_mae]:.4f})")
-        else:
-            print("      => Vincitore MAE: Nessuno")
-            
-        return (winner_pearson, winner_pearson_sig), (winner_spearman, winner_spearman_sig), (winner_mse, False), (winner_rmse, False), (winner_mae, False)
-
-class Tee:
-    def __init__(self, filename):
-        self.file = open(filename, 'w', encoding='utf-8')
-        self.stdout = sys.stdout
-
-    def write(self, message):
-        self.file.write(message)
-        self.stdout.write(message)
-
-    def flush(self):
-        self.file.flush()
-        self.stdout.flush()
+    try:
+        frechet_val = frechet_calc.calculate([[x] for x in z1], [[x] for x in z2])
+    except Exception:
+        frechet_val = np.nan
+        
+    try:
+        euclidean_val = euclidean_calc.calculate(z1.tolist(), z2.tolist())
+    except Exception:
+        euclidean_val = np.nan
+        
+    return dtw_val, frechet_val, euclidean_val
 
 def run_coherence_evaluation():
-    log_dir = RESULTS_DIR / "GLOBAL_VALIDATION"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / "coherence_evaluation.log"
-    sys.stdout = Tee(log_file)
-
+    sys.setrecursionlimit(20000)
+    
+    from distancia import Euclidean, Frechet, DynamicTimeWarping
+    euclidean_calc = Euclidean()
+    frechet_calc = Frechet()
+    dtw_calc = DynamicTimeWarping()
+    
     print("================================================================================")
-    print("      VALUTAZIONE DI COERENZA CON METRICHE DI ERRORE E CORRELAZIONE")
+    print("      VALUTAZIONE DI COERENZA CON METRICHE DISTANCIA (DTW, FRECHET, EUCLIDEAN)")
     print("================================================================================")
     
     if not RESULTS_DIR.exists():
@@ -765,8 +452,14 @@ def run_coherence_evaluation():
         print(f" - {r}")
     print("================================================================================\n")
     
-    global_results = []
+    results = []
     
+    def get_col(df, options):
+        for opt in options:
+            if opt in df.columns:
+                return opt
+        return None
+
     for rec in sorted(recordings):
         rec_path = RESULTS_DIR / rec
         print(f"\n>>> REGISTRAZIONE: {rec}")
@@ -782,410 +475,395 @@ def run_coherence_evaluation():
         available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
         
         for task in available_tasks:
-            print(f"\n  Task: {task.upper()}")
-            print("  " + "~" * 40)
-            
+            print(f"  Elaborazione Task: {task.upper()}...")
             task_info = TASK_MAPPING[task]
             task_path = analysis_res_dir / task
             
-            #---------------------------------------------------------------------------
-            # 1. ATTENTION EVALUATION
-            #---------------------------------------------------------------------------
-            print("  [1] Confronto BTR / EI vs pm.attention.scaled:")
-            att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
-            att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
-            
-            w_att_scaled_pearson = w_att_scaled_spearman = w_att_scaled_mse = w_att_scaled_rmse = w_att_scaled_mae = "Nessuno"
-            w_att_scaled_pearson_sig = w_att_scaled_spearman_sig = False
-            
-            if att_file:
-                df_att = pd.read_csv(att_file)
-                candidates = [('ratio.btr.avg', 'ratio.btr.avg'), ('ratio.ei.avg', 'ratio.ei.avg')]
-                
-                # Attention Scaled
-                if 'pm.attention.scaled' in df_att.columns:
-                    print("    * Confronto con pm.attention.scaled:")
-                    (w_att_scaled_pearson, w_att_scaled_pearson_sig), (w_att_scaled_spearman, w_att_scaled_spearman_sig), (w_att_scaled_mse, _), (w_att_scaled_rmse, _), (w_att_scaled_mae, _) = evaluate_and_print_comparison(df_att, candidates, 'pm.attention.scaled', 'Att Scaled')
-                else:
-                    print("      WARNING: pm.attention.scaled non trovato.")
-            else:
-                print("      WARNING: File attention non trovato.")
-                
-            #---------------------------------------------------------------------------
-            # 2. COGNITIVE LOAD EVALUATION (TLI, Theta vs STEW Inference)
-            #---------------------------------------------------------------------------
-            print("\n  [2] Confronto TLI / Theta vs Inferenza STEW (TSception):")
+            # 1. Cognitive load
             cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
             cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
             stew_inf_file = inference_dir / f"inference_results_stew_TSception_{task_info['inf_suffix']}.csv"
             
-            w_cl_pearson = w_cl_spearman = w_cl_mse = w_cl_rmse = w_cl_mae = "Nessuno"
-            w_cl_pearson_sig = w_cl_spearman_sig = False
-            if cl_file and Path(cl_file).exists() and stew_inf_file.exists():
-                df_cl = pd.read_csv(cl_file)
-                df_stew = pd.read_csv(stew_inf_file)
-                df_aligned_stew = align_metrics_with_inference(df_cl, df_stew)
-                
-                if not df_aligned_stew.empty and 'PREDICTION' in df_aligned_stew.columns:
-                    candidates = [('ratio.tli.avg', 'ratio.tli.avg'), ('band.theta.avg', 'band.theta.avg')]
-                    (w_cl_pearson, w_cl_pearson_sig), (w_cl_spearman, w_cl_spearman_sig), (w_cl_mse, _), (w_cl_rmse, _), (w_cl_mae, _) = evaluate_and_print_comparison(df_aligned_stew, candidates, 'PREDICTION', 'STEW Pred', is_inference=True)
-
-                else:
-                    print("      WARNING: Dati di allineamento STEW vuoti o senza PREDICTION.")
-            else:
-                print("      WARNING: File cognitive load o inferenza STEW non trovato.")
-                
-            #---------------------------------------------------------------------------
-            # 3. STRESS EVALUATION
-            #---------------------------------------------------------------------------
-            print("\n  [3] Confronto BetaH / BetaL / Beta vs pm.stress.scaled e Inferenza MSD:")
+            # 2. Stress & BP
             str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
             str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
+            
             bp_files = glob.glob(str(task_path / "bp" / "*_bp.csv"))
             bp_file = bp_files[0] if bp_files else None
+            
             msd_inf_file = inference_dir / f"inference_results_msd_TSception_{task_info['inf_suffix']}.csv"
             
-            w_str_scaled_pearson = w_str_scaled_spearman = w_str_scaled_mse = w_str_scaled_rmse = w_str_scaled_mae = "Nessuno"
-            w_str_scaled_pearson_sig = w_str_scaled_spearman_sig = False
-            w_msd_pearson = w_msd_spearman = w_msd_mse = w_msd_rmse = w_msd_mae = "Nessuno"
-            w_msd_pearson_sig = w_msd_spearman_sig = False
+            # 3. Attention
+            att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
+            att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
             
+            # --- 1 & 2: Theta/Alpha and Theta vs STEW ---
+            if cl_file and stew_inf_file.exists():
+                df_cl = pd.read_csv(cl_file)
+                df_stew = pd.read_csv(stew_inf_file)
+                df_aligned_stew = _align_metrics(df_cl, df_stew)
+                
+                if not df_aligned_stew.empty and 'PREDICTION' in df_aligned_stew.columns:
+                    theta_col = get_col(df_aligned_stew, ['band.theta.avg', 'theta.avg'])
+                    alpha_col = get_col(df_aligned_stew, ['band.alpha.avg', 'alpha.avg'])
+                    
+                    stew_pred = df_aligned_stew['PREDICTION']
+                    
+                    if theta_col and alpha_col:
+                        ratio_ta = df_aligned_stew[theta_col] / df_aligned_stew[alpha_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ta, stew_pred, euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if theta_col:
+                        theta_val = df_aligned_stew[theta_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(theta_val, stew_pred, euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Theta VS Inferenza continua del modello STEW',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+            
+            # --- 3 to 10: Beta/Alpha, Beta_L, Beta_H, Beta (totale) vs MSD / PM.CognitiveStress ---
             if str_file and bp_file:
                 df_str = pd.read_csv(str_file)
                 df_bp = pd.read_csv(bp_file)
                 common_cols = [c for c in df_str.columns if c in df_bp.columns]
                 df_stress_merged = pd.merge(df_str, df_bp, on=common_cols)
                 
-                betaH_col = 'band.betaH.avg' if 'band.betaH.avg' in df_stress_merged.columns else ('betaH.avg' if 'betaH.avg' in df_stress_merged.columns else None)
-                betaL_col = 'betaL.avg' if 'betaL.avg' in df_stress_merged.columns else ('band.betaL.avg' if 'band.betaL.avg' in df_stress_merged.columns else None)
-                beta_col = 'beta.avg' if 'beta.avg' in df_stress_merged.columns else ('band.beta.avg' if 'band.beta.avg' in df_stress_merged.columns else None)
+                pm_stress_col = get_col(df_stress_merged, ['pm.stress.scaled', 'pm.stress.raw_norm'])
                 
-                candidates = [('BetaH', betaH_col), ('BetaL', betaL_col), ('Beta', beta_col)]
-                candidates = [(label, col) for label, col in candidates if col]
-                
-                # Stress Scaled
-                stress_col = 'pm.stress.scaled'
-                if stress_col in df_stress_merged.columns:
-                    print("    * Confronto con pm.stress.scaled:")
-                    (w_str_scaled_pearson, w_str_scaled_pearson_sig), (w_str_scaled_spearman, w_str_scaled_spearman_sig), (w_str_scaled_mse, _), (w_str_scaled_rmse, _), (w_str_scaled_mae, _) = evaluate_and_print_comparison(df_stress_merged, candidates, stress_col, 'Stress Scaled')
-                else:
-                    print("      WARNING: pm.stress.scaled non trovato.")
-                    
-                # MSD Inference
+                df_aligned_msd = pd.DataFrame()
                 if msd_inf_file.exists():
                     df_msd = pd.read_csv(msd_inf_file)
-                    df_aligned_msd = align_metrics_with_inference(df_stress_merged, df_msd)
+                    df_aligned_msd = _align_metrics(df_stress_merged, df_msd)
+                
+                beta_col = get_col(df_stress_merged, ['band.beta.avg', 'beta.avg'])
+                betaL_col = get_col(df_stress_merged, ['band.betaL.avg', 'betaL.avg'])
+                betaH_col = get_col(df_stress_merged, ['band.betaH.avg', 'betaH.avg'])
+                alpha_col = get_col(df_stress_merged, ['band.alpha.avg', 'alpha.avg'])
+                
+                if beta_col and alpha_col:
+                    ratio_ba = df_stress_merged[beta_col] / df_stress_merged[alpha_col]
+                    
                     if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
-                        print("    * Confronto con Inferenza MSD:")
-                        (w_msd_pearson, w_msd_pearson_sig), (w_msd_spearman, w_msd_spearman_sig), (w_msd_mse, _), (w_msd_rmse, _), (w_msd_mae, _) = evaluate_and_print_comparison(df_aligned_msd, candidates, 'PREDICTION', 'MSD Pred', is_inference=True)
-                    else:
-                        print("      WARNING: Dati allineati MSD vuoti.")
-                else:
-                    print("      WARNING: File msd inference non trovato.")
-            else:
-                print("      WARNING: File stress o bp non trovato.")
+                        ratio_ba_aligned = df_aligned_msd[beta_col] / df_aligned_msd[alpha_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ba_aligned, df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if pm_stress_col:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ba, df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
                 
-            global_results.append({
-                'recording': rec,
-                'task': task,
+                if betaL_col:
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[betaL_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta_L VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if pm_stress_col:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[betaL_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
                 
-                'att_scaled_pearson': w_att_scaled_pearson,
-                'att_scaled_pearson_sig': w_att_scaled_pearson_sig,
-                'att_scaled_spearman': w_att_scaled_spearman,
-                'att_scaled_spearman_sig': w_att_scaled_spearman_sig,
-                'att_scaled_mse': w_att_scaled_mse,
-                'att_scaled_rmse': w_att_scaled_rmse,
-                'att_scaled_mae': w_att_scaled_mae,
+                if betaH_col:
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[betaH_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta_H VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if pm_stress_col:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[betaH_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
                 
-                'cl_pearson': w_cl_pearson,
-                'cl_pearson_sig': w_cl_pearson_sig,
-                'cl_spearman': w_cl_spearman,
-                'cl_spearman_sig': w_cl_spearman_sig,
-                'cl_mse': w_cl_mse,
-                'cl_rmse': w_cl_rmse,
-                'cl_mae': w_cl_mae,
+                if beta_col:
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[beta_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta (totale) VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if pm_stress_col:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[beta_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+            
+            # --- 11 & 12: Beta/Theta and Beta/(Alpha + Theta) vs PM.Attention ---
+            if att_file and bp_file:
+                df_att = pd.read_csv(att_file)
+                df_bp = pd.read_csv(bp_file)
+                common_cols = [c for c in df_att.columns if c in df_bp.columns]
+                df_att_merged = pd.merge(df_att, df_bp, on=common_cols)
                 
-                'str_scaled_pearson': w_str_scaled_pearson,
-                'str_scaled_pearson_sig': w_str_scaled_pearson_sig,
-                'str_scaled_spearman': w_str_scaled_spearman,
-                'str_scaled_spearman_sig': w_str_scaled_spearman_sig,
-                'str_scaled_mse': w_str_scaled_mse,
-                'str_scaled_rmse': w_str_scaled_rmse,
-                'str_scaled_mae': w_str_scaled_mae,
+                pm_att_col = get_col(df_att_merged, ['pm.attention.scaled', 'pm.attention.raw_norm'])
                 
-                'msd_pearson': w_msd_pearson,
-                'msd_pearson_sig': w_msd_pearson_sig,
-                'msd_spearman': w_msd_spearman,
-                'msd_spearman_sig': w_msd_spearman_sig,
-                'msd_mse': w_msd_mse,
-                'msd_rmse': w_msd_rmse,
-                'msd_mae': w_msd_mae,
+                beta_col = get_col(df_att_merged, ['band.beta.avg', 'beta.avg'])
+                theta_col = get_col(df_att_merged, ['band.theta.avg', 'theta.avg'])
+                alpha_col = get_col(df_att_merged, ['band.alpha.avg', 'alpha.avg'])
+                
+                if pm_att_col:
+                    if beta_col and theta_col:
+                        ratio_bt = df_att_merged[beta_col] / df_att_merged[theta_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_bt, df_att_merged[pm_att_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+                    
+                    if beta_col and alpha_col and theta_col:
+                        ratio_bat = df_att_merged[beta_col] / (df_att_merged[alpha_col] + df_att_merged[theta_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_bat, df_att_merged[pm_att_col], euclidean_calc, frechet_calc, dtw_calc)
+                        results.append({
+                            'Subject': rec, 'Task': task,
+                            'Comparison': 'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
+                        })
+
+    if results:
+        df_res = pd.DataFrame(results)
+        
+        overall_rows = []
+        for comp in df_res['Comparison'].unique():
+            df_comp = df_res[df_res['Comparison'] == comp]
+            mean_dtw = df_comp['DTW'].mean()
+            mean_frec = df_comp['Frechet'].mean()
+            mean_eucl = df_comp['Euclidean'].mean()
+            overall_rows.append({
+                'Subject': 'OVERALL',
+                'Task': 'OVERALL',
+                'Comparison': comp,
+                'DTW': mean_dtw,
+                'Frechet': mean_frec,
+                'Euclidean': mean_eucl
             })
-    print("\n" + "=" * 80)
-    print("                  RIASSUNTO GLOBALE DI COERENZA")
-    print("=" * 80)
-    
-    def print_metric_summary(title, prefix):
-        is_inf = prefix in ('cl', 'msd')
-        pearson_wins_info = {}
-        spearman_wins_info = {}
-        mse_wins_info = {}
-        rmse_wins_info = {}
-        mae_wins_info = {}
+        df_overall = pd.DataFrame(overall_rows)
         
-        pearson_sig_count = 0
-        pearson_total_wins = 0
-        spearman_sig_count = 0
-        spearman_total_wins = 0
-        mse_total_wins = 0
-        rmse_total_wins = 0
-        mae_total_wins = 0
+        best_rows = []
+        target_groups = {
+            'STEW': [
+                'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                'Banda Theta VS Inferenza continua del modello STEW'
+            ],
+            'MSD': [
+                'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                'Banda Beta_L VS Inferenza continua del modello MSD',
+                'Banda Beta_H VS Inferenza continua del modello MSD',
+                'Banda Beta (totale) VS Inferenza continua del modello MSD'
+            ],
+            'PM.CognitiveStress': [
+                'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv'
+            ],
+            'PM.Attention': [
+                'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv'
+            ]
+        }
         
-        for r in global_results:
-            w_pearson = r[f"{prefix}_pearson"]
-            w_pearson_sig = r[f"{prefix}_pearson_sig"]
-            w_spearman = r[f"{prefix}_spearman"]
-            w_spearman_sig = r[f"{prefix}_spearman_sig"]
-            w_mse = r[f"{prefix}_mse"]
-            w_rmse = r[f"{prefix}_rmse"]
-            w_mae = r[f"{prefix}_mae"]
-            
-            info_str = f"{r['recording']} ({r['task'].upper()})"
-            
-            if w_pearson != 'Nessuno':
-                pearson_wins_info.setdefault(w_pearson, []).append(info_str)
-                pearson_total_wins += 1
-                if w_pearson_sig:
-                     pearson_sig_count += 1
-                     
-            if w_spearman != 'Nessuno':
-                spearman_wins_info.setdefault(w_spearman, []).append(info_str)
-                spearman_total_wins += 1
-                if w_spearman_sig:
-                     spearman_sig_count += 1
-                     
-            if w_mse != 'Nessuno':
-                mse_wins_info.setdefault(w_mse, []).append(info_str)
-                mse_total_wins += 1
-
-            if w_rmse != 'Nessuno':
-                rmse_wins_info.setdefault(w_rmse, []).append(info_str)
-                rmse_total_wins += 1
-
-            if not is_inf:
-                if w_mae != 'Nessuno':
-                    mae_wins_info.setdefault(w_mae, []).append(info_str)
-                    mae_total_wins += 1
+        for target, comparisons in target_groups.items():
+            df_target_overall = df_overall[df_overall['Comparison'].isin(comparisons)]
+            if not df_target_overall.empty:
+                best_dtw_row = df_target_overall.loc[df_target_overall['DTW'].idxmin()] if not df_target_overall['DTW'].dropna().empty else None
+                best_frec_row = df_target_overall.loc[df_target_overall['Frechet'].idxmin()] if not df_target_overall['Frechet'].dropna().empty else None
+                best_eucl_row = df_target_overall.loc[df_target_overall['Euclidean'].idxmin()] if not df_target_overall['Euclidean'].dropna().empty else None
                 
-        print(f"\n  {title}:")
-        if CALCULATE_CORRELATIONS:
-            if is_inf:
-                sig_pearson_pct = f"({pearson_sig_count}/{pearson_total_wins} sig. p<0.05)" if pearson_total_wins > 0 else "(0/0 sig. p<0.05)"
-                print(f"    * Per PT-BISERIAL {sig_pearson_pct}:")
-                if pearson_wins_info:
-                    for w, occurrences in pearson_wins_info.items():
-                        print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-                else:
-                    print("      - Nessun vincitore")
-            else:
-                sig_pearson_pct = f"({pearson_sig_count}/{pearson_total_wins} sig. p<0.05)" if pearson_total_wins > 0 else "(0/0 sig. p<0.05)"
-                print(f"    * Per PEARSON {sig_pearson_pct}:")
-                if pearson_wins_info:
-                    for w, occurrences in pearson_wins_info.items():
-                        print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-                else:
-                    print("      - Nessun vincitore")
-            
-            sig_spearman_pct = f"({spearman_sig_count}/{spearman_total_wins} sig. p<0.05)" if spearman_total_wins > 0 else "(0/0 sig. p<0.05)"
-            print(f"    * Per SPEARMAN {sig_spearman_pct}:")
-            if spearman_wins_info:
-                for w, occurrences in spearman_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
-
-        if is_inf:
-            print("    * Per ROC-AUC:")
-            if mse_wins_info:
-                for w, occurrences in mse_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
+                best_dtw_metric = best_dtw_row['Comparison'].split(' VS ')[0] if best_dtw_row is not None else 'N/D'
+                best_frec_metric = best_frec_row['Comparison'].split(' VS ')[0] if best_frec_row is not None else 'N/D'
+                best_eucl_metric = best_eucl_row['Comparison'].split(' VS ')[0] if best_eucl_row is not None else 'N/D'
                 
-            print("    * Per COHEN'S D:")
-            if rmse_wins_info:
-                for w, occurrences in rmse_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
-        else:
-            print("    * Per MSE:")
-            if mse_wins_info:
-                for w, occurrences in mse_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
-
-            print("    * Per RMSE:")
-            if rmse_wins_info:
-                for w, occurrences in rmse_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
-
-            print("    * Per MAE:")
-            if mae_wins_info:
-                for w, occurrences in mae_wins_info.items():
-                    print(f"      - {w:15s}: {len(occurrences):2d} volte | Registrazioni: {', '.join(occurrences)}")
-            else:
-                print("      - Nessun vincitore")
-
-    print_metric_summary("[1] ATTENTION COHERENCE (BTR vs EI con pm.attention.scaled)", 'att_scaled')
-    print_metric_summary("[2] COGNITIVE LOAD COHERENCE (TLI vs Theta con Inferenza STEW)", 'cl')
-    print_metric_summary("[3] STRESS COHERENCE (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
-    print_metric_summary("[4] STRESS COHERENCE (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
-    
-    #---------------------------------------------------------------------------
-    # RIASSUNTO PER SOGGETTO (MEDIA TRA TUTTI I COMPITI)
-    #---------------------------------------------------------------------------
-    print("\n" + "=" * 80)
-    print("             RIASSUNTO PER SOGGETTO (MEDIA TRA TUTTI I COMPITI)")
-    print("=" * 80)
-    
-    rec_groups = {}
-    for r in global_results:
-        rec = r['recording']
-        rec_groups.setdefault(rec, []).append(r)
+                best_rows.append({
+                    'Subject': 'OVERALL_BEST',
+                    'Task': target,
+                    'Comparison': 'Best metric selection (min distance)',
+                    'DTW': best_dtw_metric,
+                    'Frechet': best_frec_metric,
+                    'Euclidean': best_eucl_metric
+                })
+        df_best = pd.DataFrame(best_rows)
         
-    for rec in sorted(rec_groups.keys()):
-        print(f"\n  SOGGETTO: {rec}")
-        print("  " + "-" * 40)
+        # Aggiungiamo colonne vuote per i vincitori sul dataframe principale e complessivo
+        df_res['Migliore_DTW'] = ''
+        df_res['Migliore_Frechet'] = ''
+        df_res['Migliore_Euclidean'] = ''
         
-        results_list = rec_groups[rec]
-        n_tasks = len(results_list)
-        print(f"    (Media calcolata su {n_tasks} task disponibili)")
+        df_overall['Migliore_DTW'] = ''
+        df_overall['Migliore_Frechet'] = ''
+        df_overall['Migliore_Euclidean'] = ''
         
-        def print_subject_consensus(label, prefix):
-            is_inf = prefix in ('cl', 'msd')
-            pearson_votes = [r[f"{prefix}_pearson"] for r in results_list if r[f"{prefix}_pearson"] != 'Nessuno']
-            pearson_sig_votes = [r[f"{prefix}_pearson_sig"] for r in results_list if r[f"{prefix}_pearson"] != 'Nessuno']
-            
-            spearman_votes = [r[f"{prefix}_spearman"] for r in results_list if r[f"{prefix}_spearman"] != 'Nessuno']
-            spearman_sig_votes = [r[f"{prefix}_spearman_sig"] for r in results_list if r[f"{prefix}_spearman"] != 'Nessuno']
-            
-            mse_votes = [r[f"{prefix}_mse"] for r in results_list if r[f"{prefix}_mse"] != 'Nessuno']
-            rmse_votes = [r[f"{prefix}_rmse"] for r in results_list if r[f"{prefix}_rmse"] != 'Nessuno']
-            if not is_inf:
-                mae_votes = [r[f"{prefix}_mae"] for r in results_list if r[f"{prefix}_mae"] != 'Nessuno']
-            
-            def get_winner_from_votes(votes, sig_votes=None, sig_label=None):
-                if not votes:
-                    return "Nessuno"
-                counts = {v: votes.count(v) for v in set(votes)}
-                max_count = max(counts.values())
-                winners = [v for v, count in counts.items() if count == max_count]
+        # 2. Identificazione della metrica migliore OVERALL
+        best_rows = []
+        target_groups = {
+            'STEW': [
+                'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                'Banda Theta VS Inferenza continua del modello STEW'
+            ],
+            'MSD': [
+                'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                'Banda Beta_L VS Inferenza continua del modello MSD',
+                'Banda Beta_H VS Inferenza continua del modello MSD',
+                'Banda Beta (totale) VS Inferenza continua del modello MSD'
+            ],
+            'PM.CognitiveStress': [
+                'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv'
+            ],
+            'PM.Attention': [
+                'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv'
+            ]
+        }
+        
+        for target, comparisons in target_groups.items():
+            df_target_overall = df_overall[df_overall['Comparison'].isin(comparisons)]
+            if not df_target_overall.empty:
+                best_dtw_row = df_target_overall.loc[df_target_overall['DTW'].idxmin()] if not df_target_overall['DTW'].dropna().empty else None
+                best_frec_row = df_target_overall.loc[df_target_overall['Frechet'].idxmin()] if not df_target_overall['Frechet'].dropna().empty else None
+                best_eucl_row = df_target_overall.loc[df_target_overall['Euclidean'].idxmin()] if not df_target_overall['Euclidean'].dropna().empty else None
                 
-                sig_str = ""
-                if sig_votes is not None and sig_label is not None:
-                    sig_count = sum(1 for sig in sig_votes if sig)
-                    total_votes = len(votes)
-                    sig_str = f" ({sig_count}/{total_votes} {sig_label})"
+                best_dtw_metric = best_dtw_row['Comparison'].split(' VS ')[0] if best_dtw_row is not None else 'N/D'
+                best_frec_metric = best_frec_row['Comparison'].split(' VS ')[0] if best_frec_row is not None else 'N/D'
+                best_eucl_metric = best_eucl_row['Comparison'].split(' VS ')[0] if best_eucl_row is not None else 'N/D'
                 
-                if len(winners) == 1:
-                    return f"{winners[0]} ({max_count}/{n_tasks} task){sig_str}"
-                else:
-                    return f"Pareggio: {', '.join(winners)} ({max_count}/{n_tasks} task){sig_str}"
-            
-            print(f"    * {label}:")
-            if CALCULATE_CORRELATIONS:
-                if is_inf:
-                    print(f"      - PT-BISERIAL: {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
-                    print(f"      - SPEARMAN:    {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
-                else:
-                    print(f"      - PEARSON:  {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
-                    print(f"      - SPEARMAN: {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
-            
-            if is_inf:
-                print(f"      - ROC-AUC:     {get_winner_from_votes(mse_votes)}")
-                print(f"      - COHEN'S D:   {get_winner_from_votes(rmse_votes)}")
-            else:
-                print(f"      - MSE:      {get_winner_from_votes(mse_votes)}")
-                print(f"      - RMSE:     {get_winner_from_votes(rmse_votes)}")
-                print(f"      - MAE:      {get_winner_from_votes(mae_votes)}")
-            
-        print_subject_consensus("Attention (BTR vs EI vs pm.attention.scaled)", 'att_scaled')
-        print_subject_consensus("Cognitive Load (TLI vs Theta con Inferenza STEW)", 'cl')
-        print_subject_consensus("Stress (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
-        print_subject_consensus("Stress (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
+                val_dtw = best_dtw_row['DTW'] if best_dtw_row is not None else np.nan
+                val_frec = best_frec_row['Frechet'] if best_frec_row is not None else np.nan
+                val_eucl = best_eucl_row['Euclidean'] if best_eucl_row is not None else np.nan
+                
+                best_rows.append({
+                    'Subject': 'OVERALL_BEST',
+                    'Task': 'OVERALL',
+                    'Comparison': target,
+                    'DTW': val_dtw,
+                    'Frechet': val_frec,
+                    'Euclidean': val_eucl,
+                    'Migliore_DTW': best_dtw_metric,
+                    'Migliore_Frechet': best_frec_metric,
+                    'Migliore_Euclidean': best_eucl_metric
+                })
+        df_best = pd.DataFrame(best_rows)
         
-    #---------------------------------------------------------------------------
-    # CONSENSO GENERALE / GLOBALE (TUTTI I SOGGETTI E COMPITI ACCUMULATI)
-    #---------------------------------------------------------------------------
-    print("\n" + "=" * 80)
-    print("      CONSENSO GENERALE / GLOBALE (TUTTI I SOGGETTI E COMPITI ACCUMULATI)")
-    print("=" * 80)
-    
-    n_total_runs = len(global_results)
-    print(f"  (Consenso calcolato su un totale di {n_total_runs} combinazioni soggetto-task)")
-    
-    def print_global_consensus(label, prefix):
-        is_inf = prefix in ('cl', 'msd')
-        pearson_votes = [r[f"{prefix}_pearson"] for r in global_results if r[f"{prefix}_pearson"] != 'Nessuno']
-        pearson_sig_votes = [r[f"{prefix}_pearson_sig"] for r in global_results if r[f"{prefix}_pearson"] != 'Nessuno']
+        # 3. Identificazione della metrica migliore per singola registrazione (soggetto)
+        rec_best_rows = []
+        for subj in df_res['Subject'].unique():
+            df_subj = df_res[df_res['Subject'] == subj]
+            for target, comparisons in target_groups.items():
+                df_target = df_subj[df_subj['Comparison'].isin(comparisons)]
+                if not df_target.empty:
+                    df_target_mean = df_target.groupby('Comparison')[['DTW', 'Frechet', 'Euclidean']].mean()
+                    
+                    best_dtw_comp = df_target_mean['DTW'].idxmin() if not df_target_mean['DTW'].dropna().empty else None
+                    best_frec_comp = df_target_mean['Frechet'].idxmin() if not df_target_mean['Frechet'].dropna().empty else None
+                    best_eucl_comp = df_target_mean['Euclidean'].idxmin() if not df_target_mean['Euclidean'].dropna().empty else None
+                    
+                    best_dtw_metric = best_dtw_comp.split(' VS ')[0] if best_dtw_comp is not None else 'N/D'
+                    best_frec_metric = best_frec_comp.split(' VS ')[0] if best_frec_comp is not None else 'N/D'
+                    best_eucl_metric = best_eucl_comp.split(' VS ')[0] if best_eucl_comp is not None else 'N/D'
+                    
+                    val_dtw = df_target_mean.loc[best_dtw_comp, 'DTW'] if best_dtw_comp is not None else np.nan
+                    val_frec = df_target_mean.loc[best_frec_comp, 'Frechet'] if best_frec_comp is not None else np.nan
+                    val_eucl = df_target_mean.loc[best_eucl_comp, 'Euclidean'] if best_eucl_comp is not None else np.nan
+                    
+                    rec_best_rows.append({
+                        'Subject': subj,
+                        'Task': 'RECORDING_BEST',
+                        'Comparison': target,
+                        'DTW': val_dtw,
+                        'Frechet': val_frec,
+                        'Euclidean': val_eucl,
+                        'Migliore_DTW': best_dtw_metric,
+                        'Migliore_Frechet': best_frec_metric,
+                        'Migliore_Euclidean': best_eucl_metric
+                    })
+        df_rec_best = pd.DataFrame(rec_best_rows)
         
-        spearman_votes = [r[f"{prefix}_spearman"] for r in global_results if r[f"{prefix}_spearman"] != 'Nessuno']
-        spearman_sig_votes = [r[f"{prefix}_spearman_sig"] for r in global_results if r[f"{prefix}_spearman"] != 'Nessuno']
+        # Raggruppiamo df_res inserendo una riga separatrice tra soggetti
+        res_list = []
+        subjects = df_res['Subject'].unique()
+        for i, subj in enumerate(subjects):
+            res_list.append(df_res[df_res['Subject'] == subj])
+            if i < len(subjects) - 1:
+                res_list.append(pd.DataFrame([{
+                    'Subject': '----------------------------------------',
+                    'Task': '', 'Comparison': '', 'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+                    'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+                }]))
+        df_res_clean = pd.concat(res_list, ignore_index=True)
         
-        mse_votes = [r[f"{prefix}_mse"] for r in global_results if r[f"{prefix}_mse"] != 'Nessuno']
-        rmse_votes = [r[f"{prefix}_rmse"] for r in global_results if r[f"{prefix}_rmse"] != 'Nessuno']
-        if not is_inf:
-            mae_votes = [r[f"{prefix}_mae"] for r in global_results if r[f"{prefix}_mae"] != 'Nessuno']
+        # Separatori di sezione
+        sep_overall = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'OVERALL VALUES', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
         
-        def get_winner_from_votes(votes, sig_votes=None, sig_label=None):
-            if not votes:
-                return "Nessuno"
-            counts = {v: votes.count(v) for v in set(votes)}
-            max_count = max(counts.values())
-            winners = [v for v, count in counts.items() if count == max_count]
-            
-            sig_str = ""
-            if sig_votes is not None and sig_label is not None:
-                sig_count = sum(1 for sig in sig_votes if sig)
-                total_votes = len(votes)
-                sig_str = f" ({sig_count}/{total_votes} {sig_label})"
-            
-            if len(winners) == 1:
-                return f"{winners[0]} ({max_count}/{n_total_runs} combinazioni){sig_str}"
-            else:
-                return f"Pareggio: {', '.join(winners)} ({max_count}/{n_total_runs} combinazioni){sig_str}"
+        sep_best = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'GLOBAL BEST METRICS', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
         
-        print(f"\n    * {label}:")
-        if CALCULATE_CORRELATIONS:
-            if is_inf:
-                print(f"      - PT-BISERIAL: {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
-                print(f"      - SPEARMAN:    {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
-            else:
-                print(f"      - PEARSON:  {get_winner_from_votes(pearson_votes, pearson_sig_votes, 'sig. p<0.05')}")
-                print(f"      - SPEARMAN: {get_winner_from_votes(spearman_votes, spearman_sig_votes, 'sig. p<0.05')}")
+        sep_rec = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'RECORDING BEST METRICS', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
         
-        if is_inf:
-            print(f"      - ROC-AUC:     {get_winner_from_votes(mse_votes)}")
-            print(f"      - COHEN'S D:   {get_winner_from_votes(rmse_votes)}")
-        else:
-            print(f"      - MSE:      {get_winner_from_votes(mse_votes)}")
-            print(f"      - RMSE:     {get_winner_from_votes(rmse_votes)}")
-            print(f"      - MAE:      {get_winner_from_votes(mae_votes)}")
+        # Raggruppiamo df_rec_best inserendo una riga separatrice tra soggetti
+        rec_list = []
+        for i, subj in enumerate(df_rec_best['Subject'].unique()):
+            rec_list.append(df_rec_best[df_rec_best['Subject'] == subj])
+            if i < len(df_rec_best['Subject'].unique()) - 1:
+                rec_list.append(pd.DataFrame([{
+                    'Subject': '----------------------------------------',
+                    'Task': '', 'Comparison': '', 'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+                    'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+                }]))
+        df_rec_clean = pd.concat(rec_list, ignore_index=True)
         
-    print_global_consensus("Attention (BTR vs EI vs pm.attention.scaled)", 'att_scaled')
-    print_global_consensus("Cognitive Load (TLI vs Theta con Inferenza STEW)", 'cl')
-    print_global_consensus("Stress (BetaH vs BetaL vs Beta con pm.stress.scaled)", 'str_scaled')
-    print_global_consensus("Stress (BetaH vs BetaL vs Beta con Inferenza MSD)", 'msd')
-
-    print("\n" + "=" * 80)
-    print(" Elaborazione completata.")
-    
-    sys.stdout.file.close()
-    sys.stdout = sys.stdout.stdout
+        # Concatenazione finale
+        df_final = pd.concat([df_res_clean, sep_overall, df_overall, sep_best, df_best, sep_rec, df_rec_clean], ignore_index=True)
+        
+        output_csv = os.path.join(os.getcwd(), 'coherence_evaluation_results.csv')
+        df_final.to_csv(output_csv, index=False)
+        print(f"\n[OK] Risultati salvati correttamente in: {output_csv}")
+    else:
+        print("\n[WARNING] Nessun risultato generato.")
 
 
 

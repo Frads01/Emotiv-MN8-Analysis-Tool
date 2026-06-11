@@ -42,7 +42,7 @@ STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
-DO_REJECT = True
+DO_REJECT = False
 REJECT_VOLT_V = 250e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
@@ -160,7 +160,7 @@ Aggregazione ratios
 # Calcolo bandpower (potenza relativa)
 #   True: potenza relativa
 #   False: potenza assoluta
-GET_RELATIVE_POWER = True
+GET_RELATIVE_POWER = False
 
 # Calcolo bandpower (logaritmica)
 #   True: potenza assoluta lineare + logaritmica
@@ -222,7 +222,7 @@ WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
 # PARAMETRI DI SMOOTHING
 # =============================================================================
 
-SMOOTH_DATA = True                               # Abilita smoothing dei dati
+SMOOTH_DATA = False                               # Abilita smoothing dei dati
 SMOOTH_TYPE = "filter"                             # SSA / Filter
 
 # SSA Params
