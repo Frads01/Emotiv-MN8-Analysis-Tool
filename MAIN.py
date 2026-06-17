@@ -160,11 +160,11 @@ def main(raw_path_csv=None):
     record_name = os.path.basename(os.path.dirname(raw_path_csv))
     save_path = os.path.join("RESULTS", record_name)
 
-    analysis_res_path = os.path.join(save_path, 'ANALYSIS_RES')
-    if os.path.exists(analysis_res_path):
-        import shutil
-        shutil.rmtree(analysis_res_path)
-        print(f"Cleanup: removed old RESULTS in {analysis_res_path}")
+    for path_to_clean in [os.path.join(save_path, 'ANALYSIS_RES'), os.path.join(save_path, 'baseline_reference')]:
+        if os.path.exists(path_to_clean):
+            import shutil
+            shutil.rmtree(path_to_clean)
+            print(f"Cleanup: removed old RESULTS in {path_to_clean}")
 
     if getattr(cst, 'EMOTIV_PROCESSING', False):
         cleaned_raw = processing.emotiv_processing.EmotivProcessing.process(task_raw)
@@ -174,7 +174,7 @@ def main(raw_path_csv=None):
     infos_list, cleaned_raws_list = processing.data_loader.DataManager.split_record(cleaned_raw, markers)
 
     # Salva i grafici dei segnali per canale e delle PSD delle bande dei singoli segmenti
-    plots_dir = os.path.join(save_path, "PLOTS")
+    plots_dir = os.path.join(save_path, "TASK_RECORD", "PLOTS") if getattr(cst, 'SPLIT_AT_END', False) else os.path.join(save_path, "PLOTS")
     from modules.plotter.base_plotter import BasePlotter
     bp_plotter = BasePlotter(save_dir=plots_dir)
     for info, raw_seg in zip(infos_list, cleaned_raws_list):
@@ -239,6 +239,272 @@ def main(raw_path_csv=None):
     }
 
     pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline['info'])
+
+    if getattr(cst, 'SPLIT_AT_END', False):
+        recording_start_ts = float(markers[0]['timestamp']) - float(markers[0]['latency'])
+        
+        full_info = {
+            'label': 'Full_Record',
+            'value': 'Full_Record',
+            'marker_id': 'Full_Record',
+            'tmin': cst.EPOCH_SEC,
+            'tmax': cleaned_raw.times[-1],
+            'tmin_win': 0.0,
+            'tmax_win': cleaned_raw.times[-1],
+            'start_timestamp': recording_start_ts + cst.EPOCH_SEC,
+            'duration': cleaned_raw.times[-1],
+            'pm_df': pm_df_valid,
+            'pm_row_ctx': {
+                'row0': 0,
+                'counter': pm_df_valid['EEG.Counter'].to_numpy(),
+                'timestamp': pm_df_valid['Timestamp'].to_numpy(),
+            }
+        }
+        
+        full_epochs = processing.data_loader.MNEProcessing.epoch_data(cleaned_raw, raw_path_csv, full_info)
+        
+        if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
+            full_bp = features.calculate_bp_only(full_epochs, full_info)
+            all_bp = features.global_winsorize_bands({"full": full_bp})
+            full_bp = all_bp["full"]
+            full_bp_stats, full_ratio, full_ratio_stats = features.calculate_ratios_and_stats(full_bp, full_info)
+            
+            bl_tmin, bl_tmax = baseline['info']['tmin'], baseline['info']['tmax']
+            bl_bp_winsorized = [e for e in full_bp if bl_tmin - 0.00001 <= e['start_timestamp_rel'] <= bl_tmax + 0.00001]
+            bl_bp_s, bl_ratio_win, bl_ratio_s = features.calculate_ratios_and_stats(bl_bp_winsorized, baseline['info'])
+        else:
+            full_bp, full_bp_stats, full_ratio, full_ratio_stats = features.calculate_task_data(full_epochs, full_info)
+            bl_bp, bl_bp_s, bl_ratio, bl_ratio_s = features.calculate_task_data(baseline['epochs'], baseline['info'])
+            
+        BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
+        PM_BL_STATS = pm_baseline_closed_stats
+        
+        full_vars, full_vars_stats = features.calculate_task_variations_from_baseline(
+            BL_BP_STATS,
+            BL_RATIO_STATS,
+            full_bp, full_ratio
+        )
+        
+        metric_obj = metrics.StdMetrics(BL_BP_STATS, BL_RATIO_STATS)
+        full_metrics = metric_obj.calculate_raw_metrics(full_vars)
+        metrics.attach_pm_to_metrics(full_metrics, pm_df_valid, PM_BL_STATS)
+        
+        bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
+        ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
+        all_task_metrics_full = {"full": full_metrics}
+        
+        all_task_metrics_full, global_range = metrics.apply_global_processing_pipeline(
+            all_task_metrics=all_task_metrics_full,
+            bands_by_metric=bands_by_metric,
+            ratios_by_metric=ratios_by_metric,
+            baseline_metrics=None,
+        )
+        full_metrics_processed = all_task_metrics_full["full"]
+        
+        baseline_reference_norm = metrics.normalize_baseline_reference(
+            baseline_bp_stats=BL_BP_STATS,
+            baseline_ratio_stats=BL_RATIO_STATS,
+            baseline_pm_stats=PM_BL_STATS,
+            global_ranges=global_range,
+            bands_by_metric=bands_by_metric,
+            ratios_by_metric=ratios_by_metric,
+        )
+        
+        analysis_res_path = os.path.join(save_path, 'ANALYSIS_RES')
+        full_record_path = os.path.join(save_path, 'FULL_RECORD')
+        task_record_path = os.path.join(save_path, 'TASK_RECORD')
+        baseline_ref_path = os.path.join(save_path, 'baseline_reference')
+        for path_to_clean in [analysis_res_path, full_record_path, task_record_path, baseline_ref_path]:
+            if os.path.exists(path_to_clean):
+                import shutil
+                shutil.rmtree(path_to_clean)
+                print(f"Cleanup: removed old RESULTS in {path_to_clean}")
+                
+        metrics.save_data_to_file(
+            save_path,
+            "baseline_reference",
+            "baseline_reference_norm",
+            baseline_reference_norm,
+            "json",
+        )
+        metrics.save_data_to_file(
+            save_path,
+            "baseline_reference",
+            "baseline_reference_norm",
+            baseline_reference_norm,
+            "csv",
+        )
+        metrics.save_task_results(
+            full_record_path, "full_record",
+            full_bp, full_bp_stats,
+            full_ratio, full_ratio_stats,
+            full_vars, full_vars_stats,
+            full_metrics_processed
+        )
+
+
+        metrics.save_processed_global(full_record_path, "full_record", full_metrics_processed)
+        metrics.save_norm_global(full_record_path, "full_record", full_metrics_processed)
+        
+        def interpolate_epoch_dict(d_a, d_b, weight_a, weight_b):
+            import copy
+            import numpy as np
+            res = {}
+            for k in d_a:
+                v_a = d_a[k]
+                v_b = d_b.get(k)
+                if isinstance(v_a, dict) and isinstance(v_b, dict):
+                    res[k] = interpolate_epoch_dict(v_a, v_b, weight_a, weight_b)
+                elif isinstance(v_a, (int, float, np.integer, np.floating)) and isinstance(v_b, (int, float, np.integer, np.floating)):
+                    if np.isnan(v_a) or np.isnan(v_b):
+                        res[k] = np.nan
+                    else:
+                        res[k] = v_a * weight_a + v_b * weight_b
+                else:
+                    res[k] = copy.deepcopy(v_a)
+            return res
+
+        def get_interpolated_epoch(epochs_list, t_target):
+            import numpy as np
+            if not epochs_list:
+                return None
+            starts = [e.get('tmin', e['start_timestamp_rel']) for e in epochs_list]
+            idx_a = None
+            idx_b = None
+            for idx, s in enumerate(starts):
+                if s <= t_target + 1e-6:
+                    if idx_a is None or s > starts[idx_a]:
+                        idx_a = idx
+                if s >= t_target - 1e-6:
+                    if idx_b is None or s < starts[idx_b]:
+                        idx_b = idx
+            if idx_a is None and idx_b is None:
+                return None
+            if idx_a is None:
+                return epochs_list[idx_b]
+            if idx_b is None:
+                return epochs_list[idx_a]
+            t_a = starts[idx_a]
+            t_b = starts[idx_b]
+            if abs(t_b - t_a) < 1e-5:
+                return epochs_list[idx_a]
+            weight_b = (t_target - t_a) / (t_b - t_a)
+            weight_a = 1.0 - weight_b
+            return interpolate_epoch_dict(epochs_list[idx_a], epochs_list[idx_b], weight_a, weight_b)
+
+        def split_epochs_list(epochs_list, info):
+            import copy
+            tmin, tmax = info['tmin'], info['tmax']
+            T_start_unix = info['start_timestamp']
+            split_list = []
+            for epoch in epochs_list:
+                w_start = epoch.get('tmin', epoch['start_timestamp_rel'])
+                w_end = epoch.get('tmax', w_start + getattr(cst, 'EPOCH_SEC', 4.0))
+                if w_end > tmin + 1e-5 and w_start < tmax - 1e-5:
+                    clamped_start = max(w_start, tmin)
+                    clamped_end = min(w_end, tmax)
+                    
+                    interpolated = get_interpolated_epoch(epochs_list, clamped_start)
+                    if interpolated is None:
+                        epoch_copy = copy.deepcopy(epoch)
+                    else:
+                        epoch_copy = copy.deepcopy(interpolated)
+                        
+                    epoch_copy['start_timestamp_rel'] = round(clamped_start, 5)
+                    epoch_copy['tmin'] = round(clamped_start - tmin, 5)
+                    epoch_copy['tmax'] = round(clamped_end - tmin, 5)
+                    epoch_copy['start_timestamp'] = round(T_start_unix + (clamped_start - tmin), 5)
+                    split_list.append(epoch_copy)
+            new_list = []
+            for idx, epoch in enumerate(split_list):
+                epoch['epoch_idx'] = idx
+                new_list.append(epoch)
+            return new_list
+
+        def recalculate_bp_stats(bp_list):
+            from modules.features.utils import _get_stats
+            if not bp_list:
+                return {'T7': {}, 'T8': {}, 'avg': {}}
+            bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+            bands = list(bp_list[0]['bandpower']['T7'].keys())
+            for ch in ['T7', 'T8', 'avg']:
+                for b in bands:
+                    bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp_list])
+            return bp_stats
+
+        def recalculate_ratio_stats(ratio_list):
+            from modules.features.utils import _get_stats
+            if not ratio_list:
+                return {'T7': {}, 'T8': {}, 'avg': {}}
+            ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+            ratios = list(ratio_list[0]['ratios'].keys())
+            for ch in ['T7', 'T8', 'avg']:
+                for r in ratios:
+                    vals = [e['ratios'][r][ch] for e in ratio_list if e['ratios'][r][ch] is not None]
+                    ratio_stats[ch][r] = _get_stats(vals) if vals else None
+            return ratio_stats
+
+        def recalculate_vars_stats(vars_list):
+            from modules.features.utils import _get_stats
+            if not vars_list:
+                return {'bp': {'T7': {}, 'T8': {}, 'avg': {}}, 'ratio': {'T7': {}, 'T8': {}, 'avg': {}}}
+            vars_stats = {
+                'bp':      {'T7': {}, 'T8': {}, 'avg': {}},
+                'ratio':   {'T7': {}, 'T8': {}, 'avg': {}},
+            }
+            bands = list(vars_list[0]['bp']['T7'].keys())
+            ratios = list(vars_list[0]['ratio']['T7'].keys())
+            for ch in ['T7', 'T8', 'avg']:
+                for band in bands:
+                    vals = [e['bp'][ch][band] for e in vars_list]
+                    vars_stats['bp'][ch][band] = _get_stats(vals)
+                for r in ratios:
+                    vals = [e['ratio'][ch][r] for e in vars_list]
+                    vars_stats['ratio'][ch][r] = _get_stats(vals)
+            return vars_stats
+            
+        for info in infos_list:
+            label = info['label']
+            is_baseline = "Baseline" in label
+            name_seg = "baseline" if is_baseline else slugify(label)
+            
+            seg_bp = split_epochs_list(full_bp, info)
+            seg_ratio = split_epochs_list(full_ratio, info)
+            seg_vars = split_epochs_list(full_vars, info)
+            
+            seg_bp_stats = recalculate_bp_stats(seg_bp)
+            seg_ratio_stats = recalculate_ratio_stats(seg_ratio)
+            seg_vars_stats = recalculate_vars_stats(seg_vars)
+            
+            seg_metrics = {}
+            for metric_key, epochs_list in full_metrics_processed.items():
+                seg_metrics[metric_key] = split_epochs_list(epochs_list, info)
+                
+            if is_baseline:
+                for name, data, subfolder in [
+                    (f"baseline_bp", seg_bp, "baseline/bp"),
+                    (f"baseline_bp_stats", seg_bp_stats, "baseline/bp"),
+                    (f"baseline_ratio", seg_ratio, "baseline/ratio"),
+                    (f"baseline_ratio_stats", seg_ratio_stats, "baseline/ratio"),
+                    (f"baseline_variations", seg_vars, "baseline/variations"),
+                    (f"baseline_variations_stats", seg_vars_stats, "baseline/variations"),
+                ]:
+                    metrics.save_data_to_file(task_record_path, subfolder, name, data, "json")
+                    metrics.save_data_to_file(task_record_path, subfolder, name, data, "csv")
+            else:
+                metrics.save_task_results(
+                    task_record_path, name_seg,
+                    seg_bp, seg_bp_stats,
+                    seg_ratio, seg_ratio_stats,
+                    seg_vars, seg_vars_stats,
+                    seg_metrics
+                )
+            metrics.save_processed_global(task_record_path, name_seg, seg_metrics)
+            metrics.save_norm_global(task_record_path, name_seg, seg_metrics)
+            print(f"  Export split and processed/norm saved to TASK_RECORD for: {name_seg}")
+            
+        print_settings_summary()
+        return
 
     if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
         # 1. Calcolo solo i bandpower per baseline e tutti i task

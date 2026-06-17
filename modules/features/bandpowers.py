@@ -28,25 +28,28 @@ class Bandpower:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
 
-        if cst.EPOCH_SEC < 3.0:
+        if cst.EPOCH_SEC < 3.0 or cst.PSD_ALGORITHM == "multitaper":
             psds, freqs = psd_array_multitaper(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                bandwidth=1,
+                bandwidth=3,
                 adaptive=True,
                 normalization="full",
                 verbose=False,
                 n_jobs=-1
             )
-        else:
+        elif cst.PSD_ALGORITHM == "welch":
             psds, freqs = psd_array_welch(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                n_fft= int(2.0 * sfreq),
-                n_overlap= int(1 * sfreq),
+                n_per_seg=int(2.0 * sfreq),  
+                n_fft=int(2.0 * sfreq),     
+                n_overlap=int(1.0 * sfreq),
                 verbose=False,
                 n_jobs=-1
             )
+        else: 
+            raise ValueError("Invalid PSD algorithm")
 
         band_names = list(cst.BANDS.keys())
         total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)

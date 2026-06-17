@@ -20,6 +20,8 @@ class ComparisonPlotter:
             self.plots_root = os.path.dirname(save_dir)
         elif base_dir:
             results_base = self._resolve_results_session_dir(base_dir) or base_dir
+            if results_base and getattr(cst, 'SPLIT_AT_END', False):
+                results_base = os.path.join(results_base, 'TASK_RECORD')
             self.plots_root = os.path.join(results_base, 'PLOTS')
             self.save_dir = os.path.join(self.plots_root, 'comparison')
         else:
@@ -179,7 +181,6 @@ class ComparisonPlotter:
         results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
         baseline_ref_path = os.path.join(
             results_base,
-            'ANALYSIS_RES',
             'baseline_reference',
             'baseline_reference_norm.csv'
         )
@@ -428,8 +429,8 @@ class ComparisonPlotter:
 
         selection_default = {
             'tli': {'network': True, 'bands': [], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
-            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.scaled']},
-            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.scaled']},
+            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.scaled', 'pm.stress.raw_norm']},
+            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.scaled', 'pm.attention.raw_norm']},
         }
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
@@ -653,8 +654,15 @@ class ComparisonPlotter:
                                     if ax_secondary is None: ax_secondary = ax.twinx()
                                     ax_secondary_mode = 'nn_prob' if use_prob else 'nn'
                                     if use_prob:
-                                        line, = ax_secondary.plot(np.array(xv_list), np.array(yv_list), linewidth=1.0, alpha=0.5,
+                                        yv_plot = np.array(yv_list)
+                                        applied_trend = False
+                                        if trend_method and trend_method != "Originale" and ds_key in ('stew', 'msd'):
+                                            yv_plot = self._apply_trend(np.array(xv_list), yv_plot, trend_method, ssa_components=ssa_components)
+                                            applied_trend = True
+                                        line, = ax_secondary.plot(np.array(xv_list), yv_plot, linewidth=1.0, alpha=0.5,
                                                          color='black', label=f'TSCeption-{ds_key.upper()} (Prob)')
+                                        if show_original_bg and applied_trend:
+                                            ax_secondary.plot(np.array(xv_list), np.array(yv_list), linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
                                     else:
                                         dt_last = None
                                         if 'end' in df_net.columns and 'start' in df_net.columns and not df_net.empty:

@@ -53,14 +53,21 @@ from einops.layers.torch import Rearrange
 # ── Pandas
 import pandas as pd
 
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.append(project_root)
+
+import modules.CONSTANTS as cst
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # COSTANTI — configurabili
 # ─────────────────────────────────────────────────────────────────────────────
-FS_ORIGINAL    = 128
+FS_ORIGINAL    = cst.SAMPLING_FREQ_HZ
 WINDOW_SEC     = 4.0
-STEP_SEC       = 1.0
+STEP_SEC       = cst.STEP_SEC
 WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)   # 512
-STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)   # 128
+STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
 INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
 
 def update_constants(win_sec):
@@ -90,13 +97,7 @@ def get_label_map(dataset, num_classes):
         return MSD_LABELS
     return {i: f"Class_{i}" for i in range(num_classes)}
 
-BANDS = {
-    'theta': (4,   8),
-    'alpha': (8,  12),
-    'betaL': (12, 16),
-    'betaH': (16, 25),
-    'beta':  (12, 25),
-}
+BANDS = cst.BANDS
 
 CUDA = torch.cuda.is_available()
 
@@ -475,6 +476,9 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
             'task_label': raw_label,
             'start_sec': start_sec,
             'end_sec': end_sec,
+            'marker_timestamp': float(df.iloc[row_idx]['timestamp']) if 'timestamp' in df.columns else np.nan,
+            'marker_latency': float(df.iloc[row_idx]['latency']) if 'latency' in df.columns else np.nan,
+            'marker_duration': float(df.iloc[row_idx]['duration']) if 'duration' in df.columns else np.nan,
         })
 
     sorted_tasks = sorted(tasks, key=lambda t: t['start_sec'])
@@ -757,8 +761,7 @@ def save_inference_csv(results, eeg_path):
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
-    out_dir = os.path.join(base_results_dir, "INFERENCE")
-    os.makedirs(out_dir, exist_ok=True)
+    split_at_end = getattr(cst, 'SPLIT_AT_END', False)
 
     for entry in results:
         dataset = entry['dataset']
@@ -768,6 +771,22 @@ def save_inference_csv(results, eeg_path):
         task_label_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
         task_label = re.sub(r'[^A-Za-z0-9_-]+', '_', task_label_raw).strip('_') or 'task'
 
+        is_global = False
+        try:
+            if int(task_idx) == 0:
+                is_global = True
+        except (ValueError, TypeError):
+            pass
+
+        if split_at_end:
+            if is_global:
+                out_dir = os.path.join(base_results_dir, "FULL_RECORD", "INFERENCE")
+            else:
+                out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
+        else:
+            out_dir = os.path.join(base_results_dir, "INFERENCE")
+
+        os.makedirs(out_dir, exist_ok=True)
         filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
         out_path = os.path.join(out_dir, filename)
 
@@ -778,23 +797,33 @@ def save_inference_csv(results, eeg_path):
 
         starts_clipped = entry.get('starts_clipped')
         ends_clipped = entry.get('ends_clipped')
+        marker_ts = entry.get('marker_timestamp', np.nan)
+        marker_lat = entry.get('marker_latency', np.nan)
 
         if starts_clipped is not None and ends_clipped is not None:
             start_ts = starts_clipped
             end_ts = ends_clipped
-            timestamp_rel = np.asarray(entry.get('timestamp_sec_global'), dtype=np.float64)
+            if not np.isnan(marker_ts) and not np.isnan(marker_lat):
+                timestamp_rel = marker_lat + starts_clipped
+                timestamp_unix = marker_ts + starts_clipped
+            else:
+                timestamp_rel = np.asarray(entry.get('timestamp_sec_global'), dtype=np.float64)
+                rec_start_unix = float(entry.get('recording_start_unix', np.nan))
+                if np.isfinite(rec_start_unix):
+                    timestamp_unix = rec_start_unix + timestamp_rel
+                else:
+                    timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
         else:
             local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
             timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
             task_duration = entry['task_end_sec'] - entry['task_start_sec']
             start_ts = local_ts
             end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
-
-        rec_start_unix = float(entry.get('recording_start_unix', np.nan))
-        if np.isfinite(rec_start_unix):
-            timestamp_unix = rec_start_unix + timestamp_rel
-        else:
-            timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
+            rec_start_unix = float(entry.get('recording_start_unix', np.nan))
+            if np.isfinite(rec_start_unix):
+                timestamp_unix = rec_start_unix + timestamp_rel
+            else:
+                timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
 
         df = pd.DataFrame({
             'window_idx': np.arange(len(preds)),
@@ -932,7 +961,10 @@ def main():
         traceback.print_exc(file=sys.__stdout__)
         return
 
-    windows_global, mask_global = sliding_window(data_pre)
+    windows_global, mask_global = sliding_window(data_pre, pad_last=False)
+    if len(windows_global) > 0:
+        windows_global = windows_global[1:]
+        mask_global = mask_global[1:]
 
     if len(windows_global) == 0:
         if not args.non_interactive:
@@ -1021,6 +1053,9 @@ def main():
             'timestamp_sec_local': starts_arr,
             'timestamp_sec_global': global_ts,
             'recording_start_unix': rec_start_unix,
+            'marker_timestamp': task_info.get('marker_timestamp', np.nan),
+            'marker_latency': task_info.get('marker_latency', np.nan),
+            'marker_duration': task_info.get('marker_duration', np.nan),
         }
 
     for task_idx, task in enumerate(sorted(tasks, key=lambda t: t['start_sec'])):
@@ -1038,7 +1073,7 @@ def main():
         ends_clipped = []
 
         for i in range(len(windows_global)):
-            w_start = i * STEP_SEC
+            w_start = (i + 1) * STEP_SEC
             w_end = w_start + WINDOW_SEC
 
             if w_end > task_start and w_start < task_end:
@@ -1055,7 +1090,28 @@ def main():
         print(f"  [INFO] Finestre associate (clippate): {len(selected_indices)}")
 
         for (ds, mod), avg_probs in global_probs_groups.items():
-            task_probs = avg_probs[selected_indices]
+            # Linear interpolation of probabilities for overlapping windows
+            task_probs_list = []
+            for i in selected_indices:
+                w_start = (i + 1) * STEP_SEC
+                t_target = max(w_start, task_start)
+                
+                idx_a = int(np.floor(t_target / STEP_SEC)) - 1
+                idx_b = int(np.ceil(t_target / STEP_SEC)) - 1
+                
+                idx_a = min(max(0, idx_a), len(avg_probs) - 1)
+                idx_b = min(max(0, idx_b), len(avg_probs) - 1)
+                
+                if idx_a == idx_b:
+                    prob = avg_probs[idx_a]
+                else:
+                    t_a = (idx_a + 1) * STEP_SEC
+                    t_b = (idx_b + 1) * STEP_SEC
+                    weight_b = (t_target - t_a) / (t_b - t_a)
+                    weight_a = 1.0 - weight_b
+                    prob = weight_a * avg_probs[idx_a] + weight_b * avg_probs[idx_b]
+                task_probs_list.append(prob)
+            task_probs = np.array(task_probs_list)
             ensemble_preds = np.argmax(task_probs, axis=1)
 
             ensemble_meta = last_metas[(ds, mod)].copy()
@@ -1068,6 +1124,37 @@ def main():
                 results_stew.append(entry)
             elif ds == 'msd':
                 results_msd.append(entry)
+
+    # Genera ed aggiungi le inferenze per l'intera registrazione (full_record)
+    record_name = os.path.basename(os.path.normpath(record_dir))
+    subject_token = "full_record"
+    if record_name.startswith("Sub"):
+        subject_token = record_name.split('_')[0].lower()
+
+    full_task = {
+        'task_index': 0,
+        'task_label': subject_token,
+        'start_sec': cst.EPOCH_SEC,
+        'end_sec': (len(windows_global) * STEP_SEC) + cst.EPOCH_SEC,
+        'marker_timestamp': (rec_start_unix + cst.EPOCH_SEC) if (rec_start_unix is not None and np.isfinite(rec_start_unix)) else np.nan,
+        'marker_latency': cst.EPOCH_SEC,
+        'marker_duration': len(windows_global) * STEP_SEC,
+    }
+
+    full_starts = [i * STEP_SEC for i in range(len(windows_global))]
+    full_ends = [min((i * STEP_SEC) + WINDOW_SEC, full_task['marker_duration']) for i in range(len(windows_global))]
+
+    for (ds, mod), avg_probs in global_probs_groups.items():
+        ensemble_preds = np.argmax(avg_probs, axis=1)
+        ensemble_meta = last_metas[(ds, mod)].copy()
+        
+        entry = build_entry(ensemble_meta, ds, ensemble_preds, avg_probs, full_task, full_starts, full_ends)
+        if ds == 'sam40':
+            results_sam40.append(entry)
+        elif ds == 'stew':
+            results_stew.append(entry)
+        elif ds == 'msd':
+            results_msd.append(entry)
 
     print("\n" + "═" * 70)
     print("  RIEPILOGO FINALE")

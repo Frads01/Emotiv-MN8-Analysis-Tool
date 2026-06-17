@@ -185,7 +185,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         dst_timestamps = [float(epoch.get('start_timestamp', np.nan)) for epoch in metric_data]
 
         raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
-        dst_timestamps_scaled = [t + 4 for t in dst_timestamps]
+        dst_timestamps_scaled = [t for t in dst_timestamps]
         scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps_scaled)
 
         bl_center_key = cst.BASELINE_CENTER_STAT
@@ -259,7 +259,15 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
         ext (str): Estensione del file ('csv' o 'json'). Default 'csv'.
     """
     # Usa save_path direttamente per formare il percorso
-    path = os.path.join(save_path, 'ANALYSIS_RES', subfolder)
+    if "FULL_RECORD" in save_path:
+        parts = subfolder.split('/')
+        if len(parts) > 1 and parts[0] == "full_record":
+            subfolder = '/'.join(parts[1:])
+        path = os.path.join(save_path, subfolder)
+    elif subfolder == "baseline_reference":
+        path = os.path.join(save_path, subfolder)
+    else:
+        path = os.path.join(save_path, 'ANALYSIS_RES', subfolder)
     os.makedirs(path, exist_ok=True)
     full_path = os.path.join(path, f"{var_name}.{ext}")
 
@@ -285,6 +293,13 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
         }
         if cols_to_drop:
             df_export = df_export.drop(columns=list(cols_to_drop), errors='ignore')
+
+        import numpy as np
+        for col in ['start_timestamp', 'start_timestamp_rel', 'tmin', 'tmax']:
+            if col in df_export.columns:
+                df_export[col] = df_export[col].map(
+                    lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.5f}"
+                )
 
         df_export.to_csv(full_path, index=False)
 
@@ -814,7 +829,6 @@ def save_processed_global(save_path, name_task, t_metrics):
         fname = mcfg["fname"]
         folder = f"{name_task}/{idx}_{fname}"
         data = t_metrics.get(metric_key, [])
-
         if not data:
             continue
 
@@ -861,6 +875,14 @@ def save_processed_global(save_path, name_task, t_metrics):
             filtered_data.append(row)
 
         vname = f"{idx}_{name_task}_{fname}"
+        if name_task == "full_record":
+            subject_token = "full_record"
+            components = os.path.normpath(save_path).split(os.sep)
+            for comp in reversed(components):
+                if comp.startswith("Sub"):
+                    subject_token = comp.split('_')[0].lower()
+                    break
+            vname = f"{idx}_{subject_token}_{fname}"
         save_data_to_file(save_path, folder, vname, filtered_data, "json")
         save_data_to_file(save_path, folder, vname, filtered_data, "csv")
 
@@ -923,5 +945,13 @@ def save_norm_global(save_path, name_task, t_metrics):
             filtered_data.append(row)
 
         vname = f"{idx}_{name_task}_{fname}_norm"
+        if name_task == "full_record":
+            subject_token = "full_record"
+            components = os.path.normpath(save_path).split(os.sep)
+            for comp in reversed(components):
+                if comp.startswith("Sub"):
+                    subject_token = comp.split('_')[0].lower()
+                    break
+            vname = f"{idx}_{subject_token}_{fname}_norm"
         save_data_to_file(save_path, folder, vname, filtered_data, "json")
         save_data_to_file(save_path, folder, vname, filtered_data, "csv")
