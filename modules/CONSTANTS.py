@@ -33,8 +33,9 @@ EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
 
 # Durata e sovrapposizione delle epoche
 EPOCH_SEC = 4.0           # Lunghezza epoca (secondi)
-STEP_SEC = 1.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
+STEP_SEC = 4.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
 OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
+PSD_ALGORITHM = "multitaper" # "multitaper" or "welch"
 
 # Epoche in campioni
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
@@ -149,7 +150,10 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
-USE_BAND_AVG = True
+# Esegui lo split a fine pipeline invece che all'inizio
+SPLIT_AT_END = True
+
+USE_BAND_AVG = False
 """
 Aggregazione ratios
  - True: ratio = ratio delle medie di banda per canale
@@ -165,7 +169,7 @@ GET_RELATIVE_POWER = False
 # Calcolo bandpower (logaritmica)
 #   True: potenza assoluta lineare + logaritmica
 #   False: potenza assoluta lineare
-GET_LOG_POWER = False
+GET_LOG_POWER = True
 
 # ---------------------------------------------------------------
 # Usa deviazione standard per calcolo variazioni

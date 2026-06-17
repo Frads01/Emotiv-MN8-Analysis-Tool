@@ -111,8 +111,8 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
         e['start_timestamp']     = round(float(timestamps.iloc[i]),     6)
         e['start_timestamp_rel'] = round(float(timestamps_rel.iloc[i]), 6)
         if has_tmin:
-            e['tmin'] = round(float(tmin_vals.iloc[i]), 2)
-            e['tmax'] = round(float(tmax_vals.iloc[i]), 2)
+            e['tmin'] = round(float(tmin_vals.iloc[i]), 5)
+            e['tmax'] = round(float(tmax_vals.iloc[i]), 5)
 
     # Indicizzazione metadati PM per riga CSV
     if isinstance(pm_row_ctx, dict):
@@ -268,10 +268,10 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
 
         meta = {
             'epoch_idx':           epoch_idx,
-            'start_timestamp':     round(float(info['start_timestamp']) + event_time_sec, 6),
-            'start_timestamp_rel': round(float(info['tmin']) + event_time_sec, 6),
-            'tmin':                round(event_time_sec - cst.EPOCH_SEC, 2),
-            'tmax':                round(event_time_sec, 2),
+            'start_timestamp':     round(float(info['start_timestamp']) + event_time_sec, 5),
+            'start_timestamp_rel': round(float(info['tmin']) + event_time_sec, 5),
+            'tmin':                round(event_time_sec, 5),
+            'tmax':                round(event_time_sec + cst.EPOCH_SEC, 5),
         }
 
         if row0 is not None and counter_arr is not None and timestamp_arr is not None:
