@@ -1,27 +1,50 @@
 """
 VALIDATION.py
 =======================
-Analisi statistica e validazione per singolo soggetto.
+Analisi statistica per singolo soggetto.
 
 Operazioni disponibili (menu interattivo):
-  1 -- Visualizza curve di confronto (App interattiva Tkinter per curve EEG, Emotiv PM, predizioni NN e qualità EEG)
-  2 -- Valutazione di coerenza per soggetto (score metriche EEG)
-  3 -- Test statistici di stazionarietà (ADF) e autocorrelazione (Ljung-Box)
-  4 -- Aggregazione globale e best-1 finali su tutti i soggetti
-  5 -- Grafici ACF/PACF
+  1 - Confronto baseline vs task
+  2 - Confronto task vs Emotiv PM Scaled
+  3 - Confronto task vs Emotiv PM Raw (norm 0-1)
+  4 - Confronto task vs inferenza rete neurale
+  5 - Visualizza curve di confronto
+  6 - Plot metriche ratio per task (bar plot aggregato)
+  7 - Esegui tutto (1 -> 2 -> 3 -> 4) con FDR locale per sezione
 
-Output principali (salvati nella cartella RESULTS/):
-  RESULTS/coherence_metric_selection.csv     <- Risultati compatti per soggetto/coppia (opzione 2)
-  RESULTS/coherence_evaluation_results.csv   <- Risultati estesi della valutazione di coerenza (opzione 2)
-  RESULTS/stationarity_autocorr_results.csv  <- Risultati di stazionarietà e autocorrelazione (opzione 3)
-  RESULTS/coherence_global_metric_ranking.csv <- Selezione globale Spearman finale con MI di controllo (opzione 4)
-  RESULTS/AUTOCOR/                           <- Grafici ACF/PACF generati (opzione 5)
+Output:
+  VALIDATION/
+      statistical_comparison_results.csv   <- (1)
+      comparison_emotiv.csv                <- (2)
+      comparison_emotiv_raw.csv            <- (3)
+      comparison_network.csv               <- (4)
+      ratio_metrics_by_task.png            <- (6)
 
 Metodi:
-  Valutazione di coerenza (opzione 2) -> Calcola Spearman corretto con circular shift
-                                         e Mutual Information tra metriche EEG e target PM/TSception.
-  Stazionarietà e autocorr. (opzione 3) -> Esegue l'Augmented Dickey-Fuller (ADF) test e il
-                                            test di Ljung-Box per stazionarietà e autocorrelazione.
+  Baseline vs task        -> Wilcoxon signed-rank one-sample rispetto alla MEDIANA
+                             baseline + FDR (effect size r = |Z|/sqrt(N_eff))
+                             NOTA: i test sono eseguiti su epoche NON sovrapposte
+                             (stride = epoch_sec) per garantire l'indipendenza.
+                             Le epoche con overlap sono mantenute solo per la
+                             visualizzazione (opzione 5).
+  Metrica vs Emotiv       -> Spearman rho [principale, FDR] + Pearson r [descrittivo]
+                             + DTW distance [descrittivo: similarita' di forma]
+  Metrica vs rete neurale -> Spearman rho [principale, FDR] + MAE + RMSE + Pearson r
+                             [descrittivi]
+
+Nota su autocorrelazione da overlap:
+  Le epoche hanno overlap del 75% (shift ~0.5s su finestra 2s). L'N nominale
+  (~170 per task) e' inflato rispetto all'N effettivo (~42). Per i test
+  statistici si usa _filter_independent_epochs() che seleziona epoche con
+  stride >= epoch_sec eliminando la dipendenza temporale. Per la visualizzazione
+  e lo smoothing si mantiene l'overlap pieno.
+
+Nota su Spearman vs Pearson:
+  Le due serie (EEG e Emotiv/rete) hanno origini di scala diverse. Spearman
+  misura la concordanza monotonica (si muovono nella stessa direzione?) ed e'
+  robusto agli outlier -- e' la metrica corretta per validare che le due curve
+  traccino lo stesso stato mentale indipendentemente dalla scala assoluta.
+  Pearson e' riportato come metrica descrittiva aggiuntiva.
 """
 
 import sys
@@ -158,13 +181,12 @@ def _find(folder, filename):
 
 
 def _find_analysis_res(base_dir, task, subfolder, filename):
-    parent = os.path.join('TASK_RECORD', 'ANALYSIS_RES') if getattr(cst, 'SPLIT_AT_END', False) else 'ANALYSIS_RES'
     if 'RECORDS' in base_dir:
         results_dir = base_dir.replace('RECORDS', 'RESULTS', 1)
-        path_res = os.path.join(results_dir, parent, task, subfolder, filename)
+        path_res = os.path.join(results_dir, 'ANALYSIS_RES', task, subfolder, filename)
         if os.path.isfile(path_res):
             return path_res
-    path = os.path.join(base_dir, parent, task, subfolder, filename)
+    path = os.path.join(base_dir, 'ANALYSIS_RES', task, subfolder, filename)
     return path if os.path.isfile(path) else None
 
 
@@ -190,24 +212,18 @@ def _resolve_results_root_dir(base_dir):
     return mapped if mapped else base_dir
 
 
+
+
+
 def _find_inference_csv(base_dir, dataset_key, task):
     results_dir = _resolve_results_root_dir(base_dir)
-    parent = os.path.join('TASK_RECORD', 'INFERENCE') if getattr(cst, 'SPLIT_AT_END', False) else 'INFERENCE'
-    inf_dir = os.path.join(results_dir, parent)
+    inf_dir = os.path.join(results_dir, 'INFERENCE')
     if not os.path.isdir(inf_dir):
         return None
     task_token = _normalize_token(task)
-    if task == "full_record":
-        subject_token = "full_record"
-        components = os.path.normpath(base_dir).split(os.sep)
-        for comp in reversed(components):
-            if comp.startswith("Sub"):
-                subject_token = comp.split('_')[0].lower()
-                break
-        task_token = subject_token
     ds_token   = _normalize_token(dataset_key)
     matches = [
-        fp for glob_file in [glob.glob(os.path.join(inf_dir, '*.csv'))] for fp in glob_file
+        fp for fp in glob.glob(os.path.join(inf_dir, '*.csv'))
         if ds_token in [t for t in re.split(r'[^a-z0-9]+', os.path.splitext(os.path.basename(fp))[0].lower()) if t]
         and task_token in [t for t in re.split(r'[^a-z0-9]+', os.path.splitext(os.path.basename(fp))[0].lower()) if t]
     ]
@@ -218,8 +234,7 @@ def _find_task_norm_files(base_dir, task):
     results_dir = _resolve_results_root_dir(base_dir)
     if not results_dir:
         return []
-    parent = os.path.join('TASK_RECORD', 'ANALYSIS_RES') if getattr(cst, 'SPLIT_AT_END', False) else 'ANALYSIS_RES'
-    pattern = os.path.join(results_dir, parent, task, '**', '*_norm.csv')
+    pattern = os.path.join(results_dir, 'ANALYSIS_RES', task, '**', '*_norm.csv')
     matches = [p for p in glob.glob(pattern, recursive=True)
                if not p.lower().endswith('_norm_global.csv')]
     if not matches:
@@ -232,8 +247,7 @@ def _find_task_norm_files(base_dir, task):
 
 def _collect_task_plot_payloads(base_dir):
     results_session = _resolve_results_root_dir(base_dir)
-    parent = os.path.join('TASK_RECORD', 'INFERENCE') if getattr(cst, 'SPLIT_AT_END', False) else 'INFERENCE'
-    inf_dir = os.path.join(results_session, parent) if results_session else None
+    inf_dir = os.path.join(results_session, 'INFERENCE') if results_session else None
     task_payloads = []
 
     try:
@@ -250,14 +264,6 @@ def _collect_task_plot_payloads(base_dir):
         network_paths = {}
         if inf_dir and os.path.isdir(inf_dir):
             task_token = _normalize_token(task)
-            if task == "full_record":
-                subject_token = "full_record"
-                components = os.path.normpath(base_dir).split(os.sep)
-                for comp in reversed(components):
-                    if comp.startswith("Sub"):
-                        subject_token = comp.split('_')[0].lower()
-                        break
-                task_token = subject_token
             for ds in ('sam40', 'stew', 'msd'):
                 candidates = [
                     fp for fp in glob.glob(os.path.join(inf_dir, "*.csv"))
@@ -358,867 +364,96 @@ TASK_MAPPING = {
 def _align_metrics(df_metrics, df_inference):
     if df_metrics.empty or df_inference.empty:
         return pd.DataFrame()
-
+        
     df_inf_sorted = df_inference.sort_values('timestamp_rel')
-
+    
     if 'start' in df_inf_sorted.columns and 'end' in df_inf_sorted.columns:
         durations = df_inf_sorted['end'] - df_inf_sorted['start']
     else:
         durations = 4.0
-
-    target_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_inference.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else 'PREDICTION')
-
-    aligned_values = []
+        
+    aligned_preds = []
     for _, row in df_metrics.iterrows():
         t = row['start_timestamp_rel']
-        match = df_inf_sorted[(df_inf_sorted['timestamp_rel'] <= t + 0.01) &
+        match = df_inf_sorted[(df_inf_sorted['timestamp_rel'] <= t + 0.01) & 
                               (t < df_inf_sorted['timestamp_rel'] + durations - 0.01)]
-
+        
         if not match.empty:
-            aligned_values.append(match.iloc[0][target_col])
+            aligned_preds.append(match.iloc[0]['PREDICTION'])
         else:
             closest_idx = (df_inf_sorted['timestamp_rel'] - t).abs().idxmin()
-            aligned_values.append(df_inf_sorted.loc[closest_idx, target_col])
-
+            aligned_preds.append(df_inf_sorted.loc[closest_idx, 'PREDICTION'])
+            
     df_aligned = df_metrics.copy()
-    df_aligned['PREDICTION'] = aligned_values
-    df_aligned[target_col] = aligned_values
+    df_aligned['PREDICTION'] = aligned_preds
     return df_aligned
 
-def _clean_numeric_series(x):
-    """Converte una serie in array float e rimuove NaN/inf."""
-    arr = np.asarray(x, dtype=float)
-    return arr[np.isfinite(arr)]
-
-
-def _clean_numeric_pair(x, y):
-    """Allinea due serie mantenendo solo le posizioni valide in entrambe."""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    mask = np.isfinite(x) & np.isfinite(y)
-    return x[mask], y[mask]
-
-
-def _safe_adf(series, alpha=0.05):
-    """ADF robusto: ritorna stat, p-value e flag stazionarietà."""
-    from statsmodels.tsa.stattools import adfuller
-
-    s = _clean_numeric_series(series)
-    if len(s) < 20 or np.nanstd(s) == 0:
-        return np.nan, np.nan, False
-    try:
-        stat, pvalue, *_ = adfuller(s, autolag="AIC")
-        return float(stat), float(pvalue), bool(pvalue < alpha)
-    except Exception:
-        return np.nan, np.nan, False
-
-
-def _safe_ljungbox(series, lag=None, alpha=0.05):
-    """Ljung-Box robusto su un singolo lag."""
-    from statsmodels.stats.diagnostic import acorr_ljungbox
-
-    s = _clean_numeric_series(series)
-    if len(s) < 20 or np.nanstd(s) == 0:
-        return np.nan, np.nan, np.nan, False
-    if lag is None:
-        # Per serie ~300: lag 10 è una diagnostica semplice e leggibile.
-        lag = min(10, max(1, len(s) // 5))
-    try:
-        lb = acorr_ljungbox(s, lags=[lag], return_df=True)
-        stat = float(lb.iloc[0]["lb_stat"])
-        pvalue = float(lb.iloc[0]["lb_pvalue"])
-        return stat, pvalue, lag, bool(pvalue < alpha)
-    except Exception:
-        return np.nan, np.nan, lag, False
-
-
-def _lag1_autocorr(series):
-    s = _clean_numeric_series(series)
-    if len(s) < 3 or np.nanstd(s) == 0:
-        return np.nan
-    return float(np.corrcoef(s[:-1], s[1:])[0, 1])
-
-
-def _first_zero_acf_lag(series, max_lag=50):
-    """Lag indicativo a cui l'ACF diventa <= 0. Serve solo come diagnostica pratica."""
-    from statsmodels.tsa.stattools import acf
-
-    s = _clean_numeric_series(series)
-    if len(s) < 20 or np.nanstd(s) == 0:
-        return np.nan
-    nlags = min(max_lag, len(s) // 2 - 1)
-    if nlags < 1:
-        return np.nan
-    try:
-        vals = acf(s, nlags=nlags, fft=True)
-        for k in range(1, len(vals)):
-            if vals[k] <= 0:
-                return int(k)
-        return np.nan
-    except Exception:
-        return np.nan
-
-
-def _diagnose_single_series(series, alpha=0.05):
-    """Diagnostica usata dall'opzione 3."""
-    from scipy.signal import detrend
-
-    s = _clean_numeric_series(series)
-    adf_stat_raw, adf_p_raw, stationary_raw = _safe_adf(s, alpha=alpha)
-    lb_stat_raw, lb_p_raw, lb_lag, autocorr_raw = _safe_ljungbox(s, alpha=alpha)
-
-    if len(s) >= 20 and np.nanstd(s) > 0:
-        s_det = detrend(s, type="linear")
-        s_diff = np.diff(s)
-    else:
-        s_det = s
-        s_diff = s
-
-    adf_stat_det, adf_p_det, stationary_det = _safe_adf(s_det, alpha=alpha)
-    adf_stat_diff, adf_p_diff, stationary_diff = _safe_adf(s_diff, alpha=alpha)
-
-    if stationary_raw:
-        suggested = "raw"
-        s_after = s
-    elif stationary_det:
-        suggested = "linear_detrend"
-        s_after = s_det
-    else:
-        suggested = "first_difference"
-        s_after = s_diff
-
-    adf_stat_after, adf_p_after, stationary_after = _safe_adf(s_after, alpha=alpha)
-    lb_stat_after, lb_p_after, lb_lag_after, autocorr_after = _safe_ljungbox(s_after, alpha=alpha)
-
-    return {
-        "N": len(s),
-        "ADF_stat_raw": adf_stat_raw,
-        "ADF_pvalue_raw": adf_p_raw,
-        "ADF_Stationary_raw": "Yes" if stationary_raw else "No",
-        "LjungBox_stat_raw": lb_stat_raw,
-        "LjungBox_pvalue_raw": lb_p_raw,
-        "LjungBox_lag_raw": lb_lag,
-        "Autocorrelation_raw": "Yes" if autocorr_raw else "No",
-        "lag1_autocorr_raw": _lag1_autocorr(s),
-        "first_zero_acf_lag_raw": _first_zero_acf_lag(s),
-        "ADF_pvalue_after_linear_detrend": adf_p_det,
-        "ADF_pvalue_after_first_difference": adf_p_diff,
-        "Suggested_Transform": suggested,
-        "ADF_stat_after_transform": adf_stat_after,
-        "ADF_pvalue_after_transform": adf_p_after,
-        "ADF_Stationary_after_transform": "Yes" if stationary_after else "No",
-        "LjungBox_stat_after_transform": lb_stat_after,
-        "LjungBox_pvalue_after_transform": lb_p_after,
-        "LjungBox_lag_after_transform": lb_lag_after,
-        "Autocorrelation_after_transform": "Yes" if autocorr_after else "No",
-        "lag1_autocorr_after_transform": _lag1_autocorr(s_after),
-        "first_zero_acf_lag_after_transform": _first_zero_acf_lag(s_after),
-    }
-
-
-def _prepare_stationary_pair(x, y, alpha=0.05):
-    """
-    Pipeline per l'opzione 2.
-    Se entrambe sono stazionarie: usa raw.
-    Altrimenti prova detrend lineare su entrambe.
-    Se non basta: usa differenze prime su entrambe.
-    """
-    from scipy.signal import detrend
-
-    x, y = _clean_numeric_pair(x, y)
-    if len(x) < 3:
-        return x, y, "insufficient_data", {
-            "ADF_x_raw": np.nan, "ADF_y_raw": np.nan,
-            "ADF_x_after": np.nan, "ADF_y_after": np.nan,
-            "stationary_raw_both": False, "stationary_after_both": False,
-        }
-
-    _, px_raw, sx_raw = _safe_adf(x, alpha=alpha)
-    _, py_raw, sy_raw = _safe_adf(y, alpha=alpha)
-    if sx_raw and sy_raw:
-        return x, y, "raw", {
-            "ADF_x_raw": px_raw, "ADF_y_raw": py_raw,
-            "ADF_x_after": px_raw, "ADF_y_after": py_raw,
-            "stationary_raw_both": True, "stationary_after_both": True,
-        }
-
-    x_det = detrend(x, type="linear")
-    y_det = detrend(y, type="linear")
-    _, px_det, sx_det = _safe_adf(x_det, alpha=alpha)
-    _, py_det, sy_det = _safe_adf(y_det, alpha=alpha)
-    if sx_det and sy_det:
-        return x_det, y_det, "linear_detrend", {
-            "ADF_x_raw": px_raw, "ADF_y_raw": py_raw,
-            "ADF_x_after": px_det, "ADF_y_after": py_det,
-            "stationary_raw_both": False, "stationary_after_both": True,
-        }
-
-    x_diff = np.diff(x)
-    y_diff = np.diff(y)
-    _, px_diff, sx_diff = _safe_adf(x_diff, alpha=alpha)
-    _, py_diff, sy_diff = _safe_adf(y_diff, alpha=alpha)
-    return x_diff, y_diff, "first_difference", {
-        "ADF_x_raw": px_raw, "ADF_y_raw": py_raw,
-        "ADF_x_after": px_diff, "ADF_y_after": py_diff,
-        "stationary_raw_both": False, "stationary_after_both": bool(sx_diff and sy_diff),
-    }
-
-
-def _spearman_circular_shift_pvalue(x, y, min_shift=1):
-    """P-value empirico Spearman con circular shift della seconda serie."""
-    from scipy.stats import spearmanr
-
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, 0
-
-    rho_obs, _ = spearmanr(x, y)
-    if not np.isfinite(rho_obs):
-        return rho_obs, np.nan, 0
-
-    shifts = np.arange(min_shift, n - min_shift + 1)
-    if len(shifts) == 0:
-        return rho_obs, np.nan, 0
-
-    null_rhos = []
-    for shift in shifts:
-        rho_surr, _ = spearmanr(x, np.roll(y, int(shift)))
-        if np.isfinite(rho_surr):
-            null_rhos.append(rho_surr)
-
-    null_rhos = np.asarray(null_rhos, dtype=float)
-    if len(null_rhos) == 0:
-        return rho_obs, np.nan, 0
-
-    # +1 correction: evita p=0 con numero finito di surrogate.
-    pvalue = (np.sum(np.abs(null_rhos) >= abs(rho_obs)) + 1) / (len(null_rhos) + 1)
-    return float(rho_obs), float(pvalue), int(len(null_rhos))
-
-
-def _spearman_neff_pvalue(x, y):
-    """P-value secondario con N_eff lag-1 sui ranghi."""
-    from scipy.stats import spearmanr, rankdata, t
-
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
+def calculate_metric_distances(series1, series2, euclidean_calc, frechet_calc, dtw_calc):
+    s1 = np.asarray(series1, dtype=float)
+    s2 = np.asarray(series2, dtype=float)
+    mask = np.isfinite(s1) & np.isfinite(s2)
+    if np.sum(mask) < 2:
         return np.nan, np.nan, np.nan
-
-    rho, _ = spearmanr(x, y)
-    if not np.isfinite(rho) or abs(rho) >= 1:
-        return rho, np.nan, np.nan
-
-    rx = rankdata(x)
-    ry = rankdata(y)
-    r1x = _lag1_autocorr(rx)
-    r1y = _lag1_autocorr(ry)
-    if not np.isfinite(r1x) or not np.isfinite(r1y):
-        return rho, np.nan, np.nan
-
-    denom = 1 + r1x * r1y
-    if denom <= 0:
-        return rho, np.nan, np.nan
-
-    neff = n * (1 - r1x * r1y) / denom
-    neff = float(min(n, max(3, neff)))
-    t_stat = rho * np.sqrt((neff - 2) / max(1e-12, 1 - rho**2))
-    pvalue = 2 * t.sf(abs(t_stat), df=neff - 2)
-    return float(rho), float(pvalue), neff
-
-
-def _zscore_series(x):
-    x = np.asarray(x, dtype=float)
-    mu = np.nanmean(x)
-    sd = np.nanstd(x)
-    if not np.isfinite(sd) or sd == 0:
-        return np.zeros_like(x, dtype=float)
-    return (x - mu) / sd
-
-
-def _minmax01(x):
-    x = np.asarray(x, dtype=float)
-    mn = np.nanmin(x)
-    mx = np.nanmax(x)
-    if not np.isfinite(mx - mn) or (mx - mn) == 0:
-        return np.zeros_like(x, dtype=float)
-    return (x - mn) / (mx - mn)
-
-
-def _mae_rmse_minmax(x, y):
-    """Distanze sui profili normalizzati 0-1. Utili per 'vicinanza' visiva/amplitudine."""
-    x, y = _clean_numeric_pair(x, y)
-    if len(x) < 2:
-        return np.nan, np.nan
-    xn = _minmax01(x)
-    yn = _minmax01(y)
-    err = xn - yn
-    return float(np.nanmean(np.abs(err))), float(np.sqrt(np.nanmean(err ** 2)))
-
-
-def _dtw_similarity(x, y):
-    """
-    Similarità di forma basata su DTW.
-    Usa z-score per confrontare la forma più che il livello assoluto.
-    Ritorna distanza media e similarità in [0, 1]-circa: 1/(1+distanza_media).
-    """
-    x, y = _clean_numeric_pair(x, y)
-    if len(x) < 2:
-        return np.nan, np.nan
-    xz = _zscore_series(x)
-    yz = _zscore_series(y)
+        
+    s1_clean = s1[mask]
+    s2_clean = s2[mask]
+    
+    std1 = np.std(s1_clean)
+    std2 = np.std(s2_clean)
+    
+    if std1 == 0 or std2 == 0:
+        z1 = s1_clean - np.mean(s1_clean)
+        z2 = s2_clean - np.mean(s2_clean)
+    else:
+        z1 = (s1_clean - np.mean(s1_clean)) / std1
+        z2 = (s2_clean - np.mean(s2_clean)) / std2
+        
     try:
-        dist, _ = fastdtw(xz, yz, dist=lambda a, b: abs(a - b))
-        dist_per_sample = float(dist) / max(1, len(xz))
-        sim = 1.0 / (1.0 + dist_per_sample)
-        return dist_per_sample, float(sim)
+        dtw_val = dtw_calc.calculate(z1.tolist(), z2.tolist())
     except Exception:
-        return np.nan, np.nan
-
-
-def _mutual_info_circular_shift_pvalue(x, y, n_random_shifts=None, random_state=42):
-    """
-    MI osservata + p-value empirico via circular shift.
-    Il test è unilaterale: MI alta indica maggiore dipendenza.
-    """
-    from sklearn.feature_selection import mutual_info_regression
-
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, np.nan, np.nan
-
-    rng = np.random.default_rng(random_state)
+        dtw_val = np.nan
+        
     try:
-        mi_obs = float(mutual_info_regression(x.reshape(-1, 1), y, random_state=random_state)[0])
+        frechet_val = frechet_calc.calculate([[x] for x in z1], [[x] for x in z2])
     except Exception:
-        return np.nan, np.nan, np.nan, np.nan
-
-    all_shifts = np.arange(1, n)
-    if n_random_shifts is not None and len(all_shifts) > n_random_shifts:
-        shifts = rng.choice(all_shifts, size=n_random_shifts, replace=False)
-    else:
-        shifts = all_shifts
-
-    mi_null = []
-    for sh in shifts:
-        try:
-            val = mutual_info_regression(x.reshape(-1, 1), np.roll(y, int(sh)), random_state=random_state)[0]
-            if np.isfinite(val):
-                mi_null.append(float(val))
-        except Exception:
-            pass
-
-    mi_null = np.asarray(mi_null, dtype=float)
-    if len(mi_null) == 0:
-        return mi_obs, np.nan, np.nan, 0
-
-    pvalue = (np.sum(mi_null >= mi_obs) + 1) / (len(mi_null) + 1)
-    z = (mi_obs - np.mean(mi_null)) / (np.std(mi_null) + 1e-12)
-    return mi_obs, float(pvalue), float(z), int(len(mi_null))
-
-
-def _lagged_spearman_summary(x, y, max_lag=5, prefer_positive=True):
-    """
-    Cerca il lag con associazione monotona più alta entro +/- max_lag finestre.
-    Convenzione: lag > 0 significa x[t] confrontato con y[t+lag].
-    Se prefer_positive=True privilegia andamento nello stesso verso; altrimenti usa abs(rho).
-    """
-    from scipy.stats import spearmanr
-
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 6 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, np.nan
-
-    best_lag = 0
-    best_rho = np.nan
-    best_score = -np.inf
-
-    for lag in range(-int(max_lag), int(max_lag) + 1):
-        if lag < 0:
-            xs = x[-lag:]
-            ys = y[:n + lag]
-        elif lag > 0:
-            xs = x[:n - lag]
-            ys = y[lag:]
-        else:
-            xs = x
-            ys = y
-
-        if len(xs) < 4 or np.nanstd(xs) == 0 or np.nanstd(ys) == 0:
-            continue
-        rho, _ = spearmanr(xs, ys)
-        if not np.isfinite(rho):
-            continue
-        score = rho if prefer_positive else abs(rho)
-        if score > best_score:
-            best_score = score
-            best_rho = float(rho)
-            best_lag = int(lag)
-
-    return float(best_rho), int(best_lag), float(best_score)
-
-
-
-def _add_ranking_columns(df_res):
-    """
-    Ranking locale per ogni Subject x Target.
-
-    Criterio finale coerente con l'ultima scelta metodologica:
-    - Spearman corretto con circular shift è il criterio primario;
-    - Mutual Information è calcolata e riportata solo come variabile secondaria/di controllo;
-    - non vengono usati score pesati né consenso Spearman+MI per decidere la metrica migliore.
-
-    La migliore metrica locale è evidenziata con Best_Selected.
-    """
-    if df_res is None or df_res.empty:
-        return df_res
-
-    df = df_res.copy()
-    numeric_cols = [
-        'Spearman_rho', 'Mutual_Info', 'Mutual_Info_null_z',
-        'Mutual_Info_pvalue_circular_shift',
-        'Spearman_pvalue_circular_shift_RECOMMENDED',
-        'Spearman_pvalue_circular_shift_FDR_BH'
-    ]
-    for col in numeric_cols:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors='coerce')
-
-    # Per "andamento vicino" nello stesso verso: rho negativa non viene premiata.
-    # Se vuoi accettare anche relazioni inverse, sostituisci .clip(lower=0) con .abs().
-    if 'Spearman_rho' in df.columns:
-        df['Spearman_primary_score'] = df['Spearman_rho'].clip(lower=0)
-    else:
-        df['Spearman_primary_score'] = np.nan
-
-    # MI secondaria: utile per controllo, non per decidere il ranking finale.
-    if 'Mutual_Info' in df.columns:
-        df['MI_secondary_score'] = df['Mutual_Info']
-    else:
-        df['MI_secondary_score'] = np.nan
-
-    group_cols = [c for c in ['Subject', 'pm/tsc'] if c in df.columns]
-    if not group_cols:
-        group_cols = []
-
-    if group_cols:
-        df['Rank_Spearman'] = df.groupby(group_cols)['Spearman_primary_score'].rank(
-            ascending=False, method='min', na_option='bottom'
-        )
-        df['Rank_MI_secondary'] = df.groupby(group_cols)['MI_secondary_score'].rank(
-            ascending=False, method='min', na_option='bottom'
-        )
-    else:
-        df['Rank_Spearman'] = df['Spearman_primary_score'].rank(ascending=False, method='min', na_option='bottom')
-        df['Rank_MI_secondary'] = df['MI_secondary_score'].rank(ascending=False, method='min', na_option='bottom')
-
-    df['_orig_order_for_rank'] = np.arange(len(df))
-    sort_cols = group_cols + ['Rank_Spearman', 'Spearman_primary_score']
-    ascending = [True] * len(group_cols) + [True, False]
-    df_sorted = df.sort_values(sort_cols, ascending=ascending, kind='mergesort')
-
-    if group_cols:
-        df_sorted['Final_Rank_Spearman'] = df_sorted.groupby(group_cols).cumcount() + 1
-    else:
-        df_sorted['Final_Rank_Spearman'] = np.arange(len(df_sorted)) + 1
-
-    rank_map = df_sorted.set_index('_orig_order_for_rank')['Final_Rank_Spearman']
-    df['Final_Rank_Spearman'] = df['_orig_order_for_rank'].map(rank_map).astype(int)
-    df.drop(columns=['_orig_order_for_rank'], inplace=True)
-
-    df['Best_Selected'] = df['Final_Rank_Spearman'] == 1
-
-    if 'Spearman_pvalue_circular_shift_FDR_BH' in df.columns:
-        df['Spearman_significant_FDR_0_05'] = pd.to_numeric(
-            df['Spearman_pvalue_circular_shift_FDR_BH'], errors='coerce'
-        ) < 0.05
-    elif 'Spearman_pvalue_circular_shift_RECOMMENDED' in df.columns:
-        df['Spearman_significant_uncorrected_0_05'] = pd.to_numeric(
-            df['Spearman_pvalue_circular_shift_RECOMMENDED'], errors='coerce'
-        ) < 0.05
-
-    # Eventuale p-value empirico MI resta nel debug esteso; non entra nel ranking finale.
-    if 'Mutual_Info_pvalue_circular_shift' in df.columns:
-        df['MI_surrogate_significant_0_05_DEBUG'] = pd.to_numeric(
-            df['Mutual_Info_pvalue_circular_shift'], errors='coerce'
-        ) < 0.05
-
-    df['Selection_Method'] = 'spearman_corrected_primary_mi_secondary_control'
-    return df
-
-
-def _build_selection_ready_dataframe(df_res):
-    """
-    CSV compatto per la selezione delle metriche.
-
-    Una riga = Subject x Target x EEG_Metric.
-    La selezione locale usa Spearman corretto come criterio primario.
-    Mutual Information viene mantenuta solo come variabile secondaria/di controllo.
-    """
-    if df_res is None or df_res.empty:
-        return df_res
-
-    df = df_res.copy()
-
-    rename_map = {
-        'band/ratio': 'EEG_Metric',
-        'pm/tsc': 'Target',
-        'Spearman_pvalue_circular_shift_RECOMMENDED': 'Spearman_p_circular',
-        'Spearman_pvalue_circular_shift_FDR_BH': 'Spearman_p_FDR',
-        'Mutual_Info': 'MI_raw',
-        'Mutual_Info_pvalue_circular_shift': 'MI_surrogate_p_DEBUG',
-    }
-    df = df.rename(columns=rename_map)
-
-    compact_cols = [
-        'Subject',
-        'Target',
-        'EEG_Metric',
-        'Best_Selected',
-        'Final_Rank_Spearman',
-        'Rank_Spearman',
-        'Spearman_rho',
-        'Spearman_primary_score',
-        'Spearman_p_FDR',
-        'Spearman_p_circular',
-        'MI_raw',
-        'MI_secondary_score',
-        'Rank_MI_secondary',
-        'Transform_Method',
-        'N_used',
-        'Selection_Method',
-    ]
-    compact_cols = [c for c in compact_cols if c in df.columns]
-    df = df[compact_cols].copy()
-
-    sort_cols = [c for c in ['Subject', 'Target', 'Final_Rank_Spearman'] if c in df.columns]
-    if sort_cols:
-        df = df.sort_values(sort_cols)
-
-    return df
-
-def _fisher_z_mean(rhos):
-    """Media Fisher-z di coefficienti di correlazione; ritorna rho."""
-    vals = pd.to_numeric(pd.Series(rhos), errors='coerce').dropna().astype(float)
-    if len(vals) == 0:
-        return np.nan
-    vals = np.clip(vals, -0.999999, 0.999999)
-    return float(np.tanh(np.mean(np.arctanh(vals))))
-
-
-def _combine_pvalues_fisher(pvalues):
-    """Combina p-value indipendenti tra soggetti con il metodo di Fisher."""
-    from scipy.stats import combine_pvalues
-
-    vals = pd.to_numeric(pd.Series(pvalues), errors='coerce').dropna().astype(float)
-    vals = vals[(vals > 0) & (vals <= 1)]
-    if len(vals) == 0:
-        return np.nan
+        frechet_val = np.nan
+        
     try:
-        return float(combine_pvalues(vals, method='fisher').pvalue)
+        euclidean_val = euclidean_calc.calculate(z1.tolist(), z2.tolist())
     except Exception:
-        return np.nan
-
-
-
-def _build_global_subject_aggregate_dataframe(df_selection):
-    """
-    Aggregazione globale su tutti i soggetti.
-
-    Input atteso: una riga per Subject x Target x EEG_Metric.
-
-    Criterio finale:
-    1. ogni soggetto contribuisce una sola volta per Target x EEG_Metric;
-    2. Spearman viene aggregato tra soggetti con Fisher-z;
-    3. la migliore metrica viene selezionata SOLO tramite Spearman corretto;
-    4. Mutual Information viene aggregata come media tra soggetti e riportata come controllo secondario;
-    5. le colonne SUPPORT/AUDIT non vengono esposte nel CSV finale.
-    """
-    if df_selection is None or df_selection.empty:
-        return df_selection
-
-    df = df_selection.copy()
-    required = {'Subject', 'Target', 'EEG_Metric', 'Spearman_rho'}
-    if not required.issubset(set(df.columns)):
-        missing = sorted(required - set(df.columns))
-        print(f"[WARNING] Aggregazione globale saltata. Colonne mancanti: {missing}")
-        return pd.DataFrame()
-
-    numeric_cols = [
-        'Spearman_rho', 'Spearman_primary_score', 'Spearman_p_FDR', 'Spearman_p_circular',
-        'MI_raw', 'MI_secondary_score', 'Final_Rank_Spearman', 'Rank_Spearman', 'Rank_MI_secondary'
-    ]
-    for col in numeric_cols:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors='coerce')
-
-    if 'Spearman_primary_score' not in df.columns:
-        df['Spearman_primary_score'] = df['Spearman_rho'].clip(lower=0)
-
-    if 'MI_secondary_score' not in df.columns:
-        if 'MI_raw' in df.columns:
-            df['MI_secondary_score'] = df['MI_raw']
-        else:
-            df['MI_secondary_score'] = np.nan
-
-    if 'Spearman_p_FDR' in df.columns:
-        df['Spearman_significant'] = df['Spearman_p_FDR'] < 0.05
-    elif 'Spearman_p_circular' in df.columns:
-        df['Spearman_significant'] = df['Spearman_p_circular'] < 0.05
-    else:
-        df['Spearman_significant'] = np.nan
-
-    # Collasso prudenziale a livello soggetto. Nel caso FULL_RECORD dovrebbe essere già 1 riga.
-    subject_group = ['Subject', 'Target', 'EEG_Metric']
-    agg_spec = {
-        'Subject_Spearman_rho': ('Spearman_rho', 'median'),
-        'Subject_p_circular': ('Spearman_p_circular', 'median') if 'Spearman_p_circular' in df.columns else ('Spearman_rho', lambda x: np.nan),
-        'Subject_p_FDR': ('Spearman_p_FDR', 'median') if 'Spearman_p_FDR' in df.columns else ('Spearman_rho', lambda x: np.nan),
-        'Subject_Spearman_Significant': ('Spearman_significant', 'max'),
-        'Subject_MI_score': ('MI_secondary_score', 'median'),
-    }
-    if 'MI_raw' in df.columns:
-        agg_spec['Subject_MI_raw'] = ('MI_raw', 'median')
-
-    subj = df.groupby(subject_group, dropna=False).agg(**agg_spec).reset_index()
-
-    rows = []
-    for (target, eeg_metric), g in subj.groupby(['Target', 'EEG_Metric'], dropna=False):
-        global_rho = _fisher_z_mean(g['Subject_Spearman_rho'])
-        row = {
-            'Target': target,
-            'EEG_Metric': eeg_metric,
-            'Global_Spearman_rho_FisherZ': global_rho,
-            'Global_Spearman_for_rank': max(global_rho, 0) if np.isfinite(global_rho) else np.nan,
-            'Global_MI_score': float(pd.to_numeric(g['Subject_MI_score'], errors='coerce').mean()),
-            'Spearman_Significant_Subject_Rate': float(pd.to_numeric(g['Subject_Spearman_Significant'], errors='coerce').mean()),
-            'Global_p_Fisher_combined': _combine_pvalues_fisher(g['Subject_p_circular']),
-        }
-        if 'Subject_MI_raw' in g.columns:
-            row['Mean_MI_raw'] = float(pd.to_numeric(g['Subject_MI_raw'], errors='coerce').mean())
-        rows.append(row)
-
-    glob = pd.DataFrame(rows)
-    if glob.empty:
-        return glob
-
-    # FDR globale sui p-value Spearman combinati, separatamente per target.
-    glob['Global_Spearman_p_FDR'] = np.nan
-    if 'Global_p_Fisher_combined' in glob.columns:
-        for target, idx in glob.groupby('Target').groups.items():
-            pvals = pd.to_numeric(glob.loc[idx, 'Global_p_Fisher_combined'], errors='coerce')
-            mask = np.isfinite(pvals)
-            if mask.sum() > 0:
-                _, p_adj, _, _ = multipletests(pvals[mask].astype(float), method='fdr_bh')
-                glob.loc[pvals[mask].index, 'Global_Spearman_p_FDR'] = p_adj
-
-    # Ranking finale: SOLO Spearman corretto aggregato con Fisher-z.
-    glob['Rank_Global_Spearman'] = glob.groupby('Target')['Global_Spearman_for_rank'].rank(
-        ascending=False, method='min', na_option='bottom'
-    )
-    glob['Rank_Global_MI_secondary'] = glob.groupby('Target')['Global_MI_score'].rank(
-        ascending=False, method='min', na_option='bottom'
-    )
-
-    glob['_orig_order_for_global_rank'] = np.arange(len(glob))
-    sort_cols = ['Target', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Spearman_p_FDR']
-    glob_sorted = glob.sort_values(
-        sort_cols,
-        ascending=[True, True, False, True],
-        kind='mergesort'
-    )
-    glob_sorted['Final_Global_Rank'] = glob_sorted.groupby('Target').cumcount() + 1
-    rank_map = glob_sorted.set_index('_orig_order_for_global_rank')['Final_Global_Rank']
-    glob['Final_Global_Rank'] = glob['_orig_order_for_global_rank'].map(rank_map).astype(int)
-    glob.drop(columns=['_orig_order_for_global_rank'], inplace=True)
-
-    glob['Best_Global_Selected'] = glob['Final_Global_Rank'] == 1
-
-    # CSV user-facing: solo colonne essenziali. MI è controllo secondario, non criterio di selezione.
-    rename_sections = {
-        'Best_Global_Selected': 'PRIMARY_Best_Metric_Selected',
-        'Final_Global_Rank': 'PRIMARY_Global_Rank',
-        'Global_Spearman_rho_FisherZ': 'PRIMARY_Global_Spearman_rho_FisherZ',
-        'Global_Spearman_p_FDR': 'SECONDARY_Spearman_circular_p_FDR',
-        'Spearman_Significant_Subject_Rate': 'SECONDARY_Spearman_Significant_Subject_Rate',
-        'Global_MI_score': 'SECONDARY_Global_MI_EffectScore',
-        'Rank_Global_MI_secondary': 'SECONDARY_Rank_Global_MI',
-    }
-    glob = glob.rename(columns=rename_sections)
-
-    final_cols = [
-        'Target', 'EEG_Metric',
-        'PRIMARY_Best_Metric_Selected',
-        'PRIMARY_Global_Rank',
-        'PRIMARY_Global_Spearman_rho_FisherZ',
-        'SECONDARY_Spearman_circular_p_FDR',
-        'SECONDARY_Spearman_Significant_Subject_Rate',
-        'SECONDARY_Global_MI_EffectScore',
-        'SECONDARY_Rank_Global_MI',
-    ]
-    final_cols = [c for c in final_cols if c in glob.columns]
-    glob = glob[final_cols].sort_values(['Target', 'PRIMARY_Global_Rank'])
-    return glob
-
-def _merge_norm_dataframes(frames):
-    """
-    Merge sicuro dei file *_norm.
-    Evita il merge su tutte le colonne comuni, che può eliminare righe se due file
-    condividono colonne numeriche non identiche. Usa invece chiavi temporali/epoch.
-    """
-    frames = [df.copy() for df in frames if df is not None and not df.empty]
-    if not frames:
-        return None
-    if len(frames) == 1:
-        return frames[0]
-
-    key_candidates = [
-        ["epoch_idx", "start_timestamp_rel"],
-        ["epoch_idx"],
-        ["start_timestamp_rel"],
-        ["start_timestamp"],
-    ]
-    keys = None
-    for cand in key_candidates:
-        if all(all(k in df.columns for k in cand) for df in frames):
-            keys = cand
-            break
-
-    if keys is None:
-        # Fallback: concat per posizione, rimuovendo colonne duplicate.
-        out = pd.concat([df.reset_index(drop=True) for df in frames], axis=1)
-        return out.loc[:, ~out.columns.duplicated()]
-
-    out = frames[0]
-    for i, df in enumerate(frames[1:], start=2):
-        # Tieni tutte le colonne nuove + le chiavi; evita duplicati non necessari.
-        cols_to_use = keys + [c for c in df.columns if c not in out.columns]
-        out = pd.merge(out, df[cols_to_use], on=keys, how="inner", validate="one_to_one")
-    return out
-
-
-def calculate_coherence_metrics(series1, series2, alpha=0.05, max_lag_windows=5):
-    """
-    Opzione 2 adattata al tuo obiettivo: scegliere le metriche EEG il cui andamento
-    è più vicino a PM Emotiv o all'inferenza della rete.
-
-    Non restituisce solo significatività statistica. Restituisce anche indicatori di
-    similarità/ranking:
-    - Spearman a lag 0: andamento monotono nella stessa finestra;
-    - circular-shift p-value: inferenza robusta ad autocorrelazione;
-    - lagged Spearman: tollera piccoli ritardi temporali;
-    - Mutual Information: dipendenza non lineare/non monotona;
-    - DTW similarity: somiglianza della forma dell'andamento;
-    - MAE/RMSE su min-max: vicinanza visiva/amplitudine dopo normalizzazione.
-    """
-    from scipy.stats import spearmanr
-
-    x, y, transform_method, diag = _prepare_stationary_pair(series1, series2, alpha=alpha)
-    x, y = _clean_numeric_pair(x, y)
-
-    out = {
-        "N_used": len(x),
-        "Transform_Method": transform_method,
-        **diag,
-    }
-
-    if len(x) < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        out.update({
-            "Mutual_Info": np.nan,
-            "Mutual_Info_pvalue_circular_shift": np.nan,
-            "Mutual_Info_null_z": np.nan,
-            "Mutual_Info_n_shifts": 0,
-            "Spearman_rho": np.nan,
-            "Spearman_pvalue": np.nan,
-            "Spearman_pvalue_standard_NOT_RECOMMENDED": np.nan,
-            "Spearman_pvalue_perm": np.nan,
-            "Spearman_pvalue_circular_shift_RECOMMENDED": np.nan,
-            "N_circular_shifts": 0,
-            "Spearman_pvalue_neff_secondary": np.nan,
-            "Effective_N": np.nan,
-            "Lagged_Spearman_best_rho": np.nan,
-            "Lagged_Spearman_best_lag_windows": np.nan,
-            "Lagged_Spearman_best_score": np.nan,
-            "DTW_distance_per_sample": np.nan,
-            "DTW_similarity": np.nan,
-            "MAE_minmax": np.nan,
-            "RMSE_minmax": np.nan,
-        })
-        return out
-
-    # Spearman a lag 0: misura principale se l'allineamento finestra-finestra è l'ipotesi centrale.
-    try:
-        rho_standard, p_standard = spearmanr(x, y)
-    except Exception:
-        rho_standard, p_standard = np.nan, np.nan
-
-    rho_shift, p_shift, n_shifts = _spearman_circular_shift_pvalue(x, y)
-    _, p_neff, neff = _spearman_neff_pvalue(x, y)
-
-    # MI: utile perché cattura dipendenze non necessariamente monotone.
-    # Il p-value surrogate viene calcolato e salvato solo nel debug esteso, non nel CSV finale.
-    mi_val, mi_p, mi_z, mi_n = _mutual_info_circular_shift_pvalue(x, y, random_state=42)
-
-    # Lagged Spearman: utile se PM/rete sono temporalmente leggermente sfasati rispetto a EEG.
-    lag_rho, lag_best, lag_score = _lagged_spearman_summary(
-        x, y, max_lag=max_lag_windows, prefer_positive=True
-    )
-
-    # DTW + distanze su profilo normalizzato: utili per 'vicinanza dell'andamento'.
-    dtw_dist, dtw_sim = _dtw_similarity(x, y)
-    mae_mm, rmse_mm = _mae_rmse_minmax(x, y)
-
-    # Per compatibilità: Spearman_pvalue e Spearman_pvalue_perm contengono il p-value raccomandato.
-    out.update({
-        "Mutual_Info": mi_val,
-        "Mutual_Info_pvalue_circular_shift": mi_p,
-        "Mutual_Info_null_z": mi_z,
-        "Mutual_Info_n_shifts": mi_n,
-        "Spearman_rho": rho_shift if np.isfinite(rho_shift) else rho_standard,
-        "Spearman_pvalue": p_shift,
-        "Spearman_pvalue_standard_NOT_RECOMMENDED": p_standard,
-        "Spearman_pvalue_perm": p_shift,
-        "Spearman_pvalue_circular_shift_RECOMMENDED": p_shift,
-        "N_circular_shifts": n_shifts,
-        "Spearman_pvalue_neff_secondary": p_neff,
-        "Effective_N": neff,
-        "Lagged_Spearman_best_rho": lag_rho,
-        "Lagged_Spearman_best_lag_windows": lag_best,
-        "Lagged_Spearman_best_score": lag_score,
-        "DTW_distance_per_sample": dtw_dist,
-        "DTW_similarity": dtw_sim,
-        "MAE_minmax": mae_mm,
-        "RMSE_minmax": rmse_mm,
-    })
-    return out
-
+        euclidean_val = np.nan
+        
+    return dtw_val, frechet_val, euclidean_val
 
 def run_coherence_evaluation():
     sys.setrecursionlimit(20000)
-
+    
+    from distancia import Euclidean, Frechet, DynamicTimeWarping
+    euclidean_calc = Euclidean()
+    frechet_calc = Frechet()
+    dtw_calc = DynamicTimeWarping()
+    
     print("================================================================================")
-    print("      VALUTAZIONE DI COERENZA (SPEARMAN PRIMARIO, MUTUAL INFO CONTROLLO)")
+    print("      VALUTAZIONE DI COERENZA CON METRICHE DISTANCIA (DTW, FRECHET, EUCLIDEAN)")
     print("================================================================================")
-
+    
     if not RESULTS_DIR.exists():
         print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
         return
-
+        
     recordings = [d for d in os.listdir(RESULTS_DIR) if os.path.isdir(RESULTS_DIR / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS]
-
+    
     if not recordings:
         print("Nessuna registrazione trovata in RESULTS.")
         return
-
+        
     print(f"Trovate {len(recordings)} registrazioni:")
     for r in sorted(recordings):
         print(f" - {r}")
     print("================================================================================\n")
-
+    
     results = []
-
+    
     def get_col(df, options):
         for opt in options:
             if opt in df.columns:
@@ -1229,594 +464,407 @@ def run_coherence_evaluation():
         rec_path = RESULTS_DIR / rec
         print(f"\n>>> REGISTRAZIONE: {rec}")
         print("-" * 80)
-
-        full_record_dir = rec_path / "FULL_RECORD"
-        use_full_record = full_record_dir.is_dir()
-
-        if use_full_record:
-            print("  Trovata cartella FULL_RECORD. Esecuzione su registrazione intera.")
-            subj = rec.split('_')[0].lower()
-            tasks_to_process = [('full_record', {
-                'inf_suffix': subj,
-                'c_load_prefix': f'1_{subj}_cognitive_load',
-                'att_prefix': f'2_{subj}_attention',
-                'str_prefix': f'3_{subj}_stress',
-                'analysis_res_dir': full_record_dir,
-                'inference_dir': full_record_dir / "INFERENCE"
-            })]
-        else:
-            print("  Cartella FULL_RECORD non trovata. Esecuzione fallback sui singoli task.")
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-                inference_dir = rec_path / "TASK_RECORD" / "INFERENCE"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-                inference_dir = rec_path / "INFERENCE"
-
-            if not analysis_res_dir.exists():
-                print(f" Cartella {analysis_res_dir.name} non trovata per {rec}. Salto.")
-                continue
-
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                task_cfg['inference_dir'] = inference_dir
-                tasks_to_process.append((task, task_cfg))
-
-        for task, task_info in tasks_to_process:
+        
+        analysis_res_dir = rec_path / "ANALYSIS_RES"
+        inference_dir = rec_path / "INFERENCE"
+        
+        if not analysis_res_dir.exists():
+            print(f" Cartella ANALYSIS_RES non trovata per {rec}. Salto.")
+            continue
+            
+        available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
+        
+        for task in available_tasks:
             print(f"  Elaborazione Task: {task.upper()}...")
-            task_path = task_info['analysis_res_dir']
-            inference_dir = task_info['inference_dir']
-
+            task_info = TASK_MAPPING[task]
+            task_path = analysis_res_dir / task
+            
             # 1. Cognitive load
             cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
             cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
             stew_inf_file = inference_dir / f"inference_results_stew_TSception_{task_info['inf_suffix']}.csv"
-
-            # 2. Stress
+            
+            # 2. Stress & BP
             str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
             str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
+            
+            bp_files = glob.glob(str(task_path / "bp" / "*_bp.csv"))
+            bp_file = bp_files[0] if bp_files else None
+            
             msd_inf_file = inference_dir / f"inference_results_msd_TSception_{task_info['inf_suffix']}.csv"
-
+            
             # 3. Attention
             att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
             att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
-
-            # Merge all available task _norm files
-            df_cl_load = pd.read_csv(cl_file) if (cl_file and os.path.exists(cl_file)) else None
-            df_att_load = pd.read_csv(att_file) if (att_file and os.path.exists(att_file)) else None
-            df_str_load = pd.read_csv(str_file) if (str_file and os.path.exists(str_file)) else None
-            df_norm_merged = _merge_norm_dataframes([df_cl_load, df_att_load, df_str_load])
-
+            
             # --- 1 & 2: Theta/Alpha and Theta vs STEW ---
             if cl_file and stew_inf_file.exists():
                 df_cl = pd.read_csv(cl_file)
                 df_stew = pd.read_csv(stew_inf_file)
                 df_aligned_stew = _align_metrics(df_cl, df_stew)
-
-                stew_pred_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_aligned_stew.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_aligned_stew.columns else 'PREDICTION' if 'PREDICTION' in df_aligned_stew.columns else None)
-
-                if not df_aligned_stew.empty and stew_pred_col:
-                    theta_col = get_col(df_aligned_stew, ['band.theta.avg'])
-                    tli_col = get_col(df_aligned_stew, ['ratio.tli.avg'])
-
-                    if not tli_col:
-                        # Fallback manual calculation
-                        alpha_col = get_col(df_aligned_stew, ['band.alpha.avg'])
-                        if theta_col and alpha_col:
-                            df_aligned_stew['ratio.tli.avg'] = df_aligned_stew[theta_col] / df_aligned_stew[alpha_col]
-                            tli_col = 'ratio.tli.avg'
-
-                    stew_pred = df_aligned_stew[stew_pred_col]
-
-                    if tli_col:
-                        coh = calculate_coherence_metrics(df_aligned_stew[tli_col], stew_pred)
+                
+                if not df_aligned_stew.empty and 'PREDICTION' in df_aligned_stew.columns:
+                    theta_col = get_col(df_aligned_stew, ['band.theta.avg', 'theta.avg'])
+                    alpha_col = get_col(df_aligned_stew, ['band.alpha.avg', 'alpha.avg'])
+                    
+                    stew_pred = df_aligned_stew['PREDICTION']
+                    
+                    if theta_col and alpha_col:
+                        ratio_ta = df_aligned_stew[theta_col] / df_aligned_stew[alpha_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ta, stew_pred, euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': tli_col, 'pm/tsc': 'tsc.stew',
-                            **coh
+                            'Comparison': 'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                    
                     if theta_col:
                         theta_val = df_aligned_stew[theta_col]
-                        coh = calculate_coherence_metrics(theta_val, stew_pred)
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(theta_val, stew_pred, euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': theta_col, 'pm/tsc': 'tsc.stew',
-                            **coh
+                            'Comparison': 'Banda Theta VS Inferenza continua del modello STEW',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+            
             # --- 3 to 10: Beta/Alpha, Beta_L, Beta_H, Beta (totale) vs MSD / PM.CognitiveStress ---
-            if str_file and df_norm_merged is not None:
-                df_stress_merged = df_norm_merged
-
-                pm_stress_col = get_col(df_stress_merged, ['pm.stress.raw_norm'])
-
-                beta_col = get_col(df_stress_merged, ['band.beta.avg'])
-                betaL_col = get_col(df_stress_merged, ['band.betaL.avg'])
-                betaH_col = get_col(df_stress_merged, ['band.betaH.avg'])
-                alpha_col = get_col(df_stress_merged, ['band.alpha.avg'])
-                bar_col = get_col(df_stress_merged, ['ratio.bar.avg'])
-
-                if not bar_col and beta_col and alpha_col:
-                    df_stress_merged['ratio.bar.avg'] = df_stress_merged[beta_col] / df_stress_merged[alpha_col]
-                    bar_col = 'ratio.bar.avg'
-
+            if str_file and bp_file:
+                df_str = pd.read_csv(str_file)
+                df_bp = pd.read_csv(bp_file)
+                common_cols = [c for c in df_str.columns if c in df_bp.columns]
+                df_stress_merged = pd.merge(df_str, df_bp, on=common_cols)
+                
+                pm_stress_col = get_col(df_stress_merged, ['pm.stress.scaled', 'pm.stress.raw_norm'])
+                
                 df_aligned_msd = pd.DataFrame()
-                msd_pred_col = None
                 if msd_inf_file.exists():
                     df_msd = pd.read_csv(msd_inf_file)
                     df_aligned_msd = _align_metrics(df_stress_merged, df_msd)
-                    msd_pred_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_aligned_msd.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_aligned_msd.columns else 'PREDICTION' if 'PREDICTION' in df_aligned_msd.columns else None)
-
-                if bar_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[bar_col], df_aligned_msd[msd_pred_col])
+                
+                beta_col = get_col(df_stress_merged, ['band.beta.avg', 'beta.avg'])
+                betaL_col = get_col(df_stress_merged, ['band.betaL.avg', 'betaL.avg'])
+                betaH_col = get_col(df_stress_merged, ['band.betaH.avg', 'betaH.avg'])
+                alpha_col = get_col(df_stress_merged, ['band.alpha.avg', 'alpha.avg'])
+                
+                if beta_col and alpha_col:
+                    ratio_ba = df_stress_merged[beta_col] / df_stress_merged[alpha_col]
+                    
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        ratio_ba_aligned = df_aligned_msd[beta_col] / df_aligned_msd[alpha_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ba_aligned, df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': bar_col, 'pm/tsc': 'tsc.msd',
-                            **coh
+                            'Comparison': 'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                    
                     if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[bar_col], df_stress_merged[pm_stress_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_ba, df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': bar_col, 'pm/tsc': pm_stress_col,
-                            **coh
+                            'Comparison': 'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                
                 if betaL_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[betaL_col], df_aligned_msd[msd_pred_col])
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[betaL_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': betaL_col, 'pm/tsc': 'tsc.msd',
-                            **coh
+                            'Comparison': 'Banda Beta_L VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                    
                     if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[betaL_col], df_stress_merged[pm_stress_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[betaL_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': betaL_col, 'pm/tsc': pm_stress_col,
-                            **coh
+                            'Comparison': 'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                
                 if betaH_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[betaH_col], df_aligned_msd[msd_pred_col])
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[betaH_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': betaH_col, 'pm/tsc': 'tsc.msd',
-                            **coh
+                            'Comparison': 'Banda Beta_H VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                    
                     if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[betaH_col], df_stress_merged[pm_stress_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[betaH_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': betaH_col, 'pm/tsc': pm_stress_col,
-                            **coh
+                            'Comparison': 'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                
                 if beta_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[beta_col], df_aligned_msd[msd_pred_col])
+                    if not df_aligned_msd.empty and 'PREDICTION' in df_aligned_msd.columns:
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_aligned_msd[beta_col], df_aligned_msd['PREDICTION'], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': beta_col, 'pm/tsc': 'tsc.msd',
-                            **coh
+                            'Comparison': 'Banda Beta (totale) VS Inferenza continua del modello MSD',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+                    
                     if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[beta_col], df_stress_merged[pm_stress_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(df_stress_merged[beta_col], df_stress_merged[pm_stress_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': beta_col, 'pm/tsc': pm_stress_col,
-                            **coh
+                            'Comparison': 'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
+            
             # --- 11 & 12: Beta/Theta and Beta/(Alpha + Theta) vs PM.Attention ---
-            if att_file and df_norm_merged is not None:
-                df_att_merged = df_norm_merged
-
-                pm_att_col = get_col(df_att_merged, ['pm.attention.raw_norm'])
-
-                beta_col = get_col(df_att_merged, ['band.beta.avg'])
-                theta_col = get_col(df_att_merged, ['band.theta.avg'])
-                alpha_col = get_col(df_att_merged, ['band.alpha.avg'])
-
-                ei_col = get_col(df_att_merged, ['ratio.ei.avg'])
-                btr_col = get_col(df_att_merged, ['ratio.btr.avg'])
-
-                if not btr_col and beta_col and theta_col:
-                    df_att_merged['ratio.btr.avg'] = df_att_merged[beta_col] / df_att_merged[theta_col]
-                    btr_col = 'ratio.btr.avg'
-
-                if not ei_col and beta_col and alpha_col and theta_col:
-                    df_att_merged['ratio.ei.avg'] = df_att_merged[beta_col] / (df_att_merged[alpha_col] + df_att_merged[theta_col])
-                    ei_col = 'ratio.ei.avg'
-
+            if att_file and bp_file:
+                df_att = pd.read_csv(att_file)
+                df_bp = pd.read_csv(bp_file)
+                common_cols = [c for c in df_att.columns if c in df_bp.columns]
+                df_att_merged = pd.merge(df_att, df_bp, on=common_cols)
+                
+                pm_att_col = get_col(df_att_merged, ['pm.attention.scaled', 'pm.attention.raw_norm'])
+                
+                beta_col = get_col(df_att_merged, ['band.beta.avg', 'beta.avg'])
+                theta_col = get_col(df_att_merged, ['band.theta.avg', 'theta.avg'])
+                alpha_col = get_col(df_att_merged, ['band.alpha.avg', 'alpha.avg'])
+                
                 if pm_att_col:
-                    if btr_col:
-                        coh = calculate_coherence_metrics(df_att_merged[btr_col], df_att_merged[pm_att_col])
+                    if beta_col and theta_col:
+                        ratio_bt = df_att_merged[beta_col] / df_att_merged[theta_col]
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_bt, df_att_merged[pm_att_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': btr_col, 'pm/tsc': pm_att_col,
-                            **coh
+                            'Comparison': 'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
-
-                    if ei_col:
-                        coh = calculate_coherence_metrics(df_att_merged[ei_col], df_att_merged[pm_att_col])
+                    
+                    if beta_col and alpha_col and theta_col:
+                        ratio_bat = df_att_merged[beta_col] / (df_att_merged[alpha_col] + df_att_merged[theta_col])
+                        dtw_v, frec_v, eucl_v = calculate_metric_distances(ratio_bat, df_att_merged[pm_att_col], euclidean_calc, frechet_calc, dtw_calc)
                         results.append({
                             'Subject': rec, 'Task': task,
-                            'band/ratio': ei_col, 'pm/tsc': pm_att_col,
-                            **coh
+                            'Comparison': 'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv',
+                            'DTW': dtw_v, 'Frechet': frec_v, 'Euclidean': eucl_v
                         })
 
     if results:
         df_res = pd.DataFrame(results)
-
-        # Correzione per confronti multipli sulla colonna raccomandata.
-        p_col = 'Spearman_pvalue_circular_shift_RECOMMENDED'
-        df_res['Spearman_pvalue_circular_shift_FDR_BH'] = np.nan
-        if p_col in df_res.columns:
-            mask = np.isfinite(pd.to_numeric(df_res[p_col], errors='coerce'))
-            if mask.sum() > 0:
-                _, p_adj, _, _ = multipletests(df_res.loc[mask, p_col].astype(float), method='fdr_bh')
-                df_res.loc[mask, 'Spearman_pvalue_circular_shift_FDR_BH'] = p_adj
-
-        # Ranking locale per selezionare la metrica migliore per Subject/Target.
-        df_res = _add_ranking_columns(df_res)
-
-        # CSV esteso: utile solo per audit/debug, non per la selezione finale.
-        debug_csv = RESULTS_DIR / 'coherence_evaluation_results_debug_full.csv'
-        df_res.to_csv(debug_csv, index=False)
-
-        # CSV compatto: questo è il file da usare per selezionare le metriche migliori.
-        df_selection = _build_selection_ready_dataframe(df_res)
-        output_csv = RESULTS_DIR / 'coherence_metric_selection.csv'
-        df_selection.to_csv(output_csv, index=False)
-
-        # CSV compatto con sole best-1 per Subject/Target.
-        best_csv = RESULTS_DIR / 'coherence_best_metric_by_subject_target.csv'
-        if 'Best_Selected' in df_selection.columns:
-            df_best = df_selection[df_selection['Best_Selected']].copy()
-        else:
-            df_best = df_selection.copy()
-        df_best.to_csv(best_csv, index=False)
-
-        print(f"\n[OK] CSV compatto per selezione metriche salvato in: {output_csv}")
-        print(f"[OK] Migliore metrica per target/soggetto salvata in: {best_csv}")
-        print(f"[OK] CSV esteso di debug/audit salvato in: {debug_csv}")
-        print("     Usa coherence_metric_selection.csv come input dell'opzione 4.")
-        print("     Usa coherence_best_metric_by_subject_target.csv solo per controllare la migliore metrica locale per soggetto.")
-        print("     Usa il file debug_full solo per controlli metodologici.")
+        
+        overall_rows = []
+        for comp in df_res['Comparison'].unique():
+            df_comp = df_res[df_res['Comparison'] == comp]
+            mean_dtw = df_comp['DTW'].mean()
+            mean_frec = df_comp['Frechet'].mean()
+            mean_eucl = df_comp['Euclidean'].mean()
+            overall_rows.append({
+                'Subject': 'OVERALL',
+                'Task': 'OVERALL',
+                'Comparison': comp,
+                'DTW': mean_dtw,
+                'Frechet': mean_frec,
+                'Euclidean': mean_eucl
+            })
+        df_overall = pd.DataFrame(overall_rows)
+        
+        best_rows = []
+        target_groups = {
+            'STEW': [
+                'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                'Banda Theta VS Inferenza continua del modello STEW'
+            ],
+            'MSD': [
+                'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                'Banda Beta_L VS Inferenza continua del modello MSD',
+                'Banda Beta_H VS Inferenza continua del modello MSD',
+                'Banda Beta (totale) VS Inferenza continua del modello MSD'
+            ],
+            'PM.CognitiveStress': [
+                'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv'
+            ],
+            'PM.Attention': [
+                'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv'
+            ]
+        }
+        
+        for target, comparisons in target_groups.items():
+            df_target_overall = df_overall[df_overall['Comparison'].isin(comparisons)]
+            if not df_target_overall.empty:
+                best_dtw_row = df_target_overall.loc[df_target_overall['DTW'].idxmin()] if not df_target_overall['DTW'].dropna().empty else None
+                best_frec_row = df_target_overall.loc[df_target_overall['Frechet'].idxmin()] if not df_target_overall['Frechet'].dropna().empty else None
+                best_eucl_row = df_target_overall.loc[df_target_overall['Euclidean'].idxmin()] if not df_target_overall['Euclidean'].dropna().empty else None
+                
+                best_dtw_metric = best_dtw_row['Comparison'].split(' VS ')[0] if best_dtw_row is not None else 'N/D'
+                best_frec_metric = best_frec_row['Comparison'].split(' VS ')[0] if best_frec_row is not None else 'N/D'
+                best_eucl_metric = best_eucl_row['Comparison'].split(' VS ')[0] if best_eucl_row is not None else 'N/D'
+                
+                best_rows.append({
+                    'Subject': 'OVERALL_BEST',
+                    'Task': target,
+                    'Comparison': 'Best metric selection (min distance)',
+                    'DTW': best_dtw_metric,
+                    'Frechet': best_frec_metric,
+                    'Euclidean': best_eucl_metric
+                })
+        df_best = pd.DataFrame(best_rows)
+        
+        # Aggiungiamo colonne vuote per i vincitori sul dataframe principale e complessivo
+        df_res['Migliore_DTW'] = ''
+        df_res['Migliore_Frechet'] = ''
+        df_res['Migliore_Euclidean'] = ''
+        
+        df_overall['Migliore_DTW'] = ''
+        df_overall['Migliore_Frechet'] = ''
+        df_overall['Migliore_Euclidean'] = ''
+        
+        # 2. Identificazione della metrica migliore OVERALL
+        best_rows = []
+        target_groups = {
+            'STEW': [
+                'Rapporto Theta/Alpha VS Inferenza continua del modello STEW',
+                'Banda Theta VS Inferenza continua del modello STEW'
+            ],
+            'MSD': [
+                'Rapporto Beta/Alpha VS Inferenza continua del modello MSD',
+                'Banda Beta_L VS Inferenza continua del modello MSD',
+                'Banda Beta_H VS Inferenza continua del modello MSD',
+                'Banda Beta (totale) VS Inferenza continua del modello MSD'
+            ],
+            'PM.CognitiveStress': [
+                'Rapporto Beta/Alpha VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_L VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta_H VS Metrica continua PM.CognitiveStress di Emotiv',
+                'Banda Beta (totale) VS Metrica continua PM.CognitiveStress di Emotiv'
+            ],
+            'PM.Attention': [
+                'Rapporto Beta/Theta VS Metrica continua PM.Attention di Emotiv',
+                'Rapporto Beta/(Alpha + Theta) VS Metrica continua PM.Attention di Emotiv'
+            ]
+        }
+        
+        for target, comparisons in target_groups.items():
+            df_target_overall = df_overall[df_overall['Comparison'].isin(comparisons)]
+            if not df_target_overall.empty:
+                best_dtw_row = df_target_overall.loc[df_target_overall['DTW'].idxmin()] if not df_target_overall['DTW'].dropna().empty else None
+                best_frec_row = df_target_overall.loc[df_target_overall['Frechet'].idxmin()] if not df_target_overall['Frechet'].dropna().empty else None
+                best_eucl_row = df_target_overall.loc[df_target_overall['Euclidean'].idxmin()] if not df_target_overall['Euclidean'].dropna().empty else None
+                
+                best_dtw_metric = best_dtw_row['Comparison'].split(' VS ')[0] if best_dtw_row is not None else 'N/D'
+                best_frec_metric = best_frec_row['Comparison'].split(' VS ')[0] if best_frec_row is not None else 'N/D'
+                best_eucl_metric = best_eucl_row['Comparison'].split(' VS ')[0] if best_eucl_row is not None else 'N/D'
+                
+                val_dtw = best_dtw_row['DTW'] if best_dtw_row is not None else np.nan
+                val_frec = best_frec_row['Frechet'] if best_frec_row is not None else np.nan
+                val_eucl = best_eucl_row['Euclidean'] if best_eucl_row is not None else np.nan
+                
+                best_rows.append({
+                    'Subject': 'OVERALL_BEST',
+                    'Task': 'OVERALL',
+                    'Comparison': target,
+                    'DTW': val_dtw,
+                    'Frechet': val_frec,
+                    'Euclidean': val_eucl,
+                    'Migliore_DTW': best_dtw_metric,
+                    'Migliore_Frechet': best_frec_metric,
+                    'Migliore_Euclidean': best_eucl_metric
+                })
+        df_best = pd.DataFrame(best_rows)
+        
+        # 3. Identificazione della metrica migliore per singola registrazione (soggetto)
+        rec_best_rows = []
+        for subj in df_res['Subject'].unique():
+            df_subj = df_res[df_res['Subject'] == subj]
+            for target, comparisons in target_groups.items():
+                df_target = df_subj[df_subj['Comparison'].isin(comparisons)]
+                if not df_target.empty:
+                    df_target_mean = df_target.groupby('Comparison')[['DTW', 'Frechet', 'Euclidean']].mean()
+                    
+                    best_dtw_comp = df_target_mean['DTW'].idxmin() if not df_target_mean['DTW'].dropna().empty else None
+                    best_frec_comp = df_target_mean['Frechet'].idxmin() if not df_target_mean['Frechet'].dropna().empty else None
+                    best_eucl_comp = df_target_mean['Euclidean'].idxmin() if not df_target_mean['Euclidean'].dropna().empty else None
+                    
+                    best_dtw_metric = best_dtw_comp.split(' VS ')[0] if best_dtw_comp is not None else 'N/D'
+                    best_frec_metric = best_frec_comp.split(' VS ')[0] if best_frec_comp is not None else 'N/D'
+                    best_eucl_metric = best_eucl_comp.split(' VS ')[0] if best_eucl_comp is not None else 'N/D'
+                    
+                    val_dtw = df_target_mean.loc[best_dtw_comp, 'DTW'] if best_dtw_comp is not None else np.nan
+                    val_frec = df_target_mean.loc[best_frec_comp, 'Frechet'] if best_frec_comp is not None else np.nan
+                    val_eucl = df_target_mean.loc[best_eucl_comp, 'Euclidean'] if best_eucl_comp is not None else np.nan
+                    
+                    rec_best_rows.append({
+                        'Subject': subj,
+                        'Task': 'RECORDING_BEST',
+                        'Comparison': target,
+                        'DTW': val_dtw,
+                        'Frechet': val_frec,
+                        'Euclidean': val_eucl,
+                        'Migliore_DTW': best_dtw_metric,
+                        'Migliore_Frechet': best_frec_metric,
+                        'Migliore_Euclidean': best_eucl_metric
+                    })
+        df_rec_best = pd.DataFrame(rec_best_rows)
+        
+        # Raggruppiamo df_res inserendo una riga separatrice tra soggetti
+        res_list = []
+        subjects = df_res['Subject'].unique()
+        for i, subj in enumerate(subjects):
+            res_list.append(df_res[df_res['Subject'] == subj])
+            if i < len(subjects) - 1:
+                res_list.append(pd.DataFrame([{
+                    'Subject': '----------------------------------------',
+                    'Task': '', 'Comparison': '', 'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+                    'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+                }]))
+        df_res_clean = pd.concat(res_list, ignore_index=True)
+        
+        # Separatori di sezione
+        sep_overall = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'OVERALL VALUES', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
+        
+        sep_best = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'GLOBAL BEST METRICS', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
+        
+        sep_rec = pd.DataFrame([{
+            'Subject': '========================================',
+            'Task': 'RECORDING BEST METRICS', 'Comparison': '========================================',
+            'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+            'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+        }])
+        
+        # Raggruppiamo df_rec_best inserendo una riga separatrice tra soggetti
+        rec_list = []
+        for i, subj in enumerate(df_rec_best['Subject'].unique()):
+            rec_list.append(df_rec_best[df_rec_best['Subject'] == subj])
+            if i < len(df_rec_best['Subject'].unique()) - 1:
+                rec_list.append(pd.DataFrame([{
+                    'Subject': '----------------------------------------',
+                    'Task': '', 'Comparison': '', 'DTW': np.nan, 'Frechet': np.nan, 'Euclidean': np.nan,
+                    'Migliore_DTW': '', 'Migliore_Frechet': '', 'Migliore_Euclidean': ''
+                }]))
+        df_rec_clean = pd.concat(rec_list, ignore_index=True)
+        
+        # Concatenazione finale
+        df_final = pd.concat([df_res_clean, sep_overall, df_overall, sep_best, df_best, sep_rec, df_rec_clean], ignore_index=True)
+        
+        output_csv = os.path.join(os.getcwd(), 'coherence_evaluation_results.csv')
+        df_final.to_csv(output_csv, index=False)
+        print(f"\n[OK] Risultati salvati correttamente in: {output_csv}")
     else:
         print("\n[WARNING] Nessun risultato generato.")
 
-
-# AGGREGAZIONE GLOBALE DELLE METRICHE (opzione 4)
-# =============================================================================
-def run_global_metric_ranking():
-    """
-    Opzione 4.
-    Legge l'output compatto dell'opzione 2 e produce una selezione globale basata su Spearman corretto
-    per Target x EEG_Metric, aggregando tutti i soggetti con peso uguale.
-
-    Input richiesto:
-        RESULTS/coherence_metric_selection.csv
-
-    Output:
-        RESULTS/coherence_global_metric_ranking.csv
-        RESULTS/coherence_global_best_metric_by_target.csv
-    """
-    print("================================================================================")
-    print("      AGGREGAZIONE GLOBALE METRICHE EEG SU TUTTI I SOGGETTI")
-    print("================================================================================")
-
-    input_csv = RESULTS_DIR / 'coherence_metric_selection.csv'
-    if not input_csv.exists():
-        print(f"[ERRORE] File non trovato: {input_csv}")
-        print("        Esegui prima l'opzione 2 per generare coherence_metric_selection.csv.")
-        return
-
-    try:
-        df_selection = pd.read_csv(input_csv)
-    except Exception as e:
-        print(f"[ERRORE] Impossibile leggere {input_csv}: {e}")
-        return
-
-    if df_selection.empty:
-        print(f"[WARNING] Il file {input_csv} è vuoto. Nessun selezione globale MI+Spearman generato.")
-        return
-
-    df_global = _build_global_subject_aggregate_dataframe(df_selection)
-    if df_global is None or df_global.empty:
-        print("[WARNING] Aggregazione globale non generata. Controlla colonne del CSV compatto.")
-        return
-
-    global_csv = RESULTS_DIR / 'coherence_global_metric_ranking.csv'
-    df_global.to_csv(global_csv, index=False)
-
-    global_best_csv = RESULTS_DIR / 'coherence_global_best_metric_by_target.csv'
-    if 'PRIMARY_Best_Metric_Selected' in df_global.columns:
-        df_global_best = df_global[df_global['PRIMARY_Best_Metric_Selected']].copy()
-    else:
-        df_global_best = df_global.copy()
-    df_global_best.to_csv(global_best_csv, index=False)
-
-    print(f"\n[OK] Selezione globale Spearman salvata in: {global_csv}")
-    print(f"[OK] Migliore metrica globale per target salvata in: {global_best_csv}")
-    print("     Questo è il risultato finale: selezione globale basata su Spearman corretto; MI è solo controllo secondario.")
-
-
-# TEST STATISTICI DI STAZIONARIETA' E AUTOCORRELAZIONE (opzione 3)
-# =============================================================================
-def run_durbin_watson_test():
-    """
-    Opzione 3 corretta.
-    Mantiene ADF e Ljung-Box sul segnale raw, ma aggiunge anche:
-    - trasformazione suggerita;
-    - ADF dopo detrend/differenze;
-    - ADF e Ljung-Box dopo la trasformazione scelta;
-    - lag-1 autocorrelation e lag indicativo di memoria temporale.
-    """
-    print("================================================================================")
-    print("      TEST STATISTICI DI STAZIONARIETA' (ADF) E AUTOCORRELAZIONE (LJUNG-BOX)")
-    print("================================================================================")
-
-    if not RESULTS_DIR.exists():
-        print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
-        return
-
-    recordings = [d for d in os.listdir(RESULTS_DIR)
-                  if os.path.isdir(RESULTS_DIR / d)
-                  and d.startswith("Sub")
-                  and d not in IGNORE_RECORDINGS]
-
-    if not recordings:
-        print("Nessuna registrazione trovata in RESULTS.")
-        return
-
-    results = []
-
-    metric_cols = [
-        'ratio.tli.avg', 'band.theta.avg',
-        'ratio.bar.avg', 'band.beta.avg', 'band.betaL.avg', 'band.betaH.avg',
-        'ratio.ei.avg', 'ratio.btr.avg'
-    ]
-
-    def _append_series_diagnostics(subject, task, metric_name, series):
-        diag = _diagnose_single_series(series, alpha=0.05)
-        results.append({
-            'Subject': subject,
-            'Task': task,
-            'Metric': metric_name,
-            **diag,
-            # Colonne legacy per compatibilità con i vecchi CSV:
-            'ADF_stat': diag['ADF_stat_raw'],
-            'ADF_pvalue': diag['ADF_pvalue_raw'],
-            'ADF_Stationary': diag['ADF_Stationary_raw'],
-            'LjungBox_stat': diag['LjungBox_stat_raw'],
-            'LjungBox_pvalue': diag['LjungBox_pvalue_raw'],
-            'LjungBox_lag': diag['LjungBox_lag_raw'],
-            'Autocorrelation': diag['Autocorrelation_raw'],
-        })
-
-    for rec in sorted(recordings):
-        rec_path = RESULTS_DIR / rec
-        full_record_dir = rec_path / "FULL_RECORD"
-        use_full_record = full_record_dir.is_dir()
-
-        if use_full_record:
-            subj = rec.split('_')[0].lower()
-            tasks_to_process = [('full_record', {
-                'inf_suffix': subj,
-                'c_load_prefix': f'1_{subj}_cognitive_load',
-                'att_prefix': f'2_{subj}_attention',
-                'str_prefix': f'3_{subj}_stress',
-                'analysis_res_dir': full_record_dir,
-                'inference_dir': full_record_dir / "INFERENCE"
-            })]
-        else:
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-                inference_dir = rec_path / "TASK_RECORD" / "INFERENCE"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-                inference_dir = rec_path / "INFERENCE"
-
-            if not analysis_res_dir.exists():
-                continue
-
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                task_cfg['inference_dir'] = inference_dir
-                tasks_to_process.append((task, task_cfg))
-
-        for task, task_info in tasks_to_process:
-            task_path = task_info['analysis_res_dir']
-            inference_dir = task_info['inference_dir']
-
-            stew_inf_file = inference_dir / f"inference_results_stew_TSception_{task_info['inf_suffix']}.csv"
-            msd_inf_file = inference_dir / f"inference_results_msd_TSception_{task_info['inf_suffix']}.csv"
-
-            cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
-            cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
-
-            str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
-            str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
-
-            att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
-            att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
-
-            df_cl_load = pd.read_csv(cl_file) if (cl_file and os.path.exists(cl_file)) else None
-            df_att_load = pd.read_csv(att_file) if (att_file and os.path.exists(att_file)) else None
-            df_str_load = pd.read_csv(str_file) if (str_file and os.path.exists(str_file)) else None
-            df_norm_merged = _merge_norm_dataframes([df_cl_load, df_att_load, df_str_load])
-
-            if df_norm_merged is not None and not df_norm_merged.empty:
-                dynamic_cols = metric_cols + [c for c in df_norm_merged.columns if c.startswith('pm.')]
-                dynamic_cols = list(dict.fromkeys(dynamic_cols))
-
-                for col in dynamic_cols:
-                    if col in df_norm_merged.columns:
-                        series = df_norm_merged[col].dropna().values
-                        if len(series) > 5:
-                            _append_series_diagnostics(rec, task, col, series)
-
-            # Diagnostica anche sulle inferenze TSception.
-            for ds, inf_file in [('stew', stew_inf_file), ('msd', msd_inf_file)]:
-                if inf_file and inf_file.exists():
-                    try:
-                        df_inf = pd.read_csv(inf_file)
-                        for col in ('PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED'):
-                            if col in df_inf.columns:
-                                series = df_inf[col].dropna().values
-                                if len(series) > 5:
-                                    _append_series_diagnostics(rec, task, f"tsc.{ds}.{col}", series)
-                    except Exception as e:
-                        print(f"  [WARNING] Errore nel calcolo stazionarietà per {inf_file.name}: {e}")
-
-    if results:
-        df_stat = pd.DataFrame(results)
-        output_csv = RESULTS_DIR / "stationarity_autocorr_results.csv"
-        df_stat.to_csv(output_csv, index=False)
-        print(f"\n[OK] Risultati stazionarietà e autocorrelazione salvati in: {output_csv}")
-        print("     Guarda Suggested_Transform e ADF_Stationary_after_transform per decidere come trattare ogni serie.")
-    else:
-        print("\n[WARNING] Nessun risultato generato.")
-
-
-# GENERAZIONE ACF/PACF (opzione 5)
-# =============================================================================
-def run_acf_pacf_plots():
-    from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
-    import matplotlib.pyplot as plt
-    
-    print("================================================================================")
-    print("      GENERAZIONE E SALVATAGGIO DEI GRAFICI ACF/PACF")
-    print("================================================================================")
-    
-    if not RESULTS_DIR.exists():
-        print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
-        return
-        
-    autocor_dir = RESULTS_DIR / "AUTOCOR"
-    autocor_dir.mkdir(parents=True, exist_ok=True)
-    
-    recordings = [d for d in os.listdir(RESULTS_DIR) if os.path.isdir(RESULTS_DIR / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS]
-    
-    if not recordings:
-        print("Nessuna registrazione trovata in RESULTS.")
-        return
-        
-    metric_cols = [
-        'ratio.tli.avg', 'band.theta.avg',
-        'ratio.bar.avg', 'band.beta.avg', 'band.betaL.avg', 'band.betaH.avg',
-        'ratio.ei.avg', 'ratio.btr.avg'
-    ]
-    
-    saved_count = 0
-    
-    for rec in sorted(recordings):
-        rec_path = RESULTS_DIR / rec
-        full_record_dir = rec_path / "FULL_RECORD"
-        use_full_record = full_record_dir.is_dir()
-        
-        if use_full_record:
-            subj = rec.split('_')[0].lower()
-            tasks_to_process = [('full_record', {
-                'inf_suffix': subj,
-                'c_load_prefix': f'1_{subj}_cognitive_load',
-                'att_prefix': f'2_{subj}_attention',
-                'str_prefix': f'3_{subj}_stress',
-                'analysis_res_dir': full_record_dir
-            })]
-        else:
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-            
-            if not analysis_res_dir.exists():
-                continue
-                
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                tasks_to_process.append((task, task_cfg))
-                
-        for task, task_info in tasks_to_process:
-            task_path = task_info['analysis_res_dir']
-            
-            cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
-            cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
-            
-            str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
-            str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
-            
-            att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
-            att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
-            
-            df_norm_merged = None
-            df_cl_load = pd.read_csv(cl_file) if (cl_file and os.path.exists(cl_file)) else None
-            df_att_load = pd.read_csv(att_file) if (att_file and os.path.exists(att_file)) else None
-            df_str_load = pd.read_csv(str_file) if (str_file and os.path.exists(str_file)) else None
-            
-            for df_curr in (df_cl_load, df_att_load, df_str_load):
-                if df_curr is not None:
-                    if df_norm_merged is None:
-                        df_norm_merged = df_curr
-                    else:
-                        common = [c for c in df_norm_merged.columns if c in df_curr.columns]
-                        df_norm_merged = pd.merge(df_norm_merged, df_curr, on=common)
-                        
-            if df_norm_merged is not None and not df_norm_merged.empty:
-                for col in metric_cols:
-                    if col in df_norm_merged.columns:
-                        series = df_norm_merged[col].dropna().values
-                        n_samples = len(series)
-                        if n_samples > 5:
-                            lags_acf = min(20, n_samples - 2)
-                            lags_pacf = min(20, n_samples // 2 - 1)
-                            
-                            fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-                            fig.suptitle(f"Autocorrelation Analysis - {rec} | {task.upper()} | {col}", fontsize=12, fontweight='bold')
-                            
-                            try:
-                                plot_acf(series, ax=axes[0], lags=lags_acf, title=f"ACF (lags={lags_acf})")
-                                axes[0].grid(True, alpha=0.3)
-                            except Exception as e:
-                                axes[0].text(0.5, 0.5, f"Errore ACF: {e}", ha='center', va='center', color='red')
-                                
-                            try:
-                                if lags_pacf >= 1:
-                                    plot_pacf(series, ax=axes[1], lags=lags_pacf, title=f"PACF (lags={lags_pacf})")
-                                else:
-                                    axes[1].text(0.5, 0.5, "PACF: campioni insufficienti per il calcolo dei lag", ha='center', va='center')
-                                axes[1].grid(True, alpha=0.3)
-                            except Exception as e:
-                                axes[1].text(0.5, 0.5, f"Errore PACF: {e}", ha='center', va='center', color='red')
-                                
-                            plt.tight_layout()
-                            clean_col = col.replace('.', '_')
-                            filename = f"acf_pacf_{rec}_{task}_{clean_col}.png"
-                            save_path = autocor_dir / filename
-                            plt.savefig(save_path, dpi=150)
-                            plt.close(fig)
-                            saved_count += 1
-                            
-    print(f"\n[OK] Generati e salvati {saved_count} grafici ACF/PACF in: {autocor_dir}")
 
 
 # VISUALIZZAZIONE CURVE (opzione 5)
@@ -1911,7 +959,7 @@ class InteractiveCurveComparisonApp:
                             task_info['bands'][col] = mk
                         elif col_str.startswith('ratio.'):
                             task_info['ratios'][col] = mk
-                        elif col_str.startswith('pm.') and (col_str.endswith('.scaled') or col_str.endswith('.raw_norm')):
+                        elif col_str.startswith('pm.') and col_str.endswith('.scaled'):
                             task_info['pm_fields'][col] = mk
                 except Exception: pass
             
@@ -2019,7 +1067,7 @@ class InteractiveCurveComparisonApp:
         
         tk.Label(ctrl_frame, text="Trend Method:", font=("Arial", 10, "bold")).pack(side='left', padx=(5, 5))
         
-        trend_methods = ["Originale", "Regressione", "Singular Spectrum Analysis (SSA)"]
+        trend_methods = ["Originale", "Regressione"]
         trend_var = tk.StringVar(value="Originale")
         self.trend_vars[task] = trend_var
         
@@ -2518,7 +1566,6 @@ class InteractiveCurveComparisonApp:
                                     })
                         
             if network_paths:
-                prob_class_1_val = self.prob_class_1_vars[task].get() if task in self.prob_class_1_vars else False
                 for ds, mk_ref in [('stew', 'tli'), ('sam40', 'bar'), ('msd', 'bar')]:
                     sel = selection.get(mk_ref, {})
                     net_sel = sel.get('network')
@@ -2526,38 +1573,23 @@ class InteractiveCurveComparisonApp:
                         if isinstance(net_sel, list) and ds not in net_sel:
                             continue
                         df_net = pd.read_csv(network_paths[ds])
-                        target_col_name = 'PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else ('PROB_CLASS_1' if prob_class_1_val else 'PREDICTION')
-                        pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
-                        if not pred_col and prob_class_1_val:
-                            pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
-                        
+                        pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1_val and (pred_col.upper() in ('PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1'))
-                            
-                            if not use_prob:
-                                if label_col:
-                                    df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
-                                    df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
-                                    df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
-                                    unique_preds = df_pairs[pred_col].tolist()
-                                    N = len(unique_preds)
-                                    levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                                    pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
-                                else:
-                                    unique_preds = sorted(df_net[pred_col].dropna().unique())
-                                    N = len(unique_preds)
-                                    levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
-                                    pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
-                                vals = pd.to_numeric(df_net[pred_col], errors='coerce').map(pred_to_y).fillna(0.0)
+                            if label_col:
+                                df_pairs = df_net[[pred_col, label_col]].dropna().drop_duplicates()
+                                df_pairs[pred_col] = pd.to_numeric(df_pairs[pred_col], errors='coerce')
+                                df_pairs = df_pairs.dropna(subset=[pred_col]).sort_values(by=pred_col)
+                                unique_preds = df_pairs[pred_col].tolist()
+                                N = len(unique_preds)
+                                levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
                             else:
-                                vals = pd.to_numeric(df_net[pred_col], errors='coerce').fillna(0.0)
-                            
-                            if use_prob and trend_meth != "Originale" and ds in ('stew', 'msd'):
-                                x_vals = pd.to_numeric(df_net['timestamp']).to_numpy()
-                                y_vals = vals.to_numpy()
-                                y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
-                                vals = pd.Series(y_trend)
+                                unique_preds = sorted(df_net[pred_col].dropna().unique())
+                                N = len(unique_preds)
+                                levels = np.linspace(0.0, 1.0, N).tolist() if N > 1 else [1.0]
+                                pred_to_y = {pred: y for pred, y in zip(unique_preds, levels)}
+                            vals = pd.to_numeric(df_net[pred_col], errors='coerce').map(pred_to_y).fillna(0.0)
                             
                             start_rel = df_net['timestamp'] - t_global_start if t_global_start is not None else None
                             net_cols = {
@@ -2816,7 +1848,7 @@ def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","3","4","5"],
+        choices=["1","2"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
@@ -2834,10 +1866,7 @@ def main():
         if not args.non_interactive:
             print("\nOperazioni disponibili:")
             print("  1 -- Visualizza curve di confronto")
-            print("  2 -- Valutazione di coerenza per soggetto")
-            print("  3 -- Test statistici di stazionarietà (ADF) e autocorrelazione (Ljung-Box)")
-            print("  4 -- Aggregazione globale e best-1 finali su tutti i soggetti")
-            print("  5 -- Grafici ACF/PACF")
+            print("  2 -- Valutazione di coerenza con metriche di errore e correlazione")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -2851,7 +1880,7 @@ def main():
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3', '4', '5'):
+        if scelta not in ('1', '2'):
             print("Scelta non valida."); continue
 
         if scelta == '1':
@@ -2869,12 +1898,6 @@ def main():
                 run_plot_curve_comparison(base_dir)
         elif scelta == '2':
             run_coherence_evaluation()
-        elif scelta == '3':
-            run_durbin_watson_test()
-        elif scelta == '4':
-            run_global_metric_ranking()
-        elif scelta == '5':
-            run_acf_pacf_plots()
 
         if args.non_interactive:
             break
