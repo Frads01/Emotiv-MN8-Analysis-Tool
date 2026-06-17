@@ -1,275 +1,124 @@
 """
-Configurazione costanti per l'analisi EEG.
+Configurazione essenziale del flusso EEG attivo in `main_clean`.
 
-Questo modulo contiene tutte le costanti e i parametri di configurazione
-utilizzati nell'analisi dei dati EEG, inclusi parametri di campionamento,
-filtraggio, normalizzazione, bande di frequenza e metriche cognitive.
+Questo branch mantiene un solo percorso di analisi:
+- preprocessing MNE su T7/T8;
+- epoche da 4 s senza overlap;
+- baseline closed con trim iniziale/finale;
+- PSD multitaper e bandpower assoluto;
+- winsorizzazione globale sulle bande prima dei ratio;
+- variazione logaritmica rispetto alla baseline;
+- normalizzazione globale min-max con baseline inclusa;
+- split dei risultati a fine pipeline in TASK_RECORD.
 """
 
-import numpy as np
-
 
 # =============================================================================
-# PARAMETRI DI ACQUISIZIONE E CAMPIONAMENTO
+# ACQUISIZIONE, EPOCHING E BASELINE
 # =============================================================================
 
-SAMPLING_FREQ_HZ = 128.0  # Frequenza di campionamento MN8 (Hz)
+SAMPLING_FREQ_HZ = 128.0
 
-# Canali EEG disponibili
 CHANS_ENUM = {
     'T7': 0,
-    'T8': 1
+    'T8': 1,
 }
 
+EPOCH_SEC = 4.0
+STEP_SEC = 4.0
+OVERLAP_SEC = 0.0
 
-# =============================================================================
-# PARAMETRI DI EPOCHING
-# =============================================================================
-
-# --- Bande pre-calcolate da Emotiv ---
-USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di PSD calcolata con MT/Welch
-EMOTIV_PROCESSING = False  # True: usa la pipeline di processing di emotiv
-EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
-
-# Durata e sovrapposizione delle epoche
-EPOCH_SEC = 4.0           # Lunghezza epoca (secondi)
-STEP_SEC = 1.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
-OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
-
-# Epoche in campioni
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
 STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
-# Soglia di reiezione artefatti
-DO_REJECT = False
-REJECT_VOLT_V = 250e-6    # Soglia Picco-Picco reiezione epoca (Volt)
-EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
-
-# =============================================================================
-# PARAMETRI BASELINE (3 mins)
-# =============================================================================
-
-BASELINE_START_OFFSET = 45  # Offset inizio baseline (secondi)
-BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
-BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
+BASELINE_START_OFFSET = 45
+BASELINE_END_OFFSET = 15
+BASELINE_TYPE = "closed"
 
 
 # =============================================================================
-# BANDE DI FREQUENZA
+# BANDE, RATIO E METRICHE
 # =============================================================================
 
-# Definizione delle bande di frequenza EEG (Hz)
 BANDS = {
     'theta': (4, 8),
     'alpha': (8, 12),
     'betaL': (12, 16),
     'betaH': (16, 25),
     'beta': (12, 25),
-    # 'gamma': (25, 45),
 }
 
-# Range di frequenze per l'analisi
-FREQ_RANGE = (4, 25)  # Range per calcolo potenza totale (Hz)
+FREQ_RANGE = (4, 25)
+PSD_ALGORITHM = "multitaper"
 
-# Intestazioni delle colonne di bandpower calcolate da Emotiv
-pbt7_heads = ['POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH']
-pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
-
-
-
-# =============================================================================
-# RATIOS E METRICHE COGNITIVE
-# =============================================================================
-
-# Definizione dei rapporti tra bande
 RATIOS = {
-    'tli': ('theta', 'alpha'),           # Theta/Alpha Index
-    'btr': ('beta', 'theta'),           # Beta High/Theta Ratio
-    'ei': ('alpha', 'beta', 'theta'),   # Engagement Index
-    'bar': ('beta', 'alpha')            # Beta High/Alpha Ratio
+    'tli': ('theta', 'alpha'),
+    'btr': ('beta', 'theta'),
+    'ei': ('alpha', 'beta', 'theta'),
+    'bar': ('beta', 'alpha'),
 }
 
 ALPHA_WEIGHTS = {
     'tli': 1,
-    'ei':  1,
-    'bar': 1
+    'ei': 1,
+    'bar': 1,
 }
 
-# Configurazione metriche cognitive
+USE_BAND_AVG = False
+
 METRICS_CONFIG = {
     "load": {
-        "idx":    1,
+        "idx": 1,
         "folder": "1_cognitive_load",
-        "fname":  "cognitive_load",
-        "bands":  ["theta", "alpha"],
+        "fname": "cognitive_load",
+        "bands": ["theta", "alpha"],
         "ratios": ["tli"],
-        "label":  "Cognitive Load"
+        "label": "Cognitive Load",
     },
     "att": {
-        "idx":    2,
+        "idx": 2,
         "folder": "2_attention",
-        "fname":  "attention",
-        "bands":  ["betaL", "betaH"],
+        "fname": "attention",
+        "bands": ["betaL", "betaH"],
         "ratios": ["ei", "btr"],
-        "label":  "Attention"
+        "label": "Attention",
     },
     "stress": {
-        "idx":    3,
+        "idx": 3,
         "folder": "3_stress",
-        "fname":  "stress",
-        "bands":  ["betaH", "alpha"] if USE_EMOTIV_BANDS else ["betaH", "alpha", "beta"],
+        "fname": "stress",
+        "bands": ["betaH", "alpha", "beta"],
         "ratios": ["bar"],
-        "label":  "Stress"
-    }
+        "label": "Stress",
+    },
 }
 
 
 # =============================================================================
-# PARAMETRI DI FILTRAGGIO
+# PREPROCESSING E POST-PROCESSING
 # =============================================================================
 
-# Filtri passa-banda
-BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
-LOWPASS_FREQ_HZ = 35.0     # Frequenza taglio filtro passa-basso (Hz)
-NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
+HIGHPASS_FREQ_HZ = 2.0
+LOWPASS_FREQ_HZ = 35.0
+NOTCH_FREQ_HZ = 50.0, 60.0
 
-# Coefficienti filtro EMOTIV (passa-alto)
-FILTER_COEFFS = {
-    "b": np.array([0.96588528974407006000, -1.93177057948814010000, 0.96588528974407006000]),
-    "a": np.array([1.00000000000000000000, -1.93060642721966810000, 0.93293473175661223000])
-}
-
-
-# =============================================================================
-# PARAMETRI DI NORMALIZZAZIONE E PREPROCESSING
-# =============================================================================
-
-# Interpolazione epoche mancanti
-INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
-
-USE_BAND_AVG = True
-"""
-Aggregazione ratios
- - True: ratio = ratio delle medie di banda per canale
- - False: ratio = media dei ratios per canale
-"""
-
-# ---------------------------------------------------------------
-# Calcolo bandpower (potenza relativa)
-#   True: potenza relativa
-#   False: potenza assoluta
-GET_RELATIVE_POWER = False
-
-# Calcolo bandpower (logaritmica)
-#   True: potenza assoluta lineare + logaritmica
-#   False: potenza assoluta lineare
-GET_LOG_POWER = False
-
-# ---------------------------------------------------------------
-# Usa deviazione standard per calcolo variazioni
-#   True: usa variazione calcolata tramite Z-score rispetto alla baseline
-#   False: usa variazione percentuale rispetto alla baseline
-USE_STD_FOR_VARIATION = False
-STD_LIM = 2.5
-
-# Usa variazione/normalizzazione logaritmica
-#   True: Normalizzazione logaritmica
-#   False: Normalizzazione lineare
-USE_LOG_FOR_VARIATION = True
-
-# Statistiche baseline usate globalmente nel dominio variazioni:
-# - STD mode  -> center=mean,   scale=std
-# - %/LOG mode -> center=median, scale=iqr
 BASELINE_CENTER_STAT = 'median'
 BASELINE_SCALE_STAT = 'iqr'
 
-# ---------------------------------------------------------------
-# Soglie Adattive
-#   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
-#   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
-THRESH_MODE = "tertile"
+WINSOR_LOWER_Q = 0.05
+WINSOR_UPPER_Q = 0.95
 
-# ---------------------------------------------------------------
-# Normalizzazione 0 - 100
-#   minmax: Min Max
-#   center: Centrata sullo zero/mediana (= 0.5)
-#   exp: Logistica (simil-Emotiv)
 NORM_TYPE = "minmax"
-NORM_RANGE = None
-
-# Inclusione baseline nel pool globale della normalizzazione:
-#   True  -> task + baseline
-#   False -> solo task
-INCLUDE_BASELINE = True
-
-# ---------------------------------------------------------------
-
-# Clipping delle variazioni a 0.0 (baseline level)
-# Override dinamico nel plotter.
-CLIP_DATA     = True
-CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
-
-# Winsorizzazione delle variazioni (limiti percentili globali)
-WINSORIZE       = True
-WINSOR_ON_BANDS = True  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande. False: come avviene attualmente.
-WINSOR_LOWER_Q  = 0.05  # Percentile inferiore (es. 0.05 = 5%)
-WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
 
 
 # =============================================================================
-# PARAMETRI DI SMOOTHING
+# PLOTTER
 # =============================================================================
 
-SMOOTH_DATA = False                               # Abilita smoothing dei dati
-SMOOTH_TYPE = "filter"                             # SSA / Filter
+THRESH_MODE = "tertile"
+CLIP_TARGETS = ["ratio"]
 
-# SSA Params
-SSA_DEGREE = 2
-
-# Filter Params
-FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)
-FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)   # Finestra smoothing (epoche)
-FILTER_TYPE = "median"                           # Modalità: "sma", "ewma", "ema", "median", "savgol", "lowess"
-SAVGOL_DEGREE = 2
-
-
-# =============================================================================
-# METRICHE EMOTIV
-# =============================================================================
-
-PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
-
-
-# =============================================================================
-# OPZIONI DI VISUALIZZAZIONE
-# =============================================================================
-
-# Opzioni grafici generali
-INTERPOLATE_GRAPHS = True
-
-# Modalità rappresentazione asse Y:
-#   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
-#   "continue":  Scala lineare standard (continua)
-#   "discrete":  Grafico a gradini basato sui livelli discreti
 Y_PLOT_RANGE_RATIOS = "threshold"
 Y_PLOT_RANGE_BANDS = "continue"
-
-# Plot dati grezzi e PSD
-PLOT_RAW = False
-PLOT_PSD = False
-
-# Plot features spettrali
-PLOT_BANDPOWERS = False
-PLOT_RATIO = False
-PLOT_VARIATIONS = False
-
-# Plot analisi statistiche
-PLOT_CORRELATION = False
-
-# Abilita/disabilita tooltips interattivi nei grafici
 PLOT_TOOLTIPS = True
-
-# Mostra/nascondi il grafico di validazione (Emotiv PM & Rete Neurale) in Metrics Plotter
-PLOT_VALIDATION = False

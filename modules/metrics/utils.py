@@ -1,8 +1,18 @@
-from . import *
+"""Persistence and global post-processing helpers for cognitive metrics."""
+
+from collections import defaultdict
+import json
+import os
 import re
+
+import numpy as np
+import pandas as pd
+
+from .. import CONSTANTS as cst
 
 
 def _remap_output_column_name(col_name):
+    """Map nested JSON-normalized output columns to stable CSV column names."""
     if not isinstance(col_name, str):
         return col_name
 
@@ -55,6 +65,7 @@ def _remap_output_column_name(col_name):
 
 
 def _remap_stats_column_name(col_name):
+    """Normalize stats column names generated from nested dictionaries."""
     if not isinstance(col_name, str):
         return col_name
 
@@ -87,13 +98,14 @@ def load_emotiv_pm(path):
     Returns:
         list[dict]: Lista di record (righe) contenenti i valori PM e i timestamp.
     """
-    emotiv_rec = pandas.read_csv(path, header=1)
+    emotiv_rec = pd.read_csv(path, header=1)
     pm_columns = [col for col in emotiv_rec.columns if "PM." in col or "Timestamp" in col]
     pms = emotiv_rec[pm_columns].to_dict(orient='records')
     return pms
 
 
 def _interp_on_unix_timestamps(src_timestamp, src_values, dst_timestamp):
+    """Interpolate values on Unix timestamps and return NaN outside source range."""
     src_t = np.asarray(src_timestamp, dtype=float)
     src_v = np.asarray(src_values, dtype=float)
     dst_t = np.asarray(dst_timestamp, dtype=float)
@@ -123,6 +135,7 @@ def _interp_on_unix_timestamps(src_timestamp, src_values, dst_timestamp):
 
 
 def extract_pm_baseline_stats(pm_df_valid, baseline_info):
+    """Compute baseline statistics for Emotiv stress and attention PM columns."""
     t0 = float(baseline_info['start_timestamp'])
     t1 = t0 + float(baseline_info['duration'])
 
@@ -157,6 +170,7 @@ def extract_pm_baseline_stats(pm_df_valid, baseline_info):
 
 
 def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
+    """Attach interpolated Emotiv PM values and baseline-relative variations."""
     from ..features import Variations
 
     pm_timestamp = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
@@ -185,7 +199,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         dst_timestamps = [float(epoch.get('start_timestamp', np.nan)) for epoch in metric_data]
 
         raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
-        dst_timestamps_scaled = [t + 4 for t in dst_timestamps]
+        dst_timestamps_scaled = [t for t in dst_timestamps]
         scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps_scaled)
 
         bl_center_key = cst.BASELINE_CENTER_STAT
@@ -215,6 +229,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
 
 
 def _filter_metric_pm_fields(data, keep_fields):
+    """Return metric epochs with only selected PM fields preserved."""
     filtered = []
     for epoch in data:
         row = {**epoch}
@@ -239,10 +254,12 @@ def _filter_metric_pm_fields(data, keep_fields):
 
 
 def filter_metric_pm_fields_for_raw(data):
+    """Keep PM fields intended for processed/raw metric exports."""
     return _filter_metric_pm_fields(data, keep_fields=('raw', 'raw_var'))
 
 
 def filter_metric_pm_fields_for_norm(data):
+    """Keep PM fields intended for normalized metric exports."""
     return _filter_metric_pm_fields(data, keep_fields=('scaled', 'raw_norm'))
 
 
@@ -259,7 +276,15 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
         ext (str): Estensione del file ('csv' o 'json'). Default 'csv'.
     """
     # Usa save_path direttamente per formare il percorso
-    path = os.path.join(save_path, 'ANALYSIS_RES', subfolder)
+    if "FULL_RECORD" in save_path:
+        parts = subfolder.split('/')
+        if len(parts) > 1 and parts[0] == "full_record":
+            subfolder = '/'.join(parts[1:])
+        path = os.path.join(save_path, subfolder)
+    elif subfolder == "baseline_reference":
+        path = os.path.join(save_path, subfolder)
+    else:
+        path = os.path.join(save_path, 'ANALYSIS_RES', subfolder)
     os.makedirs(path, exist_ok=True)
     full_path = os.path.join(path, f"{var_name}.{ext}")
 
@@ -285,6 +310,12 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
         }
         if cols_to_drop:
             df_export = df_export.drop(columns=list(cols_to_drop), errors='ignore')
+
+        for col in ['start_timestamp', 'start_timestamp_rel', 'tmin', 'tmax']:
+            if col in df_export.columns:
+                df_export[col] = df_export[col].map(
+                    lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.5f}"
+                )
 
         df_export.to_csv(full_path, index=False)
 
@@ -349,7 +380,6 @@ def global_winsorization(
     if not getattr(cst, "WINSORIZE", False) or cst.GET_LOG_POWER or getattr(cst, "WINSOR_ON_BANDS", True):
         return all_task_metrics
 
-    from collections import defaultdict
     pool = defaultdict(list)
 
     def _valid(v):
@@ -440,7 +470,7 @@ def global_winsorization(
 
 def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_metric: dict):
     """
-    Applica lo smoothing a tutte le metriche su base task.
+    Applica lo smoothing configurato a tutte le metriche su base task.
     """
     if not cst.SMOOTH_DATA:
         return all_task_metrics
@@ -544,8 +574,6 @@ def global_normalization(
     """
     Normalizzazione 0-1 globale unificata per EEG e PM.
     """
-    from collections import defaultdict
-
     def _valid(v):
         return v is not None and not np.isnan(v)
 
@@ -814,7 +842,6 @@ def save_processed_global(save_path, name_task, t_metrics):
         fname = mcfg["fname"]
         folder = f"{name_task}/{idx}_{fname}"
         data = t_metrics.get(metric_key, [])
-
         if not data:
             continue
 
@@ -861,6 +888,14 @@ def save_processed_global(save_path, name_task, t_metrics):
             filtered_data.append(row)
 
         vname = f"{idx}_{name_task}_{fname}"
+        if name_task == "full_record":
+            subject_token = "full_record"
+            components = os.path.normpath(save_path).split(os.sep)
+            for comp in reversed(components):
+                if comp.startswith("Sub"):
+                    subject_token = comp.split('_')[0].lower()
+                    break
+            vname = f"{idx}_{subject_token}_{fname}"
         save_data_to_file(save_path, folder, vname, filtered_data, "json")
         save_data_to_file(save_path, folder, vname, filtered_data, "csv")
 
@@ -923,5 +958,13 @@ def save_norm_global(save_path, name_task, t_metrics):
             filtered_data.append(row)
 
         vname = f"{idx}_{name_task}_{fname}_norm"
+        if name_task == "full_record":
+            subject_token = "full_record"
+            components = os.path.normpath(save_path).split(os.sep)
+            for comp in reversed(components):
+                if comp.startswith("Sub"):
+                    subject_token = comp.split('_')[0].lower()
+                    break
+            vname = f"{idx}_{subject_token}_{fname}_norm"
         save_data_to_file(save_path, folder, vname, filtered_data, "json")
         save_data_to_file(save_path, folder, vname, filtered_data, "csv")

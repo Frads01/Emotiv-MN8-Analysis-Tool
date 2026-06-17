@@ -1,9 +1,19 @@
-from . import *
+"""Data loading helpers for raw EEG, marker, and Emotiv PM files."""
+
+import re
+
+import mne
+import pandas as pd
+
+from .. import CONSTANTS as cst
 from .mne_processing import MNEProcessing
 
 class DataManager:
+    """Load raw recordings and split them into marker-defined task segments."""
+
     @staticmethod
     def load_raw(filepath):
+        """Load a CSV or EDF recording and return an MNE Raw object with T7/T8."""
         if filepath.endswith('.csv'):
             df = pd.read_csv(filepath, skiprows=1)
             ch_names = ['T7', 'T8']
@@ -18,7 +28,6 @@ class DataManager:
             try:
                 with open(filepath, 'r') as f:
                     first_line = f.readline()
-                    import re
                     match = re.search(r"start timestamp:(\d+\.\d+)", first_line)
                     if match:
                         start_ts = float(match.group(1))
@@ -43,14 +52,15 @@ class DataManager:
     # Markers file loading
     @staticmethod
     def load_markers(filepath):
-        markers = pandas.read_csv(filepath, header=0).to_dict(orient='records')
-        return markers
+        """Load an interval marker CSV as a list of dictionaries."""
+        return pd.read_csv(filepath, header=0).to_dict(orient='records')
 
     @staticmethod
     def load_emotiv_context(pm_csv_path):
         """
         Carica il tracciato PM valido preservando l'ordine di riga.
-        Se USE_EMOTIV_BANDS=True include anche le colonne POW.*.
+        Include le colonne POW.* solo se presenti nel CSV, per preservare
+        compatibilita' con vecchi export.
         """
         pm_df = pd.read_csv(pm_csv_path, skiprows=1)
 
@@ -66,15 +76,10 @@ class DataManager:
         if missing_cols:
             raise ValueError(f"Missing required columns in .pm.bp.csv: {missing_cols}")
 
-        # Validazione colonne POW se richieste
         POW_COLS = [
             'POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH',
             'POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH',
         ]
-        if cst.USE_EMOTIV_BANDS:
-            missing_pow = [c for c in POW_COLS if c not in pm_df.columns]
-            if missing_pow:
-                raise ValueError(f"USE_EMOTIV_BANDS=True ma colonne POW mancanti: {missing_pow}")
 
         counter_col        = pd.to_numeric(pm_df['EEG.Counter'],              errors='coerce')
         timestamp_col      = pd.to_numeric(pm_df['Timestamp'],                errors='coerce')
@@ -111,6 +116,7 @@ class DataManager:
 
     @staticmethod
     def split_record(raw, markers):
+        """Crop a raw recording into task/baseline segments described by markers."""
         infos = []
         segments = []
 

@@ -1,8 +1,17 @@
-from . import *
-from ..plotter import BasePlotter
+"""Cognitive metric extraction and smoothing utilities."""
+
+import numpy as np
+import pandas as pd
+from scipy.ndimage import median_filter, uniform_filter1d
+from scipy.signal import lfilter, lfilter_zi, savgol_filter
+from statsmodels.nonparametric.smoothers_lowess import lowess
+
+from .. import CONSTANTS as cst
 
 
 class StdMetrics:
+    """Extract configured cognitive metric inputs from baseline-normalized data."""
+
     def __init__(self, bl_bp_stats, bl_ratio_stats):
         """
         Inizializza l'oggetto StdMetrics con le statistiche della baseline.
@@ -16,8 +25,10 @@ class StdMetrics:
 
     def calculate_raw_metrics(self, task_vars):
         """
-        Calcola le metriche cognitive finali per un task.
-        In questa fase produce SOLO variazioni raw (eventualmente smoothate).
+        Estrae le variazioni raw necessarie per ogni metrica configurata.
+
+        Lo smoothing globale e la normalizzazione vengono applicati in
+        `modules.metrics.utils.apply_global_processing_pipeline`.
         """
         results = {}
 

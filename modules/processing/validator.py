@@ -1,4 +1,6 @@
-from . import *
+"""Debug validation helpers for comparing epoch samples with raw data."""
+
+import numpy as np
 
 
 def verify_signal_integrity(raw_edf_orig, epoch_data, epoch_idx, start_timestamp, info_seg):

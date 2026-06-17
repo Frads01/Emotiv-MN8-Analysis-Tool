@@ -53,14 +53,21 @@ from einops.layers.torch import Rearrange
 # ── Pandas
 import pandas as pd
 
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if project_root not in sys.path:
+    sys.path.append(project_root)
+
+import modules.CONSTANTS as cst
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # COSTANTI — configurabili
 # ─────────────────────────────────────────────────────────────────────────────
-FS_ORIGINAL    = 128
+FS_ORIGINAL    = cst.SAMPLING_FREQ_HZ
 WINDOW_SEC     = 4.0
-STEP_SEC       = 1.0
+STEP_SEC       = cst.STEP_SEC
 WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)   # 512
-STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)   # 128
+STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
 INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
 
 def update_constants(win_sec):
@@ -90,13 +97,7 @@ def get_label_map(dataset, num_classes):
         return MSD_LABELS
     return {i: f"Class_{i}" for i in range(num_classes)}
 
-BANDS = {
-    'theta': (4,   8),
-    'alpha': (8,  12),
-    'betaL': (12, 16),
-    'betaH': (16, 25),
-    'beta':  (12, 25),
-}
+BANDS = cst.BANDS
 
 CUDA = torch.cuda.is_available()
 
@@ -470,11 +471,17 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
             val = str(df.iloc[row_idx][task_col]).strip()
             if val and val.lower() != 'nan':
                 raw_label = val
+        marker_ts = float(df.iloc[row_idx]['timestamp']) if 'timestamp' in df.columns else np.nan
+        marker_lat = float(df.iloc[row_idx]['latency']) if 'latency' in df.columns else np.nan
+        marker_dur = float(df.iloc[row_idx]['duration']) if 'duration' in df.columns else np.nan
         tasks.append({
             'task_index': len(tasks) + 1,
             'task_label': raw_label,
             'start_sec': start_sec,
             'end_sec': end_sec,
+            'marker_timestamp': marker_ts,
+            'marker_latency': marker_lat,
+            'marker_duration': marker_dur,
         })
 
     sorted_tasks = sorted(tasks, key=lambda t: t['start_sec'])
@@ -728,7 +735,7 @@ def ask_checkpoint_dir() -> str:
 # MAIN E ESPORTAZIONE CSV CON PROBABILITÀ CONTINUE
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_inference_csv(results, eeg_path):
+def save_inference_csv(results, eeg_path, out_dir=None):
     """
     Salva un CSV in RESULTS/<registrazione>/INFERENCE.
     Include le inferenze binarie classiche e le nuove probabilità continue
@@ -757,7 +764,11 @@ def save_inference_csv(results, eeg_path):
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
-    out_dir = os.path.join(base_results_dir, "INFERENCE")
+    if out_dir is None:
+        if getattr(cst, 'SPLIT_AT_END', False):
+            out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
+        else:
+            out_dir = os.path.join(base_results_dir, "INFERENCE")
     os.makedirs(out_dir, exist_ok=True)
 
     for entry in results:
@@ -768,33 +779,71 @@ def save_inference_csv(results, eeg_path):
         task_label_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
         task_label = re.sub(r'[^A-Za-z0-9_-]+', '_', task_label_raw).strip('_') or 'task'
 
-        filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
+        task_label_val = task_label
+        if task_label == "full_record":
+            subject_token = "full_record"
+            components = os.path.normpath(eeg_path).split(os.sep)
+            for comp in reversed(components):
+                if comp.startswith("Sub"):
+                    subject_token = comp.split('_')[0].lower()
+                    break
+            task_label_val = subject_token
+
+        filename = f"inference_results_{dataset}_{model}_{task_label_val}.csv"
         out_path = os.path.join(out_dir, filename)
 
         preds = entry['preds']
         probs = entry['probs']  # Probabilità continue estratte
+        probs_processed = entry.get('probs_processed')
         label_map = get_label_map(dataset, num_classes)
         pred_labels = [label_map.get(int(p), str(p)) for p in preds]
 
         starts_clipped = entry.get('starts_clipped')
         ends_clipped = entry.get('ends_clipped')
+        task_start = float(entry.get('task_start_sec', 0.0))
+        is_global = str(entry.get('task_label', '')).lower() == 'full_record'
 
-        if starts_clipped is not None and ends_clipped is not None:
-            start_ts = starts_clipped
-            end_ts = ends_clipped
-            timestamp_rel = np.asarray(entry.get('timestamp_sec_global'), dtype=np.float64)
-        else:
-            local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
-            timestamp_rel = np.asarray(entry.get('timestamp_sec_global', local_ts), dtype=np.float64)
-            task_duration = entry['task_end_sec'] - entry['task_start_sec']
-            start_ts = local_ts
-            end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
+        if is_global:
+            if starts_clipped is not None and ends_clipped is not None:
+                start_ts = starts_clipped
+                end_ts = ends_clipped
+                timestamp_rel = ends_clipped + task_start
+            else:
+                local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
+                task_end = entry.get('task_end_sec')
+                task_duration = (task_end - task_start) if task_end is not None else 0.0
+                start_ts = local_ts
+                if task_duration > 0:
+                    end_ts = np.minimum(local_ts + WINDOW_SEC, task_duration)
+                else:
+                    end_ts = local_ts + WINDOW_SEC
+                timestamp_rel = end_ts + task_start
 
-        rec_start_unix = float(entry.get('recording_start_unix', np.nan))
-        if np.isfinite(rec_start_unix):
-            timestamp_unix = rec_start_unix + timestamp_rel
+            rec_start_unix = float(entry.get('recording_start_unix', np.nan))
+            if np.isfinite(rec_start_unix):
+                timestamp_unix = rec_start_unix + timestamp_rel
+            else:
+                timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
+
+
         else:
-            timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
+            marker_ts = float(entry.get('marker_timestamp', np.nan))
+            marker_lat = float(entry.get('marker_latency', np.nan))
+            marker_dur = float(entry.get('marker_duration', np.nan))
+
+            if starts_clipped is not None and ends_clipped is not None:
+                start_ts = starts_clipped
+                end_ts = ends_clipped
+            else:
+                local_ts = np.arange(len(preds), dtype=np.float64) * STEP_SEC
+                start_ts = local_ts
+                if np.isfinite(marker_dur) and marker_dur > 0:
+                    end_ts = np.minimum(local_ts + WINDOW_SEC, marker_dur)
+                else:
+                    end_ts = local_ts + WINDOW_SEC
+
+            timestamp_rel = start_ts + marker_lat
+            timestamp_unix = start_ts + marker_ts
 
         df = pd.DataFrame({
             'window_idx': np.arange(len(preds)),
@@ -806,9 +855,11 @@ def save_inference_csv(results, eeg_path):
             'LABEL': pred_labels,
         })
 
-        # Aggiunta colonne per probabilità continue: perfette per Spearman contro PM Emotiv
         for c in range(num_classes):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
+
+        if probs_processed is not None:
+            df['PROB_CLASS_1_PROCESSED'] = probs_processed
 
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
@@ -970,6 +1021,7 @@ def main():
         pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
 
     global_probs_groups = {}
+    global_probs_processed = {}
     last_metas = {}
 
     for (ds, mod), paths in pt_groups.items():
@@ -993,13 +1045,31 @@ def main():
             global_probs_groups[(ds, mod)] = avg_probs
             last_metas[(ds, mod)] = last_meta
 
+            # Calcolo normalizzazione e smoothing GLOBALE prima dello split
+            num_classes = last_meta['num_classes']
+            prob_c1 = avg_probs[:, 1].copy() if num_classes > 1 else avg_probs[:, 0].copy()
+            p_min = np.min(prob_c1)
+            p_max = np.max(prob_c1)
+            if p_max - p_min > 1e-8:
+                prob_c1_norm = (prob_c1 - p_min) / (p_max - p_min)
+            else:
+                prob_c1_norm = prob_c1.copy()
+
+            if cst.SMOOTH_DATA:
+                from modules.metrics.std_metrics import StdMetrics
+                prob_c1_smoothed = StdMetrics._smooth_data(pd.Series(prob_c1_norm)).to_numpy()
+            else:
+                prob_c1_smoothed = prob_c1_norm
+                
+            global_probs_processed[(ds, mod)] = prob_c1_smoothed
+
     print(f"\n[STEP 6] Split e Clamping per ciascuno dei {len(tasks)} task …")
 
     results_sam40 = []
     results_stew  = []
     results_msd   = []
 
-    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_info, starts_clipped, ends_clipped):
+    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_probs_processed, task_info, starts_clipped, ends_clipped):
         num_classes = ensemble_meta['num_classes']
         label_map = get_label_map(ds_name, num_classes)
         vote = majority_vote(ensemble_preds)
@@ -1012,6 +1082,7 @@ def main():
             'label': label_map.get(vote, str(vote)),
             'preds': ensemble_preds,
             'probs': task_probs, # Vettore continuo introdotto qui
+            'probs_processed': task_probs_processed,
             'task_index': task_info['task_index'],
             'task_label': task_info['task_label'],
             'task_start_sec': task_info['start_sec'],
@@ -1021,6 +1092,9 @@ def main():
             'timestamp_sec_local': starts_arr,
             'timestamp_sec_global': global_ts,
             'recording_start_unix': rec_start_unix,
+            'marker_timestamp': task_info.get('marker_timestamp', np.nan),
+            'marker_latency': task_info.get('marker_latency', np.nan),
+            'marker_duration': task_info.get('marker_duration', np.nan),
         }
 
     for task_idx, task in enumerate(sorted(tasks, key=lambda t: t['start_sec'])):
@@ -1061,7 +1135,8 @@ def main():
             ensemble_meta = last_metas[(ds, mod)].copy()
             print_result(ensemble_meta, ensemble_preds)
 
-            entry = build_entry(ensemble_meta, ds, ensemble_preds, task_probs, task, starts_clipped, ends_clipped)
+            task_probs_processed = global_probs_processed[(ds, mod)][selected_indices]
+            entry = build_entry(ensemble_meta, ds, ensemble_preds, task_probs, task_probs_processed, task, starts_clipped, ends_clipped)
             if ds == 'sam40':
                 results_sam40.append(entry)
             elif ds == 'stew':
@@ -1102,9 +1177,70 @@ def main():
     print("\n" + "═" * 70)
 
     print("\n[STEP 7] Salvataggio risultati …")
-    save_inference_csv(results_sam40, eeg_path)
-    save_inference_csv(results_stew,  eeg_path)
-    save_inference_csv(results_msd,   eeg_path)
+    if getattr(cst, 'SPLIT_AT_END', False):
+        full_record_task = {
+            'task_index': 0,
+            'task_label': 'full_record',
+            'start_sec': 0.0,
+            'end_sec': data.shape[1] / FS_ORIGINAL,
+        }
+        
+        results_full_sam40 = []
+        results_full_stew  = []
+        results_full_msd   = []
+        
+        selected_indices_full = [i for i in range(len(windows_global)) if not mask_global[i]]
+        starts_clipped_full = np.array([i * STEP_SEC for i in selected_indices_full], dtype=np.float64)
+        ends_clipped_full = np.array([w + WINDOW_SEC for w in starts_clipped_full], dtype=np.float64)
+        
+        for (ds, mod), avg_probs in global_probs_groups.items():
+            task_probs = avg_probs[selected_indices_full]
+            ensemble_preds = np.argmax(task_probs, axis=1)
+            ensemble_meta = last_metas[(ds, mod)].copy()
+            task_probs_processed = global_probs_processed[(ds, mod)][selected_indices_full]
+            entry = build_entry(
+                ensemble_meta, ds, ensemble_preds, task_probs, task_probs_processed,
+                full_record_task, starts_clipped_full, ends_clipped_full
+            )
+            if ds == 'sam40':
+                results_full_sam40.append(entry)
+            elif ds == 'stew':
+                results_full_stew.append(entry)
+            elif ds == 'msd':
+                results_full_msd.append(entry)
+                
+        session_dir = os.path.dirname(eeg_path)
+        norm_path = os.path.normpath(session_dir)
+        drive, tail = os.path.splitdrive(norm_path)
+        has_root = tail.startswith(os.sep)
+        parts = [p for p in tail.split(os.sep) if p]
+        base_results_dir = None
+        for i, part in enumerate(parts):
+            if part.lower() == 'records':
+                parts[i] = 'RESULTS'
+                mapped_tail = os.path.join(*parts) if parts else ''
+                if has_root:
+                    mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
+                base_results_dir = f"{drive}{mapped_tail}" if drive else mapped_tail
+                break
+        if base_results_dir is None:
+            record_name = os.path.basename(session_dir)
+            base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+            
+        task_inference_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
+        full_inference_dir = os.path.join(base_results_dir, "FULL_RECORD", "INFERENCE")
+        
+        save_inference_csv(results_sam40, eeg_path, out_dir=task_inference_dir)
+        save_inference_csv(results_stew,  eeg_path, out_dir=task_inference_dir)
+        save_inference_csv(results_msd,   eeg_path, out_dir=task_inference_dir)
+        
+        save_inference_csv(results_full_sam40, eeg_path, out_dir=full_inference_dir)
+        save_inference_csv(results_full_stew,  eeg_path, out_dir=full_inference_dir)
+        save_inference_csv(results_full_msd,   eeg_path, out_dir=full_inference_dir)
+    else:
+        save_inference_csv(results_sam40, eeg_path)
+        save_inference_csv(results_stew,  eeg_path)
+        save_inference_csv(results_msd,   eeg_path)
     print("\n" + "═" * 70)
 
 if __name__ == '__main__':

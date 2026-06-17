@@ -1,8 +1,18 @@
-from . import *
+"""Base EEG plotting helpers for raw traces, PSD, TFR, bandpowers, and ratios."""
+
+import os
+import shutil
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from .. import CONSTANTS as cst
 from .utils import plot_line, _setup_ax, _variation_unit_label, add_plot_tooltips
 
 
 class BasePlotter:
+    """Create and save low-level diagnostic plots for EEG segments."""
+
     def __init__(self, save_dir=None, reset_dir=False):
         self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'base_plots')
         if reset_dir and os.path.isdir(self.save_dir):
@@ -10,6 +20,7 @@ class BasePlotter:
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_raw(self, raw, task_name):
+        """Save channel-wise raw EEG traces for one task segment."""
         data, times = raw.get_data(picks="eeg", return_times=True)
         ch_names = raw.ch_names
         
@@ -29,6 +40,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_psd(self, raw, task_name):
+        """Save channel-wise Welch PSD plots with configured band highlights."""
         n_fft = min(256, int(raw.n_times))
         spectrum = raw.compute_psd(
             method='welch', fmin=1.0, fmax=45.0,
@@ -72,6 +84,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_tfr(self, raw, task_name):
+        """Save channel-wise Morlet time-frequency representations."""
         import mne
         from mne.time_frequency import tfr_array_morlet
         
@@ -115,6 +128,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_bandpowers(self, results, task_name, bands_filter=None, bl_stats=None):
+        """Plot per-channel bandpower time series when enabled in constants."""
         if not cst.PLOT_BANDPOWERS: return
         print("Plotting Bandpowers...")
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
@@ -138,6 +152,7 @@ class BasePlotter:
         plt.show()
 
     def plot_ratios(self, results, task_name, ratios_filter=None, bl_stats=None):
+        """Plot ratio time series when enabled in constants."""
         if not cst.PLOT_RATIO: return
         print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
@@ -172,6 +187,7 @@ class BasePlotter:
 
     def plot_variations(self, bp_results=None, ratio_results=None,
                         task_name="", bl_stats=None, bands_filter=None, ratios_filter=None):
+        """Plot bandpower and ratio variations when enabled in constants."""
         if not cst.PLOT_VARIATIONS: return
         print("Plotting Variations...")
 
@@ -258,6 +274,7 @@ class BasePlotter:
         plt.show()
 
     def _add_band_annotations(self, ax, times, freqs):
+        """Annotate frequency bands on a time-frequency axis."""
         bands = cst.BANDS_TFR if hasattr(cst, 'BANDS_TFR') else cst.BANDS
         for band_name, (fmin, fmax) in bands.items():
             if band_name in ['beta', 'gamma']:
@@ -270,6 +287,7 @@ class BasePlotter:
                     bbox=dict(boxstyle='round,pad=0.3', facecolor='black', alpha=0.7))
 
     def _format_time_axis(self, ax):
+        """Format seconds as MM:SS on an axis."""
         from matplotlib.ticker import FuncFormatter
         def time_formatter(x, pos):
             mins = int(x // 60)

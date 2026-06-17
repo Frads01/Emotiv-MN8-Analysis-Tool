@@ -1,12 +1,15 @@
-from . import *
-import re
+"""Load plotting inputs from RECORDS and RESULTS folders."""
+
 import os
 import tkinter as tk
 from tkinter import filedialog
+
 import pandas as pd
+
 import modules.CONSTANTS as cst
 
 class DataLoader:
+    """Resolve result folders and load task, metric, and inference CSV files."""
 
     @classmethod
     def load_all(cls):
@@ -28,6 +31,8 @@ class DataLoader:
         print(records_base)
 
         results_base = cls._resolve_results_session_dir(records_base)
+        if results_base and getattr(cst, 'SPLIT_AT_END', False):
+            results_base = os.path.join(results_base, 'TASK_RECORD')
         
         all_tasks_data = {}
         baseline_candidates = []

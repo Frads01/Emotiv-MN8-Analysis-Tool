@@ -1,4 +1,8 @@
-from . import *
+"""Cognitive ratio calculations from pre-computed bandpower values."""
+
+import numpy as np
+
+from .. import CONSTANTS as cst
 from .bandpowers import Bandpower
 
 btr_wt = 1
@@ -8,7 +12,7 @@ class Indexes:
     """
     Calcola indici cognitivi dalla potenza per banda.
 
-    I metodi ricevono `bp_dict` (prodotto da `Bandpower.calculate_task_bp`)
+    I metodi ricevono `bp_dict` (prodotto da `Bandpower.calculate_task_bandpowers`)
     per ottimizzare il calcolo della PSD per ogni epoca.
     """
 
@@ -105,7 +109,7 @@ class Indexes:
 
         Args:
             bp_dict : dict { band_name: { 'T7': float, 'T8': float } }
-                      Prodotto da `Bandpower.calculate_task_bp`.
+                      Prodotto da `Bandpower.calculate_task_bandpowers`.
         """
         mapping = {
             'btr': self.calculate_beta_theta_ratio,

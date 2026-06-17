@@ -1,4 +1,10 @@
-from . import *
+"""Bandpower extraction for fixed EEG epochs."""
+
+import numpy as np
+from mne.time_frequency import psd_array_multitaper, psd_array_welch
+from scipy.integrate import simpson
+
+from .. import CONSTANTS as cst
 
 class Bandpower:
     """
@@ -12,44 +18,46 @@ class Bandpower:
     """
 
     @staticmethod
-    def _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=False, log=False):
+    def _compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=False):
         """
         Calcola la potenza per banda con mne_features per una singola epoca.
 
-        `freq_bands` è configurato come dict { name: (fmin, fmax) }
-        per garantire la compatibilità con mne_features.
+        La PSD viene calcolata con Multitaper o Welch in base a
+        `cst.PSD_ALGORITHM`, poi integrata sulle bande definite in `cst.BANDS`.
 
         Args:
             data_2d  : np.ndarray, shape (n_channels, n_times)
             sfreq    : float, frequenza di campionamento
-            relative : bool, se True restituisce potenza relativa
+            log      : bool, se True restituisce log-potenza
 
         Returns:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
 
-        if cst.EPOCH_SEC < 3.0:
+        if cst.EPOCH_SEC < 3.0 or cst.PSD_ALGORITHM == "multitaper":
             psds, freqs = psd_array_multitaper(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                bandwidth=1,
+                bandwidth=3,
                 adaptive=True,
                 normalization="full",
                 verbose=False,
                 n_jobs=-1
             )
-        else:
+        elif cst.PSD_ALGORITHM == "welch":
             psds, freqs = psd_array_welch(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                n_fft= int(2.0 * sfreq),
-                n_overlap= int(1 * sfreq),
+                n_per_seg=int(2.0 * sfreq),
+                n_fft=int(2.0 * sfreq),
+                n_overlap=int(1.0 * sfreq),
                 verbose=False,
                 n_jobs=-1
             )
+        else:
+            raise ValueError("Invalid PSD algorithm")
 
         band_names = list(cst.BANDS.keys())
-        total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)
 
         result = {}
         for b_name in band_names:
@@ -57,9 +65,7 @@ class Bandpower:
             idx = (freqs >= fmin) & (freqs <= fmax)
             bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² → µV²
 
-            if relative:
-                vals = bp / (total_power * 1e12)
-            elif log:
+            if log:
                 vals = np.log(bp + 1e-30)
             else:
                 vals = bp
@@ -92,12 +98,10 @@ class Bandpower:
         return bp_dict[band_name]['T7'], bp_dict[band_name]['T8']
 
     @staticmethod
-    def calculate_task_bandpowers(data_2d, sfreq,
-                                  get_relative=cst.GET_RELATIVE_POWER,
-                                  get_log=cst.GET_LOG_POWER):
+    def calculate_task_bandpowers(data_2d, sfreq):
         """
-        Calcola la potenza per TUTTE le bande di cst.BANDS in una sola
-        chiamata a mne_features.
+        Calcola la potenza assoluta e la log-potenza per tutte le bande di
+        cst.BANDS. Questo e' il solo percorso usato da `main_clean`.
 
         Args:
             data_2d    : np.ndarray, shape (n_channels, n_times)
@@ -106,10 +110,9 @@ class Bandpower:
                               se False calcola solo assoluta
 
         Returns:
-            dict { 'T7': { band: float }, 'T8': { band: float } }
+            dict { 'T7': { band: float }, 'T8': { band: float }, 'avg': {...} }
             oppure
-            dict { 'T7': { band: float, band+'_rel': float }, 'T8': { band: float, band+'_rel': float } }
-            quando is_relative=True
+            include anche le chiavi `<band>_log`.
         """
         # Calcola sempre la potenza assoluta
         bp_dict_abs = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq)
@@ -120,19 +123,10 @@ class Bandpower:
             'avg': {b: (bp_dict_abs[b]['T7'] + bp_dict_abs[b]['T8'])/2 for b in cst.BANDS}
         }
 
-        if get_log:
-            bp_dict_log = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
-            for b in cst.BANDS:
-                result['T7'][b + '_log'] = bp_dict_log[b]['T7']
-                result['T8'][b + '_log'] = bp_dict_log[b]['T8']
-                result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2
-
-        # Se richiesto, calcola anche la potenza relativa
-        if get_relative:
-            bp_dict_rel = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
-            for b in cst.BANDS:
-                result['T7'][b] = bp_dict_rel[b]['T7']
-                result['T8'][b] = bp_dict_rel[b]['T8']
-                result['avg'][b] = (bp_dict_rel[b]['T7'] + bp_dict_rel[b]['T8']) / 2
+        bp_dict_log = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
+        for b in cst.BANDS:
+            result['T7'][b + '_log'] = bp_dict_log[b]['T7']
+            result['T8'][b + '_log'] = bp_dict_log[b]['T8']
+            result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2
 
         return result

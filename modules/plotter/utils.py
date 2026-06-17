@@ -1,8 +1,9 @@
 import os
-import re
-from scipy.interpolate import make_interp_spline, CubicSpline
+import numpy as np
+import pandas as pd
+from scipy.interpolate import make_interp_spline
 
-from . import *
+from .. import CONSTANTS as cst
 
 def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
     """
@@ -37,6 +38,7 @@ def _annotate_stat(ax, stars, cohens_d, n_eff, label, y_frac=0.97):
 
 
 def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
+    """Apply common labels, grid, legend, and optional axis margins."""
     ax.set_title(title)
     ax.set_ylabel(ylabel)
     ax.set_xlabel(xlabel)
@@ -57,6 +59,7 @@ def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
 
 
 def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
+    """Plot a line, optionally using quadratic spline interpolation."""
     if interp and len(x) > 3:
         try:
             spline = make_interp_spline(x, y, k=2)
@@ -157,6 +160,7 @@ def clip_data_series(series_data, target_type):
     return series_data
 
 def compute_thresholds_for_series(all_tasks_data, metric_key, col_name):
+    """Compute semantic low/normal/moderate/high thresholds for a metric column."""
     values = []
     target_type = 'ratio' if col_name.startswith('ratio') else ('band' if col_name.startswith('band') else 'pm')
 
