@@ -53,7 +53,7 @@ EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 BASELINE_START_OFFSET = 45  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
-BASELINE_TYPE = "closed"   # Tipo baseline: "closed" o "open"
+BASELINE_TYPE = "closed"   # Legacy: la baseline valida è sempre closed
 
 
 # =============================================================================
@@ -150,8 +150,28 @@ FILTER_COEFFS = {
 # Interpolazione epoche mancanti
 INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
 
-# Esegui lo split a fine pipeline invece che all'inizio
-SPLIT_AT_END = True
+# Calcola sempre FULL_RECORD e TASK_RECORD come due pipeline esplicite.
+SEPARATE_RECORD_PIPELINES = True
+
+# Profili di calcolo per le due viste principali.
+FULL_RECORD_SETTINGS = {
+    "EPOCH_SEC": 4.0,
+    "STEP_SEC": 4.0,
+    "DO_REJECT": False,
+    "INTERPOLATE_MISSING_EPOCHS": True,
+    "SMOOTH_DATA": False,
+}
+
+TASK_RECORD_SETTINGS = {
+    "EPOCH_SEC": 4.0,
+    "STEP_SEC": 1.0,
+    "DO_REJECT": True,
+    "INTERPOLATE_MISSING_EPOCHS": False,
+    "SMOOTH_DATA": True,
+    "SMOOTH_TYPE": "filter",
+    "FILTER_WINLEN_SEC": 10,
+    "FILTER_TYPE": "median",
+}
 
 USE_BAND_AVG = False
 """
@@ -210,10 +230,9 @@ INCLUDE_BASELINE = True
 
 # ---------------------------------------------------------------
 
-# Clipping delle variazioni a 0.0 (baseline level)
-# Override dinamico nel plotter.
-CLIP_DATA     = True
-CLIP_TARGETS  = ["ratio"]  # Quali tipi di dato clippare a 0.0: ratio, band, pm
+# Clipping a 0.0 delle sole serie mostrate dal Metrics Plotter.
+# Si applica in modo uniforme sia alle bande sia ai rapporti.
+CLIP_PLOTTED_DATA = False
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
 WINSORIZE       = True
@@ -253,12 +272,11 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 # Opzioni grafici generali
 INTERPOLATE_GRAPHS = True
 
-# Modalità rappresentazione asse Y:
+# Modalità comune di rappresentazione dell'asse Y per bande e rapporti:
 #   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
 #   "continue":  Scala lineare standard (continua)
 #   "discrete":  Grafico a gradini basato sui livelli discreti
-Y_PLOT_RANGE_RATIOS = "threshold"
-Y_PLOT_RANGE_BANDS = "continue"
+Y_PLOT_RANGE = "threshold"
 
 # Plot dati grezzi e PSD
 PLOT_RAW = False
@@ -272,8 +290,7 @@ PLOT_VARIATIONS = False
 # Plot analisi statistiche
 PLOT_CORRELATION = False
 
-# Abilita/disabilita tooltips interattivi nei grafici
-PLOT_TOOLTIPS = True
-
-# Mostra/nascondi il grafico di validazione (Emotiv PM & Rete Neurale) in Metrics Plotter
+# Compatibilita: il Metrics Plotter non costruisce piu tooltip o pannelli di
+# validazione, indipendentemente da questi valori.
+PLOT_TOOLTIPS = False
 PLOT_VALIDATION = False

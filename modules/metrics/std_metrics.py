@@ -152,7 +152,7 @@ class StdMetrics:
     ### Helper Methods ###
 
     @staticmethod
-    def _smooth_data(data_series, window_size=cst.FILTER_WINLEN_EPOCH, smooth_mode=cst.FILTER_TYPE):
+    def _smooth_data(data_series, window_size=None, smooth_mode=None):
         """
         Applica smoothing su Pandas Series, gestendo i NaN tramite interpolazione
         temporanea prima dell'applicazione dei filtri o dell'SSA.
@@ -165,6 +165,11 @@ class StdMetrics:
         Returns:
             pd.Series: Serie temporale filtrata.
         """
+        if window_size is None:
+            window_size = getattr(cst, "FILTER_WINLEN_EPOCH", 1)
+        if smooth_mode is None:
+            smooth_mode = getattr(cst, "FILTER_TYPE", "median")
+
         smooth_type = getattr(cst, "SMOOTH_TYPE", "filter").lower()
 
         smoothed = None
@@ -215,8 +220,10 @@ class StdMetrics:
                 print(f"[Smoothing SSA Error] {e}")
                 smoothed = data_series.copy()
         else:
-            if smooth_mode == "median" or smooth_mode == "savgol":
-                # SG e median richiedono finestra dispari
+            if smooth_mode == "savgol":
+                # Savitzky-Golay richiede una finestra dispari.
+                # Il filtro mediano di scipy.ndimage accetta anche finestre pari:
+                # lo lasciamo invariato per rispettare la durata richiesta in secondi.
                 if window_size % 2 == 0:
                     window_size += 1
 

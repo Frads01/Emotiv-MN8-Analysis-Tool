@@ -5,7 +5,6 @@ import tkinter as tk
 from tkinter import filedialog
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
-import mplcursors
 import numpy as np
 import pandas as pd
 from matplotlib import ticker

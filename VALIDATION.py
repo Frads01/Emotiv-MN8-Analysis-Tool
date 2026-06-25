@@ -107,7 +107,7 @@ RATIO_METRIC_CFG = {
 }
 
 TASK_SHORT_LABELS = {
-    'baseline_open':   'BL Open',
+    'baseline':        'BL Closed',
     'baseline_closed': 'BL Closed',
     'stroop':          'Stroop',
     'sart':            'SART',
@@ -133,22 +133,16 @@ def _get_dynamic_tasks(search_root):
     """
     Rileva le baseline processate nella cartella dei risultati.
     - 0 baseline: lancia ValueError
-    - 1 baseline: seleziona quella disponibile
-    - 2+ baseline: seleziona in base a cst.BASELINE_TYPE
+    - baseline closed: seleziona baseline/baseline_closed
     Ritorna la lista dei task ordinata per i plot.
     """
-    candidate_bls = ['baseline_open', 'baseline_closed', 'baseline']
+    candidate_bls = ['baseline', 'baseline_closed']
     found_bls = [bl for bl in candidate_bls if _find(search_root, f'{bl}_bp.csv')]
-    num_baselines = len(found_bls)
 
-    if num_baselines == 0:
+    if not found_bls:
         raise ValueError("Nessuna baseline trovata nei risultati.")
-    elif num_baselines == 1:
-        selected_bl = found_bls[0]
-    else:
-        target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed').lower()}"
-        selected_bl = target if target in found_bls else found_bls[0]
 
+    selected_bl = found_bls[0]
     return [selected_bl, 'arithmetic', 'sart', 'stroop']
 
 
@@ -158,13 +152,14 @@ def _find(folder, filename):
 
 
 def _find_analysis_res(base_dir, task, subfolder, filename):
-    parent = os.path.join('TASK_RECORD', 'ANALYSIS_RES') if getattr(cst, 'SPLIT_AT_END', False) else 'ANALYSIS_RES'
+    parent = 'FULL_RECORD'
+    full_filename = filename.replace(f"_{task}_", "_full_record_")
     if 'RECORDS' in base_dir:
         results_dir = base_dir.replace('RECORDS', 'RESULTS', 1)
-        path_res = os.path.join(results_dir, parent, task, subfolder, filename)
+        path_res = os.path.join(results_dir, parent, subfolder, full_filename)
         if os.path.isfile(path_res):
             return path_res
-    path = os.path.join(base_dir, parent, task, subfolder, filename)
+    path = os.path.join(base_dir, parent, subfolder, full_filename)
     return path if os.path.isfile(path) else None
 
 
@@ -192,24 +187,14 @@ def _resolve_results_root_dir(base_dir):
 
 def _find_inference_csv(base_dir, dataset_key, task):
     results_dir = _resolve_results_root_dir(base_dir)
-    parent = os.path.join('TASK_RECORD', 'INFERENCE') if getattr(cst, 'SPLIT_AT_END', False) else 'INFERENCE'
+    parent = os.path.join('FULL_RECORD', 'INFERENCE')
     inf_dir = os.path.join(results_dir, parent)
     if not os.path.isdir(inf_dir):
         return None
-    task_token = _normalize_token(task)
-    if task == "full_record":
-        subject_token = "full_record"
-        components = os.path.normpath(base_dir).split(os.sep)
-        for comp in reversed(components):
-            if comp.startswith("Sub"):
-                subject_token = comp.split('_')[0].lower()
-                break
-        task_token = subject_token
     ds_token   = _normalize_token(dataset_key)
     matches = [
         fp for glob_file in [glob.glob(os.path.join(inf_dir, '*.csv'))] for fp in glob_file
         if ds_token in [t for t in re.split(r'[^a-z0-9]+', os.path.splitext(os.path.basename(fp))[0].lower()) if t]
-        and task_token in [t for t in re.split(r'[^a-z0-9]+', os.path.splitext(os.path.basename(fp))[0].lower()) if t]
     ]
     return max(matches, key=os.path.getmtime) if matches else None
 
@@ -218,50 +203,32 @@ def _find_task_norm_files(base_dir, task):
     results_dir = _resolve_results_root_dir(base_dir)
     if not results_dir:
         return []
-    parent = os.path.join('TASK_RECORD', 'ANALYSIS_RES') if getattr(cst, 'SPLIT_AT_END', False) else 'ANALYSIS_RES'
-    pattern = os.path.join(results_dir, parent, task, '**', '*_norm.csv')
+    parent = 'FULL_RECORD'
+    pattern = os.path.join(results_dir, parent, '**', '*_norm.csv')
     matches = [p for p in glob.glob(pattern, recursive=True)
                if not p.lower().endswith('_norm_global.csv')]
-    if not matches:
-        pattern = os.path.join(results_dir, '**', '*_norm.csv')
-        matches = [p for p in glob.glob(pattern, recursive=True)
-                   if task in os.path.normpath(p).split(os.sep)
-                   and not p.lower().endswith('_norm_global.csv')]
     return sorted(matches)
 
 
 def _collect_task_plot_payloads(base_dir):
     results_session = _resolve_results_root_dir(base_dir)
-    parent = os.path.join('TASK_RECORD', 'INFERENCE') if getattr(cst, 'SPLIT_AT_END', False) else 'INFERENCE'
+    parent = os.path.join('FULL_RECORD', 'INFERENCE')
     inf_dir = os.path.join(results_session, parent) if results_session else None
     task_payloads = []
 
-    try:
-        tasks_ordered = _get_dynamic_tasks(results_session) if results_session else ALL_TASKS_ORDERED
-    except ValueError:
-        tasks_ordered = ALL_TASKS_ORDERED
+    tasks_ordered = ALL_TASKS_ORDERED
 
     for task in tasks_ordered:
-        # (mantieni invariato il resto del corpo del ciclo)
         eeg_files = _find_task_norm_files(results_session, task)
         if not eeg_files:
             print(f"  [SKIP] {task}: nessun file _norm trovato")
             continue
         network_paths = {}
         if inf_dir and os.path.isdir(inf_dir):
-            task_token = _normalize_token(task)
-            if task == "full_record":
-                subject_token = "full_record"
-                components = os.path.normpath(base_dir).split(os.sep)
-                for comp in reversed(components):
-                    if comp.startswith("Sub"):
-                        subject_token = comp.split('_')[0].lower()
-                        break
-                task_token = subject_token
             for ds in ('sam40', 'stew', 'msd'):
                 candidates = [
                     fp for fp in glob.glob(os.path.join(inf_dir, "*.csv"))
-                    if ds in os.path.basename(fp).lower() and task_token in os.path.basename(fp).lower()
+                    if ds in os.path.basename(fp).lower()
                 ]
                 if candidates:
                     network_paths[ds] = max(candidates, key=os.path.getmtime)
@@ -1245,25 +1212,8 @@ def run_coherence_evaluation():
                 'inference_dir': full_record_dir / "INFERENCE"
             })]
         else:
-            print("  Cartella FULL_RECORD non trovata. Esecuzione fallback sui singoli task.")
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-                inference_dir = rec_path / "TASK_RECORD" / "INFERENCE"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-                inference_dir = rec_path / "INFERENCE"
-            
-            if not analysis_res_dir.exists():
-                print(f" Cartella {analysis_res_dir.name} non trovata per {rec}. Salto.")
-                continue
-                
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                task_cfg['inference_dir'] = inference_dir
-                tasks_to_process.append((task, task_cfg))
+            print("  Cartella FULL_RECORD non trovata. Salto: validation usa solo FULL_RECORD.")
+            continue
                 
         for task, task_info in tasks_to_process:
             print(f"  Elaborazione Task: {task.upper()}...")
@@ -1623,23 +1573,7 @@ def run_durbin_watson_test():
                 'inference_dir': full_record_dir / "INFERENCE"
             })]
         else:
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-                inference_dir = rec_path / "TASK_RECORD" / "INFERENCE"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-                inference_dir = rec_path / "INFERENCE"
-
-            if not analysis_res_dir.exists():
-                continue
-
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                task_cfg['inference_dir'] = inference_dir
-                tasks_to_process.append((task, task_cfg))
+            continue
 
         for task, task_info in tasks_to_process:
             task_path = task_info['analysis_res_dir']
@@ -1741,20 +1675,7 @@ def run_acf_pacf_plots():
                 'analysis_res_dir': full_record_dir
             })]
         else:
-            if getattr(cst, 'SPLIT_AT_END', False):
-                analysis_res_dir = rec_path / "TASK_RECORD" / "ANALYSIS_RES"
-            else:
-                analysis_res_dir = rec_path / "ANALYSIS_RES"
-            
-            if not analysis_res_dir.exists():
-                continue
-                
-            available_tasks = [t for t in TASK_MAPPING.keys() if (analysis_res_dir / t).is_dir()]
-            tasks_to_process = []
-            for task in available_tasks:
-                task_cfg = TASK_MAPPING[task].copy()
-                task_cfg['analysis_res_dir'] = analysis_res_dir / task
-                tasks_to_process.append((task, task_cfg))
+            continue
                 
         for task, task_info in tasks_to_process:
             task_path = task_info['analysis_res_dir']
@@ -2132,6 +2053,12 @@ class InteractiveCurveComparisonApp:
             if eeg_files:
                 try:
                     df = pd.read_csv(eeg_files[0])
+                    task_bounds = None
+                    if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds'):
+                        task_bounds = self.plotter._get_task_marker_bounds(task)
+                    if task_bounds and 'start_timestamp' in df.columns:
+                        ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
+                        df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
                     if 'start_timestamp_rel' in df.columns:
                         mn = df['start_timestamp_rel'].min()
                         mx = df['start_timestamp_rel'].max()
@@ -2375,7 +2302,8 @@ class InteractiveCurveComparisonApp:
                     ssa_components=ssa_comps,
                     show_baseline=show_bl,
                     trend_pm=trend_pm_val,
-                    prob_class_1=prob_class_1_val
+                    prob_class_1=prob_class_1_val,
+                    task_name=task
                 )
             except Exception as e:
                 print(f"[UI] Errore nel plot: {e}")
@@ -2389,12 +2317,16 @@ class InteractiveCurveComparisonApp:
         
         trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
         trend_pm_val = self.trend_pm_vars[task].get() if task in self.trend_pm_vars else False
+        task_bounds = self.plotter._get_task_marker_bounds(task)
         
         # Calculate t_global_start
         t_global_start = None
         for fpath in eeg_files:
             try:
                 df = pd.read_csv(fpath)
+                if task_bounds is not None and 'start_timestamp' in df.columns:
+                    ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
+                    df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
                 if not df.empty and 'start_timestamp' in df.columns and 'start_timestamp_rel' in df.columns:
                     t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
                     break
@@ -2407,6 +2339,9 @@ class InteractiveCurveComparisonApp:
                 mk = _curve_metric_from_filename(fpath)
                 if not mk: continue
                 df = pd.read_csv(fpath)
+                if task_bounds is not None and 'start_timestamp' in df.columns:
+                    ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
+                    df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
                 if df.empty or 'start_timestamp' not in df.columns: continue
                 
                 sel = selection.get(mk, {})
@@ -2526,6 +2461,9 @@ class InteractiveCurveComparisonApp:
                         if isinstance(net_sel, list) and ds not in net_sel:
                             continue
                         df_net = pd.read_csv(network_paths[ds])
+                        if task_bounds is not None and 'timestamp' in df_net.columns:
+                            ts_abs = pd.to_numeric(df_net['timestamp'], errors='coerce')
+                            df_net = df_net[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
                         target_col_name = 'PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else ('PROB_CLASS_1' if prob_class_1_val else 'PREDICTION')
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1_val:

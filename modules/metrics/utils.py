@@ -380,7 +380,7 @@ def global_winsorization(
         return name == "baseline" or name.startswith("baseline_")
 
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
-    chosen_baseline = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed')}"
+    chosen_baseline = "baseline_closed"
 
     # 1. Raccolta dati nel pool globale
     for task_name, t_metrics in all_task_metrics.items():
@@ -607,7 +607,7 @@ def global_normalization(
     # 1) Pool globale
     global_vals = defaultdict(list)
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
-    chosen_baseline = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'closed')}"
+    chosen_baseline = "baseline_closed"
 
     for task_name, t_metrics in all_task_metrics.items():
         if _is_baseline_name(task_name):

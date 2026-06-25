@@ -1,90 +1,72 @@
-from . import *
-import re
 import os
+import re
 import tkinter as tk
+from pathlib import Path
 from tkinter import filedialog
+
+import numpy as np
 import pandas as pd
-import modules.CONSTANTS as cst
+
 
 class DataLoader:
+    """Carica le metriche selezionate esclusivamente dalla TASK_RECORD."""
+
+    COMPONENTS = ("T7", "T8", "avg")
+    METRIC_DIR_RE = re.compile(r"^\d+_")
 
     @classmethod
     def load_all(cls):
-        """
-        Carica i dati per tutti i task disponibili (arithmetic, stroop, sart).
-        Restituisce un dizionario task_name -> task_data.
-        """
         root = tk.Tk()
         root.withdraw()
-        root.call('wm', 'attributes', '.', '-topmost', True)
+        root.call("wm", "attributes", ".", "-topmost", True)
+        try:
+            print("Select Subject Folder in RECORDS: ", end="")
+            records_base = filedialog.askdirectory(
+                title="Select Subject Folder (RECORDS)",
+                initialdir=os.path.join(os.getcwd(), "RECORDS"),
+            )
+        finally:
+            root.destroy()
 
-        print("Select Subject Folder in RECORDS: ", end="")
-        records_base = filedialog.askdirectory(
-            title="Select Subject Folder (RECORDS)",
-            initialdir=os.path.join(os.getcwd(), 'RECORDS')
-        )
         if not records_base:
             raise ValueError("Subject folder is required")
         print(records_base)
 
         results_base = cls._resolve_results_session_dir(records_base)
-        
+        task_record_root = os.path.join(results_base, "TASK_RECORD", "ANALYSIS_RES")
+        if not os.path.isdir(task_record_root):
+            raise ValueError(f"TASK_RECORD not found: {task_record_root}")
+
+        selected_metrics = cls._load_selected_metrics(results_base)
+        tasks = cls._discover_tasks(task_record_root)
         all_tasks_data = {}
-        baseline_candidates = []
-        analysis_root = os.path.join(results_base, 'ANALYSIS_RES') if results_base else None
-        if analysis_root and os.path.isdir(analysis_root):
-            for name in ('baseline_open', 'baseline_closed', 'baseline'):
-                if os.path.isdir(os.path.join(analysis_root, name)):
-                    baseline_candidates.append(name)
 
-        selected_baseline = None
-        if len(baseline_candidates) == 1:
-            selected_baseline = baseline_candidates[0]
-        elif len(baseline_candidates) > 1:
-            target = f"baseline_{getattr(cst, 'BASELINE_TYPE', 'open').lower()}"
-            selected_baseline = target if target in baseline_candidates else baseline_candidates[0]
+        for task_name in tasks:
+            task_dir = os.path.join(task_record_root, task_name)
+            metric_data = cls._load_task_metrics(task_dir, selected_metrics)
+            if not metric_data:
+                continue
 
-        task_list = [t for t in [selected_baseline, 'arithmetic', 'stroop', 'sart'] if t]
-        metric_key_map = {'arithmetic': 'load', 'stroop': 'stress', 'sart': 'att'}
-        
-        for task_name in task_list:
-            metric_key = metric_key_map.get(task_name)
-            
-            # Caricamento Task Results (RECORDS)
-            df_test_res = cls._load_task_results(records_base, task_name)
-
-            # Caricamento Metriche Algo (RESULTS)
-            metrics_map = cls._find_algo_metrics(results_base, task_name, metric_key)
-            
-            # Caricamento Inferenza (RESULTS)
-            df_net_mwl, df_net_str = cls._find_inference_files(results_base, task_name=task_name)
-
-            if metrics_map:
-                all_tasks_data[task_name] = {
-                    'metrics_map': metrics_map,
-                    'df_test_res': df_test_res,
-                    'df_net_mwl': df_net_mwl,
-                    'df_net_str': df_net_str,
-                    'records_base': records_base,
-                    'base_dir': records_base # Per compatibilità
-                }
+            all_tasks_data[task_name] = {
+                "metrics": metric_data,
+                "df_test_res": cls._load_task_results(records_base, task_name),
+                "start_timestamp": cls._task_start_timestamp(metric_data),
+            }
 
         if not all_tasks_data:
-            raise ValueError("No data found for any task.")
+            raise ValueError("No selected metric data found in TASK_RECORD.")
 
-        return all_tasks_data, records_base
-
-    @staticmethod
-    def _load_task_results(records_base, task_name):
-        result_path = os.path.join(records_base, f"{task_name}_results.csv")
-        df_test_res = None
-        if os.path.isfile(result_path):
-            try:
-                df_test_res = pd.read_csv(result_path)
-                print(f"Task results loaded: {task_name}_results.csv")
-            except Exception as e:
-                print(f"Could not load task results for {task_name}: {e}")
-        return df_test_res
+        ordered = dict(
+            sorted(
+                all_tasks_data.items(),
+                key=lambda item: (
+                    not cls._is_baseline(item[0]),
+                    item[1]["start_timestamp"],
+                    item[0].lower(),
+                ),
+            )
+        )
+        return ordered, records_base, selected_metrics
 
     @staticmethod
     def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
@@ -95,54 +77,116 @@ class DataLoader:
         has_root = tail.startswith(os.sep)
         parts = [p for p in tail.split(os.sep) if p]
         for i, part in enumerate(parts):
-            if part.lower() == 'records':
-                parts[i] = 'results'
-                mapped_tail = os.path.join(*parts) if parts else ''
+            if part.lower() == "records":
+                parts[i] = "RESULTS"
+                mapped_tail = os.path.join(*parts) if parts else ""
                 if has_root:
-                    mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
+                    mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
                 return f"{drive}{mapped_tail}" if drive else mapped_tail
         return records_session_dir
 
     @classmethod
-    def _find_inference_files(cls, results_dir: str | None, task_name: str | None = None):
-        df_net_mwl, df_net_str = None, None
-        inference_dir = os.path.join(results_dir, 'INFERENCE') if results_dir else None
-        if not inference_dir or not os.path.isdir(inference_dir):
-            return df_net_mwl, df_net_str
+    def _load_selected_metrics(cls, results_session_dir: str) -> list[str]:
+        results_root = Path(results_session_dir).parent
+        selection_csv = results_root / "coherence_global_best_metric_by_target.csv"
+        if not selection_csv.is_file():
+            raise ValueError(f"Global metric selection not found: {selection_csv}")
 
-        task_token = task_name.lower()
-        for dirpath, _, filenames in os.walk(inference_dir):
-            for fname in filenames:
-                lower = fname.lower()
-                if not lower.endswith('.csv') or task_token not in lower:
-                    continue
-                full_path = os.path.join(dirpath, fname)
-                if 'stew' in lower:
-                    df_net_mwl = pd.read_csv(full_path)
-                    print(f"STEW inference loaded: {fname}")
-                elif 'sam40' in lower:
-                    df_net_str = pd.read_csv(full_path)
-                    print(f"SAM40 inference loaded: {fname}")
-        return df_net_mwl, df_net_str
+        df = pd.read_csv(selection_csv)
+        if "EEG_Metric" not in df.columns:
+            raise ValueError(f"Missing EEG_Metric column in {selection_csv}")
+
+        selected = []
+        seen = set()
+        for raw_metric in df["EEG_Metric"].dropna().astype(str):
+            parts = raw_metric.strip().split(".")
+            if len(parts) < 2 or parts[0].lower() not in {"band", "ratio"}:
+                continue
+            metric = f"{parts[0].lower()}.{parts[1]}"
+            key = metric.lower()
+            if key not in seen:
+                seen.add(key)
+                selected.append(metric)
+
+        if not selected:
+            raise ValueError(f"No band/ratio metrics found in {selection_csv}")
+        print(f"Selected EEG metrics: {', '.join(selected)}")
+        return selected
 
     @classmethod
-    def _find_algo_metrics(cls, base_dir: str, task_name: str, requested_metric_key: str = None):
-        """
-        Carica TUTTE le metriche cognitive disponibili per il task selezionato.
-        """
-        metrics_map = {}
-        task_path = os.path.join(base_dir, 'ANALYSIS_RES', task_name)
-        if not os.path.isdir(task_path):
-            return metrics_map
+    def _discover_tasks(cls, task_record_root: str) -> list[str]:
+        return [
+            entry.name
+            for entry in Path(task_record_root).iterdir()
+            if entry.is_dir()
+        ]
 
-        for m_key, mcfg in cst.METRICS_CONFIG.items():
-            idx, fname = mcfg['idx'], mcfg['fname']
-            fpath = os.path.join(task_path, f'{idx}_{fname}', f'{idx}_{task_name}_{fname}.csv')
-            if os.path.isfile(fpath):
-                try:
-                    metrics_map[m_key] = pd.read_csv(fpath)
-                    print(f"Algo metric loaded: {os.path.basename(fpath)}")
-                except Exception as e:
-                    print(f"Error loading {fpath}: {e}")
-        
-        return metrics_map
+    @classmethod
+    def _load_task_metrics(cls, task_dir: str, selected_metrics: list[str]) -> dict:
+        candidates = []
+        for metric_dir in sorted(Path(task_dir).iterdir()):
+            if not metric_dir.is_dir() or not cls.METRIC_DIR_RE.match(metric_dir.name):
+                continue
+            candidates.extend(
+                p for p in sorted(metric_dir.glob("*.csv"))
+                if not p.stem.lower().endswith("_norm")
+                and "stats" not in p.stem.lower()
+            )
+
+        loaded_frames = []
+        for path in candidates:
+            try:
+                loaded_frames.append((path, pd.read_csv(path)))
+            except Exception as exc:
+                print(f"Could not load {path}: {exc}")
+
+        metric_data = {}
+        for metric in selected_metrics:
+            for path, frame in loaded_frames:
+                columns = cls._component_columns(frame, metric)
+                if columns:
+                    metric_data[metric] = {
+                        "df": frame,
+                        "columns": columns,
+                        "source": str(path),
+                    }
+                    break
+        return metric_data
+
+    @classmethod
+    def _component_columns(cls, frame: pd.DataFrame, metric: str) -> dict:
+        lookup = {str(col).lower(): col for col in frame.columns}
+        columns = {}
+        for component in cls.COMPONENTS:
+            wanted = f"{metric}.{component}".lower()
+            if wanted in lookup:
+                columns[component] = lookup[wanted]
+        return columns
+
+    @staticmethod
+    def _load_task_results(records_base: str, task_name: str):
+        result_path = os.path.join(records_base, f"{task_name}_results.csv")
+        if not os.path.isfile(result_path):
+            return None
+        try:
+            df = pd.read_csv(result_path)
+            print(f"Task results loaded: {task_name}_results.csv")
+            return df
+        except Exception as exc:
+            print(f"Could not load task results for {task_name}: {exc}")
+            return None
+
+    @staticmethod
+    def _task_start_timestamp(metric_data: dict) -> float:
+        starts = []
+        for payload in metric_data.values():
+            df = payload["df"]
+            if "start_timestamp" in df.columns:
+                values = pd.to_numeric(df["start_timestamp"], errors="coerce")
+                if values.notna().any():
+                    starts.append(float(values.min()))
+        return min(starts) if starts else np.inf
+
+    @staticmethod
+    def _is_baseline(task_name: str) -> bool:
+        return task_name.lower() == "baseline" or task_name.lower().startswith("baseline_")

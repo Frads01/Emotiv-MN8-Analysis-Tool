@@ -9,7 +9,8 @@ Flusso operativo:
 3) concatena i task, applica solo filtro (bandpass + notch),
    poi risplitta nei singoli task preprocessati;
 4) esegue inferenza per task con checkpoint PyTorch (.pt);
-5) salva i risultati per task in RESULTS/<registrazione>/INFERENCE.
+5) salva l'inferenza globale in RESULTS/<registrazione>/FULL_RECORD/INFERENCE
+   e le inferenze task in RESULTS/<registrazione>/TASK_RECORD/INFERENCE.
 
 I parametri (dataset, modello) vengono dedotti:
   - prima dal nome del file checkpoint;
@@ -734,7 +735,9 @@ def ask_checkpoint_dir() -> str:
 
 def save_inference_csv(results, eeg_path):
     """
-    Salva un CSV in RESULTS/<registrazione>/INFERENCE.
+    Salva i CSV di inferenza sotto RESULTS/<registrazione>:
+      - FULL_RECORD/INFERENCE per l'inferenza globale;
+      - TASK_RECORD/INFERENCE per le inferenze dei singoli task.
     Include le inferenze binarie classiche e le nuove probabilità continue
     dedotte via Softmax per la validazione incrociata.
     """
@@ -761,8 +764,6 @@ def save_inference_csv(results, eeg_path):
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
-    split_at_end = getattr(cst, 'SPLIT_AT_END', False)
-
     for entry in results:
         dataset = entry['dataset']
         model   = entry['model_name']
@@ -778,13 +779,10 @@ def save_inference_csv(results, eeg_path):
         except (ValueError, TypeError):
             pass
 
-        if split_at_end:
-            if is_global:
-                out_dir = os.path.join(base_results_dir, "FULL_RECORD", "INFERENCE")
-            else:
-                out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
+        if is_global:
+            out_dir = os.path.join(base_results_dir, "FULL_RECORD", "INFERENCE")
         else:
-            out_dir = os.path.join(base_results_dir, "INFERENCE")
+            out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
 
         os.makedirs(out_dir, exist_ok=True)
         filename = f"inference_results_{dataset}_{model}_{task_label}.csv"

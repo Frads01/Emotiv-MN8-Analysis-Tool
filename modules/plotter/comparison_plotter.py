@@ -2,6 +2,7 @@ from . import *
 from .utils import *
 import shutil
 import re
+import glob
 
 from .utils import _extend_step
 
@@ -20,9 +21,7 @@ class ComparisonPlotter:
             self.plots_root = os.path.dirname(save_dir)
         elif base_dir:
             results_base = self._resolve_results_session_dir(base_dir) or base_dir
-            if results_base and getattr(cst, 'SPLIT_AT_END', False):
-                results_base = os.path.join(results_base, 'TASK_RECORD')
-            self.plots_root = os.path.join(results_base, 'PLOTS')
+            self.plots_root = os.path.join(results_base, 'FULL_RECORD', 'PLOTS')
             self.save_dir = os.path.join(self.plots_root, 'comparison')
         else:
             self.plots_root = 'PLOTS'
@@ -181,6 +180,7 @@ class ComparisonPlotter:
         results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
         baseline_ref_path = os.path.join(
             results_base,
+            'FULL_RECORD',
             'baseline_reference',
             'baseline_reference_norm.csv'
         )
@@ -252,6 +252,75 @@ class ComparisonPlotter:
 
         self._task_result_cache[task_norm] = df
         return df
+
+    def _get_task_marker_bounds(self, task_name: str | None):
+        """Ritorna (timestamp_start, timestamp_end) del task dai marker della registrazione."""
+        task_norm = self._normalize_task_name(task_name)
+        if not task_norm or not self.base_dir:
+            return None
+
+        records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
+        marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
+        if not marker_files:
+            marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
+        if not marker_files:
+            return None
+
+        try:
+            df_marker = pd.read_csv(marker_files[0])
+        except Exception:
+            return None
+
+        target_baseline = "baseline_closed"
+
+        def _bounds_from_marker_row(idx, row, marker_norm):
+            baseline_start_offset = 0.0
+            baseline_end_offset = 0.0
+            if (idx == 0 or idx == 1) and "baseline" in marker_norm:
+                baseline_start_offset = getattr(cst, "BASELINE_START_OFFSET", 0.0)
+                baseline_end_offset = getattr(cst, "BASELINE_END_OFFSET", 0.0)
+
+            timestamp = pd.to_numeric(row.get('timestamp'), errors='coerce')
+            duration = pd.to_numeric(row.get('duration'), errors='coerce')
+            if not np.isfinite(timestamp) or not np.isfinite(duration):
+                return None
+
+            start_ts = float(timestamp) + float(baseline_start_offset)
+            end_ts = start_ts + max(0.0, float(duration) - float(baseline_start_offset + baseline_end_offset))
+            return start_ts, end_ts
+
+        marker_rows = []
+        for idx, row in df_marker.iterrows():
+            marker_type = str(row.get('type', '')).lower().replace('-', '_')
+            marker_norm = self._normalize_task_name(marker_type)
+            marker_rows.append((idx, row, marker_norm))
+
+        if task_norm == 'baseline':
+            fallback_baseline = None
+            for idx, row, marker_norm in marker_rows:
+                if 'baseline' not in marker_norm:
+                    continue
+                if fallback_baseline is None:
+                    fallback_baseline = (idx, row, marker_norm)
+                if target_baseline in marker_norm:
+                    return _bounds_from_marker_row(idx, row, marker_norm)
+
+            if fallback_baseline is not None:
+                return _bounds_from_marker_row(*fallback_baseline)
+            return None
+
+        for idx, row, marker_norm in marker_rows:
+            if task_norm.startswith('baseline'):
+                is_match = task_norm in marker_norm or target_baseline in marker_norm
+            else:
+                is_match = task_norm in marker_norm or marker_norm in task_norm
+
+            if not is_match:
+                continue
+
+            return _bounds_from_marker_row(idx, row, marker_norm)
+
+        return None
 
     @staticmethod
     def _plot_task_results_errors(ax, df, t_global_start):
@@ -356,7 +425,7 @@ class ComparisonPlotter:
                 return y
         return y
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False):
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False, task_name=None):
         """
         Mostra un unico plot con le sole curve selezionate dall'utente.
         Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
@@ -369,7 +438,8 @@ class ComparisonPlotter:
         eeg_dfs = {}
         t0, t1 = None, None
         t_global_start = None
-        task_name = "Task"
+        task_name = task_name or "Task"
+        task_bounds = self._get_task_marker_bounds(task_name)
 
         # Caricamento EEG (algo_df)
         for fpath in eeg_norm_global_files:
@@ -381,6 +451,12 @@ class ComparisonPlotter:
 
             if df.empty or 'start_timestamp' not in df.columns:
                 continue
+
+            if task_bounds is not None:
+                ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
+                df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                if df.empty:
+                    continue
 
             # Identificazione Task
             if task_name == "Task":
@@ -635,9 +711,8 @@ class ComparisonPlotter:
                             if net_x is not None:
                                 xv = net_x.to_numpy(dtype=float)
                                 pred_vals = pd.to_numeric(df_net[pred_col], errors='coerce').to_numpy()
-                                if "baseline" in task_name.lower():
-                                    range_mask = (xv >= t0) & (xv <= t1)
-                                    xv, pred_vals = xv[range_mask], pred_vals[range_mask]
+                                range_mask = (xv >= t0) & (xv <= t1)
+                                xv, pred_vals = xv[range_mask], pred_vals[range_mask]
 
                                 xv_list = []
                                 yv_list = []
