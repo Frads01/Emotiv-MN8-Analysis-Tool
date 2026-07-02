@@ -44,7 +44,7 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = False
-REJECT_VOLT_V = 250e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+REJECT_VOLT_V = 200e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 # =============================================================================
@@ -160,17 +160,25 @@ FULL_RECORD_SETTINGS = {
     "DO_REJECT": False,
     "INTERPOLATE_MISSING_EPOCHS": True,
     "SMOOTH_DATA": False,
+    "USE_LOG_FOR_VARIATION": True,
+    "USE_STD_FOR_VARIATION": False,
+    "WINSORIZE": False,
+    "WINSOR_ON_BANDS": False,
 }
 
 TASK_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
     "STEP_SEC": 1.0,
-    "DO_REJECT": True,
+    "DO_REJECT": False,
     "INTERPOLATE_MISSING_EPOCHS": False,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
-    "FILTER_WINLEN_SEC": 10,
+    "FILTER_WINLEN_SEC": 5,
     "FILTER_TYPE": "median",
+    "USE_LOG_FOR_VARIATION": False,
+    "USE_STD_FOR_VARIATION": False,
+    "WINSORIZE": True,
+    "WINSOR_ON_BANDS": True,
 }
 
 USE_BAND_AVG = False
@@ -200,7 +208,7 @@ STD_LIM = 2.5
 
 # Usa variazione/normalizzazione logaritmica
 #   True: Normalizzazione logaritmica
-#   False: Normalizzazione lineare
+#   False: Normalizzazione lineare (percentuale rispetto alla baseline)
 USE_LOG_FOR_VARIATION = True
 
 # Statistiche baseline usate globalmente nel dominio variazioni:
@@ -252,7 +260,7 @@ SMOOTH_TYPE = "filter"                             # SSA / Filter
 SSA_DEGREE = 2
 
 # Filter Params
-FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)
+FILTER_WINLEN_SEC = 5                         # Finestra smoothing (secondi)
 FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)   # Finestra smoothing (epoche)
 FILTER_TYPE = "median"                           # Modalità: "sma", "ewma", "ema", "median", "savgol", "lowess"
 SAVGOL_DEGREE = 2
@@ -276,7 +284,7 @@ INTERPOLATE_GRAPHS = True
 #   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
 #   "continue":  Scala lineare standard (continua)
 #   "discrete":  Grafico a gradini basato sui livelli discreti
-Y_PLOT_RANGE = "threshold"
+Y_PLOT_RANGE = "continue"
 
 # Plot dati grezzi e PSD
 PLOT_RAW = False

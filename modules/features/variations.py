@@ -6,8 +6,13 @@ class Variations:
     @staticmethod
     def calculate_variation(baseline_m, current_value,
                             baseline_s=None,
-                            get_std_variation=cst.USE_STD_FOR_VARIATION,
-                            get_log_variation=cst.USE_LOG_FOR_VARIATION):
+                            get_std_variation=None,
+                            get_log_variation=None):
+
+        if get_std_variation is None:
+            get_std_variation = cst.USE_STD_FOR_VARIATION
+        if get_log_variation is None:
+            get_log_variation = cst.USE_LOG_FOR_VARIATION
 
         if get_log_variation is True and get_std_variation is True:
             raise ValueError("Variation cannot be both log and std")

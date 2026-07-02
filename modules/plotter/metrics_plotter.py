@@ -1,5 +1,6 @@
 import os
 import re
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
@@ -34,6 +35,7 @@ class MetricPlotter:
             for i, metric in enumerate(selected_metrics)
         }
         self._threshold_cache = {}
+        self._baseline_reference = self._load_baseline_reference()
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_task(self, task_name, task_data, parent_frame=None):
@@ -66,6 +68,24 @@ class MetricPlotter:
 
         filename = f"{self._safe_name(task_name)}_selected_metrics.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_single_metric(self, task_name, task_data, metric, parent_frame=None):
+        fig, ax = plt.subplots(figsize=(16, 5))
+        payload = task_data["metrics"].get(metric)
+        if payload is None:
+            self._empty_axis(ax, metric)
+        else:
+            df = payload["df"]
+            x, t_global_start = self._time_axis(df)
+            self._plot_metric_components(ax, x, payload, metric)
+            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            self._format_axis(ax, show_x_label=True)
+            base_color = self.metric_colors[metric]
+            main_color = self._darken(base_color, 0.68)
+            ax.set_title(f"{task_name.replace('_', ' ').upper()} - {metric.upper()}", loc="left", color=main_color, fontweight="bold")
+
+        fig.tight_layout()
         self._display_figure(fig, parent_frame)
 
     def plot_summary_dashboard(self, parent_frame=None):
@@ -112,6 +132,19 @@ class MetricPlotter:
         )
         self._display_figure(fig, parent_frame)
 
+    def plot_single_summary_task(self, task_name, task_data, baseline_data, baseline_name=None, parent_frame=None):
+        fig, ax = plt.subplots(figsize=(16, 6))
+        self._plot_summary_task(ax, task_name, task_data, baseline_data)
+        ax.set_title(f"SUMMARY - {task_name.replace('_', ' ').upper()}", loc="left", fontweight="bold")
+        baseline_label = self._task_label(baseline_name) if baseline_name else "0"
+        fig.suptitle(
+            f"Variazione media ± std rispetto alla mediana di {baseline_label}",
+            fontsize=14,
+            fontweight="bold",
+        )
+        fig.tight_layout(rect=(0, 0.02, 1, 0.95))
+        self._display_figure(fig, parent_frame)
+
     def _plot_metric_components(self, ax, x, payload, metric):
         mode = getattr(cst, "Y_PLOT_RANGE", "threshold")
         thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
@@ -145,14 +178,36 @@ class MetricPlotter:
             else:
                 ax.plot(x, y, **kwargs)
 
+        baseline_value = (
+            self._metric_baseline_value(metric, payload)
+            if not getattr(cst, "CLIP_PLOTTED_DATA", False)
+            else None
+        )
+        if baseline_value is not None:
+            baseline_y = (
+                self._semantic_scale(np.asarray([baseline_value], dtype=float), thresholds)[0]
+                if thresholds is not None
+                else baseline_value
+            )
+            if np.isfinite(baseline_y):
+                ax.axhline(
+                    baseline_y,
+                    color="gray",
+                    linestyle="--",
+                    linewidth=0.8,
+                    alpha=0.55,
+                    zorder=1,
+                    label="Baseline",
+                )
+
         if thresholds is not None:
             ticks = np.linspace(0.0, 1.0, 4)
             ax.set_yticks(ticks)
             ax.set_yticklabels(["Low", "Normal", "Moderate", "High"], fontsize=8)
-            ax.set_ylim(-0.1, 1.1)
+            ax.set_ylim(-0.2, 1.2)
         else:
-            ax.set_ylabel("Variation from BL (%)")
-            ax.axhline(0.0, color="gray", linestyle="--", linewidth=0.8, alpha=0.55)
+            ax.set_ylabel("Normalized value")
+            ax.set_ylim(-0.2, 1.2)
 
         ax.set_title(metric, loc="left", color=main_color, fontweight="bold")
         ax.legend(loc="upper right", fontsize="small", ncol=3)
@@ -244,6 +299,67 @@ class MetricPlotter:
     @staticmethod
     def _semantic_scale(values, thresholds):
         return np.interp(values, thresholds, np.linspace(0.0, 1.0, len(thresholds)))
+
+    def _load_baseline_reference(self):
+        task_record_dir = Path(self.save_dir).resolve().parents[1]
+        baseline_ref_path = task_record_dir / "baseline_reference" / "baseline_reference_norm.csv"
+        if not baseline_ref_path.is_file():
+            print(f"Baseline reference not found: {baseline_ref_path}")
+            return {}
+
+        try:
+            df_ref = pd.read_csv(baseline_ref_path)
+        except Exception as exc:
+            print(f"Could not load baseline reference {baseline_ref_path}: {exc}")
+            return {}
+
+        if df_ref.empty:
+            return {}
+
+        row = df_ref.iloc[0]
+        return {
+            str(key): pd.to_numeric(value, errors="coerce")
+            for key, value in row.items()
+            if str(key).endswith(".baseline_norm")
+        }
+
+    def _baseline_value(self, metric, component):
+        if not self._baseline_reference:
+            return None
+
+        parts = str(metric).split(".")
+        if len(parts) != 2:
+            return None
+
+        metric_type, metric_name = parts[0].lower(), parts[1]
+        if metric_type == "band":
+            prefix = "bp."
+        elif metric_type == "ratio":
+            prefix = "ratio."
+        else:
+            return None
+
+        suffix = f".{metric_name}.{component}.baseline_norm"
+        matches = [
+            value
+            for key, value in sorted(self._baseline_reference.items())
+            if key.startswith(prefix) and key.endswith(suffix)
+        ]
+        for value in matches:
+            if np.isfinite(value):
+                return float(value)
+        return None
+
+    def _metric_baseline_value(self, metric, payload):
+        columns = payload.get("columns", {}) if payload else {}
+        components = ["avg", *[component for component in self.COMPONENTS if component != "avg"]]
+        for component in components:
+            if component not in columns:
+                continue
+            value = self._baseline_value(metric, component)
+            if value is not None:
+                return value
+        return None
 
     @staticmethod
     def _component_values(payload, component):

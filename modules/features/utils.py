@@ -261,10 +261,12 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
 
     events = epochs.events
     sfreq  = epochs.info['sfreq']
+    kept_event_times = {}
 
     for i, epoch in enumerate(epochs):
         event_time_sec = events[i, 0] / sfreq
         epoch_idx = int(epochs.selection[i])
+        kept_event_times[epoch_idx] = event_time_sec
 
         meta = {
             'epoch_idx':           epoch_idx,
@@ -289,6 +291,73 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
             **meta,
             'bandpower': bp_all_data
         })
+
+    if not cst.INTERPOLATE_MISSING_EPOCHS:
+        drop_log = getattr(epochs, 'drop_log', None)
+        if drop_log is not None and len(drop_log) > 0:
+            original_epoch_count = len(drop_log)
+        elif bp:
+            original_epoch_count = max(e['epoch_idx'] for e in bp) + 1
+        else:
+            original_epoch_count = 0
+
+        if original_epoch_count > len(bp):
+            bp_by_epoch_idx = {int(e['epoch_idx']): e for e in bp}
+
+            if kept_event_times:
+                first_kept_idx = min(kept_event_times)
+                first_kept_time = kept_event_times[first_kept_idx]
+                step_sec = float(getattr(cst, 'STEP_SEC', cst.EPOCH_SEC))
+                event_time_base = first_kept_time - first_kept_idx * step_sec
+            else:
+                step_sec = float(getattr(cst, 'STEP_SEC', cst.EPOCH_SEC))
+                event_time_base = 0.0
+
+            template_bp = next((e.get('bandpower') for e in bp if e.get('bandpower')), None)
+
+            def _meta_for_epoch(epoch_idx, event_time_sec):
+                meta = {
+                    'epoch_idx':           int(epoch_idx),
+                    'start_timestamp':     round(float(info['start_timestamp']) + event_time_sec, 5),
+                    'start_timestamp_rel': round(float(info['tmin']) + event_time_sec, 5),
+                    'tmin':                round(event_time_sec, 5),
+                    'tmax':                round(event_time_sec + cst.EPOCH_SEC, 5),
+                }
+                if row0 is not None and counter_arr is not None and timestamp_arr is not None:
+                    row_idx = int(row0) + int(epoch_idx) * cst.STEP_SAMPLES
+                    if 0 <= row_idx < max_len:
+                        meta['csv_counter'] = int(counter_arr[row_idx])
+                        meta['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
+                return meta
+
+            def _nan_bandpower():
+                if template_bp:
+                    return {
+                        ch: {band: np.nan for band in template_bp.get(ch, {})}
+                        for ch in ('T7', 'T8', 'avg')
+                    }
+
+                bands = list(cst.BANDS.keys())
+                if getattr(cst, 'GET_LOG_POWER', False):
+                    bands += [f"{band}_log" for band in cst.BANDS.keys()]
+                return {
+                    ch: {band: np.nan for band in bands}
+                    for ch in ('T7', 'T8', 'avg')
+                }
+
+            completed_bp = []
+            for epoch_idx in range(original_epoch_count):
+                if epoch_idx in bp_by_epoch_idx:
+                    completed_bp.append(bp_by_epoch_idx[epoch_idx])
+                    continue
+
+                event_time_sec = event_time_base + epoch_idx * step_sec
+                completed_bp.append({
+                    **_meta_for_epoch(epoch_idx, event_time_sec),
+                    'bandpower': _nan_bandpower(),
+                })
+
+            bp = completed_bp
 
     # Interpolazione epoche mancanti
     if cst.INTERPOLATE_MISSING_EPOCHS:

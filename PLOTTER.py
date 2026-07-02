@@ -38,12 +38,50 @@ def main(y_range=None):
     for task_name, task_data in all_tasks_data.items():
         task_tab = tk.Frame(notebook)
         notebook.add(task_tab, text=task_name.replace("_", " ").upper())
-        plotter.plot_task(task_name, task_data, parent_frame=task_tab)
+        
+        # Sottoschede per ciascuna metrica ed overview
+        sub_notebook = ttk.Notebook(task_tab)
+        sub_notebook.pack(fill="both", expand=True, padx=5, pady=5)
+        
+        overview_tab = tk.Frame(sub_notebook)
+        sub_notebook.add(overview_tab, text="OVERVIEW")
+        plotter.plot_task(task_name, task_data, parent_frame=overview_tab)
+        
+        for metric in selected_metrics:
+            metric_tab = tk.Frame(sub_notebook)
+            sub_notebook.add(metric_tab, text=metric.upper())
+            plotter.plot_single_metric(task_name, task_data, metric, parent_frame=metric_tab)
 
     if any(not plotter._is_baseline(name) for name in all_tasks_data):
         summary_tab = tk.Frame(notebook)
         notebook.add(summary_tab, text="SUMMARY")
-        plotter.plot_summary_dashboard(parent_frame=summary_tab)
+        
+        # Sottoschede per ciascun task ed overview dentro SUMMARY
+        summary_notebook = ttk.Notebook(summary_tab)
+        summary_notebook.pack(fill="both", expand=True, padx=5, pady=5)
+        
+        overview_tab = tk.Frame(summary_notebook)
+        summary_notebook.add(overview_tab, text="OVERVIEW")
+        plotter.plot_summary_dashboard(parent_frame=overview_tab)
+        
+        baseline_name = next(
+            (name for name in all_tasks_data if plotter._is_baseline(name)),
+            None,
+        )
+        baseline_data = all_tasks_data.get(baseline_name) if baseline_name else None
+        
+        for task_name, task_data in all_tasks_data.items():
+            if plotter._is_baseline(task_name):
+                continue
+            task_summary_tab = tk.Frame(summary_notebook)
+            summary_notebook.add(task_summary_tab, text=task_name.replace("_", " ").upper())
+            plotter.plot_single_summary_task(
+                task_name=task_name,
+                task_data=task_data,
+                baseline_data=baseline_data,
+                baseline_name=baseline_name,
+                parent_frame=task_summary_tab,
+            )
 
     print(f"\nUI generated successfully. Plots saved in: {plots_dir}")
 

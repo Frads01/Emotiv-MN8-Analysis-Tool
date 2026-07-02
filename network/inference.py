@@ -114,6 +114,31 @@ def configure_output():
 
     builtins.print = _filtered_print
 
+
+def _processed_prob_class_1(values: np.ndarray) -> np.ndarray:
+    """
+    Applica alla probabilita' classe 1 lo stesso ordine finale delle metriche:
+    smoothing -> normalizzazione 0-1.
+    """
+    from modules.metrics.std_metrics import StdMetrics
+
+    series = pd.Series(np.asarray(values, dtype=np.float64))
+    smoothed = StdMetrics._smooth_data(series)
+    arr = pd.to_numeric(smoothed, errors="coerce").to_numpy(dtype=np.float64)
+
+    valid = np.isfinite(arr)
+    out = np.full(arr.shape, np.nan, dtype=np.float64)
+    if not np.any(valid):
+        return out
+
+    vmin = float(np.nanmin(arr[valid]))
+    vmax = float(np.nanmax(arr[valid]))
+    if abs(vmax - vmin) < 1e-12:
+        out[valid] = 0.5
+    else:
+        out[valid] = np.clip((arr[valid] - vmin) / (vmax - vmin), 0.0, 1.0)
+    return out
+
 # ─────────────────────────────────────────────────────────────────────────────
 # MODELLI
 # ─────────────────────────────────────────────────────────────────────────────
@@ -836,6 +861,9 @@ def save_inference_csv(results, eeg_path):
         # Aggiunta colonne per probabilità continue: perfette per Spearman contro PM Emotiv
         for c in range(num_classes):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
+
+        if is_global and num_classes > 1:
+            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(df['PROB_CLASS_1'])
 
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:

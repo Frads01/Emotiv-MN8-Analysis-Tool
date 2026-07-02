@@ -95,12 +95,12 @@ class MNEProcessing:
         cleaned_raw_data = cleaned_raw.get_data()
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)
 
-        limit_v = 30 * 1e-6
-        data = cleaned_raw.get_data()
-        diff = np.diff(data, axis=-1)
-        clipped_diff = np.clip(diff, -limit_v, limit_v)
-        data[:, 1:] = data[:, :-1] + clipped_diff
-        cleaned_raw = mne.io.RawArray(data, raw.info)
+        # limit_v = 30 * 1e-6
+        # data = cleaned_raw.get_data()
+        # diff = np.diff(data, axis=-1)
+        # clipped_diff = np.clip(diff, -limit_v, limit_v)
+        # data[:, 1:] = data[:, :-1] + clipped_diff
+        # cleaned_raw = mne.io.RawArray(data, raw.info)
 
         return cleaned_raw
 

@@ -110,9 +110,15 @@ class DataManager:
         return pm_df_valid
 
     @staticmethod
-    def split_record(raw, markers):
+    def build_segment_infos(raw, markers):
+        """
+        Costruisce solo i metadati temporali dei segmenti sperimentali.
+
+        Nella pipeline corrente il segnale non viene ritagliato prima
+        dell'epoching: baseline e task sono ricavati alla fine splittando le
+        epoche/features del record completo con questi intervalli.
+        """
         infos = []
-        segments = []
 
         for idx, marker in enumerate(markers):
             # Get marker info
@@ -139,11 +145,6 @@ class DataManager:
                 print(f"Skipping marker {marker_type}: invalid time range")
                 continue
 
-            # Crop the raw data for this segment and remove DC offset
-            raw_seg = raw.copy().crop(tmin=tmin_win, tmax=tmax_win)
-            raw_seg = mne.io.RawArray(raw_seg.get_data(), raw_seg.info.copy())
-            raw_seg.info['description'] = marker_type
-
             infos.append({
                 'label': marker_type,
                 'value': marker_value,
@@ -156,9 +157,7 @@ class DataManager:
                 'duration': duration
             })
 
-            segments.append(raw_seg)
-
             print(
-                f"Extracted segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax - tmin:.2f}s duration)")
+                f"Registered segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax - tmin:.2f}s duration)")
 
-        return infos, segments
+        return infos

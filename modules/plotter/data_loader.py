@@ -129,7 +129,7 @@ class DataLoader:
                 continue
             candidates.extend(
                 p for p in sorted(metric_dir.glob("*.csv"))
-                if not p.stem.lower().endswith("_norm")
+                if p.stem.lower().endswith("_norm")
                 and "stats" not in p.stem.lower()
             )
 

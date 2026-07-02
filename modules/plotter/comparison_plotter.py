@@ -673,14 +673,16 @@ class ComparisonPlotter:
                 for ds_key in ds_keys:
                     df_net = net_frames.get(ds_key)
                     if df_net is not None and not df_net.empty:
-                        target_col_name = 'PROB_CLASS_1' if prob_class_1 else 'PREDICTION'
+                        target_col_name = 'PROB_CLASS_1_PROCESSED' if prob_class_1 else 'PREDICTION'
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
+                        if not pred_col and prob_class_1:
+                            pred_col = next((c for c in df_net.columns if c.upper() == 'PROB_CLASS_1'), None)
                         if not pred_col and prob_class_1:
                             pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1 and (pred_col.upper() == 'PROB_CLASS_1')
+                            use_prob = prob_class_1 and (pred_col.upper() in ('PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1'))
                             
                             if not use_prob:
                                 if ds_key == 'stew':
