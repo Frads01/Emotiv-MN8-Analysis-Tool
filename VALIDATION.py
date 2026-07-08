@@ -112,9 +112,11 @@ TASK_SHORT_LABELS = {
     'stroop':          'Stroop',
     'sart':            'SART',
     'arithmetic':      'Arithm',
+    'nextmind_calibration': 'NextMind Cal',
+    'vise_challenge':       'Vise',
 }
 
-ALL_TASKS_ORDERED = [f'baseline', 'arithmetic', 'sart', 'stroop']
+ALL_TASKS_ORDERED = [f'baseline', 'arithmetic', 'sart', 'stroop', 'nextmind_calibration', 'vise_challenge']
 
 
 # =============================================================================

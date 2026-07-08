@@ -17,6 +17,11 @@ class MetricPlotter:
 
     COMPONENTS = ("T7", "T8", "avg")
     COMPONENT_LABELS = {"T7": "T7", "T8": "T8", "avg": "AVG"}
+    NEXTMIND_STATUS_COLORS = {
+        "success": "green",
+        "timeout": "blue",
+        "aborted": "red",
+    }
     PALETTE = (
         "#E68632",  # arancio
         "#3B82C4",  # blu
@@ -392,6 +397,17 @@ class MetricPlotter:
     def _plot_test_results(ax, df, t_global_start):
         if df is None or df.empty:
             return
+
+        result_kind = MetricPlotter._result_kind(df)
+        if result_kind == "nextmind_calibration":
+            if MetricPlotter._plot_nextmind_calibration_results(ax, df, t_global_start):
+                MetricPlotter._refresh_legend(ax)
+            return
+        if result_kind == "nextmind":
+            if MetricPlotter._plot_nextmind_results(ax, df, t_global_start):
+                MetricPlotter._refresh_legend(ax)
+            return
+
         for _, row in df.iterrows():
             is_correct = MetricPlotter._as_bool(row.get("isCorrect", False))
             is_timeout = MetricPlotter._as_bool(row.get("isTimeout", False))
@@ -402,12 +418,124 @@ class MetricPlotter:
             if t_global_start is not None:
                 onset -= t_global_start
                 response -= t_global_start
-            if is_correct:
-                ax.axvline(float(onset), color="green", linestyle="--", alpha=0.18, zorder=0)
-                ax.axvline(float(response), color="green", linestyle="--", alpha=0.18, zorder=0)
-            else:
-                color = "blue" if is_timeout else "red"
-                ax.axvspan(float(onset), float(response), color=color, alpha=0.1, zorder=0)
+            color = "green" if is_correct else "blue" if is_timeout else "red"
+            start, end = sorted((float(onset), float(response)))
+            ax.axvspan(start, end, color=color, alpha=0.1, zorder=0)
+
+    @staticmethod
+    def _result_kind(df):
+        columns = {str(col).lower() for col in df.columns}
+        if {"maxconfidencetime", "maxconfidence"} & columns:
+            return "nextmind_calibration"
+        if "completionstatus" in columns:
+            return "nextmind"
+        return "standard"
+
+    @staticmethod
+    def _plot_nextmind_calibration_results(ax, df, t_global_start):
+        has_label_interval = False
+        has_label_confidence = False
+        changed_legend = False
+
+        for _, row in df.iterrows():
+            onset = MetricPlotter._numeric_time(row, "effectiveOnsetTime", fallback="onsetTime")
+            response = MetricPlotter._numeric_time(row, "responseTime")
+            if not np.isfinite(onset) or not np.isfinite(response):
+                continue
+
+            if t_global_start is not None:
+                onset -= t_global_start
+                response -= t_global_start
+
+            start, end = sorted((float(onset), float(response)))
+            interval_label = "NextMind calibration trial" if not has_label_interval else "_nolegend_"
+            ax.axvspan(start, end, color="gray", alpha=0.1, zorder=0, label=interval_label)
+            has_label_interval = True
+            changed_legend = True
+
+            confidence_time = MetricPlotter._numeric_time(row, "maxConfidenceTime")
+            if not np.isfinite(confidence_time):
+                continue
+            if t_global_start is not None:
+                confidence_time -= t_global_start
+
+            confidence = pd.to_numeric(row.get("maxConfidence"), errors="coerce")
+            confidence_label = "Max confidence" if not has_label_confidence else "_nolegend_"
+            ax.axvline(
+                float(confidence_time),
+                color=MetricPlotter._confidence_color(confidence),
+                linestyle="-",
+                linewidth=1.2,
+                alpha=0.75,
+                zorder=1,
+                label=confidence_label,
+            )
+            has_label_confidence = True
+            changed_legend = True
+
+        return changed_legend
+
+    @staticmethod
+    def _plot_nextmind_results(ax, df, t_global_start):
+        labels_seen = set()
+        changed_legend = False
+
+        for _, row in df.iterrows():
+            onset = MetricPlotter._numeric_time(row, "onsetTime", fallback="responseTime")
+            response = MetricPlotter._numeric_time(row, "responseTime")
+            if not np.isfinite(onset) or not np.isfinite(response):
+                continue
+
+            if t_global_start is not None:
+                onset -= t_global_start
+                response -= t_global_start
+
+            status = str(row.get("completionStatus", "")).strip()
+            color = MetricPlotter.NEXTMIND_STATUS_COLORS.get(status.lower(), "gray")
+            action = str(row.get("action", "")).strip()
+            label = f"{action} ({status})" if action and status else action or status or "NextMind trial"
+            legend_label = label if label not in labels_seen else "_nolegend_"
+            labels_seen.add(label)
+
+            start, end = sorted((float(onset), float(response)))
+            ax.axvspan(start, end, color=color, alpha=0.1, zorder=0, label=legend_label)
+            changed_legend = True
+
+        return changed_legend
+
+    @staticmethod
+    def _numeric_time(row, column, fallback=None):
+        value = pd.to_numeric(row.get(column), errors="coerce")
+        if np.isfinite(value):
+            return float(value)
+        if fallback is None:
+            return np.nan
+        return pd.to_numeric(row.get(fallback), errors="coerce")
+
+    @staticmethod
+    def _confidence_color(value):
+        confidence = pd.to_numeric(value, errors="coerce")
+        if not np.isfinite(confidence):
+            confidence = 0.0
+        confidence = float(np.clip(confidence, 0.0, 1.0))
+        red = np.asarray((1.0, 0.0, 0.0))
+        green = np.asarray((0.0, 0.7, 0.0))
+        return tuple(red + (green - red) * confidence)
+
+    @staticmethod
+    def _refresh_legend(ax):
+        handles, labels = ax.get_legend_handles_labels()
+        unique_handles = []
+        unique_labels = []
+        seen = set()
+        for handle, label in zip(handles, labels):
+            if not label or label.startswith("_") or label in seen:
+                continue
+            seen.add(label)
+            unique_handles.append(handle)
+            unique_labels.append(label)
+        if unique_handles:
+            ax.legend(unique_handles, unique_labels, loc="upper right", fontsize="small", ncol=3)
 
     @staticmethod
     def _as_bool(value):

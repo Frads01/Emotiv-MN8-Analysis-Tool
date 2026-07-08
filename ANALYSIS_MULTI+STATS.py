@@ -7,7 +7,7 @@ sys.path.insert(0, os.getcwd())
 import ANALYSIS_MULTI
 
 # Monkey-patch ANALYSIS_MULTI weights selection to avoid Tkinter popup
-WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\fixed_csv_best"
+WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\final_weights"
 ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
 
 def main():

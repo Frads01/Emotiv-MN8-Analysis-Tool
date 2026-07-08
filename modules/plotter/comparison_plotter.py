@@ -8,6 +8,12 @@ from .utils import _extend_step
 
 
 class ComparisonPlotter:
+    NEXTMIND_STATUS_COLORS = {
+        "success": "green",
+        "timeout": "blue",
+        "aborted": "red",
+    }
+
     def __init__(self, save_dir=None, analysis_corr_dir=None, base_dir=None, reset_dir=False):
         self.analysis_corr_dir = analysis_corr_dir
         self.base_dir = base_dir
@@ -157,6 +163,11 @@ class ComparisonPlotter:
         if not task_name:
             return ''
         token = ''.join(ch if ch.isalnum() else '_' for ch in task_name.strip().lower()).strip('_')
+        compact = token.replace('_', '')
+        if 'nextmind' in compact and 'calibration' in compact:
+            return 'nextmind_calibration'
+        if 'vise' in compact and 'challenge' in compact:
+            return 'vise_challenge'
         if 'stroop' in token:
             return 'stroop'
         if 'sart' in token:
@@ -236,10 +247,17 @@ class ComparisonPlotter:
             self._task_result_cache[task_norm] = None
             return None
 
-        path = os.path.join(records_base, f'{task_norm}_results.csv')
-        if not os.path.isfile(path):
+        path = next(
+            (
+                os.path.join(records_base, filename)
+                for filename in self._task_result_candidates(task_norm)
+                if os.path.isfile(os.path.join(records_base, filename))
+            ),
+            None,
+        )
+        if path is None:
             if task_norm not in self._warned_missing_task_results:
-                print(f"[WARNING] Task results not found: {path}")
+                print(f"[WARNING] Task results not found for: {task_norm}")
                 self._warned_missing_task_results.add(task_norm)
             self._task_result_cache[task_norm] = None
             return None
@@ -252,6 +270,16 @@ class ComparisonPlotter:
 
         self._task_result_cache[task_norm] = df
         return df
+
+    @staticmethod
+    def _task_result_candidates(task_name: str) -> list[str]:
+        task_norm = ComparisonPlotter._normalize_task_name(task_name)
+        candidates = [f'{task_name}_results.csv', f'{task_norm}_results.csv']
+        if task_norm == 'nextmind_calibration':
+            candidates.append('nextmind_calibration_results.csv')
+        if task_norm in {'vise_challenge', 'nextmind'}:
+            candidates.append('nextmind_results.csv')
+        return list(dict.fromkeys(candidates))
 
     def _get_task_marker_bounds(self, task_name: str | None):
         """Ritorna (timestamp_start, timestamp_end) del task dai marker della registrazione."""
@@ -309,6 +337,7 @@ class ComparisonPlotter:
                 return _bounds_from_marker_row(*fallback_baseline)
             return None
 
+        matches = []
         for idx, row, marker_norm in marker_rows:
             if task_norm.startswith('baseline'):
                 is_match = task_norm in marker_norm or target_baseline in marker_norm
@@ -318,7 +347,11 @@ class ComparisonPlotter:
             if not is_match:
                 continue
 
-            return _bounds_from_marker_row(idx, row, marker_norm)
+            matches.append((idx, row, marker_norm))
+
+        if matches:
+            selected = matches[-1] if task_norm == 'nextmind_calibration' else matches[0]
+            return _bounds_from_marker_row(*selected)
 
         return None
 
@@ -330,11 +363,17 @@ class ComparisonPlotter:
         if df is None or df.empty:
             return
 
+        result_kind = ComparisonPlotter._result_kind(df)
+        if result_kind == 'nextmind_calibration':
+            ComparisonPlotter._plot_nextmind_calibration_results(ax, df, t_global_start)
+            return
+        if result_kind == 'nextmind':
+            ComparisonPlotter._plot_nextmind_results(ax, df, t_global_start)
+            return
+
         for _, row in df.iterrows():
-            is_correct = bool(row.get('isCorrect', False))
-            is_timeout = bool(row.get('isTimeout', False))
-            if is_correct:
-                continue
+            is_correct = ComparisonPlotter._as_bool(row.get('isCorrect', False))
+            is_timeout = ComparisonPlotter._as_bool(row.get('isTimeout', False))
 
             onset_raw = row.get('onsetTime', row.get('responseTime'))
             response_raw = row.get('responseTime')
@@ -347,8 +386,106 @@ class ComparisonPlotter:
                 onset -= t_global_start
                 response -= t_global_start
 
-            color = 'blue' if is_timeout else 'red'
-            ax.axvspan(float(onset), float(response), alpha=0.1, color=color, zorder=0)
+            color = 'green' if is_correct else 'blue' if is_timeout else 'red'
+            start, end = sorted((float(onset), float(response)))
+            ax.axvspan(start, end, alpha=0.1, color=color, zorder=0)
+
+    @staticmethod
+    def _result_kind(df):
+        columns = {str(col).lower() for col in df.columns}
+        if {'maxconfidencetime', 'maxconfidence'} & columns:
+            return 'nextmind_calibration'
+        if 'completionstatus' in columns:
+            return 'nextmind'
+        return 'standard'
+
+    @staticmethod
+    def _plot_nextmind_calibration_results(ax, df, t_global_start):
+        has_label_interval = False
+        has_label_confidence = False
+
+        for _, row in df.iterrows():
+            onset = ComparisonPlotter._numeric_time(row, 'effectiveOnsetTime', fallback='onsetTime')
+            response = ComparisonPlotter._numeric_time(row, 'responseTime')
+            if not np.isfinite(onset) or not np.isfinite(response):
+                continue
+
+            if t_global_start is not None:
+                onset -= t_global_start
+                response -= t_global_start
+
+            start, end = sorted((float(onset), float(response)))
+            interval_label = 'NextMind calibration trial' if not has_label_interval else '_nolegend_'
+            ax.axvspan(start, end, color='gray', alpha=0.1, zorder=0, label=interval_label)
+            has_label_interval = True
+
+            confidence_time = ComparisonPlotter._numeric_time(row, 'maxConfidenceTime')
+            if not np.isfinite(confidence_time):
+                continue
+            if t_global_start is not None:
+                confidence_time -= t_global_start
+
+            confidence = pd.to_numeric(row.get('maxConfidence'), errors='coerce')
+            confidence_label = 'Max confidence' if not has_label_confidence else '_nolegend_'
+            ax.axvline(
+                float(confidence_time),
+                color=ComparisonPlotter._confidence_color(confidence),
+                linestyle='-',
+                linewidth=1.2,
+                alpha=0.75,
+                zorder=1,
+                label=confidence_label,
+            )
+            has_label_confidence = True
+
+    @staticmethod
+    def _plot_nextmind_results(ax, df, t_global_start):
+        labels_seen = set()
+
+        for _, row in df.iterrows():
+            onset = ComparisonPlotter._numeric_time(row, 'onsetTime', fallback='responseTime')
+            response = ComparisonPlotter._numeric_time(row, 'responseTime')
+            if not np.isfinite(onset) or not np.isfinite(response):
+                continue
+
+            if t_global_start is not None:
+                onset -= t_global_start
+                response -= t_global_start
+
+            status = str(row.get('completionStatus', '')).strip()
+            color = ComparisonPlotter.NEXTMIND_STATUS_COLORS.get(status.lower(), 'gray')
+            action = str(row.get('action', '')).strip()
+            label = f'{action} ({status})' if action and status else action or status or 'NextMind trial'
+            legend_label = label if label not in labels_seen else '_nolegend_'
+            labels_seen.add(label)
+
+            start, end = sorted((float(onset), float(response)))
+            ax.axvspan(start, end, alpha=0.1, color=color, zorder=0, label=legend_label)
+
+    @staticmethod
+    def _numeric_time(row, column, fallback=None):
+        value = pd.to_numeric(row.get(column), errors='coerce')
+        if np.isfinite(value):
+            return float(value)
+        if fallback is None:
+            return np.nan
+        return pd.to_numeric(row.get(fallback), errors='coerce')
+
+    @staticmethod
+    def _confidence_color(value):
+        confidence = pd.to_numeric(value, errors='coerce')
+        if not np.isfinite(confidence):
+            confidence = 0.0
+        confidence = float(np.clip(confidence, 0.0, 1.0))
+        red = np.asarray((1.0, 0.0, 0.0))
+        green = np.asarray((0.0, 0.7, 0.0))
+        return tuple(red + (green - red) * confidence)
+
+    @staticmethod
+    def _as_bool(value):
+        if isinstance(value, str):
+            return value.strip().lower() in {'true', '1', 'yes', 'y'}
+        return bool(value)
 
     def _resolve_analysis_corr_dir(self):
         if self.analysis_corr_dir and os.path.isdir(self.analysis_corr_dir):
@@ -769,21 +906,8 @@ class ComparisonPlotter:
                     df_raw = pd.read_csv(raw_files[0], header=1)
                     df_marker = pd.read_csv(marker_files[0])
                     
-                    task_row = None
-                    for _, row in df_marker.iterrows():
-                        m_type = str(row.get('type', '')).lower().replace('_', '')
-                        t_norm = task_name.lower().replace('_', '')
-                        if 'arithmetic' in t_norm: t_norm = 'arithmetic'
-                        if 'arithmetic' in m_type: m_type = 'arithmetic'
-                        if t_norm in m_type or m_type in t_norm:
-                            task_row = row
-                            break
-                    
-                    t_start, t_end = None, None
-                    if task_row is not None:
-                        t_start = float(task_row['timestamp'])
-                        t_end = t_start + float(task_row['duration'])
-                    elif t_global_start is not None and t0 is not None and t1 is not None:
+                    t_start, t_end = task_bounds if task_bounds is not None else (None, None)
+                    if (t_start is None or t_end is None) and t_global_start is not None and t0 is not None and t1 is not None:
                         t_start = t_global_start + t0
                         t_end = t_global_start + t1
                     

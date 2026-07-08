@@ -165,16 +165,45 @@ class DataLoader:
 
     @staticmethod
     def _load_task_results(records_base: str, task_name: str):
-        result_path = os.path.join(records_base, f"{task_name}_results.csv")
-        if not os.path.isfile(result_path):
+        result_path = next(
+            (
+                os.path.join(records_base, filename)
+                for filename in DataLoader._task_result_candidates(task_name)
+                if os.path.isfile(os.path.join(records_base, filename))
+            ),
+            None,
+        )
+        if result_path is None:
             return None
         try:
             df = pd.read_csv(result_path)
-            print(f"Task results loaded: {task_name}_results.csv")
+            print(f"Task results loaded: {os.path.basename(result_path)}")
             return df
         except Exception as exc:
             print(f"Could not load task results for {task_name}: {exc}")
             return None
+
+    @staticmethod
+    def _task_result_candidates(task_name: str) -> list[str]:
+        norm = DataLoader._normalize_task_name(task_name)
+        candidates = [f"{task_name}_results.csv", f"{norm}_results.csv"]
+        if norm == "nextmind_calibration":
+            candidates.append("nextmind_calibration_results.csv")
+        if norm in {"vise_challenge", "nextmind"}:
+            candidates.append("nextmind_results.csv")
+        return list(dict.fromkeys(candidates))
+
+    @staticmethod
+    def _normalize_task_name(task_name: str | None) -> str:
+        if not task_name:
+            return ""
+        token = re.sub(r"[^a-z0-9]+", "_", str(task_name).strip().lower()).strip("_")
+        compact = token.replace("_", "")
+        if "nextmind" in compact and "calibration" in compact:
+            return "nextmind_calibration"
+        if "vise" in compact and "challenge" in compact:
+            return "vise_challenge"
+        return token
 
     @staticmethod
     def _task_start_timestamp(metric_data: dict) -> float:
