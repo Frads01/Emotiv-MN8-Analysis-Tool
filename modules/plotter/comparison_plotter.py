@@ -163,10 +163,13 @@ class ComparisonPlotter:
         if not task_name:
             return ''
         token = ''.join(ch if ch.isalnum() else '_' for ch in task_name.strip().lower()).strip('_')
+        token = re.sub(r'^\d+_', '', token)
         compact = token.replace('_', '')
         if 'nextmind' in compact and 'calibration' in compact:
             return 'nextmind_calibration'
-        if 'vise' in compact and 'challenge' in compact:
+        if 'nextmind' in compact and 'vise' in compact:
+            return 'vise_challenge'
+        if 'vise' in compact and ('challenge' in compact or 'challange' in compact):
             return 'vise_challenge'
         if 'stroop' in token:
             return 'stroop'
@@ -282,7 +285,7 @@ class ComparisonPlotter:
         return list(dict.fromkeys(candidates))
 
     def _get_task_marker_bounds(self, task_name: str | None):
-        """Ritorna (timestamp_start, timestamp_end) del task dai marker della registrazione."""
+        """Ritorna tutti gli intervalli (timestamp_start, timestamp_end) del task dai marker."""
         task_norm = self._normalize_task_name(task_name)
         if not task_norm or not self.base_dir:
             return None
@@ -331,10 +334,12 @@ class ComparisonPlotter:
                 if fallback_baseline is None:
                     fallback_baseline = (idx, row, marker_norm)
                 if target_baseline in marker_norm:
-                    return _bounds_from_marker_row(idx, row, marker_norm)
+                    bounds = _bounds_from_marker_row(idx, row, marker_norm)
+                    return [bounds] if bounds is not None else None
 
             if fallback_baseline is not None:
-                return _bounds_from_marker_row(*fallback_baseline)
+                bounds = _bounds_from_marker_row(*fallback_baseline)
+                return [bounds] if bounds is not None else None
             return None
 
         matches = []
@@ -350,10 +355,26 @@ class ComparisonPlotter:
             matches.append((idx, row, marker_norm))
 
         if matches:
-            selected = matches[-1] if task_norm == 'nextmind_calibration' else matches[0]
-            return _bounds_from_marker_row(*selected)
+            bounds = [_bounds_from_marker_row(*match) for match in matches]
+            bounds = [bound for bound in bounds if bound is not None]
+            return sorted(bounds) if bounds else None
 
         return None
+
+    @staticmethod
+    def _bounds_mask(values, task_bounds):
+        bounds = task_bounds or []
+        mask = pd.Series(False, index=values.index)
+        for start, end in bounds:
+            mask |= (values >= start) & (values <= end)
+        return mask
+
+    @staticmethod
+    def _outer_bounds(task_bounds):
+        bounds = task_bounds or []
+        if not bounds:
+            return None, None
+        return min(start for start, _ in bounds), max(end for _, end in bounds)
 
     @staticmethod
     def _plot_task_results_errors(ax, df, t_global_start):
@@ -591,7 +612,7 @@ class ComparisonPlotter:
 
             if task_bounds is not None:
                 ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
-                df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                df = df[self._bounds_mask(ts_abs, task_bounds)].copy()
                 if df.empty:
                     continue
 
@@ -906,14 +927,14 @@ class ComparisonPlotter:
                     df_raw = pd.read_csv(raw_files[0], header=1)
                     df_marker = pd.read_csv(marker_files[0])
                     
-                    t_start, t_end = task_bounds if task_bounds is not None else (None, None)
+                    t_start, t_end = self._outer_bounds(task_bounds) if task_bounds is not None else (None, None)
                     if (t_start is None or t_end is None) and t_global_start is not None and t0 is not None and t1 is not None:
                         t_start = t_global_start + t0
                         t_end = t_global_start + t1
                     
                     if t_start is not None and t_end is not None:
                         raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
-                        mask_raw = (raw_ts >= t_start) & (raw_ts <= t_end)
+                        mask_raw = self._bounds_mask(raw_ts, task_bounds) if task_bounds is not None else (raw_ts >= t_start) & (raw_ts <= t_end)
                         df_task_raw = df_raw[mask_raw].copy()
                         
                         if not df_task_raw.empty:

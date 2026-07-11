@@ -579,14 +579,15 @@ class MetricPlotter:
     def _is_baseline(task_name):
         if not task_name:
             return False
-        name = task_name.lower()
+        name = re.sub(r"^\d+_", "", str(task_name).lower())
         return name == "baseline" or name.startswith("baseline_")
 
     @staticmethod
     def _task_label(task_name):
         if not task_name:
             return "Task"
-        return str(task_name).replace("_", " ").title()
+        label = re.sub(r"^\d+_", "", str(task_name))
+        return label.replace("_", " ").title()
 
     @staticmethod
     def _safe_name(value):

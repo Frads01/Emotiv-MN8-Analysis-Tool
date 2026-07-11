@@ -9,7 +9,7 @@ import pandas as pd
 
 
 class DataLoader:
-    """Carica le metriche selezionate esclusivamente dalla TASK_RECORD."""
+    """Carica le metriche selezionate per i plot task."""
 
     COMPONENTS = ("T7", "T8", "avg")
     METRIC_DIR_RE = re.compile(r"^\d+_")
@@ -43,7 +43,13 @@ class DataLoader:
 
         for task_name in tasks:
             task_dir = os.path.join(task_record_root, task_name)
-            metric_data = cls._load_task_metrics(task_dir, selected_metrics)
+            metric_data = cls._load_task_metrics(
+                task_dir,
+                selected_metrics,
+                records_base=records_base,
+                results_session_dir=results_base,
+                task_name=task_name,
+            )
             if not metric_data:
                 continue
 
@@ -61,6 +67,7 @@ class DataLoader:
                 all_tasks_data.items(),
                 key=lambda item: (
                     not cls._is_baseline(item[0]),
+                    cls._task_step_index(item[0]),
                     item[1]["start_timestamp"],
                     item[0].lower(),
                 ),
@@ -122,9 +129,47 @@ class DataLoader:
         ]
 
     @classmethod
-    def _load_task_metrics(cls, task_dir: str, selected_metrics: list[str]) -> dict:
+    def _load_task_metrics(
+        cls,
+        task_dir: str,
+        selected_metrics: list[str],
+        records_base: str | None = None,
+        results_session_dir: str | None = None,
+        task_name: str | None = None,
+    ) -> dict:
+        duplicate_bounds = cls._task_marker_bounds(records_base, task_name)
+        prefer_full_record = len(duplicate_bounds) > 1
+
+        loaded_frames = cls._load_norm_frames(Path(task_dir))
+        full_record_frames = []
+        if prefer_full_record and results_session_dir:
+            full_record_dir = Path(results_session_dir) / "FULL_RECORD"
+            full_record_frames = cls._load_norm_frames(full_record_dir)
+
+        metric_data = {}
+        for metric in selected_metrics:
+            if full_record_frames:
+                full_payload = cls._metric_payload_from_frames(full_record_frames, metric)
+                if full_payload is not None:
+                    sliced = cls._slice_frame_to_bounds(full_payload["df"], duplicate_bounds)
+                    if not sliced.empty:
+                        full_payload["df"] = sliced
+                        full_payload["source"] = f"{full_payload['source']} (all marker intervals)"
+                        metric_data[metric] = full_payload
+                        continue
+
+            payload = cls._metric_payload_from_frames(loaded_frames, metric)
+            if payload is not None:
+                metric_data[metric] = payload
+        return metric_data
+
+    @classmethod
+    def _load_norm_frames(cls, root_dir: Path) -> list[tuple[Path, pd.DataFrame]]:
+        if not root_dir.is_dir():
+            return []
+
         candidates = []
-        for metric_dir in sorted(Path(task_dir).iterdir()):
+        for metric_dir in sorted(root_dir.iterdir()):
             if not metric_dir.is_dir() or not cls.METRIC_DIR_RE.match(metric_dir.name):
                 continue
             candidates.extend(
@@ -139,19 +184,63 @@ class DataLoader:
                 loaded_frames.append((path, pd.read_csv(path)))
             except Exception as exc:
                 print(f"Could not load {path}: {exc}")
+        return loaded_frames
 
-        metric_data = {}
-        for metric in selected_metrics:
-            for path, frame in loaded_frames:
-                columns = cls._component_columns(frame, metric)
-                if columns:
-                    metric_data[metric] = {
-                        "df": frame,
-                        "columns": columns,
-                        "source": str(path),
-                    }
-                    break
-        return metric_data
+    @classmethod
+    def _metric_payload_from_frames(cls, loaded_frames, metric: str):
+        for path, frame in loaded_frames:
+            columns = cls._component_columns(frame, metric)
+            if columns:
+                return {
+                    "df": frame,
+                    "columns": columns,
+                    "source": str(path),
+                }
+        return None
+
+    @classmethod
+    def _task_marker_bounds(cls, records_base: str | None, task_name: str | None) -> list[tuple[float, float]]:
+        task_norm = cls._normalize_task_name(task_name)
+        if not records_base or not task_norm:
+            return []
+
+        marker_files = sorted(Path(records_base).glob("*_intervalMarker.csv"))
+        if not marker_files:
+            return []
+
+        try:
+            markers = pd.read_csv(marker_files[0])
+        except Exception as exc:
+            print(f"Could not load marker file {marker_files[0]}: {exc}")
+            return []
+
+        bounds = []
+        for _, row in markers.iterrows():
+            marker_norm = cls._normalize_task_name(row.get("type"))
+            if marker_norm != task_norm:
+                continue
+
+            start = pd.to_numeric(row.get("timestamp"), errors="coerce")
+            duration = pd.to_numeric(row.get("duration"), errors="coerce")
+            if not np.isfinite(start) or not np.isfinite(duration):
+                continue
+            bounds.append((float(start), float(start + duration)))
+        return bounds
+
+    @staticmethod
+    def _slice_frame_to_bounds(frame: pd.DataFrame, bounds: list[tuple[float, float]]) -> pd.DataFrame:
+        if frame.empty or not bounds or "start_timestamp" not in frame.columns:
+            return frame
+
+        timestamps = pd.to_numeric(frame["start_timestamp"], errors="coerce")
+        mask = pd.Series(False, index=frame.index)
+        for start, end in bounds:
+            mask |= (timestamps >= start) & (timestamps <= end)
+
+        sliced = frame.loc[mask].copy()
+        if "epoch_idx" in sliced.columns:
+            sliced["epoch_idx"] = np.arange(len(sliced), dtype=int)
+        return sliced.reset_index(drop=True)
 
     @classmethod
     def _component_columns(cls, frame: pd.DataFrame, metric: str) -> dict:
@@ -198,10 +287,13 @@ class DataLoader:
         if not task_name:
             return ""
         token = re.sub(r"[^a-z0-9]+", "_", str(task_name).strip().lower()).strip("_")
+        token = re.sub(r"^\d+_", "", token)
         compact = token.replace("_", "")
         if "nextmind" in compact and "calibration" in compact:
             return "nextmind_calibration"
-        if "vise" in compact and "challenge" in compact:
+        if "nextmind" in compact and "vise" in compact:
+            return "vise_challenge"
+        if "vise" in compact and ("challenge" in compact or "challange" in compact):
             return "vise_challenge"
         return token
 
@@ -218,4 +310,9 @@ class DataLoader:
 
     @staticmethod
     def _is_baseline(task_name: str) -> bool:
-        return task_name.lower() == "baseline" or task_name.lower().startswith("baseline_")
+        return DataLoader._normalize_task_name(task_name) == "baseline"
+
+    @staticmethod
+    def _task_step_index(task_name: str) -> int:
+        match = re.match(r"^\s*(\d+)_", str(task_name))
+        return int(match.group(1)) if match else 10**9

@@ -239,12 +239,13 @@ INCLUDE_BASELINE = True
 # ---------------------------------------------------------------
 
 # Clipping a 0.0 delle sole serie mostrate dal Metrics Plotter.
-# Si applica in modo uniforme sia alle bande sia ai rapporti.
+# Applicato in modo uniforme sia alle bande sia ai rapporti.
 CLIP_PLOTTED_DATA = False
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
 WINSORIZE       = True
-WINSOR_ON_BANDS = True  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande. False: come avviene attualmente.
+WINSOR_ON_BANDS = False  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande.
+                        # False: winsorizzazione sui rapporti
 WINSOR_LOWER_Q  = 0.05  # Percentile inferiore (es. 0.05 = 5%)
 WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
 

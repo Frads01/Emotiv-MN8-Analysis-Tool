@@ -2047,6 +2047,19 @@ class InteractiveCurveComparisonApp:
                     return _toggle
                 parent_var.trace_add('write', make_toggle(parent_var, child_vars))
 
+    def _filter_by_task_bounds(self, df, time_col, task_bounds):
+        if df is None or df.empty or not task_bounds or time_col not in df.columns:
+            return df
+
+        ts_abs = pd.to_numeric(df[time_col], errors='coerce')
+        if hasattr(self.plotter, '_bounds_mask'):
+            mask = self.plotter._bounds_mask(ts_abs, task_bounds)
+        else:
+            mask = pd.Series(False, index=df.index)
+            for start, end in task_bounds:
+                mask |= (ts_abs >= start) & (ts_abs <= end)
+        return df[mask].copy()
+
     def _get_task_x_limits(self, task):
         t0, t1 = 0, 100
         task_data_info = next((p for p in self.task_payloads if p[0] == task), None)
@@ -2058,9 +2071,7 @@ class InteractiveCurveComparisonApp:
                     task_bounds = None
                     if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds'):
                         task_bounds = self.plotter._get_task_marker_bounds(task)
-                    if task_bounds and 'start_timestamp' in df.columns:
-                        ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
-                        df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                    df = self._filter_by_task_bounds(df, 'start_timestamp', task_bounds)
                     if 'start_timestamp_rel' in df.columns:
                         mn = df['start_timestamp_rel'].min()
                         mx = df['start_timestamp_rel'].max()
@@ -2326,9 +2337,7 @@ class InteractiveCurveComparisonApp:
         for fpath in eeg_files:
             try:
                 df = pd.read_csv(fpath)
-                if task_bounds is not None and 'start_timestamp' in df.columns:
-                    ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
-                    df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                df = self._filter_by_task_bounds(df, 'start_timestamp', task_bounds)
                 if not df.empty and 'start_timestamp' in df.columns and 'start_timestamp_rel' in df.columns:
                     t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
                     break
@@ -2341,9 +2350,7 @@ class InteractiveCurveComparisonApp:
                 mk = _curve_metric_from_filename(fpath)
                 if not mk: continue
                 df = pd.read_csv(fpath)
-                if task_bounds is not None and 'start_timestamp' in df.columns:
-                    ts_abs = pd.to_numeric(df['start_timestamp'], errors='coerce')
-                    df = df[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                df = self._filter_by_task_bounds(df, 'start_timestamp', task_bounds)
                 if df.empty or 'start_timestamp' not in df.columns: continue
                 
                 sel = selection.get(mk, {})
@@ -2408,27 +2415,13 @@ class InteractiveCurveComparisonApp:
                 
                 if raw_files and marker_files:
                     df_raw = pd.read_csv(raw_files[0], header=1)
-                    df_marker = pd.read_csv(marker_files[0])
                     
-                    task_row = None
-                    for _, row in df_marker.iterrows():
-                        m_type = str(row.get('type', '')).lower().replace('_', '')
-                        t_norm = task.lower().replace('_', '')
-                        if 'arithmetic' in t_norm: t_norm = 'arithmetic'
-                        if 'arithmetic' in m_type: m_type = 'arithmetic'
-                        if t_norm in m_type or m_type in t_norm:
-                            task_row = row
-                            break
-                    
-                    t_start, t_end = None, None
-                    if task_row is not None:
-                        t_start = float(task_row['timestamp'])
-                        t_end = t_start + float(task_row['duration'])
-                    
-                    if t_start is not None and t_end is not None:
-                        raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
-                        mask_raw = (raw_ts >= t_start) & (raw_ts <= t_end)
-                        df_task_raw = df_raw[mask_raw].copy()
+                    task_bounds = None
+                    if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds'):
+                        task_bounds = self.plotter._get_task_marker_bounds(task)
+
+                    if task_bounds:
+                        df_task_raw = self._filter_by_task_bounds(df_raw, 'Timestamp', task_bounds)
                         
                         if not df_task_raw.empty:
                             for col in selected_eq:
@@ -2463,9 +2456,7 @@ class InteractiveCurveComparisonApp:
                         if isinstance(net_sel, list) and ds not in net_sel:
                             continue
                         df_net = pd.read_csv(network_paths[ds])
-                        if task_bounds is not None and 'timestamp' in df_net.columns:
-                            ts_abs = pd.to_numeric(df_net['timestamp'], errors='coerce')
-                            df_net = df_net[(ts_abs >= task_bounds[0]) & (ts_abs <= task_bounds[1])].copy()
+                        df_net = self._filter_by_task_bounds(df_net, 'timestamp', task_bounds)
                         target_col_name = 'PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else ('PROB_CLASS_1' if prob_class_1_val else 'PREDICTION')
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1_val:

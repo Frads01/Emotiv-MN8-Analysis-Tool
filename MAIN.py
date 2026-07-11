@@ -268,14 +268,14 @@ def main(raw_path_csv=None):
         bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
         ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
 
-        def save_baseline_outputs(base_path, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
+        def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
             for name, data, subfolder in [
-                ("baseline_bp", bl_bp, "baseline/bp"),
-                ("baseline_bp_stats", bl_bp_s, "baseline/bp"),
-                ("baseline_ratio", bl_ratio, "baseline/ratio"),
-                ("baseline_ratio_stats", bl_ratio_s, "baseline/ratio"),
-                ("baseline_variations", bl_vars, "baseline/variations"),
-                ("baseline_variations_stats", bl_vars_s, "baseline/variations"),
+                ("baseline_bp", bl_bp, f"{name_task}/bp"),
+                ("baseline_bp_stats", bl_bp_s, f"{name_task}/bp"),
+                ("baseline_ratio", bl_ratio, f"{name_task}/ratio"),
+                ("baseline_ratio_stats", bl_ratio_s, f"{name_task}/ratio"),
+                ("baseline_variations", bl_vars, f"{name_task}/variations"),
+                ("baseline_variations_stats", bl_vars_s, f"{name_task}/variations"),
             ]:
                 metrics.save_data_to_file(base_path, subfolder, name, data, "json")
                 metrics.save_data_to_file(base_path, subfolder, name, data, "csv")
@@ -568,41 +568,97 @@ def main(raw_path_csv=None):
             )
             save_baseline_reference(task_record_path, baseline_reference_norm)
 
+            def reset_epoch_indices(data):
+                for idx, epoch in enumerate(data):
+                    epoch['epoch_idx'] = idx
+
+            def canonical_segment_name(label, is_baseline):
+                if is_baseline:
+                    return "baseline"
+                name = slugify(label)
+                compact = name.replace("_", "").replace("-", "").lower()
+                if "nextmind" in compact and "calibration" in compact:
+                    return "nextmind_calibration"
+                if "vise" in compact and ("challenge" in compact or "challange" in compact):
+                    return "nextmind_vise"
+                return name
+
+            def build_step_names(infos):
+                step_names = {}
+                next_index = 0
+                for info in infos:
+                    label = info['label']
+                    is_baseline = "Baseline" in label
+                    canonical_name = canonical_segment_name(label, is_baseline)
+                    if canonical_name in step_names:
+                        continue
+                    step_names[canonical_name] = f"{next_index}_{canonical_name}"
+                    next_index += 1
+                return step_names
+
+            segment_outputs = {}
+            step_names = build_step_names(infos_list)
+
             for info in infos_list:
                 label = info['label']
                 is_baseline = "Baseline" in label
-                name_seg = "baseline" if is_baseline else slugify(label)
+                canonical_name = canonical_segment_name(label, is_baseline)
+                name_seg = step_names[canonical_name]
 
                 seg_bp = split_epochs_list(task_full_bp, info)
                 seg_ratio = split_epochs_list(task_full_ratio, info)
                 seg_vars = split_epochs_list(task_full_vars, info)
 
-                seg_bp_stats = calculate_bp_stats_from_epochs(seg_bp)
-                seg_ratio_stats = calculate_ratio_stats_from_epochs(seg_ratio)
-                seg_vars_stats = calculate_variation_stats_from_epochs(seg_vars)
-
                 seg_metrics = {}
                 for metric_key, epochs_list in task_full_metrics_processed.items():
                     seg_metrics[metric_key] = split_epochs_list(epochs_list, info)
 
-                if is_baseline:
+                bucket = segment_outputs.setdefault(
+                    name_seg,
+                    {
+                        'is_baseline': is_baseline,
+                        'bp': [],
+                        'ratio': [],
+                        'vars': [],
+                        'metrics': {},
+                    },
+                )
+                bucket['bp'].extend(seg_bp)
+                bucket['ratio'].extend(seg_ratio)
+                bucket['vars'].extend(seg_vars)
+                for metric_key, metric_epochs in seg_metrics.items():
+                    bucket['metrics'].setdefault(metric_key, []).extend(metric_epochs)
+
+            for name_seg, bucket in segment_outputs.items():
+                reset_epoch_indices(bucket['bp'])
+                reset_epoch_indices(bucket['ratio'])
+                reset_epoch_indices(bucket['vars'])
+                for metric_epochs in bucket['metrics'].values():
+                    reset_epoch_indices(metric_epochs)
+
+                seg_bp_stats = calculate_bp_stats_from_epochs(bucket['bp'])
+                seg_ratio_stats = calculate_ratio_stats_from_epochs(bucket['ratio'])
+                seg_vars_stats = calculate_variation_stats_from_epochs(bucket['vars'])
+
+                if bucket['is_baseline']:
                     save_baseline_outputs(
                         task_record_path,
-                        seg_bp, seg_bp_stats,
-                        seg_ratio, seg_ratio_stats,
-                        seg_vars, seg_vars_stats
+                        name_seg,
+                        bucket['bp'], seg_bp_stats,
+                        bucket['ratio'], seg_ratio_stats,
+                        bucket['vars'], seg_vars_stats
                     )
                 else:
                     metrics.save_task_results(
                         task_record_path, name_seg,
-                        seg_bp, seg_bp_stats,
-                        seg_ratio, seg_ratio_stats,
-                        seg_vars, seg_vars_stats,
-                        seg_metrics
+                        bucket['bp'], seg_bp_stats,
+                        bucket['ratio'], seg_ratio_stats,
+                        bucket['vars'], seg_vars_stats,
+                        bucket['metrics']
                     )
 
-                metrics.save_processed_global(task_record_path, name_seg, seg_metrics)
-                metrics.save_norm_global(task_record_path, name_seg, seg_metrics)
+                metrics.save_processed_global(task_record_path, name_seg, bucket['metrics'])
+                metrics.save_norm_global(task_record_path, name_seg, bucket['metrics'])
                 print(f"  TASK_RECORD split and saved: {name_seg}")
 
         print_settings_summary()

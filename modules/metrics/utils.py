@@ -376,7 +376,7 @@ def global_winsorization(
         return (metric_key, kind, name, ch)
 
     def _is_baseline_name(name):
-        name = str(name)
+        name = re.sub(r"^\d+_", "", str(name))
         return name == "baseline" or name.startswith("baseline_")
 
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
@@ -387,7 +387,7 @@ def global_winsorization(
         if _is_baseline_name(task_name):
             if not include_baseline:
                 continue
-            if task_name not in {"baseline", chosen_baseline}:
+            if re.sub(r"^\d+_", "", str(task_name)) not in {"baseline", chosen_baseline}:
                 continue
         for metric_key, bands in bands_by_metric.items():
             ratios = ratios_by_metric.get(metric_key, [])
@@ -565,7 +565,7 @@ def global_normalization(
         return v is not None and not np.isnan(v)
 
     def _is_baseline_name(name):
-        name = str(name)
+        name = re.sub(r"^\d+_", "", str(name))
         return name == "baseline" or name.startswith("baseline_")
 
     def _get_range_key(metric_key, kind, name, ch):
@@ -613,7 +613,7 @@ def global_normalization(
         if _is_baseline_name(task_name):
             if not include_baseline:
                 continue
-            if task_name not in {"baseline", chosen_baseline}:
+            if re.sub(r"^\d+_", "", str(task_name)) not in {"baseline", chosen_baseline}:
                 continue
         _push_values(global_vals, t_metrics)
 

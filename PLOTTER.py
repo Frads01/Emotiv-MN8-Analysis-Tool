@@ -35,9 +35,12 @@ def main(y_range=None):
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=10)
 
+    def tab_label(task_name):
+        return plotter._task_label(task_name).upper()
+
     for task_name, task_data in all_tasks_data.items():
         task_tab = tk.Frame(notebook)
-        notebook.add(task_tab, text=task_name.replace("_", " ").upper())
+        notebook.add(task_tab, text=tab_label(task_name))
         
         # Sottoschede per ciascuna metrica ed overview
         sub_notebook = ttk.Notebook(task_tab)
@@ -74,7 +77,7 @@ def main(y_range=None):
             if plotter._is_baseline(task_name):
                 continue
             task_summary_tab = tk.Frame(summary_notebook)
-            summary_notebook.add(task_summary_tab, text=task_name.replace("_", " ").upper())
+            summary_notebook.add(task_summary_tab, text=tab_label(task_name))
             plotter.plot_single_summary_task(
                 task_name=task_name,
                 task_data=task_data,
