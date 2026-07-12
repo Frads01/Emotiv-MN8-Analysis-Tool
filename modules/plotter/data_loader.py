@@ -13,6 +13,12 @@ class DataLoader:
 
     COMPONENTS = ("T7", "T8", "avg")
     METRIC_DIR_RE = re.compile(r"^\d+_")
+    VALIDATION_SELECTION_FILES = (
+        "coherence_global_best_metric_by_target.csv",
+        "coherence_global_metric_ranking.csv",
+        "coherence_best_metric_by_subject_target.csv",
+        "coherence_metric_selection.csv",
+    )
 
     @classmethod
     def load_all(cls):
@@ -95,21 +101,22 @@ class DataLoader:
     @classmethod
     def _load_selected_metrics(cls, results_session_dir: str) -> list[str]:
         results_root = Path(results_session_dir).parent
-        selection_csv = results_root / "coherence_global_best_metric_by_target.csv"
-        if not selection_csv.is_file():
-            raise ValueError(f"Global metric selection not found: {selection_csv}")
+        selection_csv = cls._find_validation_selection_csv(results_root)
+        if selection_csv is None:
+            expected = ", ".join(cls.VALIDATION_SELECTION_FILES)
+            raise ValueError(f"Validation metric selection not found in {results_root}. Expected one of: {expected}")
 
         df = pd.read_csv(selection_csv)
         if "EEG_Metric" not in df.columns:
             raise ValueError(f"Missing EEG_Metric column in {selection_csv}")
 
+        df = cls._filter_validation_best_rows(df)
         selected = []
         seen = set()
         for raw_metric in df["EEG_Metric"].dropna().astype(str):
-            parts = raw_metric.strip().split(".")
-            if len(parts) < 2 or parts[0].lower() not in {"band", "ratio"}:
+            metric = cls._plot_metric_from_validation_value(raw_metric)
+            if metric is None:
                 continue
-            metric = f"{parts[0].lower()}.{parts[1]}"
             key = metric.lower()
             if key not in seen:
                 seen.add(key)
@@ -117,8 +124,64 @@ class DataLoader:
 
         if not selected:
             raise ValueError(f"No band/ratio metrics found in {selection_csv}")
-        print(f"Selected EEG metrics: {', '.join(selected)}")
+        print(f"Selected EEG metrics from {selection_csv.name}: {', '.join(selected)}")
         return selected
+
+    @classmethod
+    def _find_validation_selection_csv(cls, results_root: Path) -> Path | None:
+        for filename in cls.VALIDATION_SELECTION_FILES:
+            candidate = results_root / filename
+            if candidate.is_file():
+                return candidate
+        return None
+
+    @classmethod
+    def _filter_validation_best_rows(cls, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Supporta sia il nuovo schema globale PRIMARY_* sia i vecchi CSV locali.
+        Il plotter vuole solo le metriche best-1 scelte da VALIDATION.
+        """
+        if df.empty:
+            return df
+
+        if "PRIMARY_Best_Metric_Selected" in df.columns:
+            mask = df["PRIMARY_Best_Metric_Selected"].map(cls._as_bool)
+            if mask.any():
+                return df.loc[mask].copy()
+
+        if "PRIMARY_Global_Rank" in df.columns:
+            rank = pd.to_numeric(df["PRIMARY_Global_Rank"], errors="coerce")
+            mask = rank == 1
+            if mask.any():
+                return df.loc[mask].copy()
+
+        if "Best_Selected" in df.columns:
+            mask = df["Best_Selected"].map(cls._as_bool)
+            if mask.any():
+                return df.loc[mask].copy()
+
+        if "Final_Rank_Spearman" in df.columns:
+            rank = pd.to_numeric(df["Final_Rank_Spearman"], errors="coerce")
+            mask = rank == 1
+            if mask.any():
+                return df.loc[mask].copy()
+
+        return df.copy()
+
+    @staticmethod
+    def _plot_metric_from_validation_value(raw_metric: str) -> str | None:
+        parts = str(raw_metric).strip().split(".")
+        if len(parts) < 2 or parts[0].lower() not in {"band", "ratio"}:
+            return None
+        return f"{parts[0].lower()}.{parts[1]}"
+
+    @staticmethod
+    def _as_bool(value) -> bool:
+        if isinstance(value, str):
+            return value.strip().lower() in {"true", "1", "yes", "y"}
+        if pd.isna(value):
+            return False
+        return bool(value)
 
     @classmethod
     def _discover_tasks(cls, task_record_root: str) -> list[str]:

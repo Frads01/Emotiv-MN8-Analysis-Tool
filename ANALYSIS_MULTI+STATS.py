@@ -17,8 +17,6 @@ def main():
     import VALIDATION
     print("\nEsecuzione di VALIDATION.py opzione 2...")
     VALIDATION.run_coherence_evaluation()
-    print("\nEsecuzione di VALIDATION.py opzione 3...")
-    VALIDATION.run_durbin_watson_test()
     print("\nEsecuzione di VALIDATION.py opzione 4...")
     VALIDATION.run_global_metric_ranking()
 
