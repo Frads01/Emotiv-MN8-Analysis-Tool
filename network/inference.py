@@ -337,17 +337,17 @@ def load_edf(path: str) -> np.ndarray:
 
 def load_csv(path: str) -> np.ndarray:
     """
-    Carica un file CSV da Emotiv MN8.
-    Cerca colonne "T7" e "T8" (case-insensitive); altrimenti usa le prime
-    due colonne numeriche.
+    Carica un file CSV da Emotiv.
+    Cerca prima EEG.T7/EEG.T8; altrimenti cerca colonne T7/T8
+    (case-insensitive); in ultima istanza usa le prime due colonne numeriche.
     Ritorna (2, n_samples) float32.
     """
     import pandas as pd
 
     df = pd.read_csv(path, header=1)
     cols_lower = {c.lower(): c for c in df.columns}
-    t7_col = next((cols_lower[k] for k in cols_lower if 't7' in k), None)
-    t8_col = next((cols_lower[k] for k in cols_lower if 't8' in k), None)
+    t7_col = cols_lower.get('eeg.t7') or next((cols_lower[k] for k in cols_lower if 't7' in k), None)
+    t8_col = cols_lower.get('eeg.t8') or next((cols_lower[k] for k in cols_lower if 't8' in k), None)
 
     if t7_col and t8_col:
         data = df[[t7_col, t8_col]].to_numpy(dtype=np.float32).T

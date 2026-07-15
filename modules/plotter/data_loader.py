@@ -16,7 +16,6 @@ class DataLoader:
     VALIDATION_SELECTION_FILES = (
         "coherence_global_best_metric_by_target.csv",
         "coherence_global_metric_ranking.csv",
-        "coherence_best_metric_by_subject_target.csv",
         "coherence_metric_selection.csv",
     )
 

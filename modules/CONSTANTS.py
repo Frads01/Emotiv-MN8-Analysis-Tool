@@ -273,6 +273,7 @@ SAVGOL_DEGREE = 2
 # METRICHE EMOTIV
 # =============================================================================
 
+# PM.Stress viene accettato dal loader come fallback di PM.CognitiveStress.
 PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 
 

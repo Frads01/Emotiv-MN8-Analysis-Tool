@@ -12,10 +12,12 @@ Output principali (salvati nella cartella RESULTS/):
   RESULTS/coherence_metric_selection.csv     <- Risultati compatti per soggetto/coppia (opzione 2)
   RESULTS/coherence_evaluation_results.csv   <- Risultati estesi della valutazione di coerenza (opzione 2)
   RESULTS/coherence_global_metric_ranking.csv <- Selezione globale Spearman finale con MAE/RMSE di controllo (opzione 4)
+  RESULTS/coherence_global_best_metric_by_target_*.csv <- Best-1 globali per Spearman/RMSE/MAE/combined/RMSE+MAE
+  RESULTS/{REC}/coherence_top3_metric_by_subject_target_*.csv <- Top-3 locali per registrazione/target e criterio
 
 Metodi:
-  Valutazione di coerenza (opzione 2) -> Calcola Spearman sulle derivate prime
-                                         e MAE/RMSE dinamici tra metriche EEG e target PM/TSception.
+  Valutazione di coerenza (opzione 2) -> Calcola Spearman sulle serie originali
+                                         e MAE/RMSE sulle differenze prime tra metriche EEG e target PM/TSception.
 """
 
 import sys
@@ -689,14 +691,41 @@ def _lagged_spearman_summary(x, y, max_lag=5, prefer_positive=True):
     return float(best_rho), int(best_lag), float(best_score)
 
 
+def _assign_final_rank(df, group_cols, sort_cols, ascending, output_col):
+    """Assegna rank finali stabili dopo sort con tie-break espliciti."""
+    if df is None or df.empty:
+        return df
+
+    df = df.copy()
+    for col in sort_cols:
+        if col not in df.columns:
+            df[col] = np.nan
+
+    orig_col = f'_orig_order_for_{output_col}'
+    df[orig_col] = np.arange(len(df))
+    sort_by = list(group_cols) + list(sort_cols)
+    sort_ascending = [True] * len(group_cols) + list(ascending)
+    df_sorted = df.sort_values(sort_by, ascending=sort_ascending, kind='mergesort')
+
+    if group_cols:
+        df_sorted[output_col] = df_sorted.groupby(group_cols).cumcount() + 1
+    else:
+        df_sorted[output_col] = np.arange(len(df_sorted)) + 1
+
+    rank_map = df_sorted.set_index(orig_col)[output_col]
+    df[output_col] = df[orig_col].map(rank_map).astype(int)
+    df.drop(columns=[orig_col], inplace=True)
+    return df
+
+
 
 def _add_ranking_columns(df_res):
     """
     Ranking locale per ogni Subject x Target.
 
     Criterio finale coerente con l'ultima scelta metodologica:
-    - Spearman sulle derivate prime è il criterio primario;
-    - se le derivate sono autocorrelate, il p-value raccomandato usa circular shift;
+    - Spearman sulle serie originali è il criterio primario;
+    - se le serie originali sono autocorrelate, il p-value raccomandato usa circular shift;
     - MAE/RMSE sulle derivate prime sono riportati solo come controllo secondario.
 
     La migliore metrica locale è evidenziata con Best_Selected.
@@ -749,21 +778,45 @@ def _add_ranking_columns(df_res):
                 ascending=True, method='min', na_option='bottom'
             )
 
-    df['_orig_order_for_rank'] = np.arange(len(df))
-    sort_cols = group_cols + ['Rank_Spearman', 'Spearman_primary_score']
-    ascending = [True] * len(group_cols) + [True, False]
-    df_sorted = df.sort_values(sort_cols, ascending=ascending, kind='mergesort')
-
-    if group_cols:
-        df_sorted['Final_Rank_Spearman'] = df_sorted.groupby(group_cols).cumcount() + 1
+    required_combined_cols = ['Rank_Spearman', 'Rank_RMSE_secondary', 'Rank_MAE_secondary']
+    if all(col in df.columns for col in required_combined_cols):
+        df['Rank_Combined_all3_score'] = df[required_combined_cols].mean(axis=1)
     else:
-        df_sorted['Final_Rank_Spearman'] = np.arange(len(df_sorted)) + 1
+        df['Rank_Combined_all3_score'] = np.nan
 
-    rank_map = df_sorted.set_index('_orig_order_for_rank')['Final_Rank_Spearman']
-    df['Final_Rank_Spearman'] = df['_orig_order_for_rank'].map(rank_map).astype(int)
-    df.drop(columns=['_orig_order_for_rank'], inplace=True)
+    df = _assign_final_rank(
+        df,
+        group_cols,
+        ['Rank_Spearman', 'Spearman_primary_score', 'RMSE_first_diff_minmax', 'MAE_first_diff_minmax'],
+        [True, False, True, True],
+        'Final_Rank_Spearman',
+    )
+    df = _assign_final_rank(
+        df,
+        group_cols,
+        ['Rank_RMSE_secondary', 'RMSE_first_diff_minmax', 'Spearman_primary_score', 'MAE_first_diff_minmax'],
+        [True, True, False, True],
+        'Final_Rank_RMSE',
+    )
+    df = _assign_final_rank(
+        df,
+        group_cols,
+        ['Rank_MAE_secondary', 'MAE_first_diff_minmax', 'Spearman_primary_score', 'RMSE_first_diff_minmax'],
+        [True, True, False, True],
+        'Final_Rank_MAE',
+    )
+    df = _assign_final_rank(
+        df,
+        group_cols,
+        ['Rank_Combined_all3_score', 'Rank_Spearman', 'Rank_RMSE_secondary', 'Rank_MAE_secondary'],
+        [True, True, True, True],
+        'Final_Rank_Combined',
+    )
 
     df['Best_Selected'] = df['Final_Rank_Spearman'] == 1
+    df['Best_RMSE_Selected'] = df['Final_Rank_RMSE'] == 1
+    df['Best_MAE_Selected'] = df['Final_Rank_MAE'] == 1
+    df['Best_Combined_Selected'] = df['Final_Rank_Combined'] == 1
 
     if 'Spearman_pvalue_RECOMMENDED_FDR_BH' in df.columns:
         df['Spearman_significant_FDR_0_05'] = pd.to_numeric(
@@ -774,7 +827,7 @@ def _add_ranking_columns(df_res):
             df['Spearman_pvalue_RECOMMENDED'], errors='coerce'
         ) < 0.05
 
-    df['Selection_Method'] = 'spearman_first_difference_primary_error_secondary_control'
+    df['Selection_Method'] = 'spearman_original_primary_first_difference_error_secondary_control'
     return df
 
 
@@ -783,7 +836,7 @@ def _build_selection_ready_dataframe(df_res):
     CSV compatto per la selezione delle metriche.
 
     Una riga = Subject x Target x EEG_Metric.
-    La selezione locale usa Spearman sulle derivate prime come criterio primario.
+    La selezione locale usa Spearman sulla serie originale come criterio primario.
     MAE/RMSE sulle derivate prime vengono mantenuti solo come controlli secondari.
     """
     if df_res is None or df_res.empty:
@@ -804,15 +857,22 @@ def _build_selection_ready_dataframe(df_res):
         'Target',
         'EEG_Metric',
         'Best_Selected',
+        'Best_RMSE_Selected',
+        'Best_MAE_Selected',
+        'Best_Combined_Selected',
         'Final_Rank_Spearman',
+        'Final_Rank_RMSE',
+        'Final_Rank_MAE',
+        'Final_Rank_Combined',
         'Rank_Spearman',
+        'Rank_Combined_all3_score',
         'Spearman_rho',
         'Spearman_primary_score',
         'Spearman_p_FDR',
         'Spearman_p_recommended',
         'Spearman_pvalue_method',
-        'Derivative_Autocorrelation_x',
-        'Derivative_Autocorrelation_y',
+        'Series_Autocorrelation_x',
+        'Series_Autocorrelation_y',
         'MAE_first_diff_minmax',
         'RMSE_first_diff_minmax',
         'Rank_MAE_secondary',
@@ -830,6 +890,81 @@ def _build_selection_ready_dataframe(df_res):
         df = df.sort_values(sort_cols)
 
     return df
+
+
+LOCAL_SELECTION_METHODS = [
+    {
+        'key': 'spearman',
+        'label': 'Spearman_original_series',
+        'rank_col': 'Final_Rank_Spearman',
+        'best_col': 'Best_Selected',
+    },
+    {
+        'key': 'rmse',
+        'label': 'RMSE_first_diff_minmax',
+        'rank_col': 'Final_Rank_RMSE',
+        'best_col': 'Best_RMSE_Selected',
+    },
+    {
+        'key': 'mae',
+        'label': 'MAE_first_diff_minmax',
+        'rank_col': 'Final_Rank_MAE',
+        'best_col': 'Best_MAE_Selected',
+    },
+    {
+        'key': 'combined',
+        'label': 'Combined_Spearman_RMSE_MAE',
+        'rank_col': 'Final_Rank_Combined',
+        'best_col': 'Best_Combined_Selected',
+    },
+]
+
+
+def _save_local_selection_outputs(df_selection, output_dir):
+    """Salva best-1 e top-3 locali per tutti i criteri di selezione."""
+    if df_selection is None or df_selection.empty:
+        return []
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    saved = []
+    top3_all = []
+    for method in LOCAL_SELECTION_METHODS:
+        rank_col = method['rank_col']
+        best_col = method['best_col']
+        if rank_col not in df_selection.columns:
+            continue
+
+        rank = pd.to_numeric(df_selection[rank_col], errors='coerce')
+        if best_col in df_selection.columns:
+            best_mask = df_selection[best_col].astype(bool)
+        else:
+            best_mask = rank == 1
+
+        df_best = df_selection.loc[best_mask].copy()
+        df_best['Selection_Criterion'] = method['label']
+        df_best['Criterion_Rank'] = pd.to_numeric(df_best[rank_col], errors='coerce')
+        best_csv = output_dir / f"coherence_best_metric_by_subject_target_{method['key']}.csv"
+        df_best.to_csv(best_csv, index=False)
+        saved.append(best_csv)
+
+        df_top3 = df_selection.loc[rank <= 3].copy()
+        df_top3['Selection_Criterion'] = method['label']
+        df_top3['Criterion_Rank'] = pd.to_numeric(df_top3[rank_col], errors='coerce')
+        df_top3 = df_top3.sort_values(['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'])
+        top3_csv = output_dir / f"coherence_top3_metric_by_subject_target_{method['key']}.csv"
+        df_top3.to_csv(top3_csv, index=False)
+        saved.append(top3_csv)
+        top3_all.append(df_top3)
+
+    if top3_all:
+        all_csv = output_dir / "coherence_top3_metric_by_subject_target_all_methods.csv"
+        pd.concat(top3_all, ignore_index=True).to_csv(all_csv, index=False)
+        saved.append(all_csv)
+
+    return saved
+
 
 def _fisher_z_mean(rhos):
     """Media Fisher-z di coefficienti di correlazione; ritorna rho."""
@@ -863,8 +998,8 @@ def _build_global_subject_aggregate_dataframe(df_selection):
 
     Criterio finale:
     1. ogni soggetto contribuisce una sola volta per Target x EEG_Metric;
-    2. Spearman sulle derivate prime viene aggregato tra soggetti con Fisher-z;
-    3. la migliore metrica viene selezionata SOLO tramite Spearman dinamico;
+    2. Spearman sulle serie originali viene aggregato tra soggetti con Fisher-z;
+    3. la migliore metrica viene selezionata SOLO tramite Spearman sulle serie originali;
     4. MAE/RMSE sulle derivate prime vengono aggregati e riportati come controlli secondari;
     5. le colonne SUPPORT/AUDIT non vengono esposte nel CSV finale.
     """
@@ -942,7 +1077,7 @@ def _build_global_subject_aggregate_dataframe(df_selection):
                 _, p_adj, _, _ = multipletests(pvals[mask].astype(float), method='fdr_bh')
                 glob.loc[pvals[mask].index, 'Global_Spearman_p_FDR'] = p_adj
 
-    # Ranking finale: SOLO Spearman corretto aggregato con Fisher-z.
+    # Ranking finali globali.
     glob['Rank_Global_Spearman'] = glob.groupby('Target')['Global_Spearman_for_rank'].rank(
         ascending=False, method='min', na_option='bottom'
     )
@@ -952,25 +1087,67 @@ def _build_global_subject_aggregate_dataframe(df_selection):
     glob['Rank_Global_RMSE_secondary'] = glob.groupby('Target')['Global_RMSE_first_diff_minmax'].rank(
         ascending=True, method='min', na_option='bottom'
     )
+    glob['Rank_Global_Combined_all3_score'] = glob[
+        ['Rank_Global_Spearman', 'Rank_Global_RMSE_secondary', 'Rank_Global_MAE_secondary']
+    ].mean(axis=1)
+    glob['Rank_Global_RMSE_MAE_score'] = glob[
+        ['Rank_Global_RMSE_secondary', 'Rank_Global_MAE_secondary']
+    ].mean(axis=1)
 
-    glob['_orig_order_for_global_rank'] = np.arange(len(glob))
-    sort_cols = ['Target', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Spearman_p_FDR']
-    glob_sorted = glob.sort_values(
-        sort_cols,
-        ascending=[True, True, False, True],
-        kind='mergesort'
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Spearman_p_FDR', 'Global_RMSE_first_diff_minmax', 'Global_MAE_first_diff_minmax'],
+        [True, False, True, True, True],
+        'Final_Global_Rank',
     )
-    glob_sorted['Final_Global_Rank'] = glob_sorted.groupby('Target').cumcount() + 1
-    rank_map = glob_sorted.set_index('_orig_order_for_global_rank')['Final_Global_Rank']
-    glob['Final_Global_Rank'] = glob['_orig_order_for_global_rank'].map(rank_map).astype(int)
-    glob.drop(columns=['_orig_order_for_global_rank'], inplace=True)
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_RMSE_secondary', 'Global_RMSE_first_diff_minmax', 'Global_Spearman_for_rank', 'Global_MAE_first_diff_minmax'],
+        [True, True, False, True],
+        'Final_Global_Rank_RMSE',
+    )
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_MAE_secondary', 'Global_MAE_first_diff_minmax', 'Global_Spearman_for_rank', 'Global_RMSE_first_diff_minmax'],
+        [True, True, False, True],
+        'Final_Global_Rank_MAE',
+    )
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_Combined_all3_score', 'Rank_Global_Spearman', 'Rank_Global_RMSE_secondary', 'Rank_Global_MAE_secondary'],
+        [True, True, True, True],
+        'Final_Global_Rank_Combined',
+    )
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_RMSE_MAE_score', 'Rank_Global_RMSE_secondary', 'Rank_Global_MAE_secondary', 'Global_Spearman_for_rank'],
+        [True, True, True, False],
+        'Final_Global_Rank_RMSE_MAE',
+    )
 
     glob['Best_Global_Selected'] = glob['Final_Global_Rank'] == 1
+    glob['Best_Global_RMSE_Selected'] = glob['Final_Global_Rank_RMSE'] == 1
+    glob['Best_Global_MAE_Selected'] = glob['Final_Global_Rank_MAE'] == 1
+    glob['Best_Global_Combined_Selected'] = glob['Final_Global_Rank_Combined'] == 1
+    glob['Best_Global_RMSE_MAE_Selected'] = glob['Final_Global_Rank_RMSE_MAE'] == 1
 
     # CSV user-facing: solo colonne essenziali. MAE/RMSE sono controlli secondari, non criteri di selezione.
     rename_sections = {
         'Best_Global_Selected': 'PRIMARY_Best_Metric_Selected',
+        'Best_Global_RMSE_Selected': 'RMSE_Best_Metric_Selected',
+        'Best_Global_MAE_Selected': 'MAE_Best_Metric_Selected',
+        'Best_Global_Combined_Selected': 'COMBINED_Best_Metric_Selected',
+        'Best_Global_RMSE_MAE_Selected': 'RMSE_MAE_Best_Metric_Selected',
         'Final_Global_Rank': 'PRIMARY_Global_Rank',
+        'Final_Global_Rank_RMSE': 'RMSE_Global_Rank',
+        'Final_Global_Rank_MAE': 'MAE_Global_Rank',
+        'Final_Global_Rank_Combined': 'COMBINED_Global_Rank',
+        'Final_Global_Rank_RMSE_MAE': 'RMSE_MAE_Global_Rank',
         'Global_Spearman_rho_FisherZ': 'PRIMARY_Global_Spearman_rho_FisherZ',
         'Global_Spearman_p_FDR': 'SECONDARY_Spearman_recommended_p_FDR',
         'Spearman_Significant_Subject_Rate': 'SECONDARY_Spearman_Significant_Subject_Rate',
@@ -978,13 +1155,23 @@ def _build_global_subject_aggregate_dataframe(df_selection):
         'Global_RMSE_first_diff_minmax': 'SECONDARY_Global_RMSE_first_diff_minmax',
         'Rank_Global_MAE_secondary': 'SECONDARY_Rank_Global_MAE',
         'Rank_Global_RMSE_secondary': 'SECONDARY_Rank_Global_RMSE',
+        'Rank_Global_Combined_all3_score': 'COMBINED_Rank_Global_all3_score',
+        'Rank_Global_RMSE_MAE_score': 'RMSE_MAE_Rank_Global_score',
     }
     glob = glob.rename(columns=rename_sections)
 
     final_cols = [
         'Target', 'EEG_Metric',
         'PRIMARY_Best_Metric_Selected',
+        'RMSE_Best_Metric_Selected',
+        'MAE_Best_Metric_Selected',
+        'COMBINED_Best_Metric_Selected',
+        'RMSE_MAE_Best_Metric_Selected',
         'PRIMARY_Global_Rank',
+        'RMSE_Global_Rank',
+        'MAE_Global_Rank',
+        'COMBINED_Global_Rank',
+        'RMSE_MAE_Global_Rank',
         'PRIMARY_Global_Spearman_rho_FisherZ',
         'SECONDARY_Spearman_recommended_p_FDR',
         'SECONDARY_Spearman_Significant_Subject_Rate',
@@ -992,6 +1179,8 @@ def _build_global_subject_aggregate_dataframe(df_selection):
         'SECONDARY_Global_RMSE_first_diff_minmax',
         'SECONDARY_Rank_Global_MAE',
         'SECONDARY_Rank_Global_RMSE',
+        'COMBINED_Rank_Global_all3_score',
+        'RMSE_MAE_Rank_Global_score',
     ]
     final_cols = [c for c in final_cols if c in glob.columns]
     glob = glob[final_cols].sort_values(['Target', 'PRIMARY_Global_Rank'])
@@ -1036,27 +1225,36 @@ def _merge_norm_dataframes(frames):
 
 def calculate_coherence_metrics(series1, series2, alpha=0.05, max_lag_windows=5):
     """
-    Valuta la coerenza dinamica tra due serie.
+    Valuta la coerenza tra due serie.
 
-    Il criterio primario usa Spearman sulle derivate prime discrete, quindi misura
-    se le due curve aumentano/diminuiscono insieme invece di confrontare i livelli
-    assoluti. MAE/RMSE sono calcolati sulle stesse derivate prime normalizzate 0-1.
-    Se le derivate risultano autocorrelate, il p-value raccomandato resta quello
-    empirico con circular shift.
+    Il criterio primario usa Spearman sulle serie originali. MAE/RMSE sono invece
+    calcolati sulle derivate prime discrete normalizzate 0-1. Se le serie originali
+    risultano autocorrelate, il p-value raccomandato di Spearman usa circular shift.
     """
     from scipy.stats import spearmanr
 
     x_raw, y_raw = _clean_numeric_pair(series1, series2)
     dx, dy = _first_difference_pair(x_raw, y_raw)
 
+    lb_stat_raw_x, lb_p_raw_x, lb_lag_raw_x, autocorr_raw_x = _safe_ljungbox(x_raw, alpha=alpha)
+    lb_stat_raw_y, lb_p_raw_y, lb_lag_raw_y, autocorr_raw_y = _safe_ljungbox(y_raw, alpha=alpha)
     lb_stat_x, lb_p_x, lb_lag_x, autocorr_x = _safe_ljungbox(dx, alpha=alpha)
     lb_stat_y, lb_p_y, lb_lag_y, autocorr_y = _safe_ljungbox(dy, alpha=alpha)
-    use_circular_shift = bool(autocorr_x or autocorr_y)
+    use_circular_shift = bool(autocorr_raw_x or autocorr_raw_y)
 
     out = {
-        "N_used": len(dx),
-        "Transform_Method": "first_difference_dynamics",
-        "Spearman_Input": "first_difference",
+        "N_used": len(x_raw),
+        "N_first_diff_used": len(dx),
+        "Transform_Method": "original_spearman_first_difference_errors",
+        "Spearman_Input": "original_series",
+        "Series_Autocorrelation_x": "Yes" if autocorr_raw_x else "No",
+        "Series_Autocorrelation_y": "Yes" if autocorr_raw_y else "No",
+        "Series_LjungBox_stat_x": lb_stat_raw_x,
+        "Series_LjungBox_pvalue_x": lb_p_raw_x,
+        "Series_LjungBox_lag_x": lb_lag_raw_x,
+        "Series_LjungBox_stat_y": lb_stat_raw_y,
+        "Series_LjungBox_pvalue_y": lb_p_raw_y,
+        "Series_LjungBox_lag_y": lb_lag_raw_y,
         "Derivative_Autocorrelation_x": "Yes" if autocorr_x else "No",
         "Derivative_Autocorrelation_y": "Yes" if autocorr_y else "No",
         "Derivative_LjungBox_stat_x": lb_stat_x,
@@ -1069,7 +1267,8 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05, max_lag_windows=5)
         "Derivative_lag1_autocorr_y": _lag1_autocorr(dy),
     }
 
-    if len(dx) < 4 or np.nanstd(dx) == 0 or np.nanstd(dy) == 0:
+    if len(x_raw) < 4 or np.nanstd(x_raw) == 0 or np.nanstd(y_raw) == 0:
+        mae_diff, rmse_diff = _mae_rmse_minmax(dx, dy)
         out.update({
             "Spearman_rho": np.nan,
             "Spearman_pvalue": np.nan,
@@ -1088,25 +1287,25 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05, max_lag_windows=5)
             "Lagged_Spearman_best_score": np.nan,
             "DTW_distance_per_sample": np.nan,
             "DTW_similarity": np.nan,
-            "MAE_first_diff_minmax": np.nan,
-            "RMSE_first_diff_minmax": np.nan,
+            "MAE_first_diff_minmax": mae_diff,
+            "RMSE_first_diff_minmax": rmse_diff,
         })
         return out
 
-    # Spearman a lag 0 sulle derivate prime: misura principale della dinamica.
+    # Spearman a lag 0 sulle serie originali: misura principale di confronto.
     try:
-        rho_standard, p_standard = spearmanr(dx, dy)
+        rho_standard, p_standard = spearmanr(x_raw, y_raw)
     except Exception:
         rho_standard, p_standard = np.nan, np.nan
 
-    rho_shift, p_shift, n_shifts = _spearman_circular_shift_pvalue(dx, dy)
-    _, p_neff, neff = _spearman_neff_pvalue(dx, dy)
+    rho_shift, p_shift, n_shifts = _spearman_circular_shift_pvalue(x_raw, y_raw)
+    _, p_neff, neff = _spearman_neff_pvalue(x_raw, y_raw)
     p_recommended = p_shift if use_circular_shift else p_standard
     p_method = "circular_shift" if use_circular_shift else "standard"
 
     # Lagged Spearman: utile se PM/rete sono temporalmente leggermente sfasati rispetto a EEG.
     lag_rho, lag_best, lag_score = _lagged_spearman_summary(
-        dx, dy, max_lag=max_lag_windows, prefer_positive=True
+        x_raw, y_raw, max_lag=max_lag_windows, prefer_positive=True
     )
 
     # DTW + distanze su profilo normalizzato delle derivate: controllo secondario di dinamica.
@@ -1142,7 +1341,7 @@ def run_coherence_evaluation():
     sys.setrecursionlimit(20000)
     
     print("================================================================================")
-    print("      VALUTAZIONE DI COERENZA (SPEARMAN SU DERIVATE, MAE/RMSE CONTROLLO)")
+    print("      VALUTAZIONE DI COERENZA (SPEARMAN ORIGINALE, MAE/RMSE SU DIFFERENZE)")
     print("================================================================================")
     
     if not RESULTS_DIR.exists():
@@ -1407,20 +1606,38 @@ def run_coherence_evaluation():
         output_csv = RESULTS_DIR / 'coherence_metric_selection.csv'
         df_selection.to_csv(output_csv, index=False)
 
-        # CSV compatto con sole best-1 per Subject/Target.
-        best_csv = RESULTS_DIR / 'coherence_best_metric_by_subject_target.csv'
-        if 'Best_Selected' in df_selection.columns:
-            df_best = df_selection[df_selection['Best_Selected']].copy()
-        else:
-            df_best = df_selection.copy()
-        df_best.to_csv(best_csv, index=False)
+        # CSV per singola registrazione: restano nella cartella RESULTS/{REC}.
+        per_recording_csvs = []
+        for rec_name, df_rec_res in df_res.groupby('Subject', dropna=False):
+            rec_dir = RESULTS_DIR / str(rec_name)
+            rec_dir.mkdir(parents=True, exist_ok=True)
+
+            rec_debug_csv = rec_dir / 'coherence_evaluation_results_debug_full.csv'
+            df_rec_res.to_csv(rec_debug_csv, index=False)
+            per_recording_csvs.append(rec_debug_csv)
+
+            df_rec_selection = df_selection[df_selection['Subject'].astype(str) == str(rec_name)].copy()
+            rec_selection_csv = rec_dir / 'coherence_metric_selection.csv'
+            df_rec_selection.to_csv(rec_selection_csv, index=False)
+            per_recording_csvs.append(rec_selection_csv)
+
+            rec_best_csv = rec_dir / 'coherence_best_metric_by_subject_target.csv'
+            if 'Best_Selected' in df_rec_selection.columns:
+                df_rec_best = df_rec_selection[df_rec_selection['Best_Selected']].copy()
+            else:
+                df_rec_best = df_rec_selection.copy()
+            df_rec_best.to_csv(rec_best_csv, index=False)
+            per_recording_csvs.append(rec_best_csv)
+
+            per_recording_csvs.extend(_save_local_selection_outputs(df_rec_selection, rec_dir))
 
         print(f"\n[OK] CSV compatto per selezione metriche salvato in: {output_csv}")
-        print(f"[OK] Migliore metrica per target/soggetto salvata in: {best_csv}")
         print(f"[OK] CSV esteso di debug/audit salvato in: {debug_csv}")
+        if per_recording_csvs:
+            print("[OK] CSV per registrazione salvati nelle rispettive cartelle RESULTS/{REC}.")
         print("     Usa coherence_metric_selection.csv come input dell'opzione 4.")
-        print("     Usa coherence_best_metric_by_subject_target.csv solo per controllare la migliore metrica locale per soggetto.")
-        print("     Usa il file debug_full solo per controlli metodologici.")
+        print("     I CSV best/top-3 locali sono dentro RESULTS/{REC}.")
+        print("     Usa i file debug_full solo per controlli metodologici.")
     else:
         print("\n[WARNING] Nessun risultato generato.")
 
@@ -1475,9 +1692,27 @@ def run_global_metric_ranking():
         df_global_best = df_global.copy()
     df_global_best.to_csv(global_best_csv, index=False)
 
+    extra_global_best_specs = [
+        ('RMSE_Best_Metric_Selected', 'coherence_global_best_metric_by_target_rmse.csv'),
+        ('MAE_Best_Metric_Selected', 'coherence_global_best_metric_by_target_mae.csv'),
+        ('COMBINED_Best_Metric_Selected', 'coherence_global_best_metric_by_target_combined.csv'),
+        ('RMSE_MAE_Best_Metric_Selected', 'coherence_global_best_metric_by_target_rmse_mae.csv'),
+    ]
+    extra_global_best_csvs = []
+    for flag_col, filename in extra_global_best_specs:
+        if flag_col not in df_global.columns:
+            continue
+        out_csv = RESULTS_DIR / filename
+        df_global[df_global[flag_col]].copy().to_csv(out_csv, index=False)
+        extra_global_best_csvs.append(out_csv)
+
     print(f"\n[OK] Selezione globale Spearman salvata in: {global_csv}")
     print(f"[OK] Migliore metrica globale per target salvata in: {global_best_csv}")
-    print("     Questo è il risultato finale: selezione globale basata su Spearman delle derivate; MAE/RMSE sono solo controlli secondari.")
+    if extra_global_best_csvs:
+        print("[OK] Migliori metriche globali aggiuntive salvate:")
+        for path in extra_global_best_csvs:
+            print(f"     - {path}")
+    print("     Questo è il risultato finale: selezione globale basata su Spearman delle serie originali; MAE/RMSE sono controlli sulle differenze prime.")
 
 
 # TEST STATISTICI DI STAZIONARIETA' E AUTOCORRELAZIONE (opzione 3)

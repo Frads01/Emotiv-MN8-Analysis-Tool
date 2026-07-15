@@ -164,17 +164,6 @@ def load_files(raw_path_csv=None):
     markers_path = marker_candidates[0]
     print(f"Markers auto-detected: {markers_path}")
 
-    # Rimuove la prima riga inutile e salva come .NOHEAD.csv
-    nohead_path = raw_path_csv.replace(".pm.bp.csv", ".pm.bp.NOHEAD.csv")
-    try:
-        with open(raw_path_csv, 'r', encoding='utf-8') as f_in:
-            lines = f_in.readlines()
-        with open(nohead_path, 'w', encoding='utf-8') as f_out:
-            f_out.writelines(lines[1:])
-        print(f"File Emotiv senza intestazione salvato in: {nohead_path}")
-    except Exception as e:
-        print(f"Avviso: Impossibile creare il file NOHEAD: {e}")
-
     return raw_path_csv, markers_path
 
 #endregion
