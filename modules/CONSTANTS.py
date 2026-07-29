@@ -47,8 +47,8 @@ STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
-DO_REJECT = False
-REJECT_VOLT_V = 200e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+DO_REJECT = True
+REJECT_VOLT_V = 350e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 # =============================================================================
@@ -176,7 +176,7 @@ TASK_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
     "STEP_SEC": 1.0,
     "DO_REJECT": True,
-    "INTERPOLATE_MISSING_EPOCHS": False,
+    "INTERPOLATE_MISSING_EPOCHS": True,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
     "FILTER_WINLEN_SEC": 10,

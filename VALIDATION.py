@@ -61,6 +61,8 @@ warnings.filterwarnings("ignore")
 # CONFIGURAZIONE
 # =============================================================================
 
+USE_HAMPEL_FILTER = False  # Filtro Hampel MAD opzionale per la Valutazione di Coerenza (Opzione 2)
+
 BP_METRICS_RAW = [
     'theta.T7', 'theta.T8',
     'alpha.T7', 'alpha.T8',
@@ -93,6 +95,7 @@ TASKS = ['stroop', 'sart', 'arithmetic']
 METRIC_EMOTIV_REF = {
     'stress': 'pm.stress',
     'att':    'pm.attention',
+    'eng':    'pm.engagement',
 }
 
 METRIC_NETWORK_REF = {
@@ -836,11 +839,14 @@ def _build_selection_ready_dataframe(df_res):
     }
     df = df.rename(columns=rename_map)
 
+    df['Is_Negative_Correlation'] = df['Spearman_rho'].apply(lambda r: True if pd.notna(r) and r < 0 else False)
+
     compact_cols = [
         'Subject',
         'Target',
         'EEG_Metric',
         'Best_Selected',
+        'Is_Negative_Correlation',
         'Best_MAE_Selected',
         'Final_Rank_Spearman',
         'Final_Rank_MAE',
@@ -1069,9 +1075,12 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
     }
     glob = glob.rename(columns=rename_sections)
 
+    glob['Is_Negative_Correlation'] = glob['PRIMARY_Global_Spearman_rho_FisherZ'].apply(lambda r: True if pd.notna(r) and r < 0 else False)
+
     final_cols = [
         'Target', 'EEG_Metric',
         'PRIMARY_Best_Metric_Selected',
+        'Is_Negative_Correlation',
         'MAE_Best_Metric_Selected',
         'PRIMARY_Global_Rank',
         'MAE_Global_Rank',
@@ -1122,17 +1131,55 @@ def _merge_norm_dataframes(frames):
     return out
 
 
-def calculate_coherence_metrics(series1, series2, alpha=0.05):
+def apply_hampel_filter(series, window=5, n_sigmas=3.0):
     """
-    Valuta la coerenza tra due serie.
+    Filtro Hampel basato su MAD (Median Absolute Deviation) per la rimozione di outlier.
+    Window: dimensione della finestra mobile (default 5 campioni).
+    n_sigmas: soglia in numero di deviazioni MAD per identificare outlier (default 3.0).
+    """
+    if series is None:
+        return series
+    s = pd.Series(series).copy()
+    vals = s.to_numpy(dtype=float)
+    n = len(vals)
+    if n < window:
+        return s
+
+    k = window // 2
+    out = vals.copy()
+    for i in range(n):
+        if np.isnan(vals[i]):
+            continue
+        i_min = max(0, i - k)
+        i_max = min(n, i + k + 1)
+        w = vals[i_min:i_max]
+        w_valid = w[np.isfinite(w)]
+        if len(w_valid) < 3:
+            continue
+        med = np.median(w_valid)
+        mad = np.median(np.abs(w_valid - med))
+        threshold = n_sigmas * 1.4826 * mad
+        if abs(vals[i] - med) > threshold:
+            out[i] = med
+
+    return pd.Series(out, index=s.index)
+
+
+def calculate_coherence_metrics(series1, series2, alpha=0.05, apply_hampel=False, hampel_window=5, hampel_n_sigmas=3.0):
+    """
+    Valuta la coerenza tra due serie (Opzione 2).
 
     Il criterio primario usa Spearman sulle serie originali. MAE è calcolato sulle derivate
     prime discrete normalizzate 0-1. Se le serie originali risultano autocorrelate,
     il p-value raccomandato di Spearman usa circular shift.
+    Se apply_hampel è True, applica il filtro Hampel MAD prima del calcolo.
     """
     from scipy.stats import spearmanr
 
-    x_raw, y_raw = _clean_numeric_pair(series1, series2)
+    s1 = apply_hampel_filter(series1, window=hampel_window, n_sigmas=hampel_n_sigmas) if apply_hampel else series1
+    s2 = apply_hampel_filter(series2, window=hampel_window, n_sigmas=hampel_n_sigmas) if apply_hampel else series2
+
+    x_raw, y_raw = _clean_numeric_pair(s1, s2)
     dx, dy = _first_difference_pair(x_raw, y_raw)
 
     lb_stat_raw_x, lb_p_raw_x, lb_lag_raw_x, autocorr_raw_x = _safe_ljungbox(x_raw, alpha=alpha)
@@ -1212,21 +1259,23 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
     return out
 
 
-def run_coherence_evaluation():
+def run_coherence_evaluation(apply_hampel=None):
     """
-    Esegue la valutazione di coerenza sull'intera registrazione continua per tutti i soggetti in RESULTS/.
+    Esegue la valutazione di coerenza (Opzione 2) sull'intera registrazione continua per tutti i soggetti in RESULTS/.
 
     Procedura:
     1. Scansiona le sottocartelle in RESULTS/ ed individua i file *_norm.csv e le predizioni di rete in FULL_RECORD/INFERENCE.
     2. Allinea e fonde i dati di carica cognitiva (1_cognitive_load), attenzione (2_attention) e stress (3_stress).
     3. Calcola le metriche di coerenza (Spearman, p-value con test di autocorrelazione Ljung-Box/circular shift,
        MAE e RMSE sulle derivate prime) per ciascuna coppia EEG-target.
-    4. Genera i CSV di output compatti (coherence_metric_selection.csv) e per-soggetto (RESULTS/{REC}/).
+    4. Se apply_hampel è True, applica il filtro Hampel MAD sulle serie prima del calcolo.
     """
     sys.setrecursionlimit(20000)
+    if apply_hampel is None:
+        apply_hampel = USE_HAMPEL_FILTER
     
     print("================================================================================")
-    print("      VALUTAZIONE DI COERENZA (SPEARMAN ORIGINALE, MAE/RMSE SU DIFFERENZE)")
+    print(f"      VALUTAZIONE DI COERENZA (SPEARMAN ORIGINALE, MAE/RMSE SU DIFFERENZE) {'[FILTRO HAMPEL MAD ATTIVO]' if apply_hampel else ''}")
     print("================================================================================")
     
     if not RESULTS_DIR.exists():
@@ -1247,10 +1296,24 @@ def run_coherence_evaluation():
     results = []
     
     def get_col(df, options):
+        if df is None:
+            return None
         for opt in options:
             if opt in df.columns:
                 return opt
         return None
+
+    def get_required_col(df, options, series_label, record_id, task_name, optional=False):
+        col = get_col(df, options)
+        if col is not None:
+            return col
+        if optional:
+            return None
+        available = list(df.columns) if df is not None else []
+        raise ValueError(
+            f"[VALIDATION ERROR] Serie obbligatoria '{series_label}' non trovata per la registrazione '{record_id}' (Task: '{task_name}'). "
+            f"Opzioni cercate: {options}. Colonne disponibili: {available}"
+        )
 
     for rec in sorted(recordings):
         rec_path = RESULTS_DIR / rec
@@ -1294,178 +1357,133 @@ def run_coherence_evaluation():
             att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
             att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
 
-            # Merge all available task _norm files
-            df_cl_load = pd.read_csv(cl_file) if (cl_file and os.path.exists(cl_file)) else None
-            df_att_load = pd.read_csv(att_file) if (att_file and os.path.exists(att_file)) else None
-            df_str_load = pd.read_csv(str_file) if (str_file and os.path.exists(str_file)) else None
+            # Check existence of norm files
+            if not (cl_file and os.path.exists(cl_file)):
+                raise ValueError(f"[VALIDATION ERROR] File cognitive_load_norm non trovato per '{rec}' (Task: '{task}'). Prefix: {task_info['c_load_prefix']}")
+            if not (str_file and os.path.exists(str_file)):
+                raise ValueError(f"[VALIDATION ERROR] File stress_norm non trovato per '{rec}' (Task: '{task}'). Prefix: {task_info['str_prefix']}")
+            if not (att_file and os.path.exists(att_file)):
+                raise ValueError(f"[VALIDATION ERROR] File attention_norm non trovato per '{rec}' (Task: '{task}'). Prefix: {task_info['att_prefix']}")
+
+            df_cl_load = pd.read_csv(cl_file)
+            df_att_load = pd.read_csv(att_file)
+            df_str_load = pd.read_csv(str_file)
             df_norm_merged = _merge_norm_dataframes([df_cl_load, df_att_load, df_str_load])
+
+            # =========================================================================
+            # ----- COGNITIVE LOAD: tsc.stew VS theta.avg, theta.af, theta.all, tli.avg, tli.af_pz -----
+            # =========================================================================
+            if not stew_inf_file.exists():
+                raise ValueError(f"[VALIDATION ERROR] File di inferenza STEW ('tsc.stew') non trovato per '{rec}' (Task: '{task}'). Path: {stew_inf_file}")
             
-            # --- 1 & 2: Theta/Alpha and Theta vs STEW ---
-            if cl_file and stew_inf_file.exists():
-                df_cl = pd.read_csv(cl_file)
-                df_stew = pd.read_csv(stew_inf_file)
-                df_aligned_stew = _align_metrics(df_cl, df_stew)
-                
-                stew_pred_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_aligned_stew.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_aligned_stew.columns else 'PREDICTION' if 'PREDICTION' in df_aligned_stew.columns else None)
-                
-                if not df_aligned_stew.empty and stew_pred_col:
-                    theta_col = get_col(df_aligned_stew, ['band.theta.avg'])
-                    tli_col = get_col(df_aligned_stew, ['ratio.tli.avg'])
-                    
-                    if not tli_col:
-                        # Fallback manual calculation
-                        alpha_col = get_col(df_aligned_stew, ['band.alpha.avg'])
-                        if theta_col and alpha_col:
-                            df_aligned_stew['ratio.tli.avg'] = df_aligned_stew[theta_col] / df_aligned_stew[alpha_col]
-                            tli_col = 'ratio.tli.avg'
-                    
-                    stew_pred = df_aligned_stew[stew_pred_col]
-                    
-                    if tli_col:
-                        coh = calculate_coherence_metrics(df_aligned_stew[tli_col], stew_pred)
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': tli_col, 'pm/tsc': 'tsc.stew',
-                            **coh
-                        })
-                    
-                    if theta_col:
-                        theta_val = df_aligned_stew[theta_col]
-                        coh = calculate_coherence_metrics(theta_val, stew_pred)
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': theta_col, 'pm/tsc': 'tsc.stew',
-                            **coh
-                        })
-            
-            # --- 3 to 10: Beta/Alpha, Beta_L, Beta_H, Beta (totale) vs MSD / PM.CognitiveStress ---
-            if str_file and df_norm_merged is not None:
-                df_stress_merged = df_norm_merged
-                
-                pm_stress_col = get_col(df_stress_merged, ['pm.stress.raw_norm'])
-                
-                beta_col = get_col(df_stress_merged, ['band.beta.avg'])
-                betaL_col = get_col(df_stress_merged, ['band.betaL.avg'])
-                betaH_col = get_col(df_stress_merged, ['band.betaH.avg'])
-                alpha_col = get_col(df_stress_merged, ['band.alpha.avg'])
-                bar_col = get_col(df_stress_merged, ['ratio.bar.avg'])
-                
-                if not bar_col and beta_col and alpha_col:
-                    df_stress_merged['ratio.bar.avg'] = df_stress_merged[beta_col] / df_stress_merged[alpha_col]
-                    bar_col = 'ratio.bar.avg'
-                
-                df_aligned_msd = pd.DataFrame()
-                msd_pred_col = None
-                if msd_inf_file.exists():
-                    df_msd = pd.read_csv(msd_inf_file)
-                    df_aligned_msd = _align_metrics(df_stress_merged, df_msd)
-                    msd_pred_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_aligned_msd.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_aligned_msd.columns else 'PREDICTION' if 'PREDICTION' in df_aligned_msd.columns else None)
-                
-                if bar_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[bar_col], df_aligned_msd[msd_pred_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': bar_col, 'pm/tsc': 'tsc.msd',
-                            **coh
-                        })
-                    
-                    if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[bar_col], df_stress_merged[pm_stress_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': bar_col, 'pm/tsc': pm_stress_col,
-                            **coh
-                        })
-                
-                if betaL_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[betaL_col], df_aligned_msd[msd_pred_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': betaL_col, 'pm/tsc': 'tsc.msd',
-                            **coh
-                        })
-                    
-                    if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[betaL_col], df_stress_merged[pm_stress_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': betaL_col, 'pm/tsc': pm_stress_col,
-                            **coh
-                        })
-                
-                if betaH_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[betaH_col], df_aligned_msd[msd_pred_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': betaH_col, 'pm/tsc': 'tsc.msd',
-                            **coh
-                        })
-                    
-                    if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[betaH_col], df_stress_merged[pm_stress_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': betaH_col, 'pm/tsc': pm_stress_col,
-                            **coh
-                        })
-                
-                if beta_col:
-                    if not df_aligned_msd.empty and msd_pred_col:
-                        coh = calculate_coherence_metrics(df_aligned_msd[beta_col], df_aligned_msd[msd_pred_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': beta_col, 'pm/tsc': 'tsc.msd',
-                            **coh
-                        })
-                    
-                    if pm_stress_col:
-                        coh = calculate_coherence_metrics(df_stress_merged[beta_col], df_stress_merged[pm_stress_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': beta_col, 'pm/tsc': pm_stress_col,
-                            **coh
-                        })
-            
-            # --- 11 & 12: Beta/Theta and Beta/(Alpha + Theta) vs PM.Attention ---
-            if att_file and df_norm_merged is not None:
-                df_att_merged = df_norm_merged
-                
-                pm_att_col = get_col(df_att_merged, ['pm.attention.raw_norm'])
-                
-                beta_col = get_col(df_att_merged, ['band.beta.avg'])
-                theta_col = get_col(df_att_merged, ['band.theta.avg'])
-                alpha_col = get_col(df_att_merged, ['band.alpha.avg'])
-                
-                ei_col = get_col(df_att_merged, ['ratio.ei.avg'])
-                btr_col = get_col(df_att_merged, ['ratio.btr.avg'])
-                
-                if not btr_col and beta_col and theta_col:
-                    df_att_merged['ratio.btr.avg'] = df_att_merged[beta_col] / df_att_merged[theta_col]
-                    btr_col = 'ratio.btr.avg'
-                
-                if not ei_col and beta_col and alpha_col and theta_col:
-                    df_att_merged['ratio.ei.avg'] = df_att_merged[beta_col] / (df_att_merged[alpha_col] + df_att_merged[theta_col])
-                    ei_col = 'ratio.ei.avg'
-                
-                if pm_att_col:
-                    if btr_col:
-                        coh = calculate_coherence_metrics(df_att_merged[btr_col], df_att_merged[pm_att_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': btr_col, 'pm/tsc': pm_att_col,
-                            **coh
-                        })
-                    
-                    if ei_col:
-                        coh = calculate_coherence_metrics(df_att_merged[ei_col], df_att_merged[pm_att_col])
-                        results.append({
-                            'Subject': rec, 'Task': task,
-                            'band/ratio': ei_col, 'pm/tsc': pm_att_col,
-                            **coh
-                        })
+            df_stew = pd.read_csv(stew_inf_file)
+            df_aligned_stew = _align_metrics(df_cl_load, df_stew)
+            stew_pred_col = get_col(df_aligned_stew, ['PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1', 'PREDICTION'])
+            if not stew_pred_col:
+                raise ValueError(f"[VALIDATION ERROR] Colonna di predizione STEW non trovata in {stew_inf_file} per '{rec}'.")
+
+            stew_pred = df_aligned_stew[stew_pred_col]
+
+            cl_features = [
+                ('band.theta.avg', ['band.theta.avg']),
+                ('band.theta.af', ['band.theta.avg_af', 'band.theta.af']),
+                ('band.theta.all', ['band.theta.avg_all', 'band.theta.all']),
+                ('ratio.tli.avg', ['ratio.tli.avg']),
+                ('ratio.tli.af_pz', ['ratio.tli.af_pz']),
+            ]
+
+            for feat_name, options in cl_features:
+                col_name = get_required_col(df_aligned_stew, options, feat_name, rec, task)
+                coh = calculate_coherence_metrics(df_aligned_stew[col_name], stew_pred, apply_hampel=apply_hampel)
+                results.append({
+                    'Subject': rec, 'Task': task,
+                    'band/ratio': col_name, 'pm/tsc': 'tsc.stew',
+                    **coh
+                })
+
+            # =========================================================================
+            # ----- STRESS: pm.stress.scaled & tsc.msd VS betaH.avg, betaH.avg_all, bar.avg, bar.avg_all -----
+            # =========================================================================
+            pm_stress_scaled_col = get_required_col(
+                df_norm_merged,
+                ['pm.stress.scaled', 'PM.Stress.Scaled'],
+                'pm.stress.scaled', rec, task
+            )
+
+            if not msd_inf_file.exists():
+                raise ValueError(f"[VALIDATION ERROR] File di inferenza MSD ('tsc.msd') non trovato per '{rec}' (Task: '{task}'). Path: {msd_inf_file}")
+
+            df_msd = pd.read_csv(msd_inf_file)
+            df_aligned_msd = _align_metrics(df_norm_merged, df_msd)
+            msd_pred_col = get_col(df_aligned_msd, ['PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1', 'PREDICTION'])
+            if not msd_pred_col:
+                raise ValueError(f"[VALIDATION ERROR] Colonna di predizione MSD non trovata in {msd_inf_file} per '{rec}'.")
+
+            stress_targets = [
+                (pm_stress_scaled_col, df_norm_merged),
+                ('tsc.msd', df_aligned_msd)
+            ]
+
+            stress_features = [
+                ('band.betaH.avg', ['band.betaH.avg']),
+                ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
+                ('ratio.bar.avg', ['ratio.bar.avg']),
+                ('ratio.bar.avg_all', ['ratio.bar.avg_all', 'ratio.bar.all']),
+            ]
+
+            for target_name, df_target_data in stress_targets:
+                target_series = df_target_data[msd_pred_col] if target_name == 'tsc.msd' else df_target_data[target_name]
+                for feat_name, options in stress_features:
+                    col_name = get_required_col(df_target_data, options, feat_name, rec, task)
+                    coh = calculate_coherence_metrics(df_target_data[col_name], target_series, apply_hampel=apply_hampel)
+                    results.append({
+                        'Subject': rec, 'Task': task,
+                        'band/ratio': col_name, 'pm/tsc': target_name,
+                        **coh
+                    })
+
+            # =========================================================================
+            # ----- ATTENTION & ENGAGEMENT: pm.attention.scaled & pm.engagement.scaled VS betaH.avg, betaH.avg_all, betaL.avg, betaL.avg_all, beta.avg, beta.avg_all, ei.avg, ei.avg_all, btr.avg, btr.avg_all -----
+            # =========================================================================
+            pm_att_scaled_col = get_required_col(
+                df_norm_merged,
+                ['pm.attention.scaled', 'PM.Attention.Scaled'],
+                'pm.attention.scaled', rec, task
+            )
+
+            pm_eng_scaled_col = get_required_col(
+                df_norm_merged,
+                ['pm.engagement.scaled', 'PM.Engagement.Scaled'],
+                'pm.engagement.scaled', rec, task
+            )
+
+            att_eng_targets = [pm_att_scaled_col, pm_eng_scaled_col]
+
+            att_eng_features = [
+                ('band.betaH.avg', ['band.betaH.avg'], False),
+                ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all'], False),
+                ('band.betaL.avg', ['band.betaL.avg'], False),
+                ('band.betaL.avg_all', ['band.betaL.avg_all', 'band.betaL.all'], False),
+                ('band.beta.avg', ['band.beta.avg'], True), # Optional if available
+                ('band.beta.avg_all', ['band.beta.avg_all', 'band.beta.all'], True), # Optional if available
+                ('ratio.ei.avg', ['ratio.ei.avg'], False),
+                ('ratio.ei.avg_all', ['ratio.ei.avg_all', 'ratio.ei.all'], False),
+                ('ratio.btr.avg', ['ratio.btr.avg'], False),
+                ('ratio.btr.avg_all', ['ratio.btr.avg_all', 'ratio.btr.all'], False),
+            ]
+
+            for target_col in att_eng_targets:
+                target_series = df_norm_merged[target_col]
+                for feat_name, options, is_optional in att_eng_features:
+                    col_name = get_required_col(df_norm_merged, options, feat_name, rec, task, optional=is_optional)
+                    if col_name is None and is_optional:
+                        continue
+                    coh = calculate_coherence_metrics(df_norm_merged[col_name], target_series, apply_hampel=apply_hampel)
+                    results.append({
+                        'Subject': rec, 'Task': task,
+                        'band/ratio': col_name, 'pm/tsc': target_col,
+                        **coh
+                    })
 
     if results:
         df_res = pd.DataFrame(results)
@@ -1516,22 +1534,42 @@ def run_coherence_evaluation():
 
             per_recording_csvs.extend(_save_local_selection_outputs(df_rec_selection, rec_dir))
 
+        # CSV riepilogativo globale dei biomarcatori vincenti per registrazione e metrica
+        if 'Best_Selected' in df_selection.columns:
+            df_all_bests = df_selection[df_selection['Best_Selected']].copy()
+        else:
+            df_all_bests = df_selection.copy()
+        summary_best_csv = RESULTS_DIR / 'coherence_best_metric_by_subject_target.csv'
+        df_all_bests.to_csv(summary_best_csv, index=False)
+
         print(f"\n[OK] CSV compatto per selezione metriche salvato in: {output_csv}")
+        print(f"[OK] CSV biomarcatori vincenti per registrazione salvato in: {summary_best_csv}")
         print(f"[OK] CSV esteso di debug/audit salvato in: {debug_csv}")
         if per_recording_csvs:
             print("[OK] CSV per registrazione salvati nelle rispettive cartelle RESULTS/{REC}.")
-        print("     Usa coherence_metric_selection.csv come input dell'opzione 4.")
+        print("     Usa coherence_metric_selection.csv o coherence_best_metric_by_subject_target.csv come input dell'opzione 3.")
         print("     I CSV best/top-3 locali sono dentro RESULTS/{REC}.")
         print("     Usa i file debug_full solo per controlli metodologici.")
+
+        # Segnalazione correlazioni negative tra i biomarcatori vincenti locali
+        if 'Is_Negative_Correlation' in df_all_bests.columns:
+            neg_bests = df_all_bests[df_all_bests['Is_Negative_Correlation'] == True]
+            if not neg_bests.empty:
+                print("\n" + "!" * 80)
+                print("  [SEGNALAZIONE CORRELAZIONI NEGATIVE SUI BIOMARCATORI VINCENTI PER SOGGETTO]")
+                print("!" * 80)
+                for _, r in neg_bests[['Subject', 'Target', 'EEG_Metric', 'Spearman_rho']].iterrows():
+                    print(f"  - Soggetto: {r['Subject']:<22} Target: {r['Target']:<22} Biomarcatore: {r['EEG_Metric']:<20} Spearman rho: {r['Spearman_rho']:+.4f} (Relazione Inversa)")
+                print("!" * 80)
     else:
         print("\n[WARNING] Nessun risultato generato.")
 
 
-# AGGREGAZIONE GLOBALE DELLE METRICHE (opzione 4)
+# AGGREGAZIONE GLOBALE DELLE METRICHE (opzione 3)
 # =============================================================================
 def run_global_metric_ranking():
     """
-    Esegue l'aggregazione globale (Opzione 4) leggendo 'coherence_metric_selection.csv'.
+    Esegue l'aggregazione globale (Opzione 3) leggendo 'coherence_metric_selection.csv'.
 
     Procedura:
     1. Legge i risultati compatti prodotti dall'opzione 2.
@@ -1593,6 +1631,17 @@ def run_global_metric_ranking():
         for path in extra_global_best_csvs:
             print(f"     - {path}")
     print("     Questo è il risultato finale: selezione globale basata su Spearman delle serie originali e controllo MAE delle derivate prime.")
+
+    # Segnalazione correlazioni negative globali tra i biomarcatori vincenti
+    if 'Is_Negative_Correlation' in df_global_best.columns:
+        neg_global = df_global_best[df_global_best['Is_Negative_Correlation'] == True]
+        if not neg_global.empty:
+            print("\n" + "!" * 80)
+            print("  [SEGNALAZIONE CORRELAZIONI NEGATIVE SUI BIOMARCATORI VINCENTI GLOBALI]")
+            print("!" * 80)
+            for _, r in neg_global[['Target', 'EEG_Metric', 'PRIMARY_Global_Spearman_rho_FisherZ']].iterrows():
+                print(f"  - Target: {r['Target']:<25} Biomarcatore: {r['EEG_Metric']:<20} Fisher-z rho: {r['PRIMARY_Global_Spearman_rho_FisherZ']:+.4f} (Relazione Inversa)")
+            print("!" * 80)
 
 
 # TEST STATISTICI DI STAZIONARIETA' E AUTOCORRELAZIONE (opzione 3)
@@ -2843,7 +2892,7 @@ def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","4"],
+        choices=["1","2","3"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")

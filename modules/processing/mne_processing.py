@@ -27,7 +27,6 @@ class MNEProcessing:
             baseline=None,
             preload=True,
             reject=dict(eeg=cst.REJECT_VOLT_V) if cst.DO_REJECT else None,
-            flat=dict(eeg=1e-6),
             verbose=True,
         )
 
