@@ -12,11 +12,29 @@ import modules.CONSTANTS as cst
 from .utils import _extend_step, clip_data_series
 
 
+def get_metric_components(metric_str: str):
+    metric_str = str(metric_str).strip()
+    parts = metric_str.split('.')
+    if len(parts) >= 3:
+        primary = parts[-1]
+        base_metric = ".".join(parts[:-1])
+    else:
+        primary = "avg"
+        base_metric = metric_str
+
+    if primary in {"avg_af", "af_pz"}:
+        secondaries = ["AF3", "AF4"]
+    elif primary in {"avg_all", "avg"}:
+        secondaries = ["T7", "T8"]
+    else:
+        secondaries = ["T7", "T8"]
+
+    return base_metric, primary, secondaries
+
+
 class MetricPlotter:
     """Visualizza soltanto le metriche EEG scelte dal ranking globale."""
 
-    COMPONENTS = ("T7", "T8", "avg")
-    COMPONENT_LABELS = {"T7": "T7", "T8": "T8", "avg": "AVG"}
     NEXTMIND_STATUS_COLORS = {
         "success": "green",
         "timeout": "blue",
@@ -28,13 +46,16 @@ class MetricPlotter:
         "#3B9B6D",  # verde
         "#A66BBE",  # viola
         "#C44E52",  # rosso
-        "#8C7A5B",  # marrone
+        "#1B9E77",  # verde ottanio
+        "#D95F02",  # arancio/ruggine
+        "#7570B3",  # indaco
     )
 
-    def __init__(self, save_dir, all_tasks_data, selected_metrics):
+    def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None):
         self.save_dir = save_dir
         self.all_tasks_data = all_tasks_data
         self.selected_metrics = selected_metrics
+        self.metric_labels = metric_labels or {}
         self.metric_colors = {
             metric: self.PALETTE[i % len(self.PALETTE)]
             for i, metric in enumerate(selected_metrics)
@@ -67,7 +88,7 @@ class MetricPlotter:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             self._format_axis(ax, show_x_label=(index == n_metrics - 1))
 
-        fig.suptitle(self._task_label(task_name), fontsize=16, fontweight="bold")
+        fig.suptitle(self._task_label(task_name, task_data), fontsize=16, fontweight="bold")
         fig.tight_layout(rect=(0, 0.02, 1, 0.97))
         fig.subplots_adjust(hspace=0.22)
 
@@ -87,8 +108,10 @@ class MetricPlotter:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             self._format_axis(ax, show_x_label=True)
             base_color = self.metric_colors[metric]
-            main_color = self._darken(base_color, 0.68)
-            ax.set_title(f"{task_name.replace('_', ' ').upper()} - {metric.upper()}", loc="left", color=main_color, fontweight="bold")
+            main_color = self._darken(base_color, 0.65)
+            metric_formatted = self.metric_labels.get(metric, metric).upper()
+            task_formatted = self._task_label(task_name, task_data).upper()
+            ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
         fig.tight_layout()
         self._display_figure(fig, parent_frame)
@@ -154,12 +177,12 @@ class MetricPlotter:
         mode = getattr(cst, "Y_PLOT_RANGE", "threshold")
         thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
         base_color = self.metric_colors[metric]
-        main_color = self._darken(base_color, 0.68)
-        styles = {"T7": "--", "T8": ":", "avg": "-"}
-        alphas = {"T7": 0.32, "T8": 0.48, "avg": 1.0}
-        widths = {"T7": 1.0, "T8": 1.0, "avg": 2.3}
+        main_color = self._darken(base_color, 0.65)
 
-        for component in self.COMPONENTS:
+        base_metric, primary, secondaries = get_metric_components(metric)
+        components_to_plot = secondaries + [primary]
+
+        for component in components_to_plot:
             column = payload["columns"].get(component)
             if column is None:
                 continue
@@ -168,14 +191,22 @@ class MetricPlotter:
             if thresholds is not None:
                 y = self._semantic_scale(y, thresholds)
 
-            color = main_color if component == "avg" else base_color
+            is_primary = (component == primary)
+            color = main_color if is_primary else base_color
+            linewidth = 2.0 if is_primary else 1.0
+            linestyle = "-" if is_primary else "--"
+            alpha = 1.0 if is_primary else 0.5
+            zorder = 4 if is_primary else 2
+
+            comp_label = component.upper() if component in {"avg", "avg_af", "avg_all", "af_pz"} else component
+
             kwargs = {
                 "color": color,
-                "alpha": alphas[component],
-                "linewidth": widths[component],
-                "linestyle": styles[component],
-                "label": f"{metric}.{self.COMPONENT_LABELS[component]}",
-                "zorder": 4 if component == "avg" else 2,
+                "alpha": alpha,
+                "linewidth": linewidth,
+                "linestyle": linestyle,
+                "label": f"{base_metric}.{comp_label}",
+                "zorder": zorder,
             }
             if mode == "discrete" and thresholds is not None:
                 x_plot, y_plot = _extend_step(np.asarray(x), y)
@@ -214,21 +245,23 @@ class MetricPlotter:
             ax.set_ylabel("Normalized value")
             ax.set_ylim(-0.2, 1.2)
 
-        ax.set_title(metric, loc="left", color=main_color, fontweight="bold")
+        title_text = self.metric_labels.get(metric, metric)
+        ax.set_title(title_text, loc="left", color=main_color, fontweight="bold")
         ax.legend(loc="upper right", fontsize="small", ncol=3)
 
     def _plot_summary_task(self, ax, task_name, task_data, baseline_data):
         x_centers = np.arange(len(self.selected_metrics), dtype=float)
         width = 0.23
-        offsets = {"T7": -width, "T8": 0.0, "avg": width}
-        alphas = {"T7": 0.38, "T8": 0.58, "avg": 1.0}
-        hatches = {"T7": "//", "T8": "..", "avg": None}
 
         for metric_index, metric in enumerate(self.selected_metrics):
             task_payload = task_data["metrics"].get(metric)
             baseline_payload = baseline_data["metrics"].get(metric) if baseline_data else None
 
-            for component in self.COMPONENTS:
+            base_metric, primary, secondaries = get_metric_components(metric)
+            components_to_plot = secondaries + [primary]
+            offsets = {secondaries[0]: -width, secondaries[1]: 0.0, primary: width} if len(secondaries) >= 2 else {primary: 0.0}
+
+            for component in components_to_plot:
                 values = self._component_values(task_payload, component)
                 baseline_values = self._component_values(baseline_payload, component)
                 if values.size == 0:
@@ -239,19 +272,19 @@ class MetricPlotter:
                 mean = float(np.nanmean(adjusted))
                 std = float(np.nanstd(adjusted))
                 base_color = self.metric_colors[metric]
-                color = self._darken(base_color, 0.68) if component == "avg" else base_color
+                color = self._darken(base_color, 0.65) if component == primary else base_color
+                alpha = 1.0 if component == primary else 0.5
 
                 ax.bar(
-                    metric_index + offsets[component],
+                    metric_index + offsets.get(component, 0.0),
                     mean,
                     width=width,
                     yerr=std,
                     capsize=4,
                     color=color,
-                    alpha=alphas[component],
+                    alpha=alpha,
                     edgecolor=color,
-                    hatch=hatches[component],
-                    label=self.COMPONENT_LABELS[component] if metric_index == 0 else None,
+                    label=component.upper() if metric_index == 0 else None,
                     zorder=3,
                 )
 
@@ -357,7 +390,8 @@ class MetricPlotter:
 
     def _metric_baseline_value(self, metric, payload):
         columns = payload.get("columns", {}) if payload else {}
-        components = ["avg", *[component for component in self.COMPONENTS if component != "avg"]]
+        base_metric, primary, secondaries = get_metric_components(metric)
+        components = [primary] + secondaries
         for component in components:
             if component not in columns:
                 continue
@@ -438,7 +472,7 @@ class MetricPlotter:
         changed_legend = False
 
         for _, row in df.iterrows():
-            onset = MetricPlotter._numeric_time(row, "effectiveOnsetTime", fallback="onsetTime")
+            onset = MetricPlotter._numeric_time(row, "onsetTime", fallback="effectiveOnsetTime")
             response = MetricPlotter._numeric_time(row, "responseTime")
             if not np.isfinite(onset) or not np.isfinite(response):
                 continue
@@ -476,6 +510,20 @@ class MetricPlotter:
         return changed_legend
 
     @staticmethod
+    def _parse_selection_triggers(raw_val):
+        import json
+        if not raw_val or pd.isna(raw_val):
+            return []
+        if isinstance(raw_val, list):
+            return raw_val
+        if isinstance(raw_val, str):
+            try:
+                return json.loads(raw_val)
+            except Exception:
+                return []
+        return []
+
+    @staticmethod
     def _plot_nextmind_results(ax, df, t_global_start):
         labels_seen = set()
         changed_legend = False
@@ -500,6 +548,27 @@ class MetricPlotter:
             start, end = sorted((float(onset), float(response)))
             ax.axvspan(start, end, color=color, alpha=0.1, zorder=0, label=legend_label)
             changed_legend = True
+
+            # Tracciamento dei selectionTriggers (linea tratteggiata verde se True, rossa se False)
+            triggers = MetricPlotter._parse_selection_triggers(row.get("selectionTriggers"))
+            for trig in triggers:
+                if not isinstance(trig, dict):
+                    continue
+                t_unix = pd.to_numeric(trig.get("timestampUnix", trig.get("timestamp")), errors="coerce")
+                if not np.isfinite(t_unix):
+                    continue
+                if t_global_start is not None:
+                    t_unix -= t_global_start
+                is_corr = MetricPlotter._as_bool(trig.get("isCorrect", False))
+                trig_color = "green" if is_corr else "red"
+                ax.axvline(
+                    float(t_unix),
+                    color=trig_color,
+                    linestyle="--",
+                    linewidth=1.0,
+                    alpha=0.5,
+                    zorder=1,
+                )
 
         return changed_legend
 
@@ -583,7 +652,9 @@ class MetricPlotter:
         return name == "baseline" or name.startswith("baseline_")
 
     @staticmethod
-    def _task_label(task_name):
+    def _task_label(task_name, task_data=None):
+        if task_data and isinstance(task_data, dict) and "display_name" in task_data:
+            return task_data["display_name"]
         if not task_name:
             return "Task"
         label = re.sub(r"^\d+_", "", str(task_name))

@@ -16,10 +16,14 @@ import numpy as np
 SAMPLING_FREQ_HZ = 128.0  # Frequenza di campionamento MN8 (Hz)
 
 # Canali EEG disponibili
-CHANS_ENUM = {
-    'T7': 0,
-    'T8': 1
-}
+CHANS_MN8 = ['T7', 'T8']
+CHANS_INSIGHT = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
+
+CHANS_ENUM_MN8 = {'T7': 0, 'T8': 1}
+CHANS_ENUM_INSIGHT = {'AF3': 0, 'T7': 1, 'Pz': 2, 'T8': 3, 'AF4': 4}
+
+CHANS_ENUM = CHANS_ENUM_MN8  # Default fallback
+
 
 
 # =============================================================================
@@ -157,8 +161,8 @@ SEPARATE_RECORD_PIPELINES = True
 FULL_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
     "STEP_SEC": 4.0,
-    "DO_REJECT": False,
-    "INTERPOLATE_MISSING_EPOCHS": True,
+    "DO_REJECT": True,
+    "INTERPOLATE_MISSING_EPOCHS": False,
     "SMOOTH_DATA": False,
     # "SMOOTH_TYPE": "filter",
     # "FILTER_WINLEN_SEC": 10,
@@ -171,7 +175,7 @@ FULL_RECORD_SETTINGS = {
 TASK_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
     "STEP_SEC": 1.0,
-    "DO_REJECT": False,
+    "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
@@ -273,8 +277,8 @@ SAVGOL_DEGREE = 2
 # METRICHE EMOTIV
 # =============================================================================
 
-# PM.Stress viene accettato dal loader come fallback di PM.CognitiveStress.
-PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
+# PM.Stress viene accettato dal loader come fallback di PM.CognitiveStress se presente.
+PM_CHANNELS = ['PM.CognitiveStress', 'PM.Stress', 'PM.Attention', 'PM.Relaxation', 'PM.Engagement', 'PM.Focus']
 
 
 # =============================================================================

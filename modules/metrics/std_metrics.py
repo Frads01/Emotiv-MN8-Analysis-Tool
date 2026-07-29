@@ -29,21 +29,35 @@ class StdMetrics:
             # 1) Estrazione raw variations
             self.extract_variations(metric_data, bands_involved, ratios_involved, task_vars)
 
+            # 2) Smooth se abilitato
+            self.smooth_variations(metric_data, bands_involved, ratios_involved)
+
             # 3) Output raw-only
             raw_list = []
             for data in metric_data:
                 info = data['info']
+                bp_chans = list(data['variations']['bp'][bands_involved[0]].keys()) if bands_involved else []
+                ratio_chans = list(data['variations']['ratio'][ratios_involved[0]].keys()) if ratios_involved else []
                 raw_entry = {
                     **info,
                     'variations': {
                         'bp': {
-                            band: {ch: data['variations']['bp'][band].get(ch) for ch in ['T7', 'T8', 'avg']}
+                            band: {
+                                ch: data['variations']['bp'][band][ch]
+                                for ch in data['variations']['bp'][band]
+                                if data['variations']['bp'][band].get(ch) is not None
+                            }
                             for band in bands_involved
                         },
                         'ratio': {
-                            ratio: {ch: data['variations']['ratio'][ratio].get(ch) for ch in ['T7', 'T8', 'avg']}
+                            ratio: {
+                                ch: data['variations']['ratio'][ratio][ch]
+                                for ch in data['variations']['ratio'][ratio]
+                                if data['variations']['ratio'][ratio].get(ch) is not None
+                            }
                             for ratio in ratios_involved
                         },
+
                     }
                 }
                 raw_list.append(raw_entry)
@@ -60,39 +74,27 @@ class StdMetrics:
                            ratios_involved, task_vars):
         """
         Estrae le variazioni rilevanti per una metrica cognitiva dai dati del task.
-        
-        Args:
-            metric_data (list): Lista in cui appendere i dati estratti.
-            bands_involved (list): Bande richieste dalla metrica.
-            ratios_involved (list): Ratio richiesti dalla metrica.
-            task_vars (list): Variazioni calcolate per tutte le bande/ratio.
         """
-
         for epoch_vars in task_vars:
+            bp_chans = list(epoch_vars['bp'].keys())
+            ratio_chans = list(epoch_vars['ratio'].keys())
 
-            # A. Extract BP Variations + livello discreto z-baseline
             bp_vars_extracted = {}
             for band in bands_involved:
-                t7_val = epoch_vars['bp']['T7'].get(band)
-                t8_val = epoch_vars['bp']['T8'].get(band)
-                avg_val = epoch_vars['bp']['avg'].get(band)
                 bp_vars_extracted[band] = {
-                    'T7':       t7_val,
-                    'T8':       t8_val,
-                    'avg':      avg_val,
+                    ch: epoch_vars['bp'][ch].get(band)
+                    for ch in bp_chans
+                    if epoch_vars['bp'][ch].get(band) is not None
                 }
 
-            # B. Extract Ratio Variations + livello discreto z-baseline
             ratio_vars_extracted = {}
             for ratio in ratios_involved:
-                t7_val  = epoch_vars['ratio']['T7'].get(ratio)
-                t8_val  = epoch_vars['ratio']['T8'].get(ratio)
-                avg_val = epoch_vars['ratio']['avg'].get(ratio)
                 ratio_vars_extracted[ratio] = {
-                    'T7':        t7_val,
-                    'T8':        t8_val,
-                    'avg':       avg_val,
+                    ch: epoch_vars['ratio'][ch].get(ratio)
+                    for ch in ratio_chans
+                    if epoch_vars['ratio'][ch].get(ratio) is not None
                 }
+
 
             metric_data.append({
                 'info': {
@@ -112,15 +114,12 @@ class StdMetrics:
 
     def smooth_variations(self, metric_data, bands_involved, ratios_involved):
         """
-        Applica lo smoothing (SMA, EMA, Median, SavGol o Lowess) alle variazioni.
-        Il metodo di smoothing è configurato in CONSTANTS.py.
-
-        Args:
-            metric_data (list): Dati della metrica per epoca.
-            bands_involved (list): Bande da filtrare.
-            ratios_involved (list): Ratio da filtrare.
+        Applica lo smoothing alle variazioni sui canali presenti nei dati.
         """
         if cst.SMOOTH_DATA and len(metric_data) > 0:
+            bp_chans = list(metric_data[0]['variations']['bp'][bands_involved[0]].keys()) if bands_involved else []
+            ratio_chans = list(metric_data[0]['variations']['ratio'][ratios_involved[0]].keys()) if ratios_involved else []
+
             def apply_smoothing(extract_path_func, assign_path_func, keys, channels):
                 for key in keys:
                     for ch in channels:
@@ -139,14 +138,14 @@ class StdMetrics:
             apply_smoothing(
                 lambda e, k, c: e['variations']['bp'][k][c],
                 lambda e, k, c, v: e['variations']['bp'][k].update({c: v}),
-                bands_involved, ['T7', 'T8', 'avg']
+                bands_involved, bp_chans
             )
 
             # 3.2 Smooth Ratio Variations
             apply_smoothing(
                 lambda e, k, c: e['variations']['ratio'][k][c],
                 lambda e, k, c, v: e['variations']['ratio'][k].update({c: v}),
-                ratios_involved, ['T7', 'T8', 'avg']
+                ratios_involved, ratio_chans
             )
 
     ### Helper Methods ###
@@ -154,17 +153,9 @@ class StdMetrics:
     @staticmethod
     def _smooth_data(data_series, window_size=None, smooth_mode=None):
         """
-        Applica smoothing su Pandas Series, gestendo i NaN tramite interpolazione
-        temporanea prima dell'applicazione dei filtri o dell'SSA.
-        
-        Args:
-            data_series (pd.Series): Serie di dati da filtrare.
-            window_size (int): Lunghezza della finestra di smoothing (in epoche).
-            smooth_mode (str): Algoritmo da utilizzare ('sma', 'ema', 'median', 'savgol', 'lowess').
-            
-        Returns:
-            pd.Series: Serie temporale filtrata.
+        Applica smoothing su Pandas Series.
         """
+
         if window_size is None:
             window_size = getattr(cst, "FILTER_WINLEN_EPOCH", 1)
         if smooth_mode is None:

@@ -32,7 +32,7 @@ def _remap_output_column_name(col_name):
     if match_variations_bp:
         first = match_variations_bp.group(1)
         second = match_variations_bp.group(2)
-        if first in {"T7", "T8", "avg"}:
+        if first in {"T7", "T8", "AF3", "Pz", "AF4", "avg", "avg_af", "avg_all"}:
             return f"band.{second}.{first}"
         return f"band.{first}.{second}"
 
@@ -47,7 +47,7 @@ def _remap_output_column_name(col_name):
     if match_variations_ratio:
         first = match_variations_ratio.group(1)
         second = match_variations_ratio.group(2)
-        if first in {"T7", "T8", "avg"}:
+        if first in {"T7", "T8", "AF3", "Pz", "AF4", "avg", "avg_af", "avg_all"}:
             return f"ratio.{second}.{first}"
         return f"ratio.{first}.{second}"
 
@@ -129,20 +129,27 @@ def extract_pm_baseline_stats(pm_df_valid, baseline_info):
     ts = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
     mask = np.isfinite(ts) & (ts >= t0) & (ts <= t1)
 
-    out = {
-        'stress': {'mean': np.nan, 'std': np.nan, 'median': np.nan, 'iqr': np.nan, 'min_val': np.nan,
-                   'max_val': np.nan},
-        'attention': {'mean': np.nan, 'std': np.nan, 'median': np.nan, 'iqr': np.nan, 'min_val': np.nan,
-                      'max_val': np.nan},
-    }
+    empty_stats = {'mean': np.nan, 'std': np.nan, 'median': np.nan, 'iqr': np.nan, 'min_val': np.nan,
+                   'max_val': np.nan}
+
+    # Mapping nome_interno → nome_colonna CSV (con fallback per stress)
+    pm_col_map = {}
+    if 'PM.Stress.Raw' in pm_df_valid.columns:
+        pm_col_map['stress'] = 'PM.Stress.Raw'
+    elif 'PM.CognitiveStress.Raw' in pm_df_valid.columns:
+        pm_col_map['stress'] = 'PM.CognitiveStress.Raw'
+    for key, col in [('attention', 'PM.Attention.Raw'), ('relaxation', 'PM.Relaxation.Raw'),
+                     ('engagement', 'PM.Engagement.Raw'), ('focus', 'PM.Focus.Raw')]:
+        if col in pm_df_valid.columns:
+            pm_col_map[key] = col
+
+    out = {k: dict(empty_stats) for k in pm_col_map}
 
     if not np.any(mask):
         return out
 
-    stress_vals = pd.to_numeric(pm_df_valid.loc[mask, 'PM.CognitiveStress.Raw'], errors='coerce').to_numpy(dtype=float)
-    attention_vals = pd.to_numeric(pm_df_valid.loc[mask, 'PM.Attention.Raw'], errors='coerce').to_numpy(dtype=float)
-
-    for key, vals in [('stress', stress_vals), ('attention', attention_vals)]:
+    for key, col in pm_col_map.items():
+        vals = pd.to_numeric(pm_df_valid.loc[mask, col], errors='coerce').to_numpy(dtype=float)
         vals = vals[np.isfinite(vals)]
         if vals.size == 0:
             continue
@@ -160,58 +167,74 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
     from ..features import Variations
 
     pm_timestamp = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
-    pm_sources = {
-        'stress': {
-            'raw': pd.to_numeric(pm_df_valid['PM.CognitiveStress.Raw'], errors='coerce').to_numpy(dtype=float),
-            'scaled': pd.to_numeric(pm_df_valid['PM.CognitiveStress.Scaled'], errors='coerce').to_numpy(
-                dtype=float),
-        },
-        'attention': {
-            'raw': pd.to_numeric(pm_df_valid['PM.Attention.Raw'], errors='coerce').to_numpy(dtype=float),
-            'scaled': pd.to_numeric(pm_df_valid['PM.Attention.Scaled'], errors='coerce').to_numpy(dtype=float),
-        },
-    }
 
+    # Definizione sorgenti PM con fallback (Insight usa PM.Stress, MN8 usa PM.CognitiveStress)
+    def _get_pm_col(name, field):
+        col = f'PM.{name}.{field}'
+        if col in pm_df_valid.columns:
+            return pd.to_numeric(pm_df_valid[col], errors='coerce').to_numpy(dtype=float)
+        return None
+
+    pm_sources = {}
+    # Stress: prova PM.Stress, fallback PM.CognitiveStress
+    stress_raw = _get_pm_col('Stress', 'Raw')
+    if stress_raw is None:
+        stress_raw = _get_pm_col('CognitiveStress', 'Raw')
+    stress_scaled = _get_pm_col('Stress', 'Scaled')
+    if stress_scaled is None:
+        stress_scaled = _get_pm_col('CognitiveStress', 'Scaled')
+    if stress_raw is not None and stress_scaled is not None:
+        pm_sources['stress'] = {'raw': stress_raw, 'scaled': stress_scaled}
+
+    # Altre PM standard
+    for pm_name, col_name in [('attention', 'Attention'), ('relaxation', 'Relaxation'),
+                               ('engagement', 'Engagement'), ('focus', 'Focus')]:
+        raw = _get_pm_col(col_name, 'Raw')
+        scaled = _get_pm_col(col_name, 'Scaled')
+        if raw is not None and scaled is not None:
+            pm_sources[pm_name] = {'raw': raw, 'scaled': scaled}
+
+    # Mapping: metrica → lista di PM da agganciare
     metric_to_pm = {
-        'att': 'attention',
-        'stress': 'stress',
+        'stress':  [pm for pm in ['stress', 'relaxation'] if pm in pm_sources],
+        'att':     [pm for pm in ['attention', 'engagement', 'focus'] if pm in pm_sources],
     }
 
-    for metric_key, pm_name in metric_to_pm.items():
+    for metric_key, pm_names in metric_to_pm.items():
         metric_data = metric_pack.get(metric_key)
         if not metric_data:
             continue
 
         dst_timestamps = [float(epoch.get('start_timestamp', np.nan)) for epoch in metric_data]
 
-        raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
-        dst_timestamps_scaled = [t for t in dst_timestamps]
-        scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps_scaled)
+        for pm_name in pm_names:
+            raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
+            scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps)
 
-        bl_center_key = cst.BASELINE_CENTER_STAT
-        bl_scale_key = cst.BASELINE_SCALE_STAT
+            bl_center_key = cst.BASELINE_CENTER_STAT
+            bl_scale_key = cst.BASELINE_SCALE_STAT
 
-        baseline_m = float(pm_baseline_stats.get(pm_name, {}).get(bl_center_key, np.nan))
-        baseline_s = float(pm_baseline_stats.get(pm_name, {}).get(bl_scale_key, np.nan))
+            baseline_m = float(pm_baseline_stats.get(pm_name, {}).get(bl_center_key, np.nan))
+            baseline_s = float(pm_baseline_stats.get(pm_name, {}).get(bl_scale_key, np.nan))
 
-        for i, epoch in enumerate(metric_data):
-            epoch_pm = epoch.setdefault('pm', {})
-            epoch_pm_entry = epoch_pm.setdefault(pm_name, {})
+            for i, epoch in enumerate(metric_data):
+                epoch_pm = epoch.setdefault('pm', {})
+                epoch_pm_entry = epoch_pm.setdefault(pm_name, {})
 
-            v_raw = raw_interp[i]
+                v_raw = raw_interp[i]
 
-            # Calcolo variazione usando il motore unificato
-            if np.isfinite(v_raw) and np.isfinite(baseline_m):
-                epoch_pm_entry['raw_var'] = Variations().calculate_variation(
-                    baseline_m=baseline_m,
-                    current_value=v_raw,
-                    baseline_s=baseline_s
-                )
-            else:
-                epoch_pm_entry['raw_var'] = np.nan
+                if np.isfinite(v_raw) and np.isfinite(baseline_m):
+                    epoch_pm_entry['raw_var'] = Variations().calculate_variation(
+                        baseline_m=baseline_m,
+                        current_value=v_raw,
+                        baseline_s=baseline_s,
+                        get_log_variation=False
+                    )
+                else:
+                    epoch_pm_entry['raw_var'] = np.nan
 
-            epoch_pm_entry['scaled'] = float(scaled_interp[i]) if np.isfinite(scaled_interp[i]) else np.nan
-            epoch_pm_entry['raw_norm'] = np.nan
+                epoch_pm_entry['scaled'] = float(scaled_interp[i]) if np.isfinite(scaled_interp[i]) else np.nan
+                epoch_pm_entry['raw_norm'] = np.nan
 
 
 def _filter_metric_pm_fields(data, keep_fields):
@@ -398,12 +421,12 @@ def global_winsorization(
                 # EEG
                 for band in bands:
                     bp = var.get("bp", {}).get(band, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
                         if _valid(bp.get(ch)):
                             pool[_get_pool_key(metric_key, "bp", band, ch)].append(bp[ch])
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
                         if _valid(rt.get(ch)):
                             pool[_get_pool_key(metric_key, "ratio", ratio, ch)].append(rt[ch])
 
@@ -430,13 +453,13 @@ def global_winsorization(
                 # EEG
                 for band in bands:
                     bp = var.get("bp", {}).get(band, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
                         lim = limits.get(_get_pool_key(metric_key, "bp", band, ch))
                         if lim is not None and _valid(bp.get(ch)):
                             bp[ch] = float(np.clip(bp[ch], lim[0], lim[1]))
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
                         lim = limits.get(_get_pool_key(metric_key, "ratio", ratio, ch))
                         if lim is not None and _valid(rt.get(ch)):
                             rt[ch] = float(np.clip(rt[ch], lim[0], lim[1]))
@@ -472,7 +495,8 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
 
             # EEG Smoothing
             for band in bands:
-                for ch in ("T7", "T8", "avg"):
+                sample_bp_chans = list(metric_data[0]['variations']['bp'].get(band, {}).keys())
+                for ch in [c for c in sample_bp_chans if not str(c).endswith('_norm')]:
                     vals = [e['variations']['bp'][band].get(ch) for e in metric_data]
                     if any(v is not None and not np.isnan(v) for v in vals):
                         smoothed = StdMetrics._smooth_data(pd.Series(vals))
@@ -480,7 +504,8 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
                             metric_data[i]['variations']['bp'][band][ch] = float(v) if pd.notna(v) else np.nan
 
             for ratio in ratios:
-                for ch in ("T7", "T8", "avg"):
+                sample_rt_chans = list(metric_data[0]['variations']['ratio'].get(ratio, {}).keys())
+                for ch in [c for c in sample_rt_chans if not str(c).endswith('_norm')]:
                     vals = [e['variations']['ratio'][ratio].get(ch) for e in metric_data]
                     if any(v is not None and not np.isnan(v) for v in vals):
                         smoothed = StdMetrics._smooth_data(pd.Series(vals))
@@ -488,7 +513,10 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
                             metric_data[i]['variations']['ratio'][ratio][ch] = float(v) if pd.notna(v) else np.nan
 
             # PM Smoothing
-            for pm_name in ('stress', 'attention'):
+            all_pm_names = set()
+            for e in metric_data:
+                all_pm_names.update(e.get('pm', {}).keys())
+            for pm_name in all_pm_names:
                 # 1. Smooth raw_var
                 vals_rv = [e.get('pm', {}).get(pm_name, {}).get('raw_var') for e in metric_data]
                 if any(v is not None and not np.isnan(v) for v in vals_rv):
@@ -583,13 +611,13 @@ def global_normalization(
                 # EEG
                 for band in bands:
                     bp = var.get("bp", {}).get(band, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
                         k = _get_range_key(metric_key, "bp", band, ch)
                         v = bp.get(ch)
                         if _valid(v): container[k].append(float(v))
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in ("T7", "T8", "avg"):
+                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
                         k = _get_range_key(metric_key, "ratio", ratio, ch)
                         v = rt.get(ch)
                         if _valid(v): container[k].append(float(v))
@@ -681,14 +709,18 @@ def global_normalization(
                 for band in bands:
                     bp = var.get("bp", {}).get(band, {})
                     rng_avg = global_range.get(_get_range_key(metric_key, "bp", band, "avg"))
-                    for ch in ("T7", "T8", "avg"):
-                        rng = global_range.get(_get_range_key(metric_key, "bp", band, ch)) if ch == "avg" else rng_avg
+                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
+                        rng = global_range.get(_get_range_key(metric_key, "bp", band, ch))
+                        if rng is None:
+                            rng = rng_avg
                         bp[f"{ch}_norm"] = _to01(bp.get(ch), *rng) if rng else np.nan
                 for ratio in ratios:
                     rt = var.get("ratio", {}).get(ratio, {})
                     rng_avg = global_range.get(_get_range_key(metric_key, "ratio", ratio, "avg"))
-                    for ch in ("T7", "T8", "avg"):
-                        rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch)) if ch == "avg" else rng_avg
+                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
+                        rng = global_range.get(_get_range_key(metric_key, "ratio", ratio, ch))
+                        if rng is None:
+                            rng = rng_avg
                         rt[f"{ch}_norm"] = _to01(rt.get(ch), *rng) if rng else np.nan
 
                 # PM -> raw_norm (Normalizzazione su raw_var) e normalizzazione diretta su scaled
@@ -766,9 +798,12 @@ def normalize_baseline_reference(
         for band in bands:
             out["bp"][metric_key].setdefault(band, {})
             rng_avg = global_range_eeg.get(_get_range_key(metric_key, "bp", band, "avg"))
-            for ch in ("T7", "T8", "avg"):
+            all_bp_chans = list(baseline_bp_stats.keys())
+            for ch in all_bp_chans:
                 rng_key = _get_range_key(metric_key, "bp", band, ch)
-                rng = global_range_eeg.get(rng_key) if ch == "avg" else rng_avg
+                rng = global_range_eeg.get(rng_key)
+                if rng is None:
+                    rng = rng_avg
 
                 stats = baseline_bp_stats.get(ch, {}).get(band)
                 raw_bl = stats.get(bl_center_key, 0.0) if isinstance(stats, dict) else 0.0
@@ -786,8 +821,11 @@ def normalize_baseline_reference(
         for ratio in ratios:
             out["ratio"][metric_key].setdefault(ratio, {})
             rng_avg = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, "avg"))
-            for ch in ("T7", "T8", "avg"):
-                rng = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, ch)) if ch == "avg" else rng_avg
+            all_ratio_chans = list(baseline_ratio_stats.keys())
+            for ch in all_ratio_chans:
+                rng = global_range_eeg.get(_get_range_key(metric_key, "ratio", ratio, ch))
+                if rng is None:
+                    rng = rng_avg
 
                 stats = baseline_ratio_stats.get(ch, {}).get(ratio)
                 raw_bl = stats.get(bl_center_key, 0.0) if isinstance(stats, dict) else 0.0
@@ -800,7 +838,7 @@ def normalize_baseline_reference(
                 }
 
     # 3. PM (Normalizzazione su 0.0 come per EEG)
-    for pm_name in ('stress', 'attention'):
+    for pm_name in baseline_pm_stats.keys():
         rng = global_range_eeg.get(("pm", pm_name))
 
         stats = baseline_pm_stats.get(pm_name)
@@ -839,18 +877,17 @@ def save_processed_global(save_path, name_task, t_metrics):
 
             for band, channels in var.get("bp", {}).items():
                 row = {}
-                for ch in ("T7", "T8", "avg"):
-                    # Prendiamo il valore processato (sovrascritto da winsor/smooth)
-                    if ch in channels:
-                        row[ch] = channels[ch]
+                for ch, val in channels.items():
+                    if not str(ch).endswith('_norm'):
+                        row[ch] = val
                 if row:
                     out_var["bp"][band] = row
 
             for ratio, channels in var.get("ratio", {}).items():
                 row = {}
-                for ch in ("T7", "T8", "avg"):
-                    if ch in channels:
-                        row[ch] = channels[ch]
+                for ch, val in channels.items():
+                    if not str(ch).endswith('_norm'):
+                        row[ch] = val
                 if row:
                     out_var["ratio"][ratio] = row
 
@@ -908,19 +945,19 @@ def save_norm_global(save_path, name_task, t_metrics):
 
             for band, channels in var.get("bp", {}).items():
                 row = {}
-                for ch in ("T7", "T8", "avg"):
-                    k = f"{ch}_norm"
-                    if k in channels:
-                        row[ch] = channels[k]
+                for ch_key, val in channels.items():
+                    if str(ch_key).endswith('_norm'):
+                        ch_name = str(ch_key)[:-5]
+                        row[ch_name] = val
                 if row:
                     out_var["bp"][band] = row
 
             for ratio, channels in var.get("ratio", {}).items():
                 row = {}
-                for ch in ("T7", "T8", "avg"):
-                    k = f"{ch}_norm"
-                    if k in channels:
-                        row[ch] = channels[k]
+                for ch_key, val in channels.items():
+                    if str(ch_key).endswith('_norm'):
+                        ch_name = str(ch_key)[:-5]
+                        row[ch_name] = val
                 if row:
                     out_var["ratio"][ratio] = row
 

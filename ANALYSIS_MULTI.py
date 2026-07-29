@@ -32,7 +32,7 @@ def _list_records(records_dir):
 
 
 def _find_first_pm_file(record_dir):
-    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp.csv")))
+    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
     return matches[0] if matches else None
 
 

@@ -3,15 +3,33 @@ import re
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
+from . import *
+from .utils import *
 
 import numpy as np
-import pandas as pd
+def get_metric_components(metric_str: str):
+    metric_str = str(metric_str).strip()
+    parts = metric_str.split('.')
+    if len(parts) >= 3:
+        primary = parts[-1]
+        base_metric = ".".join(parts[:-1])
+    else:
+        primary = "avg"
+        base_metric = metric_str
+
+    if primary in {"avg_af", "af_pz"}:
+        secondaries = ["AF3", "AF4"]
+    elif primary in {"avg_all", "avg"}:
+        secondaries = ["T7", "T8"]
+    else:
+        secondaries = ["T7", "T8"]
+
+    return base_metric, primary, secondaries
 
 
 class DataLoader:
     """Carica le metriche selezionate per i plot task."""
 
-    COMPONENTS = ("T7", "T8", "avg")
     METRIC_DIR_RE = re.compile(r"^\d+_")
     VALIDATION_SELECTION_FILES = (
         "coherence_global_best_metric_by_target.csv",
@@ -42,27 +60,57 @@ class DataLoader:
         if not os.path.isdir(task_record_root):
             raise ValueError(f"TASK_RECORD not found: {task_record_root}")
 
-        selected_metrics = cls._load_selected_metrics(results_base)
+        selected_metrics, metric_labels = cls._load_selected_metrics(results_base)
         tasks = cls._discover_tasks(task_record_root)
         all_tasks_data = {}
 
         for task_name in tasks:
             task_dir = os.path.join(task_record_root, task_name)
-            metric_data = cls._load_task_metrics(
-                task_dir,
-                selected_metrics,
-                records_base=records_base,
-                results_session_dir=results_base,
-                task_name=task_name,
-            )
-            if not metric_data:
-                continue
+            bounds = cls._task_marker_bounds(records_base, task_name)
 
-            all_tasks_data[task_name] = {
-                "metrics": metric_data,
-                "df_test_res": cls._load_task_results(records_base, task_name),
-                "start_timestamp": cls._task_start_timestamp(metric_data),
-            }
+            if len(bounds) > 1:
+                # Separazione automatica dei trial multipli (es. NextMind Calibration, Vise Challenge)
+                df_test_res_full = cls._load_task_results(records_base, task_name)
+                for trial_idx, bound in enumerate(bounds, start=1):
+                    trial_task_key = f"{task_name}_trial_{trial_idx}"
+                    metric_data = cls._load_task_metrics_for_bound(
+                        task_dir,
+                        selected_metrics,
+                        bound,
+                        results_session_dir=results_base,
+                    )
+                    if not metric_data:
+                        continue
+
+                    df_test_res_trial = cls._slice_test_results_to_bound(df_test_res_full, bound)
+                    display_name = f"{cls._task_label(task_name)} (Trial {trial_idx})"
+
+                    all_tasks_data[trial_task_key] = {
+                        "metrics": metric_data,
+                        "df_test_res": df_test_res_trial,
+                        "start_timestamp": bound[0],
+                        "display_name": display_name,
+                        "trial_index": trial_idx,
+                        "is_trial_split": True,
+                    }
+            else:
+                metric_data = cls._load_task_metrics(
+                    task_dir,
+                    selected_metrics,
+                    records_base=records_base,
+                    results_session_dir=results_base,
+                    task_name=task_name,
+                )
+                if not metric_data:
+                    continue
+
+                all_tasks_data[task_name] = {
+                    "metrics": metric_data,
+                    "df_test_res": cls._load_task_results(records_base, task_name),
+                    "start_timestamp": cls._task_start_timestamp(metric_data),
+                    "display_name": cls._task_label(task_name),
+                    "is_trial_split": False,
+                }
 
         if not all_tasks_data:
             raise ValueError("No selected metric data found in TASK_RECORD.")
@@ -78,7 +126,7 @@ class DataLoader:
                 ),
             )
         )
-        return ordered, records_base, selected_metrics
+        return ordered, records_base, selected_metrics, metric_labels
 
     @staticmethod
     def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
@@ -98,7 +146,7 @@ class DataLoader:
         return records_session_dir
 
     @classmethod
-    def _load_selected_metrics(cls, results_session_dir: str) -> list[str]:
+    def _load_selected_metrics(cls, results_session_dir: str) -> tuple[list[str], dict[str, str]]:
         results_root = Path(results_session_dir).parent
         selection_csv = cls._find_validation_selection_csv(results_root)
         if selection_csv is None:
@@ -109,10 +157,15 @@ class DataLoader:
         if "EEG_Metric" not in df.columns:
             raise ValueError(f"Missing EEG_Metric column in {selection_csv}")
 
-        df = cls._filter_validation_best_rows(df)
+        df_filtered = cls._filter_validation_best_rows(df)
         selected = []
+        metric_labels = {}
         seen = set()
-        for raw_metric in df["EEG_Metric"].dropna().astype(str):
+
+        target_col = "Target" if "Target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None)
+
+        for _, row in df_filtered.iterrows():
+            raw_metric = str(row["EEG_Metric"]).dropna() if hasattr(row["EEG_Metric"], "dropna") else str(row["EEG_Metric"])
             metric = cls._plot_metric_from_validation_value(raw_metric)
             if metric is None:
                 continue
@@ -121,10 +174,36 @@ class DataLoader:
                 seen.add(key)
                 selected.append(metric)
 
+                target_raw = str(row[target_col]) if target_col and target_col in row else ""
+                target_label = cls._clean_target_label(target_raw)
+                metric_labels[metric] = f"{target_label} - {metric}"
+
         if not selected:
             raise ValueError(f"No band/ratio metrics found in {selection_csv}")
         print(f"Selected EEG metrics from {selection_csv.name}: {', '.join(selected)}")
-        return selected
+        return selected, metric_labels
+
+    @staticmethod
+    def _task_label(task_name: str) -> str:
+        if not task_name:
+            return "Task"
+        label = re.sub(r"^\d+_", "", str(task_name))
+        return label.replace("_", " ").title()
+
+    @staticmethod
+    def _clean_target_label(target_name: str) -> str:
+        tn = str(target_name).strip().lower()
+        if "stew" in tn or "cognitive" in tn:
+            return "COGNITIVE LOAD"
+        if "msd" in tn or "stress" in tn:
+            return "STRESS"
+        if "attention" in tn:
+            return "ATTENTION"
+        if "engagement" in tn:
+            return "ENGAGEMENT"
+        if not tn:
+            return "METRIC"
+        return tn.replace("pm.", "").replace(".raw", "").replace(".raw_norm", "").upper()
 
     @classmethod
     def _find_validation_selection_csv(cls, results_root: Path) -> Path | None:
@@ -137,42 +216,78 @@ class DataLoader:
     @classmethod
     def _filter_validation_best_rows(cls, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Supporta sia il nuovo schema globale PRIMARY_* sia i vecchi CSV locali.
-        Il plotter vuole solo le metriche best-1 scelte da VALIDATION.
+        Seleziona le metriche vincenti per ciascun dominio:
+        - Cognitive Load (tsc.stew): metrica con rank 1.
+        - Stress (tsc.msd vs pm.stress): sceglie l'unica metrica con il punteggio primario più alto tra i 2 target.
+        - Attenzione: mantiene la metrica top di pm.attention e (se presente) quella di pm.engagement.
         """
         if df.empty:
             return df
 
+        # Estrae preliminarmente le righe top-1 per ciascun target
+        top_df = pd.DataFrame()
         if "PRIMARY_Best_Metric_Selected" in df.columns:
             mask = df["PRIMARY_Best_Metric_Selected"].map(cls._as_bool)
-            if mask.any():
-                return df.loc[mask].copy()
-
-        if "PRIMARY_Global_Rank" in df.columns:
+            top_df = df.loc[mask].copy()
+        elif "PRIMARY_Global_Rank" in df.columns:
             rank = pd.to_numeric(df["PRIMARY_Global_Rank"], errors="coerce")
-            mask = rank == 1
-            if mask.any():
-                return df.loc[mask].copy()
-
-        if "Best_Selected" in df.columns:
+            top_df = df.loc[rank == 1].copy()
+        elif "Best_Selected" in df.columns:
             mask = df["Best_Selected"].map(cls._as_bool)
-            if mask.any():
-                return df.loc[mask].copy()
-
-        if "Final_Rank_Spearman" in df.columns:
+            top_df = df.loc[mask].copy()
+        elif "Final_Rank_Spearman" in df.columns:
             rank = pd.to_numeric(df["Final_Rank_Spearman"], errors="coerce")
-            mask = rank == 1
-            if mask.any():
-                return df.loc[mask].copy()
+            top_df = df.loc[rank == 1].copy()
+        else:
+            top_df = df.copy()
 
-        return df.copy()
+        if top_df.empty:
+            return df
+
+        target_col = "Target" if "Target" in top_df.columns else "pm/tsc"
+        if target_col not in top_df.columns:
+            return top_df
+
+        # Trova la colonna del punteggio primario per i confronti
+        score_cols = [
+            "PRIMARY_Global_Spearman_rho_FisherZ",
+            "Spearman_primary_score",
+            "Spearman_rho",
+            "PRIMARY_Metric_Score",
+        ]
+        score_col = next((c for c in score_cols if c in top_df.columns), None)
+
+        stress_targets = {"tsc.msd", "pm.stress.raw", "pm.stress.raw_norm"}
+        
+        filtered_rows = []
+        stress_rows = []
+
+        for _, row in top_df.iterrows():
+            t_name = str(row[target_col]).strip().lower()
+            if t_name in stress_targets:
+                stress_rows.append(row)
+            else:
+                filtered_rows.append(row)
+
+        # Se ci sono 2 target concorrenti per lo Stress, prendi quello col punteggio primario più alto
+        if stress_rows:
+            if len(stress_rows) > 1 and score_col is not None:
+                best_stress_row = max(
+                    stress_rows,
+                    key=lambda r: abs(float(pd.to_numeric(r.get(score_col, 0.0), errors="coerce") or 0.0))
+                )
+                filtered_rows.append(best_stress_row)
+            else:
+                filtered_rows.extend(stress_rows)
+
+        return pd.DataFrame(filtered_rows)
 
     @staticmethod
     def _plot_metric_from_validation_value(raw_metric: str) -> str | None:
         parts = str(raw_metric).strip().split(".")
         if len(parts) < 2 or parts[0].lower() not in {"band", "ratio"}:
             return None
-        return f"{parts[0].lower()}.{parts[1]}"
+        return raw_metric.strip()
 
     @staticmethod
     def _as_bool(value) -> bool:
@@ -191,6 +306,59 @@ class DataLoader:
         ]
 
     @classmethod
+    def _load_task_metrics_for_bound(
+        cls,
+        task_dir: str,
+        selected_metrics: list[str],
+        bound: tuple[float, float],
+        results_session_dir: str | None = None,
+    ) -> dict:
+        b_start, b_end = bound
+        loaded_frames = cls._load_norm_frames(Path(task_dir))
+        metric_data = {}
+
+        for metric in selected_metrics:
+            payload = cls._metric_payload_from_frames(loaded_frames, metric)
+            if payload is not None:
+                sliced = cls._slice_frame_to_single_bound(payload["df"], b_start, b_end)
+                if not sliced.empty:
+                    metric_data[metric] = {
+                        "df": sliced,
+                        "columns": payload["columns"],
+                        "source": payload["source"],
+                    }
+        return metric_data
+
+    @staticmethod
+    def _slice_frame_to_single_bound(frame: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
+        if frame.empty or "start_timestamp" not in frame.columns:
+            return frame
+
+        timestamps = pd.to_numeric(frame["start_timestamp"], errors="coerce")
+        mask = (timestamps >= start) & (timestamps <= end)
+
+        sliced = frame.loc[mask].copy()
+        if "epoch_idx" in sliced.columns:
+            sliced["epoch_idx"] = np.arange(len(sliced), dtype=int)
+        return sliced.reset_index(drop=True)
+
+    @staticmethod
+    def _slice_test_results_to_bound(df_test_res: pd.DataFrame | None, bound: tuple[float, float]) -> pd.DataFrame | None:
+        if df_test_res is None or df_test_res.empty:
+            return df_test_res
+
+        start_b, end_b = bound
+        time_cols = ["onsetTime", "effectiveOnsetTime", "responseTime", "timestamp"]
+        time_col = next((c for c in time_cols if c in df_test_res.columns), None)
+        if time_col is None:
+            return df_test_res
+
+        times = pd.to_numeric(df_test_res[time_col], errors="coerce")
+        mask = (times >= start_b) & (times <= end_b)
+        sliced = df_test_res.loc[mask].copy()
+        return sliced.reset_index(drop=True)
+
+    @classmethod
     def _load_task_metrics(
         cls,
         task_dir: str,
@@ -199,27 +367,9 @@ class DataLoader:
         results_session_dir: str | None = None,
         task_name: str | None = None,
     ) -> dict:
-        duplicate_bounds = cls._task_marker_bounds(records_base, task_name)
-        prefer_full_record = len(duplicate_bounds) > 1
-
         loaded_frames = cls._load_norm_frames(Path(task_dir))
-        full_record_frames = []
-        if prefer_full_record and results_session_dir:
-            full_record_dir = Path(results_session_dir) / "FULL_RECORD"
-            full_record_frames = cls._load_norm_frames(full_record_dir)
-
         metric_data = {}
         for metric in selected_metrics:
-            if full_record_frames:
-                full_payload = cls._metric_payload_from_frames(full_record_frames, metric)
-                if full_payload is not None:
-                    sliced = cls._slice_frame_to_bounds(full_payload["df"], duplicate_bounds)
-                    if not sliced.empty:
-                        full_payload["df"] = sliced
-                        full_payload["source"] = f"{full_payload['source']} (all marker intervals)"
-                        metric_data[metric] = full_payload
-                        continue
-
             payload = cls._metric_payload_from_frames(loaded_frames, metric)
             if payload is not None:
                 metric_data[metric] = payload
@@ -306,12 +456,21 @@ class DataLoader:
 
     @classmethod
     def _component_columns(cls, frame: pd.DataFrame, metric: str) -> dict:
+        base_metric, primary, secondaries = get_metric_components(metric)
         lookup = {str(col).lower(): col for col in frame.columns}
         columns = {}
-        for component in cls.COMPONENTS:
-            wanted = f"{metric}.{component}".lower()
-            if wanted in lookup:
-                columns[component] = lookup[wanted]
+
+        p_wanted = f"{base_metric}.{primary}".lower()
+        if p_wanted in lookup:
+            columns[primary] = lookup[p_wanted]
+        elif metric.lower() in lookup:
+            columns[primary] = lookup[metric.lower()]
+
+        for sec in secondaries:
+            sec_wanted = f"{base_metric}.{sec}".lower()
+            if sec_wanted in lookup:
+                columns[sec] = lookup[sec_wanted]
+
         return columns
 
     @staticmethod

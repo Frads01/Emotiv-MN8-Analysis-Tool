@@ -131,7 +131,7 @@ def load_files(raw_path_csv=None):
     """
     Seleziona il CSV della registrazione EEG e identifica automaticamente:
     - file marker (*_intervalMarker.csv)
-    - file Emotiv PM (*.pm.bp.csv)
+    - file Emotiv PM (*.pm.bp.csv o *.pm.bp.fe.csv)
 
     Returns:
         tuple: (raw_path_csv, markers_path)
@@ -150,7 +150,7 @@ def load_files(raw_path_csv=None):
             raise ValueError("Raw EEG CSV file is required")
 
     raw_name = os.path.basename(raw_path_csv)
-    if not raw_name.endswith(".pm.bp.csv"):
+    if not (raw_name.endswith(".pm.bp.csv") or raw_name.endswith(".pm.bp.fe.csv")):
         raise ValueError("Selected CSV is not a raw EEG file. Select the recording CSV.")
     print(f"{raw_path_csv}")
 
@@ -236,6 +236,7 @@ def main(raw_path_csv=None):
 
     pm_baseline_closed_stats = metrics.extract_pm_baseline_stats(pm_df_valid, baseline['info'])
 
+
     use_separate_record_pipelines = getattr(cst, 'SEPARATE_RECORD_PIPELINES', True)
     if not use_separate_record_pipelines:
         raise ValueError(
@@ -256,6 +257,7 @@ def main(raw_path_csv=None):
 
         bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
         ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
+
 
         def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
             for name, data, subfolder in [
@@ -361,10 +363,12 @@ def main(raw_path_csv=None):
         def calculate_bp_stats_from_epochs(bp_list):
             from modules.features.utils import _get_stats
             if not bp_list:
-                return {'T7': {}, 'T8': {}, 'avg': {}}
-            bp_stats = {'T7': {}, 'T8': {}, 'avg': {}}
-            bands = list(bp_list[0]['bandpower']['T7'].keys())
-            for ch in ['T7', 'T8', 'avg']:
+                return {}
+            chans = list(bp_list[0]['bandpower'].keys())
+            sample_ch = chans[0]
+            bands = list(bp_list[0]['bandpower'][sample_ch].keys())
+            bp_stats = {ch: {} for ch in chans}
+            for ch in chans:
                 for b in bands:
                     bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp_list])
             return bp_stats
@@ -372,31 +376,39 @@ def main(raw_path_csv=None):
         def calculate_ratio_stats_from_epochs(ratio_list):
             from modules.features.utils import _get_stats
             if not ratio_list:
-                return {'T7': {}, 'T8': {}, 'avg': {}}
-            ratio_stats = {'T7': {}, 'T8': {}, 'avg': {}}
+                return {}
             ratios = list(ratio_list[0]['ratios'].keys())
-            for ch in ['T7', 'T8', 'avg']:
-                for r in ratios:
-                    vals = [e['ratios'][r][ch] for e in ratio_list if e['ratios'][r][ch] is not None]
+            chans = list(ratio_list[0]['ratios'][ratios[0]].keys())
+            ratio_stats = {ch: {} for ch in chans}
+            for r in ratios:
+                for ch in ratio_list[0]['ratios'][r].keys():
+                    if ch not in ratio_stats:
+                        ratio_stats[ch] = {}
+                    vals = [e['ratios'][r][ch] for e in ratio_list if e['ratios'][r].get(ch) is not None]
                     ratio_stats[ch][r] = _get_stats(vals) if vals else None
             return ratio_stats
 
         def calculate_variation_stats_from_epochs(vars_list):
             from modules.features.utils import _get_stats
             if not vars_list:
-                return {'bp': {'T7': {}, 'T8': {}, 'avg': {}}, 'ratio': {'T7': {}, 'T8': {}, 'avg': {}}}
+                return {'bp': {}, 'ratio': {}}
+            chans_bp = list(vars_list[0]['bp'].keys())
+            chans_ratio = list(vars_list[0]['ratio'].keys())
             vars_stats = {
-                'bp': {'T7': {}, 'T8': {}, 'avg': {}},
-                'ratio': {'T7': {}, 'T8': {}, 'avg': {}},
+                'bp': {ch: {} for ch in chans_bp},
+                'ratio': {ch: {} for ch in chans_ratio},
             }
-            bands = list(vars_list[0]['bp']['T7'].keys())
-            ratios = list(vars_list[0]['ratio']['T7'].keys())
-            for ch in ['T7', 'T8', 'avg']:
+            sample_bp_ch = chans_bp[0] if chans_bp else None
+            sample_ratio_ch = chans_ratio[0] if chans_ratio else None
+            bands = list(vars_list[0]['bp'][sample_bp_ch].keys()) if sample_bp_ch else []
+            ratios = list(vars_list[0]['ratio'][sample_ratio_ch].keys()) if sample_ratio_ch else []
+            for ch in chans_bp:
                 for band in bands:
-                    vals = [e['bp'][ch][band] for e in vars_list]
+                    vals = [e['bp'][ch][band] for e in vars_list if band in e['bp'][ch]]
                     vars_stats['bp'][ch][band] = _get_stats(vals)
+            for ch in chans_ratio:
                 for r in ratios:
-                    vals = [e['ratio'][ch][r] for e in vars_list]
+                    vals = [e['ratio'][ch][r] for e in vars_list if r in e['ratio'][ch]]
                     vars_stats['ratio'][ch][r] = _get_stats(vals)
             return vars_stats
 
@@ -526,6 +538,7 @@ def main(raw_path_csv=None):
             bl_ratio_s = calculate_ratio_stats_from_epochs(bl_ratio)
 
             BL_BP_STATS, BL_RATIO_STATS = bl_bp_s, bl_ratio_s
+
             PM_BL_STATS = pm_baseline_closed_stats
 
             task_full_vars, task_full_vars_stats = features.calculate_task_variations_from_baseline(
@@ -660,7 +673,7 @@ if __name__ == "__main__":
         "--raw-path",
         dest="raw_path",
         default=None,
-        help="Percorso assoluto del file .pm.bp.csv da processare"
+        help="Percorso assoluto del file .pm.bp.csv o .pm.bp.fe.csv da processare"
     )
     args = parser.parse_args()
     main(raw_path_csv=args.raw_path)

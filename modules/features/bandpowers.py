@@ -54,6 +54,9 @@ class Bandpower:
         band_names = list(cst.BANDS.keys())
         total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)
 
+        n_ch = data_2d.shape[0]
+        ch_list = cst.CHANS_INSIGHT if n_ch == 5 else cst.CHANS_MN8
+
         result = {}
         for b_name in band_names:
             fmin, fmax = cst.BANDS[b_name]
@@ -68,8 +71,7 @@ class Bandpower:
                 vals = bp
 
             result[b_name] = {
-                'T7': float(vals[cst.CHANS_ENUM['T7']]),
-                'T8': float(vals[cst.CHANS_ENUM['T8']]),
+                ch: float(vals[i]) for i, ch in enumerate(ch_list)
             }
 
         return result
@@ -81,61 +83,64 @@ class Bandpower:
     @staticmethod
     def get_bandpowers(bp_dict, band_name):
         """
-        Estrae (t7_power, t8_power) per una singola banda dal dizionario
-        pre-calcolato da `calculate_task_bp`.
-
-        Args:
-            bp_dict   : dict { band_name: { 'T7': float, 'T8': float } }
-                        — già calcolato da `calculate_task_bp`
-            band_name : str, chiave di cst.BANDS
-
-        Returns:
-            Tuple (t7_power, t8_power)
+        Estrae il dizionario { channel: power } per una singola banda dal dizionario
+        pre-calcolato da `calculate_task_bandpowers`.
         """
-        return bp_dict[band_name]['T7'], bp_dict[band_name]['T8']
+        return bp_dict[band_name]
 
     @staticmethod
     def calculate_task_bandpowers(data_2d, sfreq,
                                   get_relative=cst.GET_RELATIVE_POWER,
                                   get_log=cst.GET_LOG_POWER):
         """
-        Calcola la potenza per TUTTE le bande di cst.BANDS in una sola
-        chiamata a mne_features.
-
-        Args:
-            data_2d    : np.ndarray, shape (n_channels, n_times)
-            sfreq      : float, frequenza di campionamento
-            get_relative: bool, se True calcola sia assoluta che relativa,
-                              se False calcola solo assoluta
-
-        Returns:
-            dict { 'T7': { band: float }, 'T8': { band: float } }
-            oppure
-            dict { 'T7': { band: float, band+'_rel': float }, 'T8': { band: float, band+'_rel': float } }
-            quando is_relative=True
+        Calcola la potenza per TUTTE le bande di cst.BANDS per l'epoca.
         """
         # Calcola sempre la potenza assoluta
         bp_dict_abs = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq)
 
-        result = {
-            'T7': {b: bp_dict_abs[b]['T7'] for b in cst.BANDS},
-            'T8': {b: bp_dict_abs[b]['T8'] for b in cst.BANDS},
-            'avg': {b: (bp_dict_abs[b]['T7'] + bp_dict_abs[b]['T8'])/2 for b in cst.BANDS}
-        }
+        sample_band = list(cst.BANDS.keys())[0]
+        ch_keys = list(bp_dict_abs[sample_band].keys())
+
+        result = {ch: {} for ch in ch_keys}
+        if 'T7' in ch_keys and 'T8' in ch_keys:
+            result['avg'] = {}
+        if 'AF3' in ch_keys and 'AF4' in ch_keys:
+            result['avg_af'] = {}
+        if len(ch_keys) > 2:
+            result['avg_all'] = {}
+
+        for b in cst.BANDS:
+            for ch in ch_keys:
+                result[ch][b] = bp_dict_abs[b][ch]
+            if 'T7' in ch_keys and 'T8' in ch_keys:
+                result['avg'][b] = (bp_dict_abs[b]['T7'] + bp_dict_abs[b]['T8']) / 2.0
+            if 'AF3' in ch_keys and 'AF4' in ch_keys:
+                result['avg_af'][b] = (bp_dict_abs[b]['AF3'] + bp_dict_abs[b]['AF4']) / 2.0
+            if len(ch_keys) > 2:
+                result['avg_all'][b] = float(np.mean([bp_dict_abs[b][ch] for ch in ch_keys]))
 
         if get_log:
             bp_dict_log = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, log=True)
             for b in cst.BANDS:
-                result['T7'][b + '_log'] = bp_dict_log[b]['T7']
-                result['T8'][b + '_log'] = bp_dict_log[b]['T8']
-                result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2
+                for ch in ch_keys:
+                    result[ch][b + '_log'] = bp_dict_log[b][ch]
+                if 'T7' in ch_keys and 'T8' in ch_keys:
+                    result['avg'][b + '_log'] = (bp_dict_log[b]['T7'] + bp_dict_log[b]['T8']) / 2.0
+                if 'AF3' in ch_keys and 'AF4' in ch_keys:
+                    result['avg_af'][b + '_log'] = (bp_dict_log[b]['AF3'] + bp_dict_log[b]['AF4']) / 2.0
+                if len(ch_keys) > 2:
+                    result['avg_all'][b + '_log'] = float(np.mean([bp_dict_log[b][ch] for ch in ch_keys]))
 
-        # Se richiesto, calcola anche la potenza relativa
         if get_relative:
             bp_dict_rel = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=True)
             for b in cst.BANDS:
-                result['T7'][b] = bp_dict_rel[b]['T7']
-                result['T8'][b] = bp_dict_rel[b]['T8']
-                result['avg'][b] = (bp_dict_rel[b]['T7'] + bp_dict_rel[b]['T8']) / 2
+                for ch in ch_keys:
+                    result[ch][b] = bp_dict_rel[b][ch]
+                if 'T7' in ch_keys and 'T8' in ch_keys:
+                    result['avg'][b] = (bp_dict_rel[b]['T7'] + bp_dict_rel[b]['T8']) / 2.0
+                if 'AF3' in ch_keys and 'AF4' in ch_keys:
+                    result['avg_af'][b] = (bp_dict_rel[b]['AF3'] + bp_dict_rel[b]['AF4']) / 2.0
+                if len(ch_keys) > 2:
+                    result['avg_all'][b] = float(np.mean([bp_dict_rel[b][ch] for ch in ch_keys]))
 
-        return result
+        return result

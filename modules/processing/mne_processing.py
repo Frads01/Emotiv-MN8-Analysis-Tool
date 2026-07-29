@@ -37,55 +37,6 @@ class MNEProcessing:
         return epochs
 
     @staticmethod
-    def filter_epochs_by_quality(epochs, raw_path_csv, info):
-        import pandas as pd
-        try:
-            df = pd.read_csv(raw_path_csv, skiprows=1)
-        except Exception as e:
-            print(f"Warning: could not read CSV file {raw_path_csv} for quality filtering: {e}")
-            return epochs
-        rej_thresh = getattr(cst, "EQ_REJECT_THRESH", 75.0)
-        
-        # Mappatura temporale delle epoche rispetto al CSV
-        start_samp = int(round(info['tmin_win'] * cst.SAMPLING_FREQ_HZ))
-        epoch_samples = int(round(cst.EPOCH_SEC * cst.SAMPLING_FREQ_HZ))
-        indices_to_drop = []
-        for k in range(len(epochs)):
-            # Determina la finestra dell'epoca k nel CSV
-            onset_in_seg = epochs.events[k, 0]
-            start_idx = start_samp + onset_in_seg
-            end_idx = start_idx + epoch_samples
-            # Estrae le righe del CSV corrispondenti a questa epoca
-            epoch_df = df.iloc[max(0, start_idx):min(len(df), end_idx)]
-            # Controlla la qualità nell'epoca
-            if 'EQ.OVERALL' in epoch_df.columns:
-                # Estrae i valori non-NaN di qualità registrati in questa epoca
-                qualities = pd.to_numeric(epoch_df['EQ.OVERALL'], errors='coerce').dropna()
-                
-                if len(qualities) > 0:
-                    # OPZIONE A: Scarta se la media di qualità dell'epoca è sotto la soglia
-                    if qualities.mean() <= rej_thresh:
-                        indices_to_drop.append(k)
-                        
-                    # OPZIONE B (Alternativa): Scarta se ALMENO un valore dell'epoca è <= soglia
-                    # if (qualities <= rej_thresh).any():
-                    #     indices_to_drop.append(k)
-            else:
-                cols_to_check = [col for col in ['EQ.T7', 'EQ.T8'] if col in epoch_df.columns]
-                if cols_to_check:
-                    t_qualities = []
-                    for col in cols_to_check:
-                        q_col = pd.to_numeric(epoch_df[col], errors='coerce').dropna() * 25.0
-                        if len(q_col) > 0:
-                            t_qualities.append(q_col.mean())
-                    if t_qualities and np.mean(t_qualities) <= rej_thresh:
-                        indices_to_drop.append(k)
-        if indices_to_drop:
-            print(f"Dropping {len(indices_to_drop)}/{len(epochs)} epochs in '{info['label']}' due to EQ quality <= {rej_thresh}%")
-            epochs.drop(indices_to_drop, reason=f"EQ quality <= {rej_thresh}%")
-        return epochs
-
-    @staticmethod
     def filter(raw):
         cleaned_raw = raw.copy()
 

@@ -19,7 +19,7 @@ DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 
 def _find_first_pm_file(record_dir):
     """Trova il primo file .pm.bp.csv nella cartella indicata."""
-    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp.csv")))
+    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
     return matches[0] if matches else None
 
 
@@ -157,7 +157,7 @@ def main():
 
     eeg_file = _find_first_pm_file(record_dir)
     if not eeg_file:
-        print(f"[FAIL] Nessun file .pm.bp.csv trovato in: {record_dir}")
+        print(f"[FAIL] Nessun file .pm.bp.csv o .pm.bp.fe.csv trovato in: {record_dir}")
         return
 
     # Esecuzione pipeline

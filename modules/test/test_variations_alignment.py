@@ -16,7 +16,7 @@ def select_session(records_dir):
         if choice.isdigit() and 0 <= int(choice) < len(sessions): return sessions[int(choice)]
 
 def find_files(session_path):
-    pm_bp_files = glob.glob(os.path.join(session_path, "*.pm.bp.csv"))
+    pm_bp_files = glob.glob(os.path.join(session_path, "*.pm.bp*.csv"))
     pm_bp_file = next((f for f in pm_bp_files if "NOHEAD" not in f), pm_bp_files[0]) if pm_bp_files else None
     marker_files = glob.glob(os.path.join(session_path, "*_intervalMarker.csv"))
     return pm_bp_file, marker_files[0] if marker_files else None
