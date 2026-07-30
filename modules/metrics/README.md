@@ -35,7 +35,9 @@ The behavior of the metric calculations is heavily influenced by flags defined i
   * `"median"`: Median Filter
   * `"savgol"`: Savitzky-Golay Filter
   * `"lowess"`: Locally Weighted Scatterplot Smoothing
+  * `"hampel"`: Hampel MAD Filter (removes local outlier spikes exceeding HAMPEL_SIGMAS)
 * `SAVGOL_DEGREE`: The degree of the polynomial for the Savitzky-Golay filter (default is 2).
+* `HAMPEL_SIGMAS`: The threshold in MAD sigmas for the Hampel filter (default is 3.0).
 
 ### Cognitive Metrics Configuration
 Defined in the `METRICS_CONFIG` dictionary in `CONSTANTS.py`:

@@ -247,13 +247,24 @@ class StdMetrics:
                     smoothed = lowess(data_to_smooth, np.arange(len(data_to_smooth)),
                                       frac=window_size / len(data_to_smooth), return_sorted=False)
 
+                case "hampel":
+                    n_sigmas = getattr(cst, "HAMPEL_SIGMAS", 3.0)
+                    series_s = pd.Series(data_to_smooth)
+                    rolling_median = series_s.rolling(window=window_size, center=True, min_periods=1).median()
+                    rolling_mad = (series_s - rolling_median).abs().rolling(window=window_size, center=True, min_periods=1).median()
+                    threshold = n_sigmas * 1.4826 * rolling_mad
+                    difference = (series_s - rolling_median).abs()
+                    outliers = (difference > threshold) & (rolling_mad > 1e-12)
+                    smoothed_s = series_s.copy()
+                    smoothed_s[outliers] = rolling_median[outliers]
+                    smoothed = smoothed_s.to_numpy()
+
                 case _:
                     smoothed = data_to_smooth
 
             # Converte l'output di numpy in Series per consentire l'uso di .loc
             if isinstance(smoothed, np.ndarray):
                 smoothed = pd.Series(smoothed, index=data_series.index)
-
         # Ripristino dei NaN nei segmenti originariamente vuoti
         smoothed.loc[nan_mask] = np.nan
         return smoothed

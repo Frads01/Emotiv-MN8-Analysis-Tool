@@ -84,7 +84,11 @@ class MetricPlotter:
 
             df = payload["df"]
             x, t_global_start = self._time_axis(df)
-            self._plot_metric_components(ax, x, payload, metric)
+            self._plot_metric_components(
+                ax, x, payload, metric,
+                dirty_intervals=task_data.get("dirty_intervals"),
+                t_global_start=t_global_start,
+            )
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             self._format_axis(ax, show_x_label=(index == n_metrics - 1))
 
@@ -104,7 +108,11 @@ class MetricPlotter:
         else:
             df = payload["df"]
             x, t_global_start = self._time_axis(df)
-            self._plot_metric_components(ax, x, payload, metric)
+            self._plot_metric_components(
+                ax, x, payload, metric,
+                dirty_intervals=task_data.get("dirty_intervals"),
+                t_global_start=t_global_start,
+            )
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             self._format_axis(ax, show_x_label=True)
             base_color = self.metric_colors[metric]
@@ -116,64 +124,7 @@ class MetricPlotter:
         fig.tight_layout()
         self._display_figure(fig, parent_frame)
 
-    def plot_summary_dashboard(self, parent_frame=None):
-        baseline_name = next(
-            (name for name in self.all_tasks_data if self._is_baseline(name)),
-            None,
-        )
-        task_names = [
-            name for name in self.all_tasks_data
-            if not self._is_baseline(name)
-        ]
-
-        if not task_names:
-            return
-
-        fig, axes = plt.subplots(
-            len(task_names),
-            1,
-            figsize=(16, max(4.5 * len(task_names), 5)),
-            squeeze=False,
-        )
-        axes = axes[:, 0]
-
-        for ax, task_name in zip(axes, task_names):
-            self._plot_summary_task(
-                ax,
-                task_name,
-                self.all_tasks_data[task_name],
-                self.all_tasks_data.get(baseline_name) if baseline_name else None,
-            )
-
-        baseline_label = self._task_label(baseline_name) if baseline_name else "0"
-        fig.suptitle(
-            f"Variazioni medie ± std rispetto alla mediana di {baseline_label}",
-            fontsize=15,
-            fontweight="bold",
-        )
-        fig.tight_layout(rect=(0, 0.02, 1, 0.96))
-        fig.subplots_adjust(hspace=0.45)
-        fig.savefig(
-            os.path.join(self.save_dir, "summary_selected_metrics.png"),
-            dpi=300,
-            bbox_inches="tight",
-        )
-        self._display_figure(fig, parent_frame)
-
-    def plot_single_summary_task(self, task_name, task_data, baseline_data, baseline_name=None, parent_frame=None):
-        fig, ax = plt.subplots(figsize=(16, 6))
-        self._plot_summary_task(ax, task_name, task_data, baseline_data)
-        ax.set_title(f"SUMMARY - {task_name.replace('_', ' ').upper()}", loc="left", fontweight="bold")
-        baseline_label = self._task_label(baseline_name) if baseline_name else "0"
-        fig.suptitle(
-            f"Variazione media ± std rispetto alla mediana di {baseline_label}",
-            fontsize=14,
-            fontweight="bold",
-        )
-        fig.tight_layout(rect=(0, 0.02, 1, 0.95))
-        self._display_figure(fig, parent_frame)
-
-    def _plot_metric_components(self, ax, x, payload, metric):
+    def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
         mode = getattr(cst, "Y_PLOT_RANGE", "threshold")
         thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
         base_color = self.metric_colors[metric]
@@ -208,11 +159,17 @@ class MetricPlotter:
                 "label": f"{base_metric}.{comp_label}",
                 "zorder": zorder,
             }
-            if mode == "discrete" and thresholds is not None:
+
+            if is_primary and dirty_intervals:
+                self._plot_segmented_primary_curve(
+                    ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
+                )
+            elif mode == "discrete" and thresholds is not None:
                 x_plot, y_plot = _extend_step(np.asarray(x), y)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
                 ax.plot(x, y, **kwargs)
+
 
         baseline_value = (
             self._metric_baseline_value(metric, payload)
@@ -249,52 +206,7 @@ class MetricPlotter:
         ax.set_title(title_text, loc="left", color=main_color, fontweight="bold")
         ax.legend(loc="upper right", fontsize="small", ncol=3)
 
-    def _plot_summary_task(self, ax, task_name, task_data, baseline_data):
-        x_centers = np.arange(len(self.selected_metrics), dtype=float)
-        width = 0.23
 
-        for metric_index, metric in enumerate(self.selected_metrics):
-            task_payload = task_data["metrics"].get(metric)
-            baseline_payload = baseline_data["metrics"].get(metric) if baseline_data else None
-
-            base_metric, primary, secondaries = get_metric_components(metric)
-            components_to_plot = secondaries + [primary]
-            offsets = {secondaries[0]: -width, secondaries[1]: 0.0, primary: width} if len(secondaries) >= 2 else {primary: 0.0}
-
-            for component in components_to_plot:
-                values = self._component_values(task_payload, component)
-                baseline_values = self._component_values(baseline_payload, component)
-                if values.size == 0:
-                    continue
-
-                baseline_median = float(np.nanmedian(baseline_values)) if baseline_values.size else 0.0
-                adjusted = values - baseline_median
-                mean = float(np.nanmean(adjusted))
-                std = float(np.nanstd(adjusted))
-                base_color = self.metric_colors[metric]
-                color = self._darken(base_color, 0.65) if component == primary else base_color
-                alpha = 1.0 if component == primary else 0.5
-
-                ax.bar(
-                    metric_index + offsets.get(component, 0.0),
-                    mean,
-                    width=width,
-                    yerr=std,
-                    capsize=4,
-                    color=color,
-                    alpha=alpha,
-                    edgecolor=color,
-                    label=component.upper() if metric_index == 0 else None,
-                    zorder=3,
-                )
-
-        ax.set_title(self._task_label(task_name), loc="left", fontweight="bold")
-        ax.set_xticks(x_centers)
-        ax.set_xticklabels(self.selected_metrics)
-        ax.set_ylabel("Mean variation ± std from baseline median")
-        ax.axhline(0.0, color="gray", linestyle="--", linewidth=0.9, alpha=0.7)
-        ax.yaxis.grid(True, linestyle=":", alpha=0.45, zorder=0)
-        ax.legend(loc="upper right", ncol=3, fontsize="small")
 
     def _metric_thresholds(self, metric):
         if metric in self._threshold_cache:
@@ -339,10 +251,26 @@ class MetricPlotter:
         return np.interp(values, thresholds, np.linspace(0.0, 1.0, len(thresholds)))
 
     def _load_baseline_reference(self):
-        task_record_dir = Path(self.save_dir).resolve().parents[1]
-        baseline_ref_path = task_record_dir / "baseline_reference" / "baseline_reference_norm.csv"
-        if not baseline_ref_path.is_file():
-            print(f"Baseline reference not found: {baseline_ref_path}")
+        cur_dir = Path(self.save_dir).resolve()
+        baseline_ref_path = None
+        relative_candidates = [
+            Path("baseline_reference") / "baseline_reference_norm.csv",
+            Path("FULL_RECORD") / "baseline_reference" / "baseline_reference_norm.csv",
+            Path("TASK_RECORD") / "baseline_reference" / "baseline_reference_norm.csv",
+            Path("TASK_RECORD") / "ANALYSIS_RES" / "baseline_reference" / "baseline_reference_norm.csv",
+            Path("ANALYSIS_RES") / "baseline_reference" / "baseline_reference_norm.csv",
+        ]
+        for parent in [cur_dir] + list(cur_dir.parents):
+            for rel in relative_candidates:
+                candidate = parent / rel
+                if candidate.is_file():
+                    baseline_ref_path = candidate
+                    break
+            if baseline_ref_path:
+                break
+
+        if not baseline_ref_path or not baseline_ref_path.is_file():
+            print(f"[plotter] Baseline reference non trovata a partire da: {self.save_dir}")
             return {}
 
         try:
@@ -366,10 +294,11 @@ class MetricPlotter:
             return None
 
         parts = str(metric).split(".")
-        if len(parts) != 2:
+        if len(parts) < 2:
             return None
 
-        metric_type, metric_name = parts[0].lower(), parts[1]
+        metric_type = parts[0].lower()
+        metric_name = parts[1]
         if metric_type == "band":
             prefix = "bp."
         elif metric_type == "ratio":
@@ -377,7 +306,8 @@ class MetricPlotter:
         else:
             return None
 
-        suffix = f".{metric_name}.{component}.baseline_norm"
+        comp = component or (parts[2] if len(parts) >= 3 else "avg")
+        suffix = f".{metric_name}.{comp}.baseline_norm"
         matches = [
             value
             for key, value in sorted(self._baseline_reference.items())
@@ -428,7 +358,62 @@ class MetricPlotter:
         return np.arange(len(df), dtype=float), None
 
     @staticmethod
+    def _plot_segmented_primary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
+        x_arr = np.asarray(x, dtype=float)
+        y_arr = np.asarray(y, dtype=float)
+
+        if not dirty_intervals or len(x_arr) == 0:
+            if mode == "discrete" and thresholds is not None:
+                x_plot, y_plot = _extend_step(x_arr, y_arr)
+                ax.step(x_plot, y_plot, where="post", **kwargs)
+            else:
+                ax.plot(x_arr, y_arr, **kwargs)
+            return
+
+        rel_dirty = []
+        for s_abs, e_abs in dirty_intervals:
+            s_rel = s_abs - t_global_start if t_global_start is not None else s_abs
+            e_rel = e_abs - t_global_start if t_global_start is not None else e_abs
+            rel_dirty.append((s_rel, e_rel))
+
+        is_dirty = np.zeros(len(x_arr), dtype=bool)
+        for s_rel, e_rel in rel_dirty:
+            is_dirty |= (x_arr >= s_rel) & (x_arr <= e_rel)
+
+
+
+        label_used = False
+        i = 0
+        n = len(x_arr)
+        while i < n:
+            start_idx = i
+            current_status = is_dirty[i]
+            while i < n and is_dirty[i] == current_status:
+                i += 1
+            end_idx = min(i + 1, n)
+
+            seg_x = x_arr[start_idx:end_idx]
+            seg_y = y_arr[start_idx:end_idx]
+
+            seg_kwargs = kwargs.copy()
+            if label_used:
+                seg_kwargs["label"] = "_nolegend_"
+            else:
+                label_used = True
+
+            if current_status:
+                seg_kwargs["linestyle"] = ":"
+
+            if mode == "discrete" and thresholds is not None:
+                x_plot, y_plot = _extend_step(seg_x, seg_y)
+                ax.step(x_plot, y_plot, where="post", **seg_kwargs)
+            else:
+                ax.plot(seg_x, seg_y, **seg_kwargs)
+
+
+    @staticmethod
     def _plot_test_results(ax, df, t_global_start):
+
         if df is None or df.empty:
             return
 
@@ -624,8 +609,13 @@ class MetricPlotter:
     @staticmethod
     def _display_figure(fig, parent_frame):
         if parent_frame is None:
-            plt.show()
+            if plt.get_backend().lower() == "agg":
+                plt.close(fig)
+            else:
+                plt.show()
+                plt.close(fig)
             return
+
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
         canvas = FigureCanvasTkAgg(fig, master=parent_frame)

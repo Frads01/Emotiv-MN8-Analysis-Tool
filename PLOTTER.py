@@ -166,11 +166,6 @@ def main(y_range=None):
                 metric_notebook.add(metric_tab, text=formatted_metric)
                 plotter.plot_single_metric(t_name, t_data, metric, parent_frame=metric_tab)
 
-    # Scheda SUMMARY finale
-    if any(not plotter._is_baseline(name) for name in all_tasks_data):
-        summary_tab = tk.Frame(notebook)
-        notebook.add(summary_tab, text="SUMMARY")
-        plotter.plot_summary_dashboard(parent_frame=summary_tab)
 
     print(f"\nUI generated successfully. Plots saved in: {plots_dir}")
 

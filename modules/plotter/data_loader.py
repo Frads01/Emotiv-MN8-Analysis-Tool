@@ -3,10 +3,15 @@ import re
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
+import pandas as pd
+import numpy as np
+import mne
+
+import modules.CONSTANTS as cst
 from . import *
 from .utils import *
 
-import numpy as np
+
 def get_metric_components(metric_str: str):
     metric_str = str(metric_str).strip()
     parts = metric_str.split('.')
@@ -38,21 +43,23 @@ class DataLoader:
     )
 
     @classmethod
-    def load_all(cls):
-        root = tk.Tk()
-        root.withdraw()
-        root.call("wm", "attributes", ".", "-topmost", True)
-        try:
-            print("Select Subject Folder in RECORDS: ", end="")
-            records_base = filedialog.askdirectory(
-                title="Select Subject Folder (RECORDS)",
-                initialdir=os.path.join(os.getcwd(), "RECORDS"),
-            )
-        finally:
-            root.destroy()
+    def load_all(cls, records_base: str | None = None):
+        if not records_base:
+            root = tk.Tk()
+            root.withdraw()
+            root.call("wm", "attributes", ".", "-topmost", True)
+            try:
+                print("Select Subject Folder in RECORDS: ", end="")
+                records_base = filedialog.askdirectory(
+                    title="Select Subject Folder (RECORDS)",
+                    initialdir=os.path.join(os.getcwd(), "RECORDS"),
+                )
+            finally:
+                root.destroy()
 
         if not records_base:
             raise ValueError("Subject folder is required")
+
         print(records_base)
 
         results_base = cls._resolve_results_session_dir(records_base)
@@ -61,6 +68,7 @@ class DataLoader:
             raise ValueError(f"TASK_RECORD not found: {task_record_root}")
 
         selected_metrics, metric_labels = cls._load_selected_metrics(results_base)
+        dirty_intervals = cls._load_raw_dirty_intervals(records_base)
         tasks = cls._discover_tasks(task_record_root)
         all_tasks_data = {}
 
@@ -92,6 +100,7 @@ class DataLoader:
                         "display_name": display_name,
                         "trial_index": trial_idx,
                         "is_trial_split": True,
+                        "dirty_intervals": dirty_intervals,
                     }
             else:
                 metric_data = cls._load_task_metrics(
@@ -110,6 +119,7 @@ class DataLoader:
                     "start_timestamp": cls._task_start_timestamp(metric_data),
                     "display_name": cls._task_label(task_name),
                     "is_trial_split": False,
+                    "dirty_intervals": dirty_intervals,
                 }
 
         if not all_tasks_data:
@@ -157,10 +167,12 @@ class DataLoader:
         if "EEG_Metric" not in df.columns:
             raise ValueError(f"Missing EEG_Metric column in {selection_csv}")
 
-        df_filtered = cls._filter_validation_best_rows(df)
+        df_positive = cls._filter_positive_spearman(df)
+        df_filtered = cls._filter_validation_best_rows(df_positive)
         selected = []
         metric_labels = {}
         seen = set()
+
 
         target_col = "Target" if "Target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None)
 
@@ -206,7 +218,36 @@ class DataLoader:
         return tn.replace("pm.", "").replace(".raw", "").replace(".raw_norm", "").upper()
 
     @classmethod
+    def _filter_positive_spearman(cls, df: pd.DataFrame, eps: float = 1e-6) -> pd.DataFrame:
+        """Filtra le metriche escludendo quelle con correlazione di Spearman negativa o nulla (<= 0.0)."""
+        if df.empty:
+            return df
+
+        filtered = df.copy()
+
+        if "Is_Negative_Correlation" in filtered.columns:
+            is_neg = filtered["Is_Negative_Correlation"].map(cls._as_bool)
+            filtered = filtered.loc[~is_neg]
+
+        score_cols = [
+            "PRIMARY_Global_Spearman_rho_FisherZ",
+            "Spearman_primary_score",
+            "Spearman_rho",
+            "PRIMARY_Metric_Score",
+            "Final_Score_Spearman",
+            "Spearman_rho_mean",
+            "Spearman_mean",
+        ]
+        score_col = next((c for c in score_cols if c in filtered.columns), None)
+        if score_col:
+            score_vals = pd.to_numeric(filtered[score_col], errors="coerce")
+            filtered = filtered.loc[score_vals > eps]
+
+        return filtered
+
+    @classmethod
     def _find_validation_selection_csv(cls, results_root: Path) -> Path | None:
+
         for filename in cls.VALIDATION_SELECTION_FILES:
             candidate = results_root / filename
             if candidate.is_file():
@@ -537,3 +578,107 @@ class DataLoader:
     def _task_step_index(task_name: str) -> int:
         match = re.match(r"^\s*(\d+)_", str(task_name))
         return int(match.group(1)) if match else 10**9
+
+    @classmethod
+    def _load_raw_dirty_intervals(cls, records_base: str | None) -> list[tuple[float, float]]:
+        if not records_base or not os.path.exists(records_base):
+            return []
+        
+        all_candidates = list(Path(records_base).glob("*.pm.bp.fe.csv")) + list(Path(records_base).glob("*_record.csv")) + list(Path(records_base).glob("*.csv")) + list(Path(records_base).glob("*.parquet"))
+        
+        raw_file = None
+        for f in all_candidates:
+            name_lower = f.name.lower()
+            if any(name_lower.endswith(s) for s in ["_intervalmarker.csv", "_results.csv", "_result.csv", "_info.csv", "_settings.csv"]):
+                continue
+            raw_file = f
+            break
+        
+        if not raw_file:
+            return []
+        
+        try:
+            if raw_file.suffix.lower() == ".parquet":
+                df = pd.read_parquet(raw_file)
+            else:
+                with open(raw_file, "r", encoding="utf-8", errors="ignore") as fp:
+                    first_line = fp.readline()
+                skip = 1 if first_line.strip().startswith("title:") or "timestamp:" in first_line.lower() else 0
+                df = pd.read_csv(raw_file, skiprows=skip, low_memory=False)
+
+            for col in ["Timestamp", "timestamp"]:
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors="coerce")
+
+            time_col = "Timestamp" if "Timestamp" in df.columns else ("timestamp" if "timestamp" in df.columns else None)
+            if not time_col:
+                return []
+
+            known = ["EEG.AF3", "EEG.AF4", "EEG.T7", "EEG.T8", "EEG.Pz"]
+            eeg_cols = [c for c in df.columns if c in known or c.startswith("EEG.")]
+            eeg_cols = [c for c in eeg_cols if not any(c.endswith(s) for s in [".RawCq", ".Battery", ".BatteryPercent", ".MarkerHardware", ".Interpolated", ".Counter"])]
+
+            if not eeg_cols:
+                return []
+
+            for c in eeg_cols:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+
+            timestamps = df[time_col].to_numpy(dtype=float)
+            ch_types = ["eeg"] * len(eeg_cols)
+            sfreq = float(getattr(cst, "SAMPLING_FREQ_HZ", 128.0))
+            l_freq = float(getattr(cst, "HIGHPASS_FREQ_HZ", 2.0))
+            h_freq = float(getattr(cst, "LOWPASS_FREQ_HZ", 35.0))
+            epoch_sec = float(getattr(cst, "EPOCH_SEC", 4.0))
+            step_sec = float(getattr(cst, "STEP_SEC", 1.0))
+            reject_v = float(getattr(cst, "REJECT_VOLT_V", 350e-6))
+            do_reject = bool(getattr(cst, "DO_REJECT", True))
+
+            info = mne.create_info(ch_names=eeg_cols, sfreq=sfreq, ch_types=ch_types)
+
+            # Convert uV to V for MNE
+            data_volts = df[eeg_cols].fillna(0).to_numpy().T / 1e6
+            raw_mne = mne.io.RawArray(data_volts, info, verbose=False)
+            raw_mne.filter(l_freq=l_freq, h_freq=h_freq, verbose=False)
+
+            events = mne.make_fixed_length_events(raw_mne, duration=step_sec)
+            epochs = mne.Epochs(
+                raw_mne, events, tmin=0, tmax=epoch_sec,
+                baseline=None, reject=dict(eeg=reject_v) if do_reject else None,
+                preload=True, verbose=False
+            )
+
+
+            raw_intervals = []
+            for idx, log in enumerate(epochs.drop_log):
+                if len(log) > 0:
+                    sample_idx = events[idx, 0]
+                    if sample_idx < len(timestamps) and not np.isnan(timestamps[sample_idx]):
+                        start_t = float(timestamps[sample_idx])
+                        end_t = start_t + epoch_sec
+                        raw_intervals.append((start_t, end_t))
+
+            return raw_intervals
+        except Exception as exc:
+            print(f"Warning: could not compute MNE raw dirty intervals: {exc}")
+            return []
+
+
+            print(f"Warning: could not compute raw dirty intervals: {exc}")
+            return []
+
+
+    @staticmethod
+    def _merge_intervals(intervals: list[tuple[float, float]], tolerance: float = 1.0) -> list[tuple[float, float]]:
+        if not intervals:
+            return []
+        sorted_intervals = sorted(intervals, key=lambda x: x[0])
+        merged = [list(sorted_intervals[0])]
+        for current_start, current_end in sorted_intervals[1:]:
+            prev_start, prev_end = merged[-1]
+            if current_start <= prev_end + tolerance:
+                merged[-1][1] = max(prev_end, current_end)
+            else:
+                merged.append([current_start, current_end])
+        return [(start, end) for start, end in merged]
+
