@@ -21,8 +21,7 @@ Formato atteso del segnale, in base al device rilevato automaticamente:
   (SAM40/STEW/MSD) usano i canali T7/T8;
 - Emotiv Insight (cinque canali AF3/T7/Pz/T8/AF4): la selezione dei canali
   dipende dal dataset del checkpoint —
-    * MSD  → tutti i canali Insight (AF3, T7, Pz, T8, AF4);
-    * STEW → solo AF3, T7, T8, AF4 (esclude Pz);
+    * MSD e STEW → solo AF3, T7, T8, AF4 (escludono Pz);
     * altri dataset non definiti su Insight → fallback su T7/T8.
 - fs target 128 Hz (ricampionamento automatico se necessario);
 - EDF: cerca i canali per nome (T7/T8 per MN8; AF3/T7/Pz/T8/AF4 per Insight),
@@ -131,35 +130,49 @@ def configure_output():
     builtins.print = _filtered_print
 
 
-def _processed_prob_class_1(values: np.ndarray) -> np.ndarray:
+def _processed_prob_class_1(values: np.ndarray, timestamps_sec: np.ndarray | None = None, valid_intervals: list | None = None) -> np.ndarray:
     """
-    Applica alla probabilita' classe 1 lo stesso ordine finale delle metriche:
-    smoothing -> normalizzazione 0-1.
+    Normalizza la probabilita' classe 1 su [0, 1] tramite Min-Max calcolato sul pool
+    delle epoche appartenenti a Baseline (closed) + Task validi, senza smoothing.
     """
-    from modules.metrics.std_metrics import StdMetrics
-
-    series = pd.Series(np.asarray(values, dtype=np.float64))
-    smoothed = StdMetrics._smooth_data(series)
-    arr = pd.to_numeric(smoothed, errors="coerce").to_numpy(dtype=np.float64)
-
-    valid = np.isfinite(arr)
+    arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=np.float64)
+    valid_mask = np.isfinite(arr)
     out = np.full(arr.shape, np.nan, dtype=np.float64)
-    if not np.any(valid):
+    if not np.any(valid_mask):
         return out
 
-    vmin = float(np.nanmin(arr[valid]))
-    vmax = float(np.nanmax(arr[valid]))
-    if abs(vmax - vmin) < 1e-12:
-        out[valid] = 0.5
+    if valid_intervals is not None and timestamps_sec is not None:
+        ts = np.asarray(timestamps_sec, dtype=np.float64)
+        in_pool = np.zeros(len(arr), dtype=bool)
+        for interval in valid_intervals:
+            s_start = float(interval.get('start_sec', interval.get('tmin', 0.0)))
+            s_end = float(interval.get('end_sec', interval.get('tmax', 0.0)))
+            w_start = ts
+            w_end = ts + WINDOW_SEC
+            in_pool |= (w_end > s_start + 1e-5) & (w_start < s_end - 1e-5)
+
+        pool_mask = valid_mask & in_pool
+        if np.any(pool_mask):
+            vmin = float(np.nanmin(arr[pool_mask]))
+            vmax = float(np.nanmax(arr[pool_mask]))
+        else:
+            vmin = float(np.nanmin(arr[valid_mask]))
+            vmax = float(np.nanmax(arr[valid_mask]))
     else:
-        out[valid] = np.clip((arr[valid] - vmin) / (vmax - vmin), 0.0, 1.0)
+        vmin = float(np.nanmin(arr[valid_mask]))
+        vmax = float(np.nanmax(arr[valid_mask]))
+
+    if abs(vmax - vmin) < 1e-12:
+        out[valid_mask] = 0.5
+    else:
+        out[valid_mask] = np.clip((arr[valid_mask] - vmin) / (vmax - vmin), 0.0, 1.0)
     return out
 
 # ─────────────────────────────────────────────────────────────────────────────
 # MODELLI
 # ─────────────────────────────────────────────────────────────────────────────
 
-from networks import TSception
+from network.networks import TSception
 
 # ─────────────────────────────────────────────────────────────────────────────
 # FACTORY
@@ -222,10 +235,16 @@ def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray,
     """
     data: (n_chan, n_samples) → (n_windows, 1, n_chan, WINDOW_SAMPLES)
     Ritorna anche una maschera booleana: True = finestra completa, False = paddato.
+    Ciascuna finestra viene standardizzata window-wise (media 0, std 1 per canale).
     """
     windows, start = [], 0
     while start + WINDOW_SAMPLES <= data.shape[1]:
-        windows.append(data[:, start:start + WINDOW_SAMPLES])
+        win = data[:, start:start + WINDOW_SAMPLES].copy().astype(np.float32)
+        w_mean = np.mean(win, axis=-1, keepdims=True)
+        w_std  = np.std(win,  axis=-1, keepdims=True)
+        w_std[w_std < 1e-8] = 1.0
+        win = (win - w_mean) / w_std
+        windows.append(win)
         start += STEP_SAMPLES
 
     is_partial = []
@@ -239,13 +258,19 @@ def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray,
 
         # 'reflect' se ho abbastanza campioni, altrimenti replica l'ultimo ('edge')
         mode   = 'reflect' if partial.shape[1] > 1 else 'edge'
-        padded = np.pad(partial, ((0, 0), (0, n_pad)), mode=mode)
+        padded = np.pad(partial, ((0, 0), (0, n_pad)), mode=mode).astype(np.float32)
+
+        w_mean = np.mean(padded, axis=-1, keepdims=True)
+        w_std  = np.std(padded,  axis=-1, keepdims=True)
+        w_std[w_std < 1e-8] = 1.0
+        padded = (padded - w_mean) / w_std
 
         windows.append(padded)
         is_partial.append(True)
 
     if not windows:
-        empty_w    = np.empty((0, 1, 2, WINDOW_SAMPLES), dtype=np.float32)
+        n_c = data.shape[0] if data.ndim > 1 else 2
+        empty_w    = np.empty((0, 1, n_c, WINDOW_SAMPLES), dtype=np.float32)
         empty_mask = np.empty((0,), dtype=bool)
         return empty_w, empty_mask
 
@@ -649,13 +674,11 @@ def get_num_channels(device: str, dataset: str) -> int:
     Numero di canali attesi dal modello, in base al device della
     registrazione e al dataset del checkpoint:
       - MN8: sempre 2 canali (T7/T8), per qualsiasi dataset — flusso invariato.
-      - Insight: 5 canali per MSD (tutti), 4 per STEW (AF3/T7/T8/AF4);
+      - Insight: 4 canali per STEW e MSD (AF3/T7/T8/AF4, escluso Pz);
         per dataset non definiti su Insight (es. SAM40) fallback a 2 (T7/T8).
     """
     if device == 'insight':
-        if dataset == 'msd':
-            return len(INSIGHT_CHANNELS_ALL)
-        if dataset == 'stew':
+        if dataset in ('stew', 'msd'):
             return len(INSIGHT_CHANNELS_STEW)
     return len(MN8_CHANNELS)
 
@@ -666,18 +689,14 @@ def select_channels_for_dataset(data_full: np.ndarray, ch_names_full: list,
     Seleziona il sottoinsieme di canali corretto in base al device e al
     dataset di destinazione:
       - MN8: flusso invariato, ritorna i dati così come caricati (T7/T8).
-      - Insight, dataset='msd': tutti i canali Insight (AF3/T7/Pz/T8/AF4).
-      - Insight, dataset='stew': solo AF3/T7/T8/AF4 (esclude Pz).
+      - Insight, dataset='stew' o 'msd': solo AF3/T7/T8/AF4 (esclude Pz).
       - Insight, altri dataset: fallback su T7/T8 (comportamento MN8-like).
     Ritorna (data_sel, ch_sel).
     """
     if device != 'insight':
         return data_full, ch_names_full
 
-    if dataset == 'msd':
-        return data_full, ch_names_full
-
-    if dataset == 'stew':
+    if dataset in ('stew', 'msd'):
         idx = [ch_names_full.index(c) for c in INSIGHT_CHANNELS_STEW]
         return data_full[idx, :], list(INSIGHT_CHANNELS_STEW)
 
@@ -895,7 +914,7 @@ def ask_checkpoint_dir() -> str:
 # MAIN E ESPORTAZIONE CSV CON PROBABILITÀ CONTINUE
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_inference_csv(results, eeg_path):
+def save_inference_csv(results, eeg_path, valid_intervals=None):
     """
     Salva i CSV di inferenza sotto RESULTS/<registrazione>:
       - FULL_RECORD/INFERENCE per l'inferenza globale;
@@ -925,6 +944,22 @@ def save_inference_csv(results, eeg_path):
     if base_results_dir is None:
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+
+    if valid_intervals is None:
+        marker_candidates = glob.glob(os.path.join(session_dir, "*_intervalMarker.csv"))
+        if marker_candidates and os.path.exists(marker_candidates[0]):
+            try:
+                raw_tasks = load_valid_intervals(marker_candidates[0], eeg_path, total_samples=10**9, fs=FS_ORIGINAL)
+                bl_tasks = [t for t in raw_tasks if "baseline" in str(t.get('task_label', '')).lower()]
+                if bl_tasks:
+                    closed_candidates = [t for t in bl_tasks if "closed" in str(t.get('task_label', '')).lower()]
+                    sel_bl = closed_candidates[0] if closed_candidates else bl_tasks[0]
+                else:
+                    sel_bl = None
+                non_bl = [t for t in raw_tasks if "baseline" not in str(t.get('task_label', '')).lower()]
+                valid_intervals = ([sel_bl] if sel_bl is not None else []) + non_bl
+            except Exception:
+                valid_intervals = None
 
     for entry in results:
         dataset = entry['dataset']
@@ -1000,7 +1035,11 @@ def save_inference_csv(results, eeg_path):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
 
         if is_global and num_classes > 1:
-            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(df['PROB_CLASS_1'])
+            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(
+                df['PROB_CLASS_1'],
+                timestamps_sec=df['timestamp_rel'].to_numpy(dtype=np.float64),
+                valid_intervals=valid_intervals,
+            )
 
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
@@ -1011,16 +1050,44 @@ def save_inference_csv(results, eeg_path):
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
 
-def main():
+def preload_checkpoints(ckpt_dir: str, device: str = 'insight') -> dict:
+    """Precarica e memorizza in memoria tutti i modelli PyTorch presenti in ckpt_dir."""
+    pt_files, _ = collect_checkpoints(ckpt_dir)
+    loaded = {}
+    for p in pt_files:
+        try:
+            m, meta = load_pytorch_checkpoint(p, device)
+            loaded[p] = (m, meta)
+        except Exception as e:
+            print(f"  [WARN] Impossibile precaricare {p}: {e}")
+    return loaded
+
+
+def run_inference_on_record(record_dir: str, checkpoint_dir: str, preloaded_models: dict = None, non_interactive: bool = True) -> bool:
+    """Esegue l'inferenza in-process su una singola cartella di registrazione."""
+    class _Args:
+        def __init__(self):
+            self.window = 4.0
+            self.record_dir = record_dir
+            self.checkpoint_dir = checkpoint_dir
+            self.dataset = None
+            self.model = None
+            self.non_interactive = non_interactive
+
+    return main(args=_Args(), preloaded_models=preloaded_models)
+
+
+def main(args=None, preloaded_models=None):
     _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
-    parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8 / Insight")
-    parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi")
-    parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
-    parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
-    parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Dataset forzato")
-    parser.add_argument("--model", type=str, default=None, choices=["TSception"], help="Modello forzato")
-    parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
-    args, unknown = parser.parse_known_args()
+    if args is None:
+        parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8 / Insight")
+        parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi")
+        parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
+        parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
+        parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Dataset forzato")
+        parser.add_argument("--model", type=str, default=None, choices=["TSception"], help="Modello forzato")
+        parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
+        args, unknown = parser.parse_known_args()
 
     configure_output()
 
@@ -1093,6 +1160,15 @@ def main():
             root.destroy()
         print("[ABORT] Nessun task valido per l'inferenza.")
         return
+
+    baseline_tasks = [t for t in tasks if "baseline" in str(t.get('task_label', '')).lower()]
+    if baseline_tasks:
+        closed_candidates = [t for t in baseline_tasks if "closed" in str(t.get('task_label', '')).lower()]
+        selected_baseline = closed_candidates[0] if closed_candidates else baseline_tasks[0]
+    else:
+        selected_baseline = None
+    non_baseline_tasks = [t for t in tasks if "baseline" not in str(t.get('task_label', '')).lower()]
+    valid_pool_tasks = ([selected_baseline] if selected_baseline is not None else []) + non_baseline_tasks
 
     print("\n[STEP 2] Selezione cartella checkpoint …")
     ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
@@ -1185,7 +1261,10 @@ def main():
         last_meta = {}
         for fold_idx, ckpt_path in enumerate(paths):
             try:
-                model, meta = load_pytorch_checkpoint(ckpt_path, device)
+                if preloaded_models and ckpt_path in preloaded_models:
+                    model, meta = preloaded_models[ckpt_path]
+                else:
+                    model, meta = load_pytorch_checkpoint(ckpt_path, device)
 
                 # Attivazione dell'estrazione di probabilità
                 probs = infer_pytorch(model, windows_ds, return_probs=True)
@@ -1364,9 +1443,9 @@ def main():
     print("\n" + "═" * 70)
 
     print("\n[STEP 7] Salvataggio risultati …")
-    save_inference_csv(results_sam40, eeg_path)
-    save_inference_csv(results_stew,  eeg_path)
-    save_inference_csv(results_msd,   eeg_path)
+    save_inference_csv(results_sam40, eeg_path, valid_intervals=valid_pool_tasks)
+    save_inference_csv(results_stew,  eeg_path, valid_intervals=valid_pool_tasks)
+    save_inference_csv(results_msd,   eeg_path, valid_intervals=valid_pool_tasks)
     print("\n" + "═" * 70)
 
 if __name__ == '__main__':

@@ -61,7 +61,6 @@ class MetricPlotter:
             for i, metric in enumerate(selected_metrics)
         }
         self._threshold_cache = {}
-        self._baseline_reference = self._load_baseline_reference()
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_task(self, task_name, task_data, parent_frame=None):
@@ -122,25 +121,110 @@ class MetricPlotter:
             ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
         fig.tight_layout()
+        filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_multi_trial_metric(self, group_name, trial_tuples, metric, parent_frame=None):
+        n_trials = len(trial_tuples)
+        if n_trials <= 3:
+            nrows = 1
+            ncols = max(n_trials, 1)
+            figsize = (max(5.5 * ncols, 12), 6.5)
+        else:
+            import math
+            nrows = 2
+            ncols = math.ceil(n_trials / 2)
+            figsize = (max(5.0 * ncols, 12), 9.0)
+
+        fig, axes = plt.subplots(nrows, ncols, figsize=figsize, sharey=True, squeeze=False)
+        axes_flat = axes.ravel()
+
+        base_color = self.metric_colors[metric]
+        main_color = self._darken(base_color, 0.65)
+        metric_formatted = self.metric_labels.get(metric, metric).upper()
+
+        legend_handles = []
+        legend_labels = []
+
+        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+            ax = axes_flat[idx]
+            sub_label = f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}"
+            payload = t_data["metrics"].get(metric)
+            if payload is None:
+                self._empty_axis(ax, metric)
+            else:
+                df = payload["df"]
+                x, t_global_start = self._time_axis(df)
+                self._plot_metric_components(
+                    ax, x, payload, metric,
+                    dirty_intervals=t_data.get("dirty_intervals"),
+                    t_global_start=t_global_start,
+                )
+                self._plot_test_results(ax, t_data.get("df_test_res"), t_global_start)
+                self._format_axis(ax, show_x_label=True)
+                ax.set_title(sub_label, loc="center", fontsize=11, fontweight="bold")
+
+                if not legend_handles:
+                    h, l = ax.get_legend_handles_labels()
+                    if h:
+                        legend_handles = h
+                        legend_labels = l
+
+            leg = ax.get_legend()
+            if leg is not None:
+                leg.remove()
+
+        for extra_ax in axes_flat[n_trials:]:
+            extra_ax.set_visible(False)
+
+        fig.suptitle(f"{group_name} - {metric_formatted}", fontsize=14, fontweight="bold", color=main_color, y=0.98)
+        if legend_handles:
+            fig.legend(
+                legend_handles,
+                legend_labels,
+                loc="upper right",
+                bbox_to_anchor=(0.99, 0.99),
+                ncol=min(len(legend_handles), 4),
+                fontsize="small",
+                frameon=True,
+            )
+
+        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
         self._display_figure(fig, parent_frame)
 
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
-        mode = getattr(cst, "Y_PLOT_RANGE", "threshold")
-        thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
+        mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
         main_color = self._darken(base_color, 0.65)
 
         base_metric, primary, secondaries = get_metric_components(metric)
         components_to_plot = secondaries + [primary]
 
+        thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
+
+        all_y_vals = []
         for component in components_to_plot:
             column = payload["columns"].get(component)
             if column is None:
                 continue
             y = pd.to_numeric(payload["df"][column], errors="coerce").to_numpy(dtype=float)
             y = clip_data_series(y)
-            if thresholds is not None:
+
+            is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
+            clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage
+
+            if mode == "threshold" and thresholds is not None:
                 y = self._semantic_scale(y, thresholds)
+                if clip_enabled:
+                    bl_val = float(self._semantic_scale(np.array([0.0]), thresholds)[0])
+                    y = np.maximum(y - bl_val, 0.0)
+            elif mode == "discrete" and thresholds is not None:
+                y = self._discrete_scale(y, thresholds)
+
+            all_y_vals.extend(y[np.isfinite(y)])
 
             is_primary = (component == primary)
             color = main_color if is_primary else base_color
@@ -160,53 +244,108 @@ class MetricPlotter:
                 "zorder": zorder,
             }
 
-            if is_primary and dirty_intervals:
-                self._plot_segmented_primary_curve(
-                    ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
-                )
-            elif mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(np.asarray(x), y)
-                ax.step(x_plot, y_plot, where="post", **kwargs)
+            if is_primary:
+                if dirty_intervals:
+                    self._plot_segmented_primary_curve(
+                        ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
+                    )
+                else:
+                    x_arr = np.asarray(x, dtype=float)
+                    if mode == "discrete" and thresholds is not None:
+                        x_plot, y_plot = _extend_step(x_arr, y)
+                        ax.step(x_plot, y_plot, where="post", **kwargs)
+                    else:
+                        self._plot_smooth_line(ax, x_arr, y, **kwargs)
             else:
-                ax.plot(x, y, **kwargs)
+                if dirty_intervals:
+                    self._plot_segmented_secondary_curve(
+                        ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
+                    )
+                else:
+                    x_arr = np.asarray(x, dtype=float)
+                    if mode == "discrete" and thresholds is not None:
+                        x_plot, y_plot_step = _extend_step(x_arr, y)
+                        ax.step(x_plot, y_plot_step, where="post", **kwargs)
+                    else:
+                        self._plot_smooth_line(ax, x_arr, y, **kwargs)
 
+        # Baseline e assi
+        is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
+        clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage
 
-        baseline_value = (
-            self._metric_baseline_value(metric, payload)
-            if not getattr(cst, "CLIP_PLOTTED_DATA", False)
-            else None
-        )
-        if baseline_value is not None:
-            baseline_y = (
-                self._semantic_scale(np.asarray([baseline_value], dtype=float), thresholds)[0]
-                if thresholds is not None
-                else baseline_value
-            )
-            if np.isfinite(baseline_y):
+        if mode in {"threshold", "discrete"} and thresholds is not None:
+            bl_val = float(self._semantic_scale(np.array([0.0]), thresholds)[0])
+            if clip_enabled and mode == "threshold":
                 ax.axhline(
-                    baseline_y,
+                    0.0,
                     color="gray",
                     linestyle="--",
                     linewidth=0.8,
-                    alpha=0.55,
+                    alpha=0.6,
                     zorder=1,
-                    label="Baseline",
+                    label="Baseline (0)",
                 )
-
-        if thresholds is not None:
-            ticks = np.linspace(0.0, 1.0, 4)
-            ax.set_yticks(ticks)
-            ax.set_yticklabels(["Low", "Normal", "Moderate", "High"], fontsize=8)
-            ax.set_ylim(-0.2, 1.2)
+                max_h = max(1.0 - bl_val, 0.1)
+                ax.set_ylim(-0.02, max_h + 0.02)
+                raw_ticks = [0.0, 0.333, 0.667, 1.0]
+                labels_map = ["Low", "Normal", "Moderate", "High"]
+                shifted_ticks = []
+                shifted_labels = []
+                for t, l in zip(raw_ticks, labels_map):
+                    st = t - bl_val
+                    if st >= -1e-4:
+                        shifted_ticks.append(max(st, 0.0))
+                        shifted_labels.append(l if st > 1e-4 else "Baseline (0)")
+                if not any(abs(t - 0.0) < 1e-4 for t in shifted_ticks):
+                    shifted_ticks.insert(0, 0.0)
+                    shifted_labels.insert(0, "Baseline (0)")
+                ax.set_yticks(shifted_ticks)
+                ax.set_yticklabels(shifted_labels)
+            else:
+                ax.axhline(
+                    bl_val,
+                    color="gray",
+                    linestyle="--",
+                    linewidth=0.8,
+                    alpha=0.6,
+                    zorder=1,
+                    label="Baseline (0)",
+                )
+                ax.set_ylim(-0.02, 1.02)
+                ax.set_yticks([0.0, 0.333, 0.667, 1.0])
+                ax.set_yticklabels(["Low", "Normal", "Moderate", "High"])
+            if mode != "threshold":
+                ax.set_ylabel("Level (Semantic)")
+            else:
+                ax.set_ylabel("")
         else:
-            ax.set_ylabel("Normalized value")
-            ax.set_ylim(-0.2, 1.2)
+            ax.axhline(
+                0.0,
+                color="gray",
+                linestyle="--",
+                linewidth=0.8,
+                alpha=0.6,
+                zorder=1,
+                label="Baseline",
+            )
+            if getattr(cst, "USE_LOG_FOR_VARIATION", True):
+                unit_str = "dB"
+            elif getattr(cst, "USE_STD_FOR_VARIATION", False):
+                unit_str = "Z-score"
+            else:
+                unit_str = "%"
+            ax.set_ylabel(f"Variation ({unit_str})")
 
-        title_text = self.metric_labels.get(metric, metric)
-        ax.set_title(title_text, loc="left", color=main_color, fontweight="bold")
-        ax.legend(loc="upper right", fontsize="small", ncol=3)
-
-
+            if all_y_vals:
+                all_y_arr = np.asarray(all_y_vals, dtype=float)
+                y_min = float(all_y_arr.min())
+                y_max = float(all_y_arr.max())
+                if not clip_enabled:
+                    y_min = min(y_min, 0.0)
+                y_max = max(y_max, 0.0)
+                span = max(y_max - y_min, 0.1)
+                padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)
+                ax.set_ylim(y_min - padding, y_max + padding)
 
     def _metric_thresholds(self, metric):
         if metric in self._threshold_cache:
@@ -223,7 +362,7 @@ class MetricPlotter:
             component = "avg" if "avg" in payload["columns"] else next(iter(payload["columns"]), None)
             series = self._component_values(payload, component) if component else np.array([])
             if series.size:
-                values.extend(clip_data_series(series).tolist())
+                values.extend(series[np.isfinite(series)].tolist())
 
         data = np.asarray(values, dtype=float)
         data = data[np.isfinite(data)]
@@ -237,98 +376,30 @@ class MetricPlotter:
             model = KMeans(n_clusters=4, random_state=42, n_init=10)
             points = np.sort(model.fit(data.reshape(-1, 1)).cluster_centers_.ravel())
         else:
-            points = np.percentile(data, [0.0, 33.33, 66.66, 100.0])
+            points = np.percentile(data, [0.0, 33.333, 66.667, 100.0])
 
         thresholds = np.asarray(points, dtype=float)
         for index in range(1, len(thresholds)):
             if thresholds[index] <= thresholds[index - 1]:
-                thresholds[index] = thresholds[index - 1] + np.finfo(float).eps * 1e6
+                thresholds[index] = thresholds[index - 1] + 1e-6
         self._threshold_cache[metric] = thresholds
         return thresholds
 
     @staticmethod
     def _semantic_scale(values, thresholds):
+        if thresholds is None or len(thresholds) < 2:
+            return values
         return np.interp(values, thresholds, np.linspace(0.0, 1.0, len(thresholds)))
 
-    def _load_baseline_reference(self):
-        cur_dir = Path(self.save_dir).resolve()
-        baseline_ref_path = None
-        relative_candidates = [
-            Path("baseline_reference") / "baseline_reference_norm.csv",
-            Path("FULL_RECORD") / "baseline_reference" / "baseline_reference_norm.csv",
-            Path("TASK_RECORD") / "baseline_reference" / "baseline_reference_norm.csv",
-            Path("TASK_RECORD") / "ANALYSIS_RES" / "baseline_reference" / "baseline_reference_norm.csv",
-            Path("ANALYSIS_RES") / "baseline_reference" / "baseline_reference_norm.csv",
-        ]
-        for parent in [cur_dir] + list(cur_dir.parents):
-            for rel in relative_candidates:
-                candidate = parent / rel
-                if candidate.is_file():
-                    baseline_ref_path = candidate
-                    break
-            if baseline_ref_path:
-                break
-
-        if not baseline_ref_path or not baseline_ref_path.is_file():
-            print(f"[plotter] Baseline reference non trovata a partire da: {self.save_dir}")
-            return {}
-
-        try:
-            df_ref = pd.read_csv(baseline_ref_path)
-        except Exception as exc:
-            print(f"Could not load baseline reference {baseline_ref_path}: {exc}")
-            return {}
-
-        if df_ref.empty:
-            return {}
-
-        row = df_ref.iloc[0]
-        return {
-            str(key): pd.to_numeric(value, errors="coerce")
-            for key, value in row.items()
-            if str(key).endswith(".baseline_norm")
-        }
-
-    def _baseline_value(self, metric, component):
-        if not self._baseline_reference:
-            return None
-
-        parts = str(metric).split(".")
-        if len(parts) < 2:
-            return None
-
-        metric_type = parts[0].lower()
-        metric_name = parts[1]
-        if metric_type == "band":
-            prefix = "bp."
-        elif metric_type == "ratio":
-            prefix = "ratio."
-        else:
-            return None
-
-        comp = component or (parts[2] if len(parts) >= 3 else "avg")
-        suffix = f".{metric_name}.{comp}.baseline_norm"
-        matches = [
-            value
-            for key, value in sorted(self._baseline_reference.items())
-            if key.startswith(prefix) and key.endswith(suffix)
-        ]
-        for value in matches:
-            if np.isfinite(value):
-                return float(value)
-        return None
-
-    def _metric_baseline_value(self, metric, payload):
-        columns = payload.get("columns", {}) if payload else {}
-        base_metric, primary, secondaries = get_metric_components(metric)
-        components = [primary] + secondaries
-        for component in components:
-            if component not in columns:
-                continue
-            value = self._baseline_value(metric, component)
-            if value is not None:
-                return value
-        return None
+    @staticmethod
+    def _discrete_scale(values, thresholds):
+        if thresholds is None or len(thresholds) < 2:
+            return values
+        bin_edges = thresholds[1:-1]
+        idx = np.digitize(values, bin_edges)
+        level_values = np.linspace(0.0, 1.0, len(bin_edges) + 1)
+        idx_clamped = np.clip(idx, 0, len(level_values) - 1)
+        return level_values[idx_clamped]
 
     @staticmethod
     def _component_values(payload, component):
@@ -358,6 +429,34 @@ class MetricPlotter:
         return np.arange(len(df), dtype=float), None
 
     @staticmethod
+    def _plot_smooth_line(ax, x, y, **kwargs):
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        valid = np.isfinite(x) & np.isfinite(y)
+        if not np.any(valid):
+            return
+
+        x_val = x[valid]
+        y_val = y[valid]
+
+        if getattr(cst, "INTERPOLATE_GRAPHS", True) and len(x_val) >= 4:
+            try:
+                from scipy.interpolate import PchipInterpolator
+
+                dx = np.diff(x_val)
+                if np.all(dx > 0):
+                    pchip = PchipInterpolator(x_val, y_val)
+                    num_pts = max(len(x_val) * 8, 300)
+                    xs = np.linspace(x_val[0], x_val[-1], num_pts)
+                    ys = pchip(xs)
+                    ax.plot(xs, ys, **kwargs)
+                    return
+            except Exception:
+                pass
+
+        ax.plot(x, y, **kwargs)
+
+    @staticmethod
     def _plot_segmented_primary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
         x_arr = np.asarray(x, dtype=float)
         y_arr = np.asarray(y, dtype=float)
@@ -367,7 +466,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(x_arr, y_arr)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
-                ax.plot(x_arr, y_arr, **kwargs)
+                MetricPlotter._plot_smooth_line(ax, x_arr, y_arr, **kwargs)
             return
 
         rel_dirty = []
@@ -379,8 +478,6 @@ class MetricPlotter:
         is_dirty = np.zeros(len(x_arr), dtype=bool)
         for s_rel, e_rel in rel_dirty:
             is_dirty |= (x_arr >= s_rel) & (x_arr <= e_rel)
-
-
 
         label_used = False
         i = 0
@@ -402,13 +499,69 @@ class MetricPlotter:
                 label_used = True
 
             if current_status:
-                seg_kwargs["linestyle"] = ":"
+                seg_kwargs["linestyle"] = "--"
+            else:
+                seg_kwargs["linestyle"] = "-"
 
             if mode == "discrete" and thresholds is not None:
                 x_plot, y_plot = _extend_step(seg_x, seg_y)
                 ax.step(x_plot, y_plot, where="post", **seg_kwargs)
             else:
-                ax.plot(seg_x, seg_y, **seg_kwargs)
+                MetricPlotter._plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
+
+    @staticmethod
+    def _plot_segmented_secondary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
+        x_arr = np.asarray(x, dtype=float)
+        y_arr = np.asarray(y, dtype=float)
+
+        if not dirty_intervals or len(x_arr) == 0:
+            if mode == "discrete" and thresholds is not None:
+                x_plot, y_plot = _extend_step(x_arr, y_arr)
+                ax.step(x_plot, y_plot, where="post", **kwargs)
+            else:
+                MetricPlotter._plot_smooth_line(ax, x_arr, y_arr, **kwargs)
+            return
+
+        rel_dirty = []
+        for s_abs, e_abs in dirty_intervals:
+            s_rel = s_abs - t_global_start if t_global_start is not None else s_abs
+            e_rel = e_abs - t_global_start if t_global_start is not None else e_abs
+            rel_dirty.append((s_rel, e_rel))
+
+        is_dirty = np.zeros(len(x_arr), dtype=bool)
+        for s_rel, e_rel in rel_dirty:
+            is_dirty |= (x_arr >= s_rel) & (x_arr <= e_rel)
+
+        label_used = False
+        i = 0
+        n = len(x_arr)
+        while i < n:
+            start_idx = i
+            current_status = is_dirty[i]
+            while i < n and is_dirty[i] == current_status:
+                i += 1
+            end_idx = min(i, n)
+
+            # Quando la curva main è tratteggiata (dirty), le curve in background NON compaiono
+            if current_status:
+                continue
+
+            seg_x = x_arr[start_idx:end_idx]
+            seg_y = y_arr[start_idx:end_idx]
+            if len(seg_x) == 0:
+                continue
+
+            seg_kwargs = kwargs.copy()
+            if label_used:
+                seg_kwargs["label"] = "_nolegend_"
+            else:
+                label_used = True
+
+            if mode == "discrete" and thresholds is not None:
+                x_plot, y_plot = _extend_step(seg_x, seg_y)
+                ax.step(x_plot, y_plot, where="post", **seg_kwargs)
+            else:
+                MetricPlotter._plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
 
 
     @staticmethod

@@ -115,28 +115,42 @@ def configure_output():
     builtins.print = _filtered_print
 
 
-def _processed_prob_class_1(values: np.ndarray) -> np.ndarray:
+def _processed_prob_class_1(values: np.ndarray, timestamps_sec: np.ndarray | None = None, valid_intervals: list | None = None) -> np.ndarray:
     """
-    Applica alla probabilita' classe 1 lo stesso ordine finale delle metriche:
-    smoothing -> normalizzazione 0-1.
+    Normalizza la probabilita' classe 1 su [0, 1] tramite Min-Max calcolato sul pool
+    delle epoche appartenenti a Baseline (closed) + Task validi, senza smoothing.
     """
-    from modules.metrics.std_metrics import StdMetrics
-
-    series = pd.Series(np.asarray(values, dtype=np.float64))
-    smoothed = StdMetrics._smooth_data(series)
-    arr = pd.to_numeric(smoothed, errors="coerce").to_numpy(dtype=np.float64)
-
-    valid = np.isfinite(arr)
+    arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=np.float64)
+    valid_mask = np.isfinite(arr)
     out = np.full(arr.shape, np.nan, dtype=np.float64)
-    if not np.any(valid):
+    if not np.any(valid_mask):
         return out
 
-    vmin = float(np.nanmin(arr[valid]))
-    vmax = float(np.nanmax(arr[valid]))
-    if abs(vmax - vmin) < 1e-12:
-        out[valid] = 0.5
+    if valid_intervals is not None and timestamps_sec is not None:
+        ts = np.asarray(timestamps_sec, dtype=np.float64)
+        in_pool = np.zeros(len(arr), dtype=bool)
+        for interval in valid_intervals:
+            s_start = float(interval.get('start_sec', interval.get('tmin', 0.0)))
+            s_end = float(interval.get('end_sec', interval.get('tmax', 0.0)))
+            w_start = ts
+            w_end = ts + WINDOW_SEC
+            in_pool |= (w_end > s_start + 1e-5) & (w_start < s_end - 1e-5)
+
+        pool_mask = valid_mask & in_pool
+        if np.any(pool_mask):
+            vmin = float(np.nanmin(arr[pool_mask]))
+            vmax = float(np.nanmax(arr[pool_mask]))
+        else:
+            vmin = float(np.nanmin(arr[valid_mask]))
+            vmax = float(np.nanmax(arr[valid_mask]))
     else:
-        out[valid] = np.clip((arr[valid] - vmin) / (vmax - vmin), 0.0, 1.0)
+        vmin = float(np.nanmin(arr[valid_mask]))
+        vmax = float(np.nanmax(arr[valid_mask]))
+
+    if abs(vmax - vmin) < 1e-12:
+        out[valid_mask] = 0.5
+    else:
+        out[valid_mask] = np.clip((arr[valid_mask] - vmin) / (vmax - vmin), 0.0, 1.0)
     return out
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -684,7 +698,7 @@ def deduce_params_from_path(path: str):
         grandparent_name = os.path.basename(os.path.dirname(os.path.normpath(path)))
         ds3, mod3 = _extract_ds_model(grandparent_name)
         ds  = ds  or ds3
-        mod = mod or mod3
+        mod = mod or mod2
 
     return ds, mod
 
@@ -758,7 +772,7 @@ def ask_checkpoint_dir() -> str:
 # MAIN E ESPORTAZIONE CSV CON PROBABILITÀ CONTINUE
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_inference_csv(results, eeg_path):
+def save_inference_csv(results, eeg_path, valid_intervals=None):
     """
     Salva i CSV di inferenza sotto RESULTS/<registrazione>:
       - FULL_RECORD/INFERENCE per l'inferenza globale;
@@ -789,6 +803,22 @@ def save_inference_csv(results, eeg_path):
         record_name = os.path.basename(session_dir)
         base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
+    if valid_intervals is None:
+        marker_candidates = glob.glob(os.path.join(session_dir, "*_intervalMarker.csv"))
+        if marker_candidates and os.path.exists(marker_candidates[0]):
+            try:
+                raw_tasks = load_valid_intervals(marker_candidates[0], eeg_path, total_samples=10**9, fs=FS_ORIGINAL)
+                bl_tasks = [t for t in raw_tasks if "baseline" in str(t.get('task_label', '')).lower()]
+                if bl_tasks:
+                    closed_candidates = [t for t in bl_tasks if "closed" in str(t.get('task_label', '')).lower()]
+                    sel_bl = closed_candidates[0] if closed_candidates else bl_tasks[0]
+                else:
+                    sel_bl = None
+                non_bl = [t for t in raw_tasks if "baseline" not in str(t.get('task_label', '')).lower()]
+                valid_intervals = ([sel_bl] if sel_bl is not None else []) + non_bl
+            except Exception:
+                valid_intervals = None
+
     for entry in results:
         dataset = entry['dataset']
         model   = entry['model_name']
@@ -810,14 +840,13 @@ def save_inference_csv(results, eeg_path):
             out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
 
         os.makedirs(out_dir, exist_ok=True)
+
+        os.makedirs(out_dir, exist_ok=True)
         filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
         out_path = os.path.join(out_dir, filename)
 
         preds = entry['preds']
         probs = entry['probs']  # Probabilità continue estratte
-        label_map = get_label_map(dataset, num_classes)
-        pred_labels = [label_map.get(int(p), str(p)) for p in preds]
-
         starts_clipped = entry.get('starts_clipped')
         ends_clipped = entry.get('ends_clipped')
         marker_ts = entry.get('marker_timestamp', np.nan)
@@ -848,6 +877,9 @@ def save_inference_csv(results, eeg_path):
             else:
                 timestamp_unix = np.full(len(preds), np.nan, dtype=np.float64)
 
+        label_map = get_label_map(dataset, num_classes)
+        pred_labels = [label_map.get(int(p), str(p)) for p in preds]
+
         df = pd.DataFrame({
             'window_idx': np.arange(len(preds)),
             'timestamp': timestamp_unix,
@@ -863,7 +895,11 @@ def save_inference_csv(results, eeg_path):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
 
         if is_global and num_classes > 1:
-            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(df['PROB_CLASS_1'])
+            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(
+                df['PROB_CLASS_1'],
+                timestamps_sec=df['timestamp_rel'].to_numpy(dtype=np.float64),
+                valid_intervals=valid_intervals,
+            )
 
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
@@ -922,56 +958,6 @@ def main():
     if not marker_path:
         if not args.non_interactive:
             root = _make_root()
-            messagebox.showerror(
-                "Marker non trovato",
-                "Nessun file *_intervalMarker.csv trovato nella cartella della registrazione.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] File _intervalMarker.csv non trovato.")
-        return
-
-    print(f"  [MARKER] {marker_path}")
-    rec_start_unix = _edf_start_unix(eeg_path)
-    if rec_start_unix is None:
-        rec_start_unix = _recording_start_unix_from_marker(marker_path)
-
-    try:
-        tasks = load_valid_intervals(marker_path, eeg_path, total_samples=data.shape[1], fs=FS_ORIGINAL)
-    except ValueError as exc:
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror("Marker non validi", str(exc), parent=root)
-            root.destroy()
-        print(f"[ABORT] {exc}")
-        return
-
-    if not tasks:
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror(
-                "Dati insufficienti",
-                "Nessun task valido trovato nel file _intervalMarker.csv.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] Nessun task valido per l'inferenza.")
-        return
-
-    print("\n[STEP 2] Selezione cartella checkpoint …")
-    ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
-    if not ckpt_dir:
-        print("[ABORT] Nessuna cartella selezionata.")
-        return
-    print(f"  Cartella: {ckpt_dir}")
-
-    ds, mod = deduce_params_from_path(ckpt_dir)
-    if args.dataset:
-        ds = args.dataset
-    if args.model:
-        mod = args.model
-    if not all([ds, mod]):
-        if args.non_interactive:
-            ds  = ds  or 'sam40'
-            mod = mod or 'TSception'
             print(f"[INFO] Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}")
         else:
             ds, mod = ask_missing_params(ds, mod)

@@ -17,30 +17,17 @@ def _get_stats(data):
     std         = float(np.std(arr))
     mad         = float(np.median(np.abs(arr - median)))
     mad_scaled  = mad * 1.4826
-from . import *
-
-def _get_stats(data):
-    clean_data = [x for x in data if x is not None and not np.isnan(x)]
-    if not clean_data:
-        return {
-            'mean': np.nan, 'median': np.nan,
-            'std': np.nan, 'mad': np.nan, 'mad_scaled': np.nan,
-            'q25': np.nan, 'q75': np.nan, 'iqr': np.nan,
-            'min_val': np.nan, 'max_val': np.nan,
-        }
-
-    arr    = np.array(clean_data)
-
-    mean        = float(np.mean(arr))
-    median      = float(np.median(arr))
-    std         = float(np.std(arr))
-    mad         = float(np.median(np.abs(arr - median)))
-    mad_scaled  = mad * 1.4826
     q25         = float(np.percentile(arr, 25))
     q75         = float(np.percentile(arr, 75))
     iqr         = q75 - q25
     min_val     = float(np.min(arr))
     max_val     = float(np.max(arr))
+
+    if len(arr) > 1:
+        x_time = np.arange(len(arr))
+        slope = float(np.polyfit(x_time, arr, 1)[0])
+    else:
+        slope = 0.0
 
     return {
         'mean':       mean,
@@ -53,6 +40,7 @@ def _get_stats(data):
         'iqr':        iqr,
         'min_val':    min_val,
         'max_val':    max_val,
+        'slope':      slope
     }
 
 
@@ -334,10 +322,30 @@ def calculate_task_data(epochs, info, pm_row_ctx=None):
 
 
 
-def global_winsorize_bands(all_bp: dict):
+def is_epoch_in_valid_infos(epoch, valid_infos):
+    if valid_infos is None:
+        return True
+    w_start = epoch.get('start_timestamp_rel', epoch.get('tmin'))
+    if w_start is None or (isinstance(w_start, float) and np.isnan(w_start)):
+        return False
+    w_end = epoch.get('tmax', w_start + getattr(cst, 'EPOCH_SEC', 4.0))
+    if 'start_timestamp_rel' in epoch and 'tmin' in epoch and not np.isnan(epoch['tmin']):
+        w_end = w_start + (w_end - epoch.get('tmin', w_start))
+
+    for info in valid_infos:
+        tmin = info.get('tmin')
+        tmax = info.get('tmax')
+        if tmin is not None and tmax is not None:
+            if w_end > tmin + 1e-5 and w_start < tmax - 1e-5:
+                return True
+    return False
+
+
+def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
     """
     Applica la winsorizzazione globale ai valori di bandpower grezzi (bp).
-    I limiti (percentili) vengono calcolati su un pool globale per banda e canale.
+    I limiti (percentili) vengono calcolati su un pool globale per banda e canale,
+    considerando solo le epoche dei task/baseline se valid_infos è fornito.
     """
     if not getattr(cst, "WINSORIZE", False):
         return all_bp
@@ -352,6 +360,8 @@ def global_winsorize_bands(all_bp: dict):
     # 1. Raccolta dati nel pool globale (canali reali, escludendo i cluster avg)
     for task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
+            if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
+                continue
             bp_all_data = epoch.get('bandpower', {})
             real_chans = [ch for ch in bp_all_data.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
             for ch in real_chans:

@@ -124,3 +124,57 @@ def run_vs_rt(base_dir, out_dir):
     sig = df[df['significant']] if 'significant' in df.columns else df
     print(f"  Correlazioni (errori) totali: {len(df)} | Significative: {len(sig)}")
     return df
+
+
+def _add_ranking_columns_legacy(df_res):
+    """
+    Ranking locale per ogni Subject x Target.
+
+    Criterio finale coerente con l'ultima scelta metodologica:
+    - Spearman sulle serie originali è il criterio primario;
+    - se le serie originali sono autocorrelate, il p-value raccomandato usa circular shift;
+    - MAE/RMSE sulle derivate prime sono riportati solo come controllo secondario.
+
+    La migliore metrica locale è evidenziata con Best_Selected.
+    """
+    if df_res is None or df_res.empty:
+        return df_res
+
+    df = df_res.copy()
+    numeric_cols = [
+        'Spearman_rho', 'Spearman_pvalue_RECOMMENDED',
+        'Spearman_pvalue_circular_shift_RECOMMENDED',
+        'Spearman_pvalue_RECOMMENDED_FDR_BH',
+        'MAE_first_diff_minmax', 'RMSE_first_diff_minmax'
+    ]
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors='coerce')
+    return df
+
+
+def _dtw_similarity_legacy(x, y):
+    """
+    Valuta la similarità di forma temporale tra due serie tramite Dynamic Time Warping (FastDTW).
+
+    Le serie vengono preventivamente normalizzate con z-score per focalizzarsi sulla concordanza
+    morfologica piuttosto che sull'offset o sulla scala assoluta.
+    """
+    from fastdtw import fastdtw
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    mask = np.isfinite(x) & np.isfinite(y)
+    x, y = x[mask], y[mask]
+    if len(x) < 2:
+        return np.nan, np.nan
+    mu_x, sd_x = np.nanmean(x), np.nanstd(x)
+    mu_y, sd_y = np.nanmean(y), np.nanstd(y)
+    xz = (x - mu_x) / sd_x if sd_x > 0 else np.zeros_like(x)
+    yz = (y - mu_y) / sd_y if sd_y > 0 else np.zeros_like(y)
+    try:
+        dist, _ = fastdtw(xz, yz, dist=lambda a, b: abs(a - b))
+        dist_per_sample = float(dist) / max(1, len(xz))
+        sim = 1.0 / (1.0 + dist_per_sample)
+        return dist_per_sample, float(sim)
+    except Exception:
+        return np.nan, np.nan

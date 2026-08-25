@@ -28,11 +28,11 @@ class Bandpower:
             dict  { band_name: { 'T7': float, 'T8': float } }
         """
 
-        if cst.EPOCH_SEC < 3.0 or cst.PSD_ALGORITHM == "multitaper":
+        if cst.PSD_ALGORITHM == "multitaper":
             psds, freqs = psd_array_multitaper(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                bandwidth=3,
+                bandwidth=1.0,  # NW = 0.75*4 = 3 → K=5 taper, corretto per T=4s fisso
                 adaptive=True,
                 normalization="full",
                 verbose=False,
@@ -42,13 +42,14 @@ class Bandpower:
             psds, freqs = psd_array_welch(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                n_per_seg=int(2.0 * sfreq),  
-                n_fft=int(2.0 * sfreq),     
-                n_overlap=int(1.0 * sfreq),
+                n_per_seg=int(sfreq),  # 1s → 1Hz risoluzione
+                n_fft=int(sfreq),
+                n_overlap=int(0.5 * sfreq),  # overlap 50% interno all'epoca
+                window="hamming",
                 verbose=False,
                 n_jobs=-1
             )
-        else: 
+        else:
             raise ValueError("Invalid PSD algorithm")
 
         band_names = list(cst.BANDS.keys())
@@ -143,4 +144,4 @@ class Bandpower:
                 if len(ch_keys) > 2:
                     result['avg_all'][b] = float(np.mean([bp_dict_rel[b][ch] for ch in ch_keys]))
 
-        return result
+        return result

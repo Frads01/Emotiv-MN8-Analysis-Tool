@@ -371,13 +371,30 @@ def save_task_results(save_path, name_task,
         (f"{name_task}_variations_stats", t_vars_s),
     ]:
         save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "json")
-        save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "csv")
+        save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "csv")def is_epoch_in_valid_infos(epoch, valid_infos):
+    if valid_infos is None:
+        return True
+    w_start = epoch.get('start_timestamp_rel', epoch.get('tmin'))
+    if w_start is None or (isinstance(w_start, float) and np.isnan(w_start)):
+        return False
+    w_end = epoch.get('tmax', w_start + getattr(cst, 'EPOCH_SEC', 4.0))
+    if 'start_timestamp_rel' in epoch and 'tmin' in epoch and not np.isnan(epoch['tmin']):
+        w_end = w_start + (w_end - epoch.get('tmin', w_start))
+
+    for info in valid_infos:
+        tmin = info.get('tmin')
+        tmax = info.get('tmax')
+        if tmin is not None and tmax is not None:
+            if w_end > tmin + 1e-5 and w_start < tmax - 1e-5:
+                return True
+    return False
 
 
 def global_winsorization(
         all_task_metrics: dict,
         bands_by_metric: dict,
         ratios_by_metric: dict,
+        valid_infos: list | None = None,
 ) -> dict:
     """
     Applica la winsorizzazione globale ai valori raw di tutte le metriche.
@@ -416,6 +433,8 @@ def global_winsorization(
             ratios = ratios_by_metric.get(metric_key, [])
             metric_data = t_metrics.get(metric_key, [])
             for epoch in metric_data:
+                if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
+                    continue
                 var = epoch.get("variations", {})
 
                 # EEG
@@ -476,9 +495,14 @@ def global_winsorization(
     return all_task_metrics
 
 
-def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_metric: dict):
+def global_smoothing(
+        all_task_metrics: dict,
+        bands_by_metric: dict,
+        ratios_by_metric: dict,
+        valid_infos: list | None = None,
+):
     """
-    Applica lo smoothing a tutte le metriche su base task.
+    Applica lo smoothing a tutte le metriche su base task o per ciascun segmento se valid_infos è fornito.
     """
     if not cst.SMOOTH_DATA:
         return all_task_metrics
@@ -493,50 +517,54 @@ def global_smoothing(all_task_metrics: dict, bands_by_metric: dict, ratios_by_me
             bands = bands_by_metric.get(metric_key, [])
             ratios = ratios_by_metric.get(metric_key, [])
 
-            # EEG Smoothing
+            def _smooth_series_indices(get_val_func, set_val_func):
+                if valid_infos:
+                    for info in valid_infos:
+                        seg_indices = [i for i, e in enumerate(metric_data) if is_epoch_in_valid_infos(e, [info])]
+                        if not seg_indices:
+                            continue
+                        vals = [get_val_func(metric_data[i]) for i in seg_indices]
+                        if any(v is not None and not np.isnan(v) for v in vals):
+                            smoothed = StdMetrics._smooth_data(pd.Series(vals))
+                            for k, idx in enumerate(seg_indices):
+                                v = smoothed.iloc[k]
+                                set_val_func(metric_data[idx], float(v) if pd.notna(v) else np.nan)
+                else:
+                    vals = [get_val_func(e) for e in metric_data]
+                    if any(v is not None and not np.isnan(v) for v in vals):
+                        smoothed = StdMetrics._smooth_data(pd.Series(vals))
+                        for i, v in enumerate(smoothed):
+                            set_val_func(metric_data[i], float(v) if pd.notna(v) else np.nan)
+
+            # EEG Smoothing BP
             for band in bands:
                 sample_bp_chans = list(metric_data[0]['variations']['bp'].get(band, {}).keys())
                 for ch in [c for c in sample_bp_chans if not str(c).endswith('_norm')]:
-                    vals = [e['variations']['bp'][band].get(ch) for e in metric_data]
-                    if any(v is not None and not np.isnan(v) for v in vals):
-                        smoothed = StdMetrics._smooth_data(pd.Series(vals))
-                        for i, v in enumerate(smoothed):
-                            metric_data[i]['variations']['bp'][band][ch] = float(v) if pd.notna(v) else np.nan
+                    _smooth_series_indices(
+                        lambda e, b=band, c=ch: e['variations']['bp'][b].get(c),
+                        lambda e, v, b=band, c=ch: e['variations']['bp'][b].update({c: v})
+                    )
 
+            # EEG Smoothing Ratio
             for ratio in ratios:
                 sample_rt_chans = list(metric_data[0]['variations']['ratio'].get(ratio, {}).keys())
                 for ch in [c for c in sample_rt_chans if not str(c).endswith('_norm')]:
-                    vals = [e['variations']['ratio'][ratio].get(ch) for e in metric_data]
-                    if any(v is not None and not np.isnan(v) for v in vals):
-                        smoothed = StdMetrics._smooth_data(pd.Series(vals))
-                        for i, v in enumerate(smoothed):
-                            metric_data[i]['variations']['ratio'][ratio][ch] = float(v) if pd.notna(v) else np.nan
+                    _smooth_series_indices(
+                        lambda e, r=ratio, c=ch: e['variations']['ratio'][r].get(c),
+                        lambda e, v, r=ratio, c=ch: e['variations']['ratio'][r].update({c: v})
+                    )
 
             # PM Smoothing
             all_pm_names = set()
             for e in metric_data:
                 all_pm_names.update(e.get('pm', {}).keys())
             for pm_name in all_pm_names:
-                # 1. Smooth raw_var
-                vals_rv = [e.get('pm', {}).get(pm_name, {}).get('raw_var') for e in metric_data]
-                if any(v is not None and not np.isnan(v) for v in vals_rv):
-                    smoothed_rv = StdMetrics._smooth_data(pd.Series(vals_rv))
-                    for i, v in enumerate(smoothed_rv):
-                        if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
-                            metric_data[i]['pm'][pm_name]['raw_var'] = float(v) if pd.notna(v) else np.nan
-
-                # 2. Smooth scaled (ex emo_scaled)
-                # vals_sc = [e.get('pm', {}).get(pm_name, {}).get('scaled') for e in metric_data]
-                # if any(v is not None and not np.isnan(v) for v in vals_sc):
-                #     smoothed_sc = StdMetrics._smooth_data(pd.Series(vals_sc))
-                #     for i, v in enumerate(smoothed_sc):
-                #         if 'pm' in metric_data[i] and pm_name in metric_data[i]['pm']:
-                #             metric_data[i]['pm'][pm_name]['scaled'] = float(v) if pd.notna(v) else np.nan
+                _smooth_series_indices(
+                    lambda e, p=pm_name: e.get('pm', {}).get(p, {}).get('raw_var'),
+                    lambda e, v, p=pm_name: (e['pm'][p].update({'raw_var': v}) if 'pm' in e and p in e['pm'] else None)
+                )
 
     return all_task_metrics
-
-
-
 
 
 def apply_global_processing_pipeline(
@@ -544,6 +572,7 @@ def apply_global_processing_pipeline(
         bands_by_metric: dict,
         ratios_by_metric: dict,
         baseline_metrics: dict | None = None,
+        valid_infos: list | None = None,
 ):
     """
     Esegue la pipeline di processamento globale:
@@ -557,14 +586,16 @@ def apply_global_processing_pipeline(
         all_task_metrics = global_winsorization(
             all_task_metrics=all_task_metrics,
             bands_by_metric=bands_by_metric,
-            ratios_by_metric=ratios_by_metric
+            ratios_by_metric=ratios_by_metric,
+            valid_infos=valid_infos,
         )
 
     # 2. Smoothing
     all_task_metrics = global_smoothing(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
-        ratios_by_metric=ratios_by_metric
+        ratios_by_metric=ratios_by_metric,
+        valid_infos=valid_infos,
     )
 
     # 3. Normalization
@@ -572,7 +603,8 @@ def apply_global_processing_pipeline(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,
         ratios_by_metric=ratios_by_metric,
-        baseline_metrics=baseline_metrics
+        baseline_metrics=baseline_metrics,
+        valid_infos=valid_infos,
     )
 
     return all_task_metrics, global_ranges
@@ -583,6 +615,7 @@ def global_normalization(
         bands_by_metric: dict,
         ratios_by_metric: dict,
         baseline_metrics: dict | None = None,
+        valid_infos: list | None = None,
 ) -> tuple[dict, dict]:
     """
     Normalizzazione 0-1 globale unificata per EEG e PM.
@@ -606,6 +639,8 @@ def global_normalization(
             ratios = ratios_by_metric.get(metric_key, [])
             metric_data = metric_pack.get(metric_key, [])
             for epoch in metric_data:
+                if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
+                    continue
                 var = epoch.get("variations", {})
 
                 # EEG

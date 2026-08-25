@@ -150,6 +150,7 @@ def _extend_step(x, y, dt=None):
 
 def clip_data_series(series_data):
     """Applica l'eventuale clipping comune alle serie mostrate dal plotter."""
-    if getattr(cst, "CLIP_PLOTTED_DATA", False):
+    is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
+    if getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage:
         return np.maximum(series_data, 0.0)
     return series_data

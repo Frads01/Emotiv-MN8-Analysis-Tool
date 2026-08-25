@@ -1,8 +1,7 @@
 import os
 import re
-import tkinter as tk
+import sys
 from pathlib import Path
-from tkinter import filedialog
 import pandas as pd
 import numpy as np
 import mne
@@ -43,24 +42,45 @@ class DataLoader:
     )
 
     @classmethod
+    def _select_record_cli(cls) -> str:
+        records_dir = os.path.join(os.getcwd(), "RECORDS")
+        if not os.path.isdir(records_dir):
+            raise ValueError(f"Cartella RECORDS non trovata: {records_dir}")
+
+        entries = sorted([
+            d for d in os.listdir(records_dir)
+            if os.path.isdir(os.path.join(records_dir, d)) and not d.startswith((".", "_"))
+        ])
+
+        if not entries:
+            raise ValueError(f"Nessuna registrazione trovata in: {records_dir}")
+
+        print("\n--- SELEZIONE REGISTRAZIONE ---")
+        for i, entry in enumerate(entries, start=1):
+            print(f"[{i}] {entry}")
+        print("[0] Esci")
+
+        while True:
+            choice = input("\nSeleziona una registrazione (numero): ").strip()
+            if choice == "0":
+                print("Uscita dall'applicazione.")
+                sys.exit(0)
+            if choice.isdigit():
+                idx = int(choice)
+                if 1 <= idx <= len(entries):
+                    selected = os.path.join(records_dir, entries[idx - 1])
+                    return selected
+            print(f"Scelta non valida. Inserisci un numero tra 1 e {len(entries)} (oppure 0 per uscire).")
+
+    @classmethod
     def load_all(cls, records_base: str | None = None):
         if not records_base:
-            root = tk.Tk()
-            root.withdraw()
-            root.call("wm", "attributes", ".", "-topmost", True)
-            try:
-                print("Select Subject Folder in RECORDS: ", end="")
-                records_base = filedialog.askdirectory(
-                    title="Select Subject Folder (RECORDS)",
-                    initialdir=os.path.join(os.getcwd(), "RECORDS"),
-                )
-            finally:
-                root.destroy()
+            records_base = cls._select_record_cli()
 
         if not records_base:
             raise ValueError("Subject folder is required")
 
-        print(records_base)
+        print(f"Cartella selezionata: {records_base}")
 
         results_base = cls._resolve_results_session_dir(records_base)
         task_record_root = os.path.join(results_base, "TASK_RECORD", "ANALYSIS_RES")
@@ -158,21 +178,23 @@ class DataLoader:
     @classmethod
     def _load_selected_metrics(cls, results_session_dir: str) -> tuple[list[str], dict[str, str]]:
         results_root = Path(results_session_dir).parent
-        selection_csv = cls._find_validation_selection_csv(results_root)
-        if selection_csv is None:
-            expected = ", ".join(cls.VALIDATION_SELECTION_FILES)
-            raise ValueError(f"Validation metric selection not found in {results_root}. Expected one of: {expected}")
+        selection_file = cls._find_validation_selection_file(results_root)
+        if selection_file is None:
+            raise ValueError(f"Validation metric selection not found in {results_root}. Expected GLOBAL_BEST.xlsx in validation/")
 
-        df = pd.read_csv(selection_csv)
+        if str(selection_file).lower().endswith(('.xlsx', '.xls')):
+            df = pd.read_excel(selection_file, sheet_name='FINAL')
+        else:
+            df = pd.read_csv(selection_file)
+
         if "EEG_Metric" not in df.columns:
-            raise ValueError(f"Missing EEG_Metric column in {selection_csv}")
+            raise ValueError(f"Missing EEG_Metric column in {selection_file}")
 
         df_positive = cls._filter_positive_spearman(df)
         df_filtered = cls._filter_validation_best_rows(df_positive)
         selected = []
         metric_labels = {}
         seen = set()
-
 
         target_col = "Target" if "Target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None)
 
@@ -191,8 +213,8 @@ class DataLoader:
                 metric_labels[metric] = f"{target_label} - {metric}"
 
         if not selected:
-            raise ValueError(f"No band/ratio metrics found in {selection_csv}")
-        print(f"Selected EEG metrics from {selection_csv.name}: {', '.join(selected)}")
+            raise ValueError(f"No band/ratio metrics found in {selection_file}")
+        print(f"Selected EEG metrics from {selection_file.name}: {', '.join(selected)}")
         return selected, metric_labels
 
     @staticmethod
@@ -230,6 +252,10 @@ class DataLoader:
             filtered = filtered.loc[~is_neg]
 
         score_cols = [
+            "PRIMARY_Global_Pearson_r_FisherZ",
+            "Pearson_primary_score",
+            "Pearson_r",
+            "pearson_r",
             "PRIMARY_Global_Spearman_rho_FisherZ",
             "Spearman_primary_score",
             "Spearman_rho",
@@ -246,21 +272,98 @@ class DataLoader:
         return filtered
 
     @classmethod
-    def _find_validation_selection_csv(cls, results_root: Path) -> Path | None:
-
-        for filename in cls.VALIDATION_SELECTION_FILES:
-            candidate = results_root / filename
+    def _find_validation_selection_file(cls, results_root: Path) -> Path | None:
+        candidates = [
+            results_root / "validation" / "GLOBAL_BEST.xlsx",
+            results_root / "VALIDATION" / "GLOBAL_BEST.xlsx",
+            results_root / "GLOBAL_BEST.xlsx",
+            results_root / "validation" / "global_best.xlsx",
+            results_root / "global_best.xlsx",
+            results_root / "validation" / "coherence_global_best_metric_by_target.csv",
+            results_root / "coherence_global_best_metric_by_target.csv",
+            results_root / "validation" / "coherence_global_metric_ranking.csv",
+            results_root / "coherence_global_metric_ranking.csv",
+            results_root / "validation" / "coherence_metric_selection.csv",
+            results_root / "coherence_metric_selection.csv",
+        ]
+        for candidate in candidates:
             if candidate.is_file():
                 return candidate
         return None
+
+    @classmethod
+    def _resolve_competing_target_rows(cls, candidate_rows: list) -> pd.Series:
+        if len(candidate_rows) <= 1:
+            return candidate_rows[0]
+
+        raw_mode = getattr(cst, "EVALUATION_MODE", "spearman")
+        if isinstance(raw_mode, (list, tuple, set)):
+            raw_items = [str(x).lower().strip() for x in raw_mode]
+        elif isinstance(raw_mode, str):
+            s = raw_mode.lower().strip()
+            raw_items = ['spearman', 'euclidean', 'cosine'] if s == 'all' else [re.sub(r'[^a-z]', '', x) for x in re.split(r'[,+_\s/]+', s) if x.strip()]
+        else:
+            raw_items = [str(raw_mode).lower().strip()]
+
+        valid_canonical = ['spearman', 'euclidean', 'cosine']
+        selected = [m for m in valid_canonical if any(m in item for item in raw_items)]
+        if not selected:
+            selected = ['spearman']
+        mode_str = '_'.join(selected) if len(selected) > 1 else selected[0]
+
+        def _get_val(row, cols, default=np.nan):
+            for c in cols:
+                if c in row and pd.notna(pd.to_numeric(row[c], errors="coerce")):
+                    return float(row[c])
+            return default
+
+        spearman_cols = [
+            "PRIMARY_Global_Spearman_rho_FisherZ", "Spearman_primary_score",
+            "Spearman_rho", "Subject_Spearman_rho", "PRIMARY_Metric_Score"
+        ]
+        euclidean_cols = [
+            "PRIMARY_Global_Euclidean_distance_Median", "Euclidean_distance",
+            "Subject_Euclidean_distance", "Final_Score_Euclidean"
+        ]
+        cosine_cols = [
+            "PRIMARY_Global_Cosine_similarity_Median", "Cosine_similarity",
+            "Subject_Cosine_similarity", "Final_Score_Cosine"
+        ]
+
+        def _sort_key(row):
+            rho = _get_val(row, spearman_cols, -np.inf)
+            eucl = _get_val(row, euclidean_cols, np.inf)
+            cos = _get_val(row, cosine_cols, -np.inf)
+
+            if mode_str == "spearman":
+                return (-rho, eucl, -cos)
+            elif mode_str == "euclidean":
+                return (eucl, -rho, -cos)
+            elif mode_str == "cosine":
+                return (-cos, -rho, eucl)
+            elif mode_str == "spearman_cosine":
+                rank_mean = _get_val(row, ["Rank_Spearman_Cosine_Mean", "PRIMARY_Global_Rank_Spearman_Cosine_Mean"], np.inf)
+                return (rank_mean, eucl, -rho, -cos)
+            elif mode_str == "spearman_euclidean":
+                rank_mean = _get_val(row, ["Rank_Spearman_Euclidean_Mean", "PRIMARY_Global_Rank_Spearman_Euclidean_Mean"], np.inf)
+                return (rank_mean, -cos, -rho, eucl)
+            elif mode_str == "euclidean_cosine":
+                rank_mean = _get_val(row, ["Rank_Euclidean_Cosine_Mean", "PRIMARY_Global_Rank_Euclidean_Cosine_Mean"], np.inf)
+                return (rank_mean, -rho, eucl, -cos)
+            else:
+                rank_mean = _get_val(row, ["Rank_All_Mean", "PRIMARY_Global_Rank_All_Mean"], np.inf)
+                return (rank_mean, -rho, eucl, -cos)
+
+        sorted_rows = sorted(candidate_rows, key=_sort_key)
+        return sorted_rows[0]
 
     @classmethod
     def _filter_validation_best_rows(cls, df: pd.DataFrame) -> pd.DataFrame:
         """
         Seleziona le metriche vincenti per ciascun dominio:
         - Cognitive Load (tsc.stew): metrica con rank 1.
-        - Stress (tsc.msd vs pm.stress): sceglie l'unica metrica con il punteggio primario più alto tra i 2 target.
-        - Attenzione: mantiene la metrica top di pm.attention e (se presente) quella di pm.engagement.
+        - Stress (tsc.msd vs pm.stress): sceglie l'unica metrica vincente in base a EVALUATION_MODE.
+        - Attenzione (pm.attention vs pm.engagement): sceglie l'unica metrica vincente in base a EVALUATION_MODE.
         """
         if df.empty:
             return df
@@ -289,37 +392,26 @@ class DataLoader:
         if target_col not in top_df.columns:
             return top_df
 
-        # Trova la colonna del punteggio primario per i confronti
-        score_cols = [
-            "PRIMARY_Global_Spearman_rho_FisherZ",
-            "Spearman_primary_score",
-            "Spearman_rho",
-            "PRIMARY_Metric_Score",
-        ]
-        score_col = next((c for c in score_cols if c in top_df.columns), None)
-
-        stress_targets = {"tsc.msd", "pm.stress.raw", "pm.stress.raw_norm"}
-        
         filtered_rows = []
         stress_rows = []
+        attention_rows = []
 
         for _, row in top_df.iterrows():
             t_name = str(row[target_col]).strip().lower()
-            if t_name in stress_targets:
+            if "msd" in t_name or "stress" in t_name:
                 stress_rows.append(row)
+            elif "attention" in t_name or "engagement" in t_name:
+                attention_rows.append(row)
             else:
                 filtered_rows.append(row)
 
-        # Se ci sono 2 target concorrenti per lo Stress, prendi quello col punteggio primario più alto
         if stress_rows:
-            if len(stress_rows) > 1 and score_col is not None:
-                best_stress_row = max(
-                    stress_rows,
-                    key=lambda r: abs(float(pd.to_numeric(r.get(score_col, 0.0), errors="coerce") or 0.0))
-                )
-                filtered_rows.append(best_stress_row)
-            else:
-                filtered_rows.extend(stress_rows)
+            best_stress = cls._resolve_competing_target_rows(stress_rows)
+            filtered_rows.append(best_stress)
+
+        if attention_rows:
+            best_attention = cls._resolve_competing_target_rows(attention_rows)
+            filtered_rows.append(best_attention)
 
         return pd.DataFrame(filtered_rows)
 
@@ -355,7 +447,7 @@ class DataLoader:
         results_session_dir: str | None = None,
     ) -> dict:
         b_start, b_end = bound
-        loaded_frames = cls._load_norm_frames(Path(task_dir))
+        loaded_frames = cls._load_task_metric_frames(Path(task_dir))
         metric_data = {}
 
         for metric in selected_metrics:
@@ -408,7 +500,7 @@ class DataLoader:
         results_session_dir: str | None = None,
         task_name: str | None = None,
     ) -> dict:
-        loaded_frames = cls._load_norm_frames(Path(task_dir))
+        loaded_frames = cls._load_task_metric_frames(Path(task_dir))
         metric_data = {}
         for metric in selected_metrics:
             payload = cls._metric_payload_from_frames(loaded_frames, metric)
@@ -417,7 +509,7 @@ class DataLoader:
         return metric_data
 
     @classmethod
-    def _load_norm_frames(cls, root_dir: Path) -> list[tuple[Path, pd.DataFrame]]:
+    def _load_task_metric_frames(cls, root_dir: Path) -> list[tuple[Path, pd.DataFrame]]:
         if not root_dir.is_dir():
             return []
 
@@ -425,11 +517,11 @@ class DataLoader:
         for metric_dir in sorted(root_dir.iterdir()):
             if not metric_dir.is_dir() or not cls.METRIC_DIR_RE.match(metric_dir.name):
                 continue
-            candidates.extend(
+            metric_files = [
                 p for p in sorted(metric_dir.glob("*.csv"))
-                if p.stem.lower().endswith("_norm")
-                and "stats" not in p.stem.lower()
-            )
+                if not p.stem.lower().endswith("_norm") and "stats" not in p.stem.lower()
+            ]
+            candidates.extend(metric_files)
 
         loaded_frames = []
         for path in candidates:
@@ -606,64 +698,39 @@ class DataLoader:
                 skip = 1 if first_line.strip().startswith("title:") or "timestamp:" in first_line.lower() else 0
                 df = pd.read_csv(raw_file, skiprows=skip, low_memory=False)
 
-            for col in ["Timestamp", "timestamp"]:
-                if col in df.columns:
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
-
-            time_col = "Timestamp" if "Timestamp" in df.columns else ("timestamp" if "timestamp" in df.columns else None)
-            if not time_col:
+            time_col = "Timestamp" if "Timestamp" in df.columns else ("OriginalTimestamp" if "OriginalTimestamp" in df.columns else None)
+            if not time_col or "EQ.OVERALL" not in df.columns:
                 return []
 
-            known = ["EEG.AF3", "EEG.AF4", "EEG.T7", "EEG.T8", "EEG.Pz"]
-            eeg_cols = [c for c in df.columns if c in known or c.startswith("EEG.")]
-            eeg_cols = [c for c in eeg_cols if not any(c.endswith(s) for s in [".RawCq", ".Battery", ".BatteryPercent", ".MarkerHardware", ".Interpolated", ".Counter"])]
+            timestamps = pd.to_numeric(df[time_col], errors="coerce").to_numpy(dtype=float)
+            eq_overall = pd.to_numeric(df["EQ.OVERALL"], errors="coerce").to_numpy(dtype=float)
 
-            if not eeg_cols:
+            valid_mask = np.isfinite(timestamps) & np.isfinite(eq_overall)
+            if not valid_mask.any():
                 return []
 
-            for c in eeg_cols:
-                df[c] = pd.to_numeric(df[c], errors="coerce")
+            timestamps = timestamps[valid_mask]
+            eq_overall = eq_overall[valid_mask]
 
-            timestamps = df[time_col].to_numpy(dtype=float)
-            ch_types = ["eeg"] * len(eeg_cols)
-            sfreq = float(getattr(cst, "SAMPLING_FREQ_HZ", 128.0))
-            l_freq = float(getattr(cst, "HIGHPASS_FREQ_HZ", 2.0))
-            h_freq = float(getattr(cst, "LOWPASS_FREQ_HZ", 35.0))
-            epoch_sec = float(getattr(cst, "EPOCH_SEC", 4.0))
-            step_sec = float(getattr(cst, "STEP_SEC", 1.0))
-            reject_v = float(getattr(cst, "REJECT_VOLT_V", 350e-6))
-            do_reject = bool(getattr(cst, "DO_REJECT", True))
-
-            info = mne.create_info(ch_names=eeg_cols, sfreq=sfreq, ch_types=ch_types)
-
-            # Convert uV to V for MNE
-            data_volts = df[eeg_cols].fillna(0).to_numpy().T / 1e6
-            raw_mne = mne.io.RawArray(data_volts, info, verbose=False)
-            raw_mne.filter(l_freq=l_freq, h_freq=h_freq, verbose=False)
-
-            events = mne.make_fixed_length_events(raw_mne, duration=step_sec)
-            epochs = mne.Epochs(
-                raw_mne, events, tmin=0, tmax=epoch_sec,
-                baseline=None, reject=dict(eeg=reject_v) if do_reject else None,
-                preload=True, verbose=False
-            )
-
+            thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
+            is_dirty = eq_overall < thresh
 
             raw_intervals = []
-            for idx, log in enumerate(epochs.drop_log):
-                if len(log) > 0:
-                    sample_idx = events[idx, 0]
-                    if sample_idx < len(timestamps) and not np.isnan(timestamps[sample_idx]):
-                        start_t = float(timestamps[sample_idx])
-                        end_t = start_t + epoch_sec
-                        raw_intervals.append((start_t, end_t))
+            i = 0
+            n = len(timestamps)
+            while i < n:
+                if is_dirty[i]:
+                    start_t = float(timestamps[i])
+                    while i < n and is_dirty[i]:
+                        i += 1
+                    end_idx = min(i - 1, n - 1)
+                    end_t = float(timestamps[end_idx])
+                    raw_intervals.append((start_t, end_t))
+                else:
+                    i += 1
 
-            return raw_intervals
+            return cls._merge_intervals(raw_intervals, tolerance=1.0)
         except Exception as exc:
-            print(f"Warning: could not compute MNE raw dirty intervals: {exc}")
-            return []
-
-
             print(f"Warning: could not compute raw dirty intervals: {exc}")
             return []
 

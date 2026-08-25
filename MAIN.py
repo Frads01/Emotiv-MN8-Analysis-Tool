@@ -257,6 +257,7 @@ def main(raw_path_csv=None):
 
         bands_by_metric = {k: v.get('bands', []) for k, v in cst.METRICS_CONFIG.items()}
         ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
+        valid_task_infos = [infos_list[selected_baseline_idx]] + [infos_list[i] for i in task_indices]
 
 
         def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
@@ -438,7 +439,7 @@ def main(raw_path_csv=None):
 
             if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
                 full_bp = features.calculate_bp_only(full_epochs, full_info)
-                all_bp_full = features.global_winsorize_bands({"full": full_bp})
+                all_bp_full = features.global_winsorize_bands({"full": full_bp}, valid_infos=valid_task_infos)
                 full_bp = all_bp_full["full"]
                 full_bp_stats, full_ratio, full_ratio_stats = features.calculate_ratios_and_stats(full_bp, full_info)
             else:
@@ -470,6 +471,7 @@ def main(raw_path_csv=None):
                 bands_by_metric=bands_by_metric,
                 ratios_by_metric=ratios_by_metric,
                 baseline_metrics=None,
+                valid_infos=valid_task_infos,
             )
             full_metrics_processed = all_task_metrics_full["full"]
 
@@ -522,7 +524,7 @@ def main(raw_path_csv=None):
             if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
                 task_full_bp = features.calculate_bp_only(task_full_epochs, task_full_info)
                 all_bp_task = {"full": task_full_bp}
-                all_bp_task = features.global_winsorize_bands(all_bp_task)
+                all_bp_task = features.global_winsorize_bands(all_bp_task, valid_infos=valid_task_infos)
                 task_full_bp = all_bp_task["full"]
                 task_full_bp_stats, task_full_ratio, task_full_ratio_stats = features.calculate_ratios_and_stats(
                     task_full_bp, task_full_info
@@ -557,18 +559,9 @@ def main(raw_path_csv=None):
                 bands_by_metric=bands_by_metric,
                 ratios_by_metric=ratios_by_metric,
                 baseline_metrics=None,
+                valid_infos=valid_task_infos,
             )
             task_full_metrics_processed = all_task_metrics_full_source["full"]
-
-            baseline_reference_norm = metrics.normalize_baseline_reference(
-                baseline_bp_stats=BL_BP_STATS,
-                baseline_ratio_stats=BL_RATIO_STATS,
-                baseline_pm_stats=PM_BL_STATS,
-                global_ranges=global_range,
-                bands_by_metric=bands_by_metric,
-                ratios_by_metric=ratios_by_metric,
-            )
-            save_baseline_reference(task_record_path, baseline_reference_norm)
 
             def reset_epoch_indices(data):
                 for idx, epoch in enumerate(data):
@@ -660,7 +653,6 @@ def main(raw_path_csv=None):
                     )
 
                 metrics.save_processed_global(task_record_path, name_seg, bucket['metrics'])
-                metrics.save_norm_global(task_record_path, name_seg, bucket['metrics'])
                 print(f"  TASK_RECORD split and saved: {name_seg}")
 
         print_settings_summary()

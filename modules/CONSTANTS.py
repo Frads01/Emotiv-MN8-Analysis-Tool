@@ -49,14 +49,14 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 # Soglia di reiezione artefatti
 DO_REJECT = False
 REJECT_VOLT_V = 350e-6    # Soglia Picco-Picco reiezione epoca (Volt)
-EQ_REJECT_THRESH = 75.0   # Soglia EQ.OVERALL per reiezione epoca (%)
+EQ_REJECT_THRESH = 50.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 # =============================================================================
 # PARAMETRI BASELINE (3 mins)
 # =============================================================================
 
-BASELINE_START_OFFSET = 45  # Offset inizio baseline (secondi)
-BASELINE_END_OFFSET = 15    # Offset fine baseline (secondi)
+BASELINE_START_OFFSET = 90  # Offset inizio baseline (secondi)
+BASELINE_END_OFFSET = 30    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Legacy: la baseline valida è sempre closed
 
 
@@ -164,12 +164,11 @@ FULL_RECORD_SETTINGS = {
     "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
     "SMOOTH_DATA": False,
+    "REJECT_VOLT_V": 300e-6,  # Soglia Picco-Picco reiezione epoca (Volt)
     # "SMOOTH_TYPE": "filter",
     # "FILTER_WINLEN_SEC": 10,
     "USE_LOG_FOR_VARIATION": True,
-    "USE_STD_FOR_VARIATION": False,
     "WINSORIZE": False,
-    "WINSOR_ON_BANDS": False,
 }
 
 TASK_RECORD_SETTINGS = {
@@ -177,14 +176,16 @@ TASK_RECORD_SETTINGS = {
     "STEP_SEC": 1.0,
     "DO_REJECT": False,
     "INTERPOLATE_MISSING_EPOCHS": False,
+    "REJECT_VOLT_V": 300e-6,  # Soglia Picco-Picco reiezione epoca (Volt)
     "SMOOTH_DATA": True,
-    "SMOOTH_TYPE": "hampel",
-    "FILTER_WINLEN_SEC": 7,
+    "SMOOTH_TYPE": "filter",
+    "FILTER_WINLEN_SEC": 10,
     "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": False,
-    "USE_STD_FOR_VARIATION": False,
+    "WINSOR_LOWER_Q": 0.00,  # Percentile inferiore (es. 0.05 = 5%)
+    "WINSOR_UPPER_Q": 0.90,  # Percentile superiore (es. 0.95 = 95%)
     "WINSORIZE": True,
-    "WINSOR_ON_BANDS": True,
+    "WINSOR_ON_BANDS": False,
 }
 
 USE_BAND_AVG = False
@@ -224,12 +225,6 @@ BASELINE_CENTER_STAT = 'median'
 BASELINE_SCALE_STAT = 'iqr'
 
 # ---------------------------------------------------------------
-# Soglie Adattive
-#   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
-#   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
-THRESH_MODE = "tertile"
-
-# ---------------------------------------------------------------
 # Normalizzazione 0 - 100
 #   minmax: Min Max
 #   center: Centrata sullo zero/mediana (= 0.5)
@@ -244,30 +239,44 @@ INCLUDE_BASELINE = True
 
 # ---------------------------------------------------------------
 
+# Opzioni grafici generali
+INTERPOLATE_GRAPHS = True
+
+# Soglie Adattive
+#   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
+#   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
+THRESH_MODE = "tertile"
+
+# Modalità comune di rappresentazione dell'asse Y per bande e rapporti:
+#   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
+#   "continue":  Scala lineare standard (continua)
+#   "discrete":  Grafico a gradini basato sui livelli discreti
+Y_PLOT_RANGE = "threshold"
+
 # Clipping a 0.0 delle sole serie mostrate dal Metrics Plotter.
 # Applicato in modo uniforme sia alle bande sia ai rapporti.
 CLIP_PLOTTED_DATA = False
 
 # Winsorizzazione delle variazioni (limiti percentili globali)
 WINSORIZE       = True
-WINSOR_ON_BANDS = False  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande.
+WINSOR_ON_BANDS = True  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande.
                         # False: winsorizzazione sui rapporti
-WINSOR_LOWER_Q  = 0.05  # Percentile inferiore (es. 0.05 = 5%)
-WINSOR_UPPER_Q  = 0.95  # Percentile superiore (es. 0.95 = 95%)
+WINSOR_LOWER_Q  = 0.10  # Percentile inferiore (es. 0.05 = 5%)
+WINSOR_UPPER_Q  = 0.90  # Percentile superiore (es. 0.95 = 95%)
 
 
 # =============================================================================
 # PARAMETRI DI SMOOTHING
 # =============================================================================
 
-SMOOTH_DATA = False                               # Abilita smoothing dei dati
+SMOOTH_DATA = True                               # Abilita smoothing dei dati
 SMOOTH_TYPE = "filter"                             # SSA / Filter
 
 # SSA Params
 SSA_DEGREE = 2
 
 # Filter Params
-FILTER_WINLEN_SEC = 10                         # Finestra smoothing (secondi)
+FILTER_WINLEN_SEC = 5                         # Finestra smoothing (secondi)
 FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)   # Finestra smoothing (epoche)
 FILTER_TYPE = "median"                           # Modalità: "sma", "ewma", "ema", "median", "savgol", "lowess", "hampel"
 SAVGOL_DEGREE = 2
@@ -286,15 +295,6 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Stress', 'PM.Attention', 'PM.Relaxation
 # OPZIONI DI VISUALIZZAZIONE
 # =============================================================================
 
-# Opzioni grafici generali
-INTERPOLATE_GRAPHS = True
-
-# Modalità comune di rappresentazione dell'asse Y per bande e rapporti:
-#   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
-#   "continue":  Scala lineare standard (continua)
-#   "discrete":  Grafico a gradini basato sui livelli discreti
-Y_PLOT_RANGE = "continue"
-
 # Plot dati grezzi e PSD
 PLOT_RAW = False
 PLOT_PSD = False
@@ -311,3 +311,98 @@ PLOT_CORRELATION = False
 # validazione, indipendentemente da questi valori.
 PLOT_TOOLTIPS = False
 PLOT_VALIDATION = False
+
+# Criterio di valutazione e selezione per la validazione di coerenza:
+#   - Singola metrica:   "spearman", "euclidean", "cosine"
+#   - Due metriche:      ("spearman", "cosine"), ("spearman", "euclidean"), ("euclidean", "cosine")
+#                        (media combinata dei due ranghi con tie-break sulla metrica rimanente)
+#   - Tutte le metriche: "all" o ("spearman", "euclidean", "cosine")
+EVALUATION_MODE = "spearman", "cosine"
+
+
+# =============================================================================
+# COSTANTI DI VALIDAZIONE E COERENZA
+# =============================================================================
+
+IGNORE_RECORDINGS = []
+
+BP_METRICS_RAW = [
+    'theta.T7', 'theta.T8',
+    'alpha.T7', 'alpha.T8',
+    'betaL.T7', 'betaL.T8',
+    'betaH.T7', 'betaH.T8',
+]
+
+RATIO_METRICS_RAW = [
+    'tli.avg', 'ei.avg', 'bar.avg',
+]
+
+BP_STATS_MEDIAN_COL = {
+    'theta.T7': 'theta.T7.median',
+    'theta.T8': 'theta.T8.median',
+    'alpha.T7': 'alpha.T7.median',
+    'alpha.T8': 'alpha.T8.median',
+    'betaL.T7': 'betaL.T7.median',
+    'betaL.T8': 'betaL.T8.median',
+    'betaH.T7': 'betaH.T7.median',
+    'betaH.T8': 'betaH.T8.median',
+}
+
+RATIO_STATS_MEDIAN_COL = {
+    'tli.avg': 'tli.avg.median',
+    'ei.avg':  'ei.avg.median',
+    'bar.avg': 'bar.avg.median',
+}
+
+VALIDATION_TASKS = ['stroop', 'sart', 'arithmetic']
+
+METRIC_EMOTIV_REF = {
+    'stress': 'pm.stress',
+    'att':    'pm.attention',
+    'eng':    'pm.engagement',
+}
+
+METRIC_NETWORK_REF = {
+    'stress': 'sam40',
+    'load':   'stew',
+}
+
+RATIO_METRIC_CFG = {
+    'tli': {'file_glob': '1_*cognitive_load*_norm.csv', 'column': 'ratio.tli.avg', 'label': 'TLI (Cognitive Load)', 'color': '#4C72B0'},
+    'ei':  {'file_glob': '2_*attention*_norm.csv',      'column': 'ratio.ei.avg',  'label': 'EI (Attention)',         'color': '#DD8452'},
+    'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
+}
+
+TASK_SHORT_LABELS = {
+    'baseline':        'BL Closed',
+    'baseline_closed': 'BL Closed',
+    'stroop':          'Stroop',
+    'sart':            'SART',
+    'arithmetic':      'Arithm',
+    'nextmind_calibration': 'NextMind Cal',
+    'vise_challenge':       'Vise',
+}
+
+ALL_TASKS_ORDERED = ['baseline', 'arithmetic', 'sart', 'stroop', 'nextmind_calibration', 'vise_challenge']
+
+TASK_MAPPING = {
+    'arithmetic': {
+        'inf_suffix': 'Arithmetic',
+        'c_load_prefix': '1_arithmetic_cognitive_load',
+        'att_prefix': '2_arithmetic_attention',
+        'str_prefix': '3_arithmetic_stress'
+    },
+    'sart': {
+        'inf_suffix': 'SART',
+        'c_load_prefix': '1_sart_cognitive_load',
+        'att_prefix': '2_sart_attention',
+        'str_prefix': '3_sart_stress'
+    },
+    'stroop': {
+        'inf_suffix': 'Stroop',
+        'c_load_prefix': '1_stroop_cognitive_load',
+        'att_prefix': '2_stroop_attention',
+        'str_prefix': '3_stroop_stress'
+    }
+}
+

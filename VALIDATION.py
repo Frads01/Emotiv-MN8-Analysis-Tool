@@ -1,29 +1,39 @@
 """
 VALIDATION.py
 =======================
-Analisi statistica e validazione del segnale EEG vs Emotiv PM e modelli di Rete Neurale.
+Modulo per l'analisi statistica, validazione del segnale EEG e confronto
+con parametri di stato emotivo (Emotiv Performance Metrics) e modelli di Rete Neurale (TSception).
 
-Operazioni disponibili (menu interattivo):
-  1 -- Visualizza curve di confronto (App interattiva Tkinter per curve EEG, Emotiv PM, predizioni NN e qualità EEG)
-  2 -- Valutazione di coerenza per soggetto (Spearman, MAE, RMSE, Ljung-Box e surrogate circular shift su registrazione intera)
-  3 -- Test statistici di stazionarietà (ADF) e autocorrelazione (Ljung-Box)
-  4 -- Aggregazione globale e best-1 finali su tutti i soggetti (Fisher-z, FDR, ranking multilivello)
-  5 -- Grafici di autocorrelazione ACF/PACF
+Operazioni disponibili (menu interattivo / CLI):
+  1 -- Visualizza curve di confronto: Interfaccia interattiva Tkinter per visualizzare
+       e confrontare simultaneamente curve EEG, indici Emotiv PM, predizioni di rete neurale (SAM40, STEW, MSD)
+       e metriche di qualità del segnale EEG.
+  2 -- Valutazione di coerenza per soggetto: Pipeline statistica per registrazioni continue complete (FULL_RECORD).
+       Include test di stazionarietà ADF con eventuale trasformazione (detrend lineare o differenze prime),
+       correlazione di Spearman sulla coppia stazionaria, intervallo di confidenza al 95% tramite Moving Block Bootstrap
+       sui dati grezzi, e calcolo di Distanza Euclidea (normalizzata RMSE) e Cosine Similarity su dati scalati [0, 1].
+  3 -- Aggregazione globale e best-1 finali su tutti i soggetti: Meta-analisi dei risultati individuali.
+       Aggrega i coefficienti di Spearman tramite trasformata z di Fisher, calcola il tasso di significatività inter-soggetto
+       basato sull'esclusione dello zero dal CI al 95%, e produce i ranking globali secondo l'EVALUATION_MODE configurato.
 
-Output principali (salvati nella cartella RESULTS/):
-  RESULTS/coherence_metric_selection.csv            <- Risultati compatti per soggetto/coppia (opzione 2)
-  RESULTS/coherence_evaluation_results.csv          <- Risultati estesi della valutazione di coerenza (opzione 2)
-  RESULTS/coherence_global_metric_ranking.csv        <- Selezione globale Spearman finale con MAE/RMSE di controllo (opzione 4)
-  RESULTS/coherence_global_best_metric_by_target_*.csv <- Best-1 globali per Spearman/RMSE/MAE/combined/RMSE+MAE
-  RESULTS/{REC}/coherence_top3_metric_by_subject_target_*.csv <- Top-3 locali per registrazione/target e criterio
+Output generati (cartella RESULTS/):
+  - RESULTS/validation/best_by_subject.xlsx: Risultati compatti per soggetto e target (Opzione 2).
+  - RESULTS/validation/coherence_evaluation_results_debug_full.csv: Risultati estesi completi con dettagli diagnostici (Opzione 2).
+  - RESULTS/validation/global_ranking.xlsx: Ranking globale consolidato con metriche aggregate (Opzione 3).
+  - RESULTS/validation/GLOBAL_BEST.xlsx: Biomarcatori EEG vincenti globali (Best-1) per ciascun target (Opzione 3).
+  - RESULTS/{REC}/best_metric.xlsx: Biomarcatori vincenti a livello individuale per registrazione.
+  - RESULTS/{REC}/top3_metric.xlsx: Top-3 locali per registrazione e target.
 
-Metodi:
-  Valutazione di coerenza (opzione 2) -> Calcola la correlazione di Spearman sulle serie originali allineate
-                                         e MAE/RMSE sulle derivate prime min-max tra metriche EEG e target PM/TSception.
-  Aggregazione globale (opzione 4)    -> Aggrega i risultati mediante media Fisher-z, combinazione p-value con metodo di Fisher,
-                                         correzione FDR (Benjamini-Hochberg) e ranking multilivello.
+Metodologia:
+  - Valutazione di coerenza (Opzione 2): Prepara la coppia di serie temporali rendendola stazionaria
+    (test ADF gerarchico: serie grezza -> detrend lineare -> differenze prime).
+    Calcola la correlazione di rango di Spearman (rho) e verifica l'autocorrelazione (Ljung-Box) sulla coppia stazionaria,
+    stima l'intervallo di confidenza al 95% con Moving Block Bootstrap (Künsch, 1989) sui dati grezzi,
+    e calcola Distanza Euclidea (RMSE) e Cosine Similarity su serie scalate in [0, 1].
+  - Aggregazione globale (Opzione 3): Combina i coefficienti rho individuali mediante trasformata z di Fisher,
+    valuta la consistenza del CI 95% tra soggetti ed esegue il ranking deterministico secondo EVALUATION_MODE.
 """
-
+import argparse
 import sys
 import os
 
@@ -37,97 +47,77 @@ os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
 import json
 import glob
 import re
-import argparse
-import tkinter as tk
-from tkinter import filedialog
+from datetime import datetime
+from pathlib import Path
 import warnings
+warnings.filterwarnings('ignore')
 
+from tkinter import filedialog, ttk
+import tkinter as tk
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
-from matplotlib.lines import Line2D
-from scipy.stats import wilcoxon, pearsonr, spearmanr
-from statsmodels.stats.multitest import multipletests
 from fastdtw import fastdtw
+from scipy.stats import wilcoxon, pearsonr, spearmanr, rankdata, t
+from scipy.signal import detrend
+from statsmodels.tsa.stattools import adfuller, acf
+from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
+import matplotlib.patches as mpatches
+import matplotlib.ticker as ticker
+from matplotlib.lines import Line2D
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
 
 from modules.plotter.comparison_plotter import ComparisonPlotter
 from modules import CONSTANTS as cst
+from modules.metrics.std_metrics import StdMetrics
 
 warnings.filterwarnings("ignore")
 
 
 # =============================================================================
-# CONFIGURAZIONE
+# CONFIGURAZIONE E COSTANTI GLOBALI
 # =============================================================================
 
-USE_HAMPEL_FILTER = False  # Filtro Hampel MAD opzionale per la Valutazione di Coerenza (Opzione 2)
+# Percorsi base del modulo
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+RESULTS_DIR = BASE_DIR / "RESULTS"
+VALIDATION_DIR = RESULTS_DIR / "validation"
 
-BP_METRICS_RAW = [
-    'theta.T7', 'theta.T8',
-    'alpha.T7', 'alpha.T8',
-    'betaL.T7', 'betaL.T8',
-    'betaH.T7', 'betaH.T8',
-]
-RATIO_METRICS_RAW = [
-    'tli.avg', 'ei.avg',  'bar.avg',
-]
-
-BP_STATS_MEDIAN_COL = {
-    'theta.T7': 'theta.T7.median',
-    'theta.T8': 'theta.T8.median',
-    'alpha.T7': 'alpha.T7.median',
-    'alpha.T8': 'alpha.T8.median',
-    'betaL.T7': 'betaL.T7.median',
-    'betaL.T8': 'betaL.T8.median',
-    'betaH.T7': 'betaH.T7.median',
-    'betaH.T8': 'betaH.T8.median',
-}
-
-RATIO_STATS_MEDIAN_COL = {
-    'tli.avg': 'tli.avg.median',
-    'ei.avg':  'ei.avg.median',
-    'bar.avg': 'bar.avg.median',
-}
-
-TASKS = ['stroop', 'sart', 'arithmetic']
-
-METRIC_EMOTIV_REF = {
-    'stress': 'pm.stress',
-    'att':    'pm.attention',
-    'eng':    'pm.engagement',
-}
-
-METRIC_NETWORK_REF = {
-    'stress': 'sam40',
-    'load':   'stew',
-}
-
-RATIO_METRIC_CFG = {
-    'tli': {'file_glob': '1_*cognitive_load*_norm.csv', 'column': 'ratio.tli.avg', 'label': 'TLI (Cognitive Load)', 'color': '#4C72B0'},
-    'ei':  {'file_glob': '2_*attention*_norm.csv',      'column': 'ratio.ei.avg',  'label': 'EI (Attention)',         'color': '#DD8452'},
-    'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
-}
-
-TASK_SHORT_LABELS = {
-    'baseline':        'BL Closed',
-    'baseline_closed': 'BL Closed',
-    'stroop':          'Stroop',
-    'sart':            'SART',
-    'arithmetic':      'Arithm',
-    'nextmind_calibration': 'NextMind Cal',
-    'vise_challenge':       'Vise',
-}
-
-ALL_TASKS_ORDERED = [f'baseline', 'arithmetic', 'sart', 'stroop', 'nextmind_calibration', 'vise_challenge']
+# Costanti importate da CONSTANTS.py
+IGNORE_RECORDINGS = cst.IGNORE_RECORDINGS
+BP_METRICS_RAW = cst.BP_METRICS_RAW
+RATIO_METRICS_RAW = cst.RATIO_METRICS_RAW
+BP_STATS_MEDIAN_COL = cst.BP_STATS_MEDIAN_COL
+RATIO_STATS_MEDIAN_COL = cst.RATIO_STATS_MEDIAN_COL
+TASKS = getattr(cst, 'VALIDATION_TASKS', ['stroop', 'sart', 'arithmetic'])
+METRIC_EMOTIV_REF = cst.METRIC_EMOTIV_REF
+METRIC_NETWORK_REF = cst.METRIC_NETWORK_REF
+RATIO_METRIC_CFG = cst.RATIO_METRIC_CFG
+TASK_SHORT_LABELS = cst.TASK_SHORT_LABELS
+ALL_TASKS_ORDERED = cst.ALL_TASKS_ORDERED
+TASK_MAPPING = cst.TASK_MAPPING
 
 
 # =============================================================================
-# UTILITIES
+# UTILITIES GENERALI E GESTIONE FILE
 # =============================================================================
 
 def _select_folder(title="Seleziona cartella soggetto"):
-    root = tk.Tk(); root.withdraw()
+    """
+    Apre una finestra di dialogo modale Tkinter per selezionare una cartella sul filesystem.
+
+    Parameters:
+        title (str): Titolo della finestra di selezione.
+
+    Returns:
+        str | None: Percorso assoluto della cartella selezionata, oppure None se annullata.
+    """
+    root = tk.Tk()
+    root.withdraw()
     root.attributes('-topmost', True)
     path = filedialog.askdirectory(title=title, initialdir=os.path.join(os.getcwd(), 'RECORDS'))
     root.destroy()
@@ -136,10 +126,16 @@ def _select_folder(title="Seleziona cartella soggetto"):
 
 def _get_dynamic_tasks(search_root):
     """
-    Rileva le baseline processate nella cartella dei risultati.
-    - 0 baseline: lancia ValueError
-    - baseline closed: seleziona baseline/baseline_closed
-    Ritorna la lista dei task ordinata per i plot.
+    Rileva dinamicamente i task e la baseline disponibili nella cartella dei risultati.
+
+    Parameters:
+        search_root (str): Cartella root in cui cercare i file di baseline.
+
+    Returns:
+        list[str]: Elenco ordinato dei task disponibili per il plotting.
+
+    Raises:
+        ValueError: Se non viene trovata alcuna baseline tra i risultati.
     """
     candidate_bls = ['baseline', 'baseline_closed']
     found_bls = [bl for bl in candidate_bls if _find(search_root, f'{bl}_bp.csv')]
@@ -152,11 +148,33 @@ def _get_dynamic_tasks(search_root):
 
 
 def _find(folder, filename):
+    """
+    Cerca ricorsivamente la prima occorrenza di un file in una directory.
+
+    Parameters:
+        folder (str): Directory di ricerca iniziale.
+        filename (str): Nome esatto del file da localizzare.
+
+    Returns:
+        str | None: Percorso del file se trovato, altrimenti None.
+    """
     matches = glob.glob(os.path.join(folder, '**', filename), recursive=True)
     return matches[0] if matches else None
 
 
 def _find_analysis_res(base_dir, task, subfolder, filename):
+    """
+    Localizza il file di risultato di analisi per registrazioni intere (FULL_RECORD) o per task.
+
+    Parameters:
+        base_dir (str): Directory base di partenza (es. cartella della registrazione).
+        task (str): Nome del task o contesto.
+        subfolder (str): Sottocartella dell'analisi (es. '1_cognitive_load').
+        filename (str): Nome del file atteso.
+
+    Returns:
+        str | None: Percorso assoluto del file se esistente, altrimenti None.
+    """
     parent = 'FULL_RECORD'
     full_filename = filename.replace(f"_{task}_", "_full_record_")
     if 'RECORDS' in base_dir:
@@ -169,6 +187,18 @@ def _find_analysis_res(base_dir, task, subfolder, filename):
 
 
 def _find_metric_norm(base_dir, task, idx, fname):
+    """
+    Localizza il file normalizzato `*_norm.csv` di una metrica per un task/registrazione.
+
+    Parameters:
+        base_dir (str): Cartella base.
+        task (str): Identificativo task.
+        idx (str | int): Prefisso numerico dell'indice (es. '1', '2', '3').
+        fname (str): Nome descrittivo della metrica (es. 'cognitive_load').
+
+    Returns:
+        str | None: Percorso del file se trovato, altrimenti None.
+    """
     return _find_analysis_res(
         base_dir, task,
         f'{idx}_{fname}',
@@ -177,10 +207,28 @@ def _find_metric_norm(base_dir, task, idx, fname):
 
 
 def _normalize_token(value):
+    """
+    Normalizza una stringa in un token minuscolo contenente solo caratteri alfanumerici e underscore.
+
+    Parameters:
+        value (any): Valore o stringa di input.
+
+    Returns:
+        str: Stringa normalizzata.
+    """
     return re.sub(r'[^a-z0-9]+', '_', str(value).strip().lower()).strip('_')
 
 
 def _resolve_results_root_dir(base_dir):
+    """
+    Risolve il percorso della cartella RESULTS corrispondente alla cartella RECORDS specificata.
+
+    Parameters:
+        base_dir (str): Percorso della sessione o cartella dati.
+
+    Returns:
+        str: Percorso della directory RESULTS corrispondente.
+    """
     norm_base = os.path.normpath(base_dir)
     if 'results' in norm_base.lower().split(os.sep):
         return base_dir
@@ -191,12 +239,23 @@ def _resolve_results_root_dir(base_dir):
 
 
 def _find_inference_csv(base_dir, dataset_key, task):
+    """
+    Cerca il file CSV di inferenza TSception più recente nella cartella FULL_RECORD/INFERENCE.
+
+    Parameters:
+        base_dir (str): Percorso base della registrazione.
+        dataset_key (str): Chiave del dataset/modello (es. 'sam40', 'stew', 'msd').
+        task (str): Identificativo task.
+
+    Returns:
+        str | None: Percorso del file CSV di inferenza se trovato, altrimenti None.
+    """
     results_dir = _resolve_results_root_dir(base_dir)
     parent = os.path.join('FULL_RECORD', 'INFERENCE')
     inf_dir = os.path.join(results_dir, parent)
     if not os.path.isdir(inf_dir):
         return None
-    ds_token   = _normalize_token(dataset_key)
+    ds_token = _normalize_token(dataset_key)
     matches = [
         fp for glob_file in [glob.glob(os.path.join(inf_dir, '*.csv'))] for fp in glob_file
         if ds_token in [t for t in re.split(r'[^a-z0-9]+', os.path.splitext(os.path.basename(fp))[0].lower()) if t]
@@ -205,6 +264,16 @@ def _find_inference_csv(base_dir, dataset_key, task):
 
 
 def _find_task_norm_files(base_dir, task):
+    """
+    Restituisce l'elenco ordinato di tutti i file `*_norm.csv` trovati all'interno della cartella FULL_RECORD.
+
+    Parameters:
+        base_dir (str): Cartella base della registrazione.
+        task (str): Nome del task (non usato direttamente poiché si opera su FULL_RECORD).
+
+    Returns:
+        list[str]: Lista dei percorsi dei file `*_norm.csv` validi.
+    """
     results_dir = _resolve_results_root_dir(base_dir)
     if not results_dir:
         return []
@@ -216,6 +285,16 @@ def _find_task_norm_files(base_dir, task):
 
 
 def _collect_task_plot_payloads(base_dir):
+    """
+    Raccoglie e prepara i dati per la visualizzazione delle curve per tutti i task ordinati.
+
+    Parameters:
+        base_dir (str): Cartella base della sessione/soggetto.
+
+    Returns:
+        tuple[str, list[tuple[str, list[str], dict | None]]]:
+            Percorso della cartella RESULTS e lista di tuple (task, file EEG normalizzati, dizionario modelli inferenza).
+    """
     results_session = _resolve_results_root_dir(base_dir)
     parent = os.path.join('FULL_RECORD', 'INFERENCE')
     inf_dir = os.path.join(results_session, parent) if results_session else None
@@ -243,6 +322,15 @@ def _collect_task_plot_payloads(base_dir):
 
 
 def _metric_value_columns(df_m):
+    """
+    Estrae i nomi delle colonne numeriche di feature da un DataFrame, escludendo timestamp e indici di epoca.
+
+    Parameters:
+        df_m (pd.DataFrame): DataFrame contenente le feature.
+
+    Returns:
+        list[str]: Lista dei nomi di colonna contenenti valori numerici di metrica.
+    """
     skip_cols = {'epoch_idx', 'start_timestamp', 'start_timestamp_rel',
                  'tmin', 'tmax', 'csv_counter', 'csv_timestamp'}
     return [c for c in df_m.columns
@@ -250,15 +338,45 @@ def _metric_value_columns(df_m):
 
 
 def _resolve_metric_column(df, preferred_col):
+    """
+    Verifica se la colonna preferita è presente nel DataFrame.
+
+    Parameters:
+        df (pd.DataFrame): DataFrame da verificare.
+        preferred_col (str): Nome della colonna cercata.
+
+    Returns:
+        str | None: Nome della colonna se presente, altrimenti None.
+    """
     return preferred_col if preferred_col in df.columns else None
 
 
 def _ensure_dir(path):
+    """
+    Assicura che la directory specificata esista creandola se necessario.
+
+    Parameters:
+        path (str): Percorso della directory.
+
+    Returns:
+        str: Percorso della directory.
+    """
     os.makedirs(path, exist_ok=True)
     return path
 
 
 def _save_csv(df, out_dir, filename):
+    """
+    Salva un DataFrame in formato CSV nella directory specificata.
+
+    Parameters:
+        df (pd.DataFrame): DataFrame da salvare.
+        out_dir (str): Directory di destinazione.
+        filename (str): Nome del file CSV.
+
+    Returns:
+        str: Percorso completo del file salvato.
+    """
     path = os.path.join(out_dir, filename)
     df.to_csv(path, index=False)
     print(f"  Salvato: {path} ({len(df)} righe)")
@@ -266,6 +384,15 @@ def _save_csv(df, out_dir, filename):
 
 
 def _format_numeric_value(value):
+    """
+    Formatta un singolo valore numerico per esportazione CSV (notazione scientifica per valori molto piccoli, altrimenti fino a 6 decimali).
+
+    Parameters:
+        value (any): Valore da formattare.
+
+    Returns:
+        str | any: Valore formattato come stringa o inalterato se NaN.
+    """
     if pd.isna(value):
         return value
     v = float(value)
@@ -275,6 +402,16 @@ def _format_numeric_value(value):
 
 
 def _format_csv_numeric_columns(df, numeric_cols):
+    """
+    Formatta le colonne numeriche specificate in un DataFrame.
+
+    Parameters:
+        df (pd.DataFrame): DataFrame di input.
+        numeric_cols (list[str]): Elenco delle colonne numeriche da formattare.
+
+    Returns:
+        pd.DataFrame: Copia del DataFrame con le colonne formattate.
+    """
     if df is None or df.empty:
         return df
     out = df.copy()
@@ -286,85 +423,78 @@ def _format_csv_numeric_columns(df, numeric_cols):
 
 
 # =============================================================================
-# COHERENCE EVALUATION (opzione 2)
+# COHERENCE EVALUATION (OPZIONE 2)
 # =============================================================================
-import os
-import sys
-import pandas as pd
-import numpy as np
-import glob
-from pathlib import Path
-
-# Configurazione percorsi
-BASE_DIR = Path(r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool")
-if str(BASE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASE_DIR))
-import modules.CONSTANTS as cst
-RESULTS_DIR = BASE_DIR / "RESULTS"
-
-# Registrazioni da ignorare (es. ["Sub20__030030_26mag12"])
-IGNORE_RECORDINGS = []
-
-# Mapping dei compiti
-TASK_MAPPING = {
-    'arithmetic': {
-        'inf_suffix': 'Arithmetic',
-        'c_load_prefix': '1_arithmetic_cognitive_load',
-        'att_prefix': '2_arithmetic_attention',
-        'str_prefix': '3_arithmetic_stress'
-    },
-    'sart': {
-        'inf_suffix': 'SART',
-        'c_load_prefix': '1_sart_cognitive_load',
-        'att_prefix': '2_sart_attention',
-        'str_prefix': '3_sart_stress'
-    },
-    'stroop': {
-        'inf_suffix': 'Stroop',
-        'c_load_prefix': '1_stroop_cognitive_load',
-        'att_prefix': '2_stroop_attention',
-        'str_prefix': '3_stroop_stress'
-    }
-}
 
 def _align_metrics(df_metrics, df_inference):
+    """
+    Allinea temporalmente le predizioni di rete neurale (inferenza) con le epoche delle metriche EEG.
+
+    Cerca per ciascuna epoca EEG la predizione con timestamp relativo sovrapposto all'intervallo temporale
+    dell'epoca, oppure seleziona il punto di inferenza temporalmente più vicino.
+
+    Parameters:
+        df_metrics (pd.DataFrame): DataFrame delle metriche EEG con colonna 'start_timestamp_rel'.
+        df_inference (pd.DataFrame): DataFrame di inferenza con colonna 'timestamp_rel'.
+
+    Returns:
+        pd.DataFrame: Copia di df_metrics con colonna 'PREDICTION' e colonna target allineate.
+    """
     if df_metrics.empty or df_inference.empty:
         return pd.DataFrame()
-        
+
     df_inf_sorted = df_inference.sort_values('timestamp_rel')
-    
+
     if 'start' in df_inf_sorted.columns and 'end' in df_inf_sorted.columns:
         durations = df_inf_sorted['end'] - df_inf_sorted['start']
     else:
         durations = 4.0
-        
+
     target_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_inference.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else 'PREDICTION')
-    
+
     aligned_values = []
     for _, row in df_metrics.iterrows():
         t = row['start_timestamp_rel']
         match = df_inf_sorted[(df_inf_sorted['timestamp_rel'] <= t + 0.01) & 
                               (t < df_inf_sorted['timestamp_rel'] + durations - 0.01)]
-        
+
         if not match.empty:
             aligned_values.append(match.iloc[0][target_col])
         else:
             closest_idx = (df_inf_sorted['timestamp_rel'] - t).abs().idxmin()
             aligned_values.append(df_inf_sorted.loc[closest_idx, target_col])
-            
+
     df_aligned = df_metrics.copy()
     df_aligned['PREDICTION'] = aligned_values
     df_aligned[target_col] = aligned_values
     return df_aligned
 
+
 def _clean_numeric_series(x):
-    """Converte una serie in array float e rimuove NaN/inf."""
+    """
+    Converte una sequenza in un array NumPy unidimensionale di float e rimuove NaN/Inf.
+
+    Parameters:
+        x (pd.Series | np.ndarray | list): Serie di input.
+
+    Returns:
+        np.ndarray: Array NumPy 1D contenente solo valori finiti.
+    """
     arr = np.asarray(x, dtype=float)
     return arr[np.isfinite(arr)]
 
 
 def _clean_numeric_pair(x, y):
-    """Allinea due serie mantenendo solo le posizioni valide in entrambe."""
+    """
+    Allinea a coppie due serie numeriche mantenendo solo le posizioni valide e finite in entrambe.
+
+    Parameters:
+        x (pd.Series | np.ndarray | list): Prima serie.
+        y (pd.Series | np.ndarray | list): Seconda serie.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: Coppia di array 1D allineati senza NaN o Inf.
+    """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     mask = np.isfinite(x) & np.isfinite(y)
@@ -372,9 +502,19 @@ def _clean_numeric_pair(x, y):
 
 
 def _safe_adf(series, alpha=0.05):
-    """ADF robusto: ritorna stat, p-value e flag stazionarietà."""
-    from statsmodels.tsa.stattools import adfuller
+    """
+    Esegue il test Augmented Dickey-Fuller (ADF) per testare la stazionarietà della serie.
 
+    Ipotesi nulla (H0): La serie possiede una radice unitaria (non stazionaria).
+    Ipotesi alternativa (H1): La serie è stazionaria (p < alpha).
+
+    Parameters:
+        series (pd.Series | np.ndarray): Serie temporale da analizzare.
+        alpha (float): Livello di significatività (default: 0.05).
+
+    Returns:
+        tuple[float, float, bool]: Statistica ADF, p-value, e flag booleano di stazionarietà.
+    """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
         return np.nan, np.nan, False
@@ -386,9 +526,20 @@ def _safe_adf(series, alpha=0.05):
 
 
 def _safe_ljungbox(series, lag=None, alpha=0.05):
-    """Ljung-Box robusto su un singolo lag."""
-    from statsmodels.stats.diagnostic import acorr_ljungbox
+    """
+    Esegue il test di Ljung-Box per valutare la presenza di autocorrelazione seriale.
 
+    Ipotesi nulla (H0): I residui sono indipendenti (assenza di autocorrelazione).
+    Ipotesi alternativa (H1): È presente autocorrelazione seriale significativa (p < alpha).
+
+    Parameters:
+        series (pd.Series | np.ndarray): Serie temporale.
+        lag (int | None): Numero di lag da considerare; se None, impostato a min(10, N//5).
+        alpha (float): Livello di significatività (default: 0.05).
+
+    Returns:
+        tuple[float, float, int, bool]: Statistica LB, p-value, lag utilizzato, flag di autocorrelazione.
+    """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
         return np.nan, np.nan, np.nan, False
@@ -405,6 +556,15 @@ def _safe_ljungbox(series, lag=None, alpha=0.05):
 
 
 def _lag1_autocorr(series):
+    """
+    Calcola il coefficiente di autocorrelazione a lag 1 di una serie temporale.
+
+    Parameters:
+        series (pd.Series | np.ndarray): Serie temporale.
+
+    Returns:
+        float: Coefficiente di autocorrelazione r1 o NaN se dati insufficienti.
+    """
     s = _clean_numeric_series(series)
     if len(s) < 3 or np.nanstd(s) == 0:
         return np.nan
@@ -412,9 +572,18 @@ def _lag1_autocorr(series):
 
 
 def _first_zero_acf_lag(series, max_lag=50):
-    """Lag indicativo a cui l'ACF diventa <= 0. Serve solo come diagnostica pratica."""
-    from statsmodels.tsa.stattools import acf
+    """
+    Identifica il lag a cui la funzione di autocorrelazione (ACF) scende a zero o diventa negativa.
 
+    Fornisce una stima pratica della memoria temporale e della finestra di correlazione seriale.
+
+    Parameters:
+        series (pd.Series | np.ndarray): Serie temporale.
+        max_lag (int): Massimo numero di lag da valutare (default: 50).
+
+    Returns:
+        int | float: Primo lag con ACF <= 0, oppure NaN se non raggiunto.
+    """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
         return np.nan
@@ -432,9 +601,19 @@ def _first_zero_acf_lag(series, max_lag=50):
 
 
 def _diagnose_single_series(series, alpha=0.05):
-    """Diagnostica usata dall'opzione 3."""
-    from scipy.signal import detrend
+    """
+    Esegue una diagnosi approfondita di stazionarietà (ADF) e autocorrelazione (Ljung-Box) su una serie singola.
 
+    Valuta la serie allo stato grezzo (raw), dopo detrend lineare e dopo differenziazione prima,
+    determinando la trasformazione consigliata per renderla stazionaria.
+
+    Parameters:
+        series (pd.Series | np.ndarray): Serie temporale.
+        alpha (float): Livello di significatività per i test (default: 0.05).
+
+    Returns:
+        dict: Dizionario completo con statistiche ADF, Ljung-Box, lag1 autocorr e trasformazione suggerita.
+    """
     s = _clean_numeric_series(series)
     adf_stat_raw, adf_p_raw, stationary_raw = _safe_adf(s, alpha=alpha)
     lb_stat_raw, lb_p_raw, lb_lag, autocorr_raw = _safe_ljungbox(s, alpha=alpha)
@@ -490,13 +669,23 @@ def _diagnose_single_series(series, alpha=0.05):
 
 def _prepare_stationary_pair(x, y, alpha=0.05):
     """
-    Pipeline per l'opzione 2.
-    Se entrambe sono stazionarie: usa raw.
-    Altrimenti prova detrend lineare su entrambe.
-    Se non basta: usa differenze prime su entrambe.
-    """
-    from scipy.signal import detrend
+    Prepara una coppia di serie temporali per il calcolo della correlazione rendendole entrambe stazionarie.
 
+    Pipeline gerarchica decisionale:
+      1. Se entrambe le serie sono già stazionarie (ADF p < alpha): usa le serie originali ('raw').
+      2. Altrimenti prova ad applicare il detrend lineare a entrambe ('linear_detrend').
+      3. Se non basta a raggiungere la stazionarietà congiunta: calcola le differenze prime discrete ('first_difference').
+
+    Parameters:
+        x (np.ndarray): Prima serie temporale.
+        y (np.ndarray): Seconda serie temporale.
+        alpha (float): Soglia di significatività del test ADF (default: 0.05).
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, str, dict]:
+            Serie x trasformata, serie y trasformata, nome del metodo applicato ('raw', 'linear_detrend', 'first_difference'),
+            e dizionario diagnostico dei valori ADF.
+    """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 3:
         return x, y, "insufficient_data", {
@@ -536,70 +725,92 @@ def _prepare_stationary_pair(x, y, alpha=0.05):
     }
 
 
-def _spearman_circular_shift_pvalue(x, y, min_shift=1):
-    """P-value empirico Spearman con circular shift della seconda serie."""
-    from scipy.stats import spearmanr
+def _spearman_block_bootstrap_ci(x, y, block_length=None, n_bootstrap=2000, alpha=0.05):
+    """
+    Calcola l'intervallo di confidenza bootstrap al (1-alpha)% per il coefficiente di Spearman (rho)
+    utilizzando il Moving Block Bootstrap (Künsch, 1989).
 
+    Ricampiona blocchi temporali contigui sovrapposti di lunghezza `block_length`
+    simultaneamente su x e y per preservare sia la struttura di dipendenza seriale interna
+    sia la relazione temporale tra le due serie.
+
+    Parameters:
+        x (pd.Series | np.ndarray | list): Prima serie temporale (dati grezzi).
+        y (pd.Series | np.ndarray | list): Seconda serie temporale (dati grezzi).
+        block_length (int | None): Lunghezza del blocco. Se None, stimata come round(n**(1/3)), min 2.
+        n_bootstrap (int): Numero di repliche bootstrap (default: 2000).
+        alpha (float): Livello di significatività (default: 0.05 per CI 95%).
+
+    Returns:
+        tuple[float, float, int, int]: (ci_lower, ci_upper, n_bootstrap_effettivo, block_length_usato).
+    """
     x, y = _clean_numeric_pair(x, y)
     n = len(x)
     if n < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, 0
+        return np.nan, np.nan, 0, 0
+
+    if block_length is None:
+        block_length = max(2, int(np.round(n ** (1.0 / 3.0))))
+    else:
+        block_length = max(2, int(block_length))
+    block_length = min(block_length, n)
 
     rho_obs, _ = spearmanr(x, y)
     if not np.isfinite(rho_obs):
-        return rho_obs, np.nan, 0
+        return np.nan, np.nan, 0, block_length
 
-    shifts = np.arange(min_shift, n - min_shift + 1)
-    if len(shifts) == 0:
-        return rho_obs, np.nan, 0
+    m = n - block_length + 1
+    if m <= 0:
+        return np.nan, np.nan, 0, block_length
 
-    null_rhos = []
-    for shift in shifts:
-        rho_surr, _ = spearmanr(x, np.roll(y, int(shift)))
-        if np.isfinite(rho_surr):
-            null_rhos.append(rho_surr)
+    k_blocks = int(np.ceil(n / block_length))
+    starts = np.random.randint(0, m, size=(n_bootstrap, k_blocks))
+    offsets = np.arange(block_length)
+    boot_indices = (starts[:, :, None] + offsets[None, None, :]).reshape(n_bootstrap, -1)
+    boot_indices = boot_indices[:, :n]
 
-    null_rhos = np.asarray(null_rhos, dtype=float)
-    if len(null_rhos) == 0:
-        return rho_obs, np.nan, 0
+    x_boot = x[boot_indices]
+    y_boot = y[boot_indices]
 
-    # +1 correction: evita p=0 con numero finito di surrogate.
-    pvalue = (np.sum(np.abs(null_rhos) >= abs(rho_obs)) + 1) / (len(null_rhos) + 1)
-    return float(rho_obs), float(pvalue), int(len(null_rhos))
+    rx = rankdata(x_boot, axis=1).astype(float)
+    ry = rankdata(y_boot, axis=1).astype(float)
 
+    rx_c = rx - np.mean(rx, axis=1, keepdims=True)
+    ry_c = ry - np.mean(ry, axis=1, keepdims=True)
 
-def _spearman_neff_pvalue(x, y):
-    """P-value secondario con N_eff lag-1 sui ranghi."""
-    from scipy.stats import spearmanr, rankdata, t
+    norm_x = np.sqrt(np.sum(rx_c ** 2, axis=1))
+    norm_y = np.sqrt(np.sum(ry_c ** 2, axis=1))
+    denom = norm_x * norm_y
 
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 4 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, np.nan
+    valid_mask = denom > 0
+    if not np.any(valid_mask):
+        return np.nan, np.nan, 0, block_length
 
-    rho, _ = spearmanr(x, y)
-    if not np.isfinite(rho) or abs(rho) >= 1:
-        return rho, np.nan, np.nan
+    boot_rhos = np.full(n_bootstrap, np.nan)
+    boot_rhos[valid_mask] = np.sum(rx_c[valid_mask] * ry_c[valid_mask], axis=1) / denom[valid_mask]
 
-    rx = rankdata(x)
-    ry = rankdata(y)
-    r1x = _lag1_autocorr(rx)
-    r1y = _lag1_autocorr(ry)
-    if not np.isfinite(r1x) or not np.isfinite(r1y):
-        return rho, np.nan, np.nan
+    valid_rhos = boot_rhos[np.isfinite(boot_rhos)]
+    n_eff_boot = len(valid_rhos)
+    if n_eff_boot == 0:
+        return np.nan, np.nan, 0, block_length
 
-    denom = 1 + r1x * r1y
-    if denom <= 0:
-        return rho, np.nan, np.nan
-
-    neff = n * (1 - r1x * r1y) / denom
-    neff = float(min(n, max(3, neff)))
-    t_stat = rho * np.sqrt((neff - 2) / max(1e-12, 1 - rho**2))
-    pvalue = 2 * t.sf(abs(t_stat), df=neff - 2)
-    return float(rho), float(pvalue), neff
+    lower_p = (alpha / 2.0) * 100.0
+    upper_p = (1.0 - alpha / 2.0) * 100.0
+    ci_lower = float(np.percentile(valid_rhos, lower_p))
+    ci_upper = float(np.percentile(valid_rhos, upper_p))
+    return float(ci_lower), float(ci_upper), int(n_eff_boot), int(block_length)
 
 
 def _zscore_series(x):
+    """
+    Standardizza una serie numerica sottraendo la media e dividendo per la deviazione standard (z-score).
+
+    Parameters:
+        x (np.ndarray): Serie di input.
+
+    Returns:
+        np.ndarray: Serie z-score normalizzata.
+    """
     x = np.asarray(x, dtype=float)
     mu = np.nanmean(x)
     sd = np.nanstd(x)
@@ -609,6 +820,15 @@ def _zscore_series(x):
 
 
 def _minmax01(x):
+    """
+    Scala una serie numerica nell'intervallo [0, 1] tramite trasformazione Min-Max.
+
+    Parameters:
+        x (np.ndarray): Serie di input.
+
+    Returns:
+        np.ndarray: Serie scalata in [0, 1].
+    """
     x = np.asarray(x, dtype=float)
     mn = np.nanmin(x)
     mx = np.nanmax(x)
@@ -617,88 +837,79 @@ def _minmax01(x):
     return (x - mn) / (mx - mn)
 
 
-def _mae_minmax(x, y):
-    """Mean Absolute Error (MAE) sulle derivate prime discrete in scala 0-1."""
+def _euclidean_distance_minmax(x, y):
+    """
+    Calcola la distanza euclidea normalizzata (RMSE) tra due serie temporali scalate indipendentemente in [0, 1].
+
+    Parameters:
+        x (np.ndarray): Prima serie.
+        y (np.ndarray): Seconda serie.
+
+    Returns:
+        float: Valore della distanza euclidea normalizzata in scala [0, 1].
+    """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
         return np.nan
     xn = _minmax01(x)
     yn = _minmax01(y)
-    return float(np.nanmean(np.abs(xn - yn)))
+    return float(np.sqrt(np.nanmean((xn - yn) ** 2)))
+
+
+def _cosine_similarity_minmax(x, y):
+    """
+    Calcola la cosine similarity tra due serie temporali scalate indipendentemente in [0, 1].
+
+    Parameters:
+        x (np.ndarray): Prima serie.
+        y (np.ndarray): Seconda serie.
+
+    Returns:
+        float: Valore di cosine similarity compreso tra 0 e 1 (o [-1, 1]).
+    """
+    x, y = _clean_numeric_pair(x, y)
+    if len(x) < 2:
+        return np.nan
+    xn = _minmax01(x)
+    yn = _minmax01(y)
+    norm_x = np.linalg.norm(xn)
+    norm_y = np.linalg.norm(yn)
+    if norm_x == 0 or norm_y == 0:
+        return np.nan
+    return float(np.dot(xn, yn) / (norm_x * norm_y))
 
 
 def _first_difference_pair(x, y):
-    """Allinea due serie e ritorna le derivate prime discrete."""
+    """
+    Allinea due serie e ne calcola le rispettive derivate prime discrete tramite differenze finite consecutive.
+
+    Parameters:
+        x (np.ndarray): Prima serie temporale.
+        y (np.ndarray): Seconda serie temporale.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: Coppia di array contenenti le differenze prime discrete (dx, dy).
+    """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
         return np.array([], dtype=float), np.array([], dtype=float)
     return np.diff(x), np.diff(y)
 
 
-def _dtw_similarity(x, y):
-    """
-    Similarità di forma basata su DTW.
-    Usa z-score per confrontare la forma più che il livello assoluto.
-    Ritorna distanza media e similarità in [0, 1]-circa: 1/(1+distanza_media).
-    """
-    x, y = _clean_numeric_pair(x, y)
-    if len(x) < 2:
-        return np.nan, np.nan
-    xz = _zscore_series(x)
-    yz = _zscore_series(y)
-    try:
-        dist, _ = fastdtw(xz, yz, dist=lambda a, b: abs(a - b))
-        dist_per_sample = float(dist) / max(1, len(xz))
-        sim = 1.0 / (1.0 + dist_per_sample)
-        return dist_per_sample, float(sim)
-    except Exception:
-        return np.nan, np.nan
-
-
-def _lagged_spearman_summary(x, y, max_lag=5, prefer_positive=True):
-    """
-    Cerca il lag con associazione monotona più alta entro +/- max_lag finestre.
-    Convenzione: lag > 0 significa x[t] confrontato con y[t+lag].
-    Se prefer_positive=True privilegia andamento nello stesso verso; altrimenti usa abs(rho).
-    """
-    from scipy.stats import spearmanr
-
-    x, y = _clean_numeric_pair(x, y)
-    n = len(x)
-    if n < 6 or np.nanstd(x) == 0 or np.nanstd(y) == 0:
-        return np.nan, np.nan, np.nan
-
-    best_lag = 0
-    best_rho = np.nan
-    best_score = -np.inf
-
-    for lag in range(-int(max_lag), int(max_lag) + 1):
-        if lag < 0:
-            xs = x[-lag:]
-            ys = y[:n + lag]
-        elif lag > 0:
-            xs = x[:n - lag]
-            ys = y[lag:]
-        else:
-            xs = x
-            ys = y
-
-        if len(xs) < 4 or np.nanstd(xs) == 0 or np.nanstd(ys) == 0:
-            continue
-        rho, _ = spearmanr(xs, ys)
-        if not np.isfinite(rho):
-            continue
-        score = rho if prefer_positive else abs(rho)
-        if score > best_score:
-            best_score = score
-            best_rho = float(rho)
-            best_lag = int(lag)
-
-    return float(best_rho), int(best_lag), float(best_score)
-
-
 def _assign_final_rank(df, group_cols, sort_cols, ascending, output_col):
-    """Assegna rank finali stabili dopo sort con tie-break espliciti."""
+    """
+    Assegna un ranking intero progressivo deterministico e stabile gestendo esplicitamente i criteri di tie-break.
+
+    Parameters:
+        df (pd.DataFrame): DataFrame da ordinare e rankare.
+        group_cols (list[str]): Colonne su cui raggruppare (es. ['Subject', 'Target']).
+        sort_cols (list[str]): Colonne gerarchiche di ordinamento per il tie-break.
+        ascending (list[bool]): Direzioni di ordinamento corrispondenti a sort_cols.
+        output_col (str): Nome della colonna di output in cui salvare il rank finale.
+
+    Returns:
+        pd.DataFrame: DataFrame con la nuova colonna di rank aggiunta.
+    """
     if df is None or df.empty:
         return df
 
@@ -724,47 +935,73 @@ def _assign_final_rank(df, group_cols, sort_cols, ascending, output_col):
     return df
 
 
+def _parse_evaluation_mode(raw_mode=None):
+    """
+    Interpreta il parametro EVALUATION_MODE.
+    Supporta:
+      - Singola metrica: "spearman", "euclidean", "cosine"
+      - Due metriche: ("spearman", "cosine"), ["spearman", "euclidean"], "spearman, cosine", ecc.
+      - Tre metriche: "all", ("spearman", "euclidean", "cosine"), ecc.
+
+    Returns:
+        tuple[list[str], str]: (lista ordinata delle metriche selezionate, stringa identificativa univoca)
+    """
+    if raw_mode is None:
+        raw_mode = getattr(cst, 'EVALUATION_MODE', 'spearman')
+
+    if isinstance(raw_mode, (list, tuple, set)):
+        raw_items = [str(x).lower().strip() for x in raw_mode]
+    elif isinstance(raw_mode, str):
+        s = raw_mode.lower().strip()
+        if s == 'all':
+            raw_items = ['spearman', 'euclidean', 'cosine']
+        else:
+            raw_items = [re.sub(r'[^a-z]', '', x) for x in re.split(r'[,+_\s/]+', s) if x.strip()]
+    else:
+        raw_items = [str(raw_mode).lower().strip()]
+
+    valid_canonical = ['spearman', 'euclidean', 'cosine']
+    selected = []
+    for item in raw_items:
+        for m in valid_canonical:
+            if m in item and m not in selected:
+                selected.append(m)
+
+    if not selected:
+        selected = ['spearman']
+
+    mode_str = '_'.join(selected) if len(selected) > 1 else selected[0]
+    return selected, mode_str
+
 
 def _add_ranking_columns(df_res):
     """
-    Ranking locale per ogni Subject x Target.
+    Calcola e aggiunge le colonne di ranking locale per ogni coppia (Subject x Target).
 
-    Criterio finale coerente con l'ultima scelta metodologica:
-    - Spearman sulle serie originali è il criterio primario;
-    - se le serie originali sono autocorrelate, il p-value raccomandato usa circular shift;
-    - MAE/RMSE sulle derivate prime sono riportati solo come controllo secondario.
+    Criteri di ordinamento e tie-break:
+      - 1 metrica (es. "spearman"): Spearman rho (decrescente) > Distanza Euclidea (crescente) > Cosine Similarity (decrescente)
+      - 2 metriche (es. "spearman", "cosine"): Media combinata dei 2 ranghi con tie-break sulla rimanente (es. Distanza Euclidea)
+      - 3 metriche ("all"): Media combinata dei 3 ranghi con tie-break Spearman rho > Distanza Euclidea > Cosine Similarity
 
-    La migliore metrica locale è evidenziata con Best_Selected.
+    Assegna Final_Rank e Best_Selected in base alla modalità impostata in cst.EVALUATION_MODE.
+
+    Parameters:
+        df_res (pd.DataFrame): DataFrame contenente i risultati di coerenza del soggetto.
+
+    Returns:
+        pd.DataFrame: DataFrame arricchito con rank locali e indicatori di significatività.
     """
     if df_res is None or df_res.empty:
         return df_res
 
     df = df_res.copy()
-    numeric_cols = [
-        'Spearman_rho', 'Spearman_pvalue_RECOMMENDED',
-        'Spearman_pvalue_circular_shift_RECOMMENDED',
-        'Spearman_pvalue_RECOMMENDED_FDR_BH',
-        'MAE_first_diff_minmax', 'RMSE_first_diff_minmax'
-    ]
-    for col in numeric_cols:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors='coerce')
-
-def _add_ranking_columns(df_res):
-    """
-    Ranking locale per ogni Subject x Target basato su Spearman (primario) e MAE.
-    """
-    if df_res is None or df_res.empty:
-        return df_res
-
-    df = df_res.copy()
-    numeric_cols = ['Spearman_rho', 'Spearman_pvalue_RECOMMENDED', 'MAE_first_diff_minmax']
+    numeric_cols = ['Spearman_rho', 'Spearman_CI_lower', 'Spearman_CI_upper', 'Euclidean_distance', 'Cosine_similarity']
     for col in numeric_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
 
     if 'Spearman_rho' in df.columns:
-        df['Spearman_primary_score'] = df['Spearman_rho'].clip(lower=0)
+        df['Spearman_primary_score'] = df['Spearman_rho']
     else:
         df['Spearman_primary_score'] = np.nan
 
@@ -774,57 +1011,155 @@ def _add_ranking_columns(df_res):
         df['Rank_Spearman'] = df.groupby(group_cols)['Spearman_primary_score'].rank(
             ascending=False, method='min', na_option='bottom'
         )
-        if 'MAE_first_diff_minmax' in df.columns:
-            df['Rank_MAE_secondary'] = df.groupby(group_cols)['MAE_first_diff_minmax'].rank(
+        if 'Euclidean_distance' in df.columns:
+            df['Rank_Euclidean'] = df.groupby(group_cols)['Euclidean_distance'].rank(
                 ascending=True, method='min', na_option='bottom'
+            )
+        if 'Cosine_similarity' in df.columns:
+            df['Rank_Cosine'] = df.groupby(group_cols)['Cosine_similarity'].rank(
+                ascending=False, method='min', na_option='bottom'
             )
     else:
         df['Rank_Spearman'] = df['Spearman_primary_score'].rank(ascending=False, method='min', na_option='bottom')
-        if 'MAE_first_diff_minmax' in df.columns:
-            df['Rank_MAE_secondary'] = df['MAE_first_diff_minmax'].rank(
-                ascending=True, method='min', na_option='bottom'
-            )
+        if 'Euclidean_distance' in df.columns:
+            df['Rank_Euclidean'] = df['Euclidean_distance'].rank(ascending=True, method='min', na_option='bottom')
+        if 'Cosine_similarity' in df.columns:
+            df['Rank_Cosine'] = df['Cosine_similarity'].rank(ascending=False, method='min', na_option='bottom')
+
+    # 1. Metriche singole
+    df = _assign_final_rank(
+        df,
+        group_cols,
+        ['Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
+        [True, False, True, False],
+        'Final_Rank_Spearman',
+    )
+
+    if 'Euclidean_distance' in df.columns:
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Euclidean', 'Euclidean_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, False, False],
+            'Final_Rank_Euclidean',
+        )
+
+    if 'Cosine_similarity' in df.columns:
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance'],
+            [True, False, False, True],
+            'Final_Rank_Cosine',
+        )
+
+    # 2. Coppie di metriche con tie-break sulla metrica rimanente
+    if 'Rank_Spearman' in df.columns and 'Rank_Cosine' in df.columns:
+        df['Rank_Spearman_Cosine_Mean'] = df[['Rank_Spearman', 'Rank_Cosine']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Spearman_Cosine_Mean', 'Rank_Euclidean', 'Euclidean_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, True, False, False],
+            'Final_Rank_Spearman_Cosine',
+        )
+
+    if 'Rank_Spearman' in df.columns and 'Rank_Euclidean' in df.columns:
+        df['Rank_Spearman_Euclidean_Mean'] = df[['Rank_Spearman', 'Rank_Euclidean']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Spearman_Euclidean_Mean', 'Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance'],
+            [True, True, False, False, True],
+            'Final_Rank_Spearman_Euclidean',
+        )
+
+    if 'Rank_Euclidean' in df.columns and 'Rank_Cosine' in df.columns:
+        df['Rank_Euclidean_Cosine_Mean'] = df[['Rank_Euclidean', 'Rank_Cosine']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Euclidean_Cosine_Mean', 'Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
+            [True, True, False, True, False],
+            'Final_Rank_Euclidean_Cosine',
+        )
+
+    # 3. Tutte le metriche ("all")
+    rank_cols_for_all = [c for c in ['Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine'] if c in df.columns]
+    if rank_cols_for_all:
+        df['Rank_All_Mean'] = df[rank_cols_for_all].mean(axis=1)
+    else:
+        df['Rank_All_Mean'] = np.nan
 
     df = _assign_final_rank(
         df,
         group_cols,
-        ['Rank_Spearman', 'Spearman_primary_score', 'MAE_first_diff_minmax'],
-        [True, False, True],
-        'Final_Rank_Spearman',
+        ['Rank_All_Mean', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
+        [True, False, True, False],
+        'Final_Rank_All',
     )
-    if 'MAE_first_diff_minmax' in df.columns:
-        df = _assign_final_rank(
-            df,
-            group_cols,
-            ['Rank_MAE_secondary', 'MAE_first_diff_minmax', 'Spearman_primary_score'],
-            [True, True, False],
-            'Final_Rank_MAE',
-        )
 
-    df['Best_Selected'] = df['Final_Rank_Spearman'] == 1
-    if 'Final_Rank_MAE' in df.columns:
-        df['Best_MAE_Selected'] = df['Final_Rank_MAE'] == 1
+    # Risoluzione del Final_Rank attivo secondo EVALUATION_MODE
+    selected_metrics, eval_mode_str = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
+    sel_set = set(selected_metrics)
 
-    if 'Spearman_pvalue_RECOMMENDED_FDR_BH' in df.columns:
-        df['Spearman_significant_FDR_0_05'] = pd.to_numeric(
-            df['Spearman_pvalue_RECOMMENDED_FDR_BH'], errors='coerce'
-        ) < 0.05
-    elif 'Spearman_pvalue_RECOMMENDED' in df.columns:
-        df['Spearman_significant_uncorrected_0_05'] = pd.to_numeric(
-            df['Spearman_pvalue_RECOMMENDED'], errors='coerce'
-        ) < 0.05
+    if len(selected_metrics) == 1:
+        metric = selected_metrics[0]
+        if metric == 'euclidean' and 'Final_Rank_Euclidean' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Euclidean']
+        elif metric == 'cosine' and 'Final_Rank_Cosine' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Cosine']
+        else:
+            df['Final_Rank'] = df['Final_Rank_Spearman']
+    elif len(selected_metrics) == 2:
+        if sel_set == {'spearman', 'cosine'} and 'Final_Rank_Spearman_Cosine' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Spearman_Cosine']
+        elif sel_set == {'spearman', 'euclidean'} and 'Final_Rank_Spearman_Euclidean' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Spearman_Euclidean']
+        elif sel_set == {'euclidean', 'cosine'} and 'Final_Rank_Euclidean_Cosine' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Euclidean_Cosine']
+        else:
+            df['Final_Rank'] = df['Final_Rank_Spearman']
+    else:
+        if 'Final_Rank_All' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_All']
+        else:
+            df['Final_Rank'] = df['Final_Rank_Spearman']
 
-    df['Selection_Method'] = 'spearman_original_primary_mae_secondary_control'
+    df['Best_Selected'] = df['Final_Rank'] == 1
+    df['Best_Spearman_Selected'] = df['Final_Rank_Spearman'] == 1
+    if 'Final_Rank_Euclidean' in df.columns:
+        df['Best_Euclidean_Selected'] = df['Final_Rank_Euclidean'] == 1
+    if 'Final_Rank_Cosine' in df.columns:
+        df['Best_Cosine_Selected'] = df['Final_Rank_Cosine'] == 1
+    if 'Final_Rank_All' in df.columns:
+        df['Best_All_Selected'] = df['Final_Rank_All'] == 1
+
+    if 'Spearman_Significant_CI' in df.columns:
+        df['Spearman_significant_CI'] = df['Spearman_Significant_CI'].astype(bool)
+    elif 'Spearman_CI_lower' in df.columns and 'Spearman_CI_upper' in df.columns:
+        low = pd.to_numeric(df['Spearman_CI_lower'], errors='coerce')
+        up = pd.to_numeric(df['Spearman_CI_upper'], errors='coerce')
+        df['Spearman_significant_CI'] = low.notna() & up.notna() & ~((low <= 0) & (up >= 0))
+    else:
+        df['Spearman_significant_CI'] = False
+
+    df['Selection_Method'] = f'evaluation_mode_{eval_mode_str}'
     return df
 
 
 def _build_selection_ready_dataframe(df_res):
     """
-    CSV compatto per la selezione delle metriche.
+    Genera il DataFrame compatto contenente solo le colonne essenziali per la selezione e la meta-analisi.
 
     Una riga = Subject x Target x EEG_Metric.
-    La selezione locale usa Spearman sulla serie originale come criterio primario.
-    MAE/RMSE sulle derivate prime vengono mantenuti solo come controlli secondari.
+    Rinomina le colonne con nomenclature standard per la pubblicazione e l'aggregazione.
+
+    Parameters:
+        df_res (pd.DataFrame): DataFrame completo con i risultati per tutti i soggetti.
+
+    Returns:
+        pd.DataFrame: DataFrame compatto ordinato per Subject, Target e Final_Rank.
     """
     if df_res is None or df_res.empty:
         return df_res
@@ -834,8 +1169,6 @@ def _build_selection_ready_dataframe(df_res):
     rename_map = {
         'band/ratio': 'EEG_Metric',
         'pm/tsc': 'Target',
-        'Spearman_pvalue_RECOMMENDED': 'Spearman_p_recommended',
-        'Spearman_pvalue_RECOMMENDED_FDR_BH': 'Spearman_p_FDR',
     }
     df = df.rename(columns=rename_map)
 
@@ -846,30 +1179,37 @@ def _build_selection_ready_dataframe(df_res):
         'Target',
         'EEG_Metric',
         'Best_Selected',
-        'Is_Negative_Correlation',
-        'Best_MAE_Selected',
+        'Final_Rank',
         'Final_Rank_Spearman',
-        'Final_Rank_MAE',
-        'Rank_Spearman',
+        'Final_Rank_Euclidean',
+        'Final_Rank_Cosine',
+        'Final_Rank_Spearman_Cosine',
+        'Final_Rank_Spearman_Euclidean',
+        'Final_Rank_Euclidean_Cosine',
+        'Final_Rank_All',
         'Spearman_rho',
-        'Spearman_primary_score',
-        'Spearman_p_FDR',
-        'Spearman_p_recommended',
-        'Spearman_pvalue_method',
-        'Series_Autocorrelation_x',
-        'Series_Autocorrelation_y',
-        'MAE_raw_minmax',
-        'MAE_first_diff_minmax',
-        'Rank_MAE_secondary',
-        'Transform_Method',
-        'Spearman_Input',
+        'Spearman_CI_lower',
+        'Spearman_CI_upper',
+        'Spearman_significant_CI',
+        'Euclidean_distance',
+        'Cosine_similarity',
+        'Rank_All_Mean',
+        'Rank_Spearman_Cosine_Mean',
+        'Rank_Spearman_Euclidean_Mean',
+        'Rank_Euclidean_Cosine_Mean',
+        'Block_Bootstrap_N',
+        'Block_Bootstrap_Length',
+        'Best_Spearman_Selected',
+        'Best_Euclidean_Selected',
+        'Best_Cosine_Selected',
+        'Best_All_Selected',
+        'Is_Negative_Correlation',
         'N_used',
-        'Selection_Method',
     ]
     compact_cols = [c for c in compact_cols if c in df.columns]
     df = df[compact_cols].copy()
 
-    sort_cols = [c for c in ['Subject', 'Target', 'Final_Rank_Spearman'] if c in df.columns]
+    sort_cols = [c for c in ['Subject', 'Target', 'Final_Rank'] if c in df.columns]
     if sort_cols:
         df = df.sort_values(sort_cols)
 
@@ -879,21 +1219,139 @@ def _build_selection_ready_dataframe(df_res):
 LOCAL_SELECTION_METHODS = [
     {
         'key': 'spearman',
-        'label': 'Spearman_original_series',
+        'label': 'Spearman',
         'rank_col': 'Final_Rank_Spearman',
-        'best_col': 'Best_Selected',
+        'best_col': 'Best_Spearman_Selected',
     },
     {
-        'key': 'mae',
-        'label': 'MAE_first_diff_minmax',
-        'rank_col': 'Final_Rank_MAE',
-        'best_col': 'Best_MAE_Selected',
+        'key': 'euclidean',
+        'label': 'Euclidean_distance',
+        'rank_col': 'Final_Rank_Euclidean',
+        'best_col': 'Best_Euclidean_Selected',
+    },
+    {
+        'key': 'cosine',
+        'label': 'Cosine_similarity',
+        'rank_col': 'Final_Rank_Cosine',
+        'best_col': 'Best_Cosine_Selected',
+    },
+    {
+        'key': 'spearman_cosine',
+        'label': 'Spearman_Cosine',
+        'rank_col': 'Final_Rank_Spearman_Cosine',
+        'best_col': 'Best_Spearman_Cosine_Selected',
+    },
+    {
+        'key': 'spearman_euclidean',
+        'label': 'Spearman_Euclidean',
+        'rank_col': 'Final_Rank_Spearman_Euclidean',
+        'best_col': 'Best_Spearman_Euclidean_Selected',
+    },
+    {
+        'key': 'euclidean_cosine',
+        'label': 'Euclidean_Cosine',
+        'rank_col': 'Final_Rank_Euclidean_Cosine',
+        'best_col': 'Best_Euclidean_Cosine_Selected',
+    },
+    {
+        'key': 'all',
+        'label': 'Combined_All',
+        'rank_col': 'Final_Rank_All',
+        'best_col': 'Best_All_Selected',
     },
 ]
 
 
+def _build_legenda_dataframe():
+    """
+    Restituisce un DataFrame con la legenda descrittiva di tutte le colonne usate nelle tabelle di selezione.
+    """
+    legenda = [
+        ("Subject", "Identificativo della registrazione/soggetto."),
+        ("Target", "Metrica target di riferimento (Stress, Cognitive Load, Attention, o output di rete/PM)."),
+        ("EEG_Metric", "Biomarcatore EEG analizzato (banda di frequenza o rapporto tra bande)."),
+        ("Best_Selected", "Indicatore booleano (True per la metrica con rank 1 secondo l'EVALUATION_MODE attivo)."),
+        ("Final_Rank", "Rango deterministico complessivo secondo l'EVALUATION_MODE attivo configurato."),
+        ("Final_Rank_Spearman", "Rango deterministico basato su Spearman rho con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Final_Rank_Euclidean", "Rango deterministico basato su Distanza Euclidea con tie-break: Distanza Euclidea > Spearman > Cosine Similarity."),
+        ("Final_Rank_Cosine", "Rango deterministico basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea."),
+        ("Final_Rank_Spearman_Cosine", "Rango deterministico basato sulla media Spearman + Cosine con tie-break su Distanza Euclidea."),
+        ("Final_Rank_Spearman_Euclidean", "Rango deterministico basato sulla media Spearman + Euclidean con tie-break su Cosine Similarity."),
+        ("Final_Rank_Euclidean_Cosine", "Rango deterministico basato sulla media Euclidean + Cosine con tie-break su Spearman."),
+        ("Final_Rank_All", "Rango deterministico basato sulla media dei tre ranghi con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Spearman_rho", "Coefficiente di correlazione per ranghi di Spearman tra EEG e Target su serie raw."),
+        ("Spearman_CI_lower", "Limite inferiore dell'intervallo di confidenza al 95% per Spearman rho (Moving Block Bootstrap)."),
+        ("Spearman_CI_upper", "Limite superiore dell'intervallo di confidenza al 95% per Spearman rho (Moving Block Bootstrap)."),
+        ("Spearman_significant_CI", "True se l'intervallo di confidenza al 95% non include lo zero (correlazione statisticamente significativa)."),
+        ("Euclidean_distance", "Distanza Euclidea normalizzata (RMSE) tra le serie temporali scalate in [0, 1]."),
+        ("Cosine_similarity", "Cosine similarity tra le serie temporali scalate in [0, 1]."),
+        ("Rank_All_Mean", "Media aritmetica dei ranghi Spearman, Distanza Euclidea e Cosine Similarity."),
+        ("Block_Bootstrap_N", "Numero di repliche bootstrap effettive calcolate (2000)."),
+        ("Block_Bootstrap_Length", "Lunghezza del blocco temporale contiguo usato nel Moving Block Bootstrap."),
+        ("Best_Spearman_Selected", "True per la metrica con rank 1 secondo il criterio Spearman."),
+        ("Best_Euclidean_Selected", "True per la metrica con rank 1 secondo il criterio Distanza Euclidea."),
+        ("Best_Cosine_Selected", "True per la metrica con rank 1 secondo il criterio Cosine Similarity."),
+        ("Best_All_Selected", "True per la metrica con rank 1 secondo il criterio combinato All."),
+        ("Is_Negative_Correlation", "True se il coefficiente Spearman rho e' negativo (relazione inversa)."),
+        ("N_used", "Numero di epoche temporali valide utilizzate nel calcolo."),
+        ("Selection_Criterion", "Criterio di selezione applicato al foglio."),
+        ("Criterion_Rank", "Rango progressivo della metrica secondo lo specifico criterio del foglio."),
+    ]
+    return pd.DataFrame(legenda, columns=["Nome_Campo", "Descrizione"])
+
+
+def _build_global_legenda_dataframe():
+    """
+    Restituisce un DataFrame con la legenda descrittiva delle colonne della meta-analisi globale di coorte.
+    """
+    legenda = [
+        ("Target", "Metrica target di riferimento (Stress, Cognitive Load, Attention, PM o Inferenza rete)."),
+        ("EEG_Metric", "Biomarcatore EEG analizzato (banda di frequenza o rapporto tra bande)."),
+        ("PRIMARY_Best_Metric_Selected", "True per la metrica vincente globale per il target secondo l'EVALUATION_MODE attivo."),
+        ("PRIMARY_Global_Rank", "Rango globale deterministico principale secondo l'EVALUATION_MODE configurato."),
+        ("Spearman_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Spearman Fisher-Z."),
+        ("Euclidean_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Distanza Euclidea."),
+        ("Cosine_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Cosine Similarity."),
+        ("All_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio combinato All."),
+        ("Spearman_Global_Rank", "Rango globale basato su Spearman Fisher-Z con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Euclidean_Global_Rank", "Rango globale basato su Distanza Euclidea con tie-break: Distanza Euclidea > Spearman > Cosine Similarity."),
+        ("Cosine_Global_Rank", "Rango globale basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea."),
+        ("Spearman_Cosine_Global_Rank", "Rango globale basato sulla media Spearman + Cosine con tie-break su Distanza Euclidea."),
+        ("Spearman_Euclidean_Global_Rank", "Rango globale basato sulla media Spearman + Euclidean con tie-break su Cosine Similarity."),
+        ("Euclidean_Cosine_Global_Rank", "Rango globale basato sulla media Euclidean + Cosine con tie-break su Spearman."),
+        ("All_Global_Rank", "Rango globale basato sulla media dei ranghi globali con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Is_Negative_Correlation", "True se la correlazione globale Fisher-Z e' negativa (relazione inversa)."),
+        ("PRIMARY_Global_Spearman_rho_FisherZ", "Media dei coefficienti Spearman calcolata tramite trasformata Z di Fisher su tutti i soggetti."),
+        ("SECONDARY_Global_Spearman_Mean_Rank", "Media aritmetica dei ranghi locali assegnati alla metrica tra tutti i soggetti della coorte."),
+        ("SECONDARY_Spearman_Significant_Subject_Rate", "Percentuale di soggetti (0.0 - 1.0) in cui l'intervallo di confidenza al 95% esclude lo zero."),
+        ("SECONDARY_Global_Euclidean_distance", "Media della Distanza Euclidea normalizzata (RMSE) tra tutti i soggetti."),
+        ("SECONDARY_Global_Cosine_similarity", "Media della Cosine Similarity tra tutti i soggetti."),
+        ("Selection_Criterion", "Nome descrittivo del criterio di selezione applicato al foglio."),
+        ("Criterion_Rank", "Rango progressivo della metrica secondo lo specifico criterio del foglio."),
+    ]
+    return pd.DataFrame(legenda, columns=["Nome_Campo", "Descrizione"])
+
+
 def _save_local_selection_outputs(df_selection, output_dir):
-    """Salva best-1 e top-3 locali per tutti i criteri di selezione."""
+    """
+    Esporta i file Excel compatti dei biomarcatori vincenti (best_metric.xlsx)
+    e della Top-3 (top3_metric.xlsx) con foglio di Legenda per ciascuna registrazione.
+
+    Fogli inclusi:
+      - FINAL (in base a EVALUATION_MODE attivo)
+      - spearman
+      - euclidean
+      - cosine
+      - all
+      - Legenda
+
+    Parameters:
+        df_selection (pd.DataFrame): DataFrame compatto filtrato per singola registrazione.
+        output_dir (str | Path): Cartella del soggetto (es. RESULTS/{REC}/).
+
+    Returns:
+        list[Path]: Percorsi dei file Excel salvati.
+    """
     if df_selection is None or df_selection.empty:
         return []
 
@@ -901,45 +1359,117 @@ def _save_local_selection_outputs(df_selection, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
 
     saved = []
-    top3_all = []
-    for method in LOCAL_SELECTION_METHODS:
-        rank_col = method['rank_col']
-        best_col = method['best_col']
-        if rank_col not in df_selection.columns:
-            continue
+    df_legenda = _build_legenda_dataframe()
+    _, eval_mode = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
 
-        rank = pd.to_numeric(df_selection[rank_col], errors='coerce')
-        if best_col in df_selection.columns:
-            best_mask = df_selection[best_col].astype(bool)
-        else:
-            best_mask = rank == 1
+    # 1. best_metric.xlsx: fogli FINAL, spearman, euclidean, cosine, all, Legenda
+    if 'Best_Selected' in df_selection.columns:
+        df_final = df_selection[df_selection['Best_Selected'].astype(bool)].copy()
+    elif 'Final_Rank' in df_selection.columns:
+        df_final = df_selection[pd.to_numeric(df_selection['Final_Rank'], errors='coerce') == 1].copy()
+    else:
+        df_final = df_selection.copy()
+    df_final['Selection_Criterion'] = f'EVALUATION_MODE_{eval_mode}'
+    df_final['Criterion_Rank'] = 1
 
-        df_best = df_selection.loc[best_mask].copy()
-        df_best['Selection_Criterion'] = method['label']
-        df_best['Criterion_Rank'] = pd.to_numeric(df_best[rank_col], errors='coerce')
-        best_csv = output_dir / f"coherence_best_metric_by_subject_target_{method['key']}.csv"
-        df_best.to_csv(best_csv, index=False)
-        saved.append(best_csv)
+    # Spearman sheet
+    mask_sp = df_selection['Best_Spearman_Selected'].astype(bool) if 'Best_Spearman_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_Spearman'), errors='coerce') == 1)
+    df_sp_best = df_selection.loc[mask_sp].copy()
+    df_sp_best['Selection_Criterion'] = 'Spearman'
+    df_sp_best['Criterion_Rank'] = 1
 
-        df_top3 = df_selection.loc[rank <= 3].copy()
-        df_top3['Selection_Criterion'] = method['label']
-        df_top3['Criterion_Rank'] = pd.to_numeric(df_top3[rank_col], errors='coerce')
-        df_top3 = df_top3.sort_values(['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'])
-        top3_csv = output_dir / f"coherence_top3_metric_by_subject_target_{method['key']}.csv"
-        df_top3.to_csv(top3_csv, index=False)
-        saved.append(top3_csv)
-        top3_all.append(df_top3)
+    # Euclidean sheet
+    mask_eucl = df_selection['Best_Euclidean_Selected'].astype(bool) if 'Best_Euclidean_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_Euclidean'), errors='coerce') == 1)
+    df_eucl_best = df_selection.loc[mask_eucl].copy()
+    df_eucl_best['Selection_Criterion'] = 'Euclidean_distance'
+    df_eucl_best['Criterion_Rank'] = 1
 
-    if top3_all:
-        all_csv = output_dir / "coherence_top3_metric_by_subject_target_all_methods.csv"
-        pd.concat(top3_all, ignore_index=True).to_csv(all_csv, index=False)
-        saved.append(all_csv)
+    # Cosine sheet
+    mask_cos = df_selection['Best_Cosine_Selected'].astype(bool) if 'Best_Cosine_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_Cosine'), errors='coerce') == 1)
+    df_cos_best = df_selection.loc[mask_cos].copy()
+    df_cos_best['Selection_Criterion'] = 'Cosine_similarity'
+    df_cos_best['Criterion_Rank'] = 1
+
+    # All sheet
+    mask_all = df_selection['Best_All_Selected'].astype(bool) if 'Best_All_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_All'), errors='coerce') == 1)
+    df_all_best = df_selection.loc[mask_all].copy()
+    df_all_best['Selection_Criterion'] = 'Combined_All'
+    df_all_best['Criterion_Rank'] = 1
+
+    best_xlsx = output_dir / 'best_metric.xlsx'
+    with pd.ExcelWriter(best_xlsx, engine='openpyxl') as writer:
+        df_final.to_excel(writer, sheet_name='FINAL', index=False)
+        df_sp_best.to_excel(writer, sheet_name='spearman', index=False)
+        df_eucl_best.to_excel(writer, sheet_name='euclidean', index=False)
+        df_cos_best.to_excel(writer, sheet_name='cosine', index=False)
+        df_all_best.to_excel(writer, sheet_name='all', index=False)
+        df_legenda.to_excel(writer, sheet_name='Legenda', index=False)
+    saved.append(best_xlsx)
+
+    # 2. top3_metric.xlsx: fogli spearman, euclidean, cosine, all, Legenda
+    rank_sp = pd.to_numeric(df_selection.get('Final_Rank_Spearman'), errors='coerce')
+    df_sp_top3 = df_selection.loc[rank_sp <= 3].copy() if rank_sp is not None else df_selection.copy()
+    df_sp_top3['Selection_Criterion'] = 'Spearman'
+    if 'Final_Rank_Spearman' in df_sp_top3.columns:
+        df_sp_top3['Criterion_Rank'] = pd.to_numeric(df_sp_top3['Final_Rank_Spearman'], errors='coerce')
+    sort_sp = [c for c in ['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'] if c in df_sp_top3.columns]
+    if sort_sp:
+        df_sp_top3 = df_sp_top3.sort_values(sort_sp)
+
+    rank_eucl = pd.to_numeric(df_selection.get('Final_Rank_Euclidean'), errors='coerce')
+    df_eucl_top3 = df_selection.loc[rank_eucl <= 3].copy() if rank_eucl is not None else df_selection.copy()
+    df_eucl_top3['Selection_Criterion'] = 'Euclidean_distance'
+    if 'Final_Rank_Euclidean' in df_eucl_top3.columns:
+        df_eucl_top3['Criterion_Rank'] = pd.to_numeric(df_eucl_top3['Final_Rank_Euclidean'], errors='coerce')
+    sort_eucl = [c for c in ['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'] if c in df_eucl_top3.columns]
+    if sort_eucl:
+        df_eucl_top3 = df_eucl_top3.sort_values(sort_eucl)
+
+    rank_cos = pd.to_numeric(df_selection.get('Final_Rank_Cosine'), errors='coerce')
+    df_cos_top3 = df_selection.loc[rank_cos <= 3].copy() if rank_cos is not None else df_selection.copy()
+    df_cos_top3['Selection_Criterion'] = 'Cosine_similarity'
+    if 'Final_Rank_Cosine' in df_cos_top3.columns:
+        df_cos_top3['Criterion_Rank'] = pd.to_numeric(df_cos_top3['Final_Rank_Cosine'], errors='coerce')
+    sort_cos = [c for c in ['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'] if c in df_cos_top3.columns]
+    if sort_cos:
+        df_cos_top3 = df_cos_top3.sort_values(sort_cos)
+
+    rank_all = pd.to_numeric(df_selection.get('Final_Rank_All'), errors='coerce')
+    df_all_top3 = df_selection.loc[rank_all <= 3].copy() if rank_all is not None else df_selection.copy()
+    df_all_top3['Selection_Criterion'] = 'Combined_All'
+    if 'Final_Rank_All' in df_all_top3.columns:
+        df_all_top3['Criterion_Rank'] = pd.to_numeric(df_all_top3['Final_Rank_All'], errors='coerce')
+    sort_all = [c for c in ['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'] if c in df_all_top3.columns]
+    if sort_all:
+        df_all_top3 = df_all_top3.sort_values(sort_all)
+
+    top3_xlsx = output_dir / 'top3_metric.xlsx'
+    with pd.ExcelWriter(top3_xlsx, engine='openpyxl') as writer:
+        df_sp_top3.to_excel(writer, sheet_name='spearman', index=False)
+        df_eucl_top3.to_excel(writer, sheet_name='euclidean', index=False)
+        df_cos_top3.to_excel(writer, sheet_name='cosine', index=False)
+        df_all_top3.to_excel(writer, sheet_name='all', index=False)
+        df_legenda.to_excel(writer, sheet_name='Legenda', index=False)
+    saved.append(top3_xlsx)
 
     return saved
 
 
 def _fisher_z_mean(rhos):
-    """Media Fisher-z di coefficienti di correlazione; ritorna rho."""
+    """
+    Calcola la media di un insieme di coefficienti di correlazione mediante la trasformata z di Fisher.
+
+    Formula:
+        z = arctanh(r)
+        z_mean = mean(z)
+        r_mean = tanh(z_mean)
+
+    Parameters:
+        rhos (list[float] | pd.Series | np.ndarray): Insieme di coefficienti di correlazione r.
+
+    Returns:
+        float: Coefficiente medio rho aggregato, o NaN se dati vuoti.
+    """
     vals = pd.to_numeric(pd.Series(rhos), errors='coerce').dropna().astype(float)
     if len(vals) == 0:
         return np.nan
@@ -947,23 +1477,28 @@ def _fisher_z_mean(rhos):
     return float(np.tanh(np.mean(np.arctanh(vals))))
 
 
-def _combine_pvalues_fisher(pvalues):
-    """Combina p-value indipendenti tra soggetti con il metodo di Fisher."""
-    from scipy.stats import combine_pvalues
-
-    vals = pd.to_numeric(pd.Series(pvalues), errors='coerce').dropna().astype(float)
-    vals = vals[(vals > 0) & (vals <= 1)]
-    if len(vals) == 0:
-        return np.nan
-    try:
-        return float(combine_pvalues(vals, method='fisher').pvalue)
-    except Exception:
-        return np.nan
-
-
 def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subject'):
     """
-    Aggrega i risultati di coerenza dei singoli soggetti in una valutazione globale di gruppo.
+    Aggrega i risultati di coerenza dei singoli soggetti in una valutazione globale di gruppo su tutti i soggetti.
+
+    Procedura di aggregazione:
+      1. Calcola per ciascuna coppia (Target x EEG_Metric) la media Fisher-z dei coefficienti Spearman (rho).
+      2. Calcola il rank medio tra i soggetti (`Global_Spearman_Mean_Rank`).
+      3. Calcola la quota di soggetti con CI 95% che esclude lo zero (`Spearman_Significant_Subject_Rate`).
+      4. Calcola le medie globali di Distanza Euclidea e Cosine Similarity.
+      5. Assegna i rank globali con ordinamento deterministico e tie-break:
+         - Spearman: Spearman > Distanza Euclidea > Cosine Similarity
+         - Euclidean: Distanza Euclidea > Spearman > Cosine Similarity
+         - Cosine: Cosine Similarity > Spearman > Distanza Euclidea
+         - All: Media dei 3 ranghi > Spearman > Distanza Euclidea > Cosine Similarity
+      6. Assegna PRIMARY_Global_Rank e PRIMARY_Best_Metric_Selected in base a cst.EVALUATION_MODE.
+
+    Parameters:
+        df_selection (pd.DataFrame): DataFrame compatto di selezione contenente i dati di tutti i soggetti.
+        subject_group (str): Nome della colonna di raggruppamento soggetto.
+
+    Returns:
+        pd.DataFrame: Tabella globale consolidata ordinata per Target e PRIMARY_Global_Rank.
     """
     if df_selection is None or df_selection.empty:
         return df_selection
@@ -976,50 +1511,50 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
         return pd.DataFrame()
 
     numeric_cols = [
-        'Spearman_rho', 'Spearman_primary_score', 'Spearman_p_FDR', 'Spearman_p_recommended',
-        'MAE_raw_minmax', 'MAE_first_diff_minmax', 'Final_Rank_Spearman', 'Rank_Spearman', 'Rank_MAE_secondary'
+        'Spearman_rho', 'Spearman_primary_score',
+        'Euclidean_distance', 'Cosine_similarity', 'Final_Rank_Spearman', 'Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine'
     ]
     for col in numeric_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
 
     if 'Spearman_primary_score' not in df.columns:
-        df['Spearman_primary_score'] = df['Spearman_rho'].clip(lower=0)
+        df['Spearman_primary_score'] = df['Spearman_rho']
 
-    if 'Spearman_p_recommended' not in df.columns and 'Spearman_p_circular' in df.columns:
-        df['Spearman_p_recommended'] = pd.to_numeric(df['Spearman_p_circular'], errors='coerce')
-
-    if 'Spearman_p_FDR' in df.columns:
-        df['Spearman_significant'] = df['Spearman_p_FDR'] < 0.05
-    elif 'Spearman_p_recommended' in df.columns:
-        df['Spearman_significant'] = df['Spearman_p_recommended'] < 0.05
+    if 'Spearman_significant_CI' in df.columns:
+        df['Spearman_significant'] = df['Spearman_significant_CI'].astype(bool)
+    elif 'Spearman_Significant_CI' in df.columns:
+        df['Spearman_significant'] = df['Spearman_Significant_CI'].astype(bool)
     else:
         df['Spearman_significant'] = np.nan
+
+    rank_col_name = 'Final_Rank_Spearman' if 'Final_Rank_Spearman' in df.columns else ('Rank_Spearman' if 'Rank_Spearman' in df.columns else None)
 
     subject_group = ['Subject', 'Target', 'EEG_Metric']
     agg_spec = {
         'Subject_Spearman_rho': ('Spearman_rho', 'median'),
-        'Subject_p_recommended': ('Spearman_p_recommended', 'median') if 'Spearman_p_recommended' in df.columns else ('Spearman_rho', lambda x: np.nan),
-        'Subject_p_FDR': ('Spearman_p_FDR', 'median') if 'Spearman_p_FDR' in df.columns else ('Spearman_rho', lambda x: np.nan),
         'Subject_Spearman_Significant': ('Spearman_significant', 'max'),
-        'Subject_MAE_raw_minmax': ('MAE_raw_minmax', 'median') if 'MAE_raw_minmax' in df.columns else ('Spearman_rho', lambda x: np.nan),
-        'Subject_MAE_first_diff_minmax': ('MAE_first_diff_minmax', 'median') if 'MAE_first_diff_minmax' in df.columns else ('Spearman_rho', lambda x: np.nan),
+        'Subject_Euclidean_distance': ('Euclidean_distance', 'median') if 'Euclidean_distance' in df.columns else ('Spearman_rho', lambda x: np.nan),
+        'Subject_Cosine_similarity': ('Cosine_similarity', 'median') if 'Cosine_similarity' in df.columns else ('Spearman_rho', lambda x: np.nan),
     }
+    if rank_col_name:
+        agg_spec['Subject_Rank_Spearman'] = (rank_col_name, 'mean')
 
     subj = df.groupby(subject_group, dropna=False).agg(**agg_spec).reset_index()
 
     rows = []
     for (target, eeg_metric), g in subj.groupby(['Target', 'EEG_Metric'], dropna=False):
         global_rho = _fisher_z_mean(g['Subject_Spearman_rho'])
+        mean_rank = float(pd.to_numeric(g['Subject_Rank_Spearman'], errors='coerce').mean()) if 'Subject_Rank_Spearman' in g.columns else np.nan
         row = {
             'Target': target,
             'EEG_Metric': eeg_metric,
+            'Global_Spearman_Mean_Rank': mean_rank,
             'Global_Spearman_rho_FisherZ': global_rho,
-            'Global_Spearman_for_rank': max(global_rho, 0) if np.isfinite(global_rho) else np.nan,
-            'Global_MAE_raw_minmax': float(pd.to_numeric(g['Subject_MAE_raw_minmax'], errors='coerce').mean()),
-            'Global_MAE_first_diff_minmax': float(pd.to_numeric(g['Subject_MAE_first_diff_minmax'], errors='coerce').mean()),
+            'Global_Spearman_for_rank': global_rho if np.isfinite(global_rho) else np.nan,
+            'Global_Euclidean_distance': float(pd.to_numeric(g['Subject_Euclidean_distance'], errors='coerce').mean()),
+            'Global_Cosine_similarity': float(pd.to_numeric(g['Subject_Cosine_similarity'], errors='coerce').mean()),
             'Spearman_Significant_Subject_Rate': float(pd.to_numeric(g['Subject_Spearman_Significant'], errors='coerce').mean()),
-            'Global_p_Fisher_combined': _combine_pvalues_fisher(g['Subject_p_recommended']),
         }
         rows.append(row)
 
@@ -1027,51 +1562,131 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
     if glob.empty:
         return glob
 
-    glob['Global_Spearman_p_FDR'] = np.nan
-    if 'Global_p_Fisher_combined' in glob.columns:
-        for target, idx in glob.groupby('Target').groups.items():
-            pvals = pd.to_numeric(glob.loc[idx, 'Global_p_Fisher_combined'], errors='coerce')
-            mask = np.isfinite(pvals)
-            if mask.sum() > 0:
-                _, p_adj, _, _ = multipletests(pvals[mask].astype(float), method='fdr_bh')
-                glob.loc[pvals[mask].index, 'Global_Spearman_p_FDR'] = p_adj
-
+    # 1. Spearman global rank: Spearman > Euclidean > Cosine
     glob['Rank_Global_Spearman'] = glob.groupby('Target')['Global_Spearman_for_rank'].rank(
         ascending=False, method='min', na_option='bottom'
     )
-    glob['Rank_Global_MAE_secondary'] = glob.groupby('Target')['Global_MAE_first_diff_minmax'].rank(
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Spearman_Significant_Subject_Rate', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
+        [True, False, False, True, False],
+        'Final_Global_Rank_Spearman',
+    )
+
+    # 2. Euclidean global rank: Euclidean > Spearman > Cosine
+    glob['Rank_Global_Euclidean'] = glob.groupby('Target')['Global_Euclidean_distance'].rank(
         ascending=True, method='min', na_option='bottom'
     )
-
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Spearman_p_FDR', 'Global_MAE_first_diff_minmax'],
-        [True, False, True, True],
-        'Final_Global_Rank',
+        ['Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+        [True, True, False, False],
+        'Final_Global_Rank_Euclidean',
+    )
+
+    # 3. Cosine global rank: Cosine > Spearman > Euclidean
+    glob['Rank_Global_Cosine'] = glob.groupby('Target')['Global_Cosine_similarity'].rank(
+        ascending=False, method='min', na_option='bottom'
     )
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_MAE_secondary', 'Global_MAE_first_diff_minmax', 'Global_Spearman_for_rank'],
-        [True, True, False],
-        'Final_Global_Rank_MAE',
+        ['Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance'],
+        [True, False, False, True],
+        'Final_Global_Rank_Cosine',
     )
 
-    glob['Best_Global_Selected'] = glob['Final_Global_Rank'] == 1
-    glob['Best_Global_MAE_Selected'] = glob['Final_Global_Rank_MAE'] == 1
+    # 4. Coppie di metriche globali con tie-break sulla metrica rimanente
+    # Spearman + Cosine (tie-break: Euclidean > Spearman > Cosine)
+    if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_Cosine' in glob.columns:
+        glob['Rank_Global_Spearman_Cosine_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Cosine']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Spearman_Cosine_Mean', 'Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+            [True, True, True, False, False],
+            'Final_Global_Rank_Spearman_Cosine',
+        )
+
+    # Spearman + Euclidean (tie-break: Cosine > Spearman > Euclidean)
+    if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_Euclidean' in glob.columns:
+        glob['Rank_Global_Spearman_Euclidean_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Euclidean']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Spearman_Euclidean_Mean', 'Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance'],
+            [True, True, False, False, True],
+            'Final_Global_Rank_Spearman_Euclidean',
+        )
+
+    # Euclidean + Cosine (tie-break: Spearman > Euclidean > Cosine)
+    if 'Rank_Global_Euclidean' in glob.columns and 'Rank_Global_Cosine' in glob.columns:
+        glob['Rank_Global_Euclidean_Cosine_Mean'] = glob[['Rank_Global_Euclidean', 'Rank_Global_Cosine']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Euclidean_Cosine_Mean', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
+            [True, True, False, True, False],
+            'Final_Global_Rank_Euclidean_Cosine',
+        )
+
+    # 5. Tutte le metriche ("all")
+    glob['Rank_Global_All_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Euclidean', 'Rank_Global_Cosine']].mean(axis=1)
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_All_Mean', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
+        [True, False, True, False],
+        'Final_Global_Rank_All',
+    )
+
+    selected_metrics, eval_mode_str = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
+    sel_set = set(selected_metrics)
+
+    if len(selected_metrics) == 1:
+        metric = selected_metrics[0]
+        if metric == 'euclidean' and 'Final_Global_Rank_Euclidean' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Euclidean']
+        elif metric == 'cosine' and 'Final_Global_Rank_Cosine' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Cosine']
+        else:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman']
+    elif len(selected_metrics) == 2:
+        if sel_set == {'spearman', 'cosine'} and 'Final_Global_Rank_Spearman_Cosine' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman_Cosine']
+        elif sel_set == {'spearman', 'euclidean'} and 'Final_Global_Rank_Spearman_Euclidean' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman_Euclidean']
+        elif sel_set == {'euclidean', 'cosine'} and 'Final_Global_Rank_Euclidean_Cosine' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Euclidean_Cosine']
+        else:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman']
+    else:
+        if 'Final_Global_Rank_All' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_All']
+        else:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman']
+
+    glob['PRIMARY_Best_Metric_Selected'] = glob['PRIMARY_Global_Rank'] == 1
+    glob['Spearman_Best_Metric_Selected'] = glob['Final_Global_Rank_Spearman'] == 1
+    glob['Euclidean_Best_Metric_Selected'] = glob['Final_Global_Rank_Euclidean'] == 1
+    glob['Cosine_Best_Metric_Selected'] = glob['Final_Global_Rank_Cosine'] == 1
+    glob['All_Best_Metric_Selected'] = glob['Final_Global_Rank_All'] == 1
 
     rename_sections = {
-        'Best_Global_Selected': 'PRIMARY_Best_Metric_Selected',
-        'Best_Global_MAE_Selected': 'MAE_Best_Metric_Selected',
-        'Final_Global_Rank': 'PRIMARY_Global_Rank',
-        'Final_Global_Rank_MAE': 'MAE_Global_Rank',
+        'Final_Global_Rank_Spearman': 'Spearman_Global_Rank',
+        'Final_Global_Rank_Euclidean': 'Euclidean_Global_Rank',
+        'Final_Global_Rank_Cosine': 'Cosine_Global_Rank',
+        'Final_Global_Rank_Spearman_Cosine': 'Spearman_Cosine_Global_Rank',
+        'Final_Global_Rank_Spearman_Euclidean': 'Spearman_Euclidean_Global_Rank',
+        'Final_Global_Rank_Euclidean_Cosine': 'Euclidean_Cosine_Global_Rank',
+        'Final_Global_Rank_All': 'All_Global_Rank',
+        'Global_Spearman_Mean_Rank': 'SECONDARY_Global_Spearman_Mean_Rank',
         'Global_Spearman_rho_FisherZ': 'PRIMARY_Global_Spearman_rho_FisherZ',
-        'Global_Spearman_p_FDR': 'SECONDARY_Spearman_recommended_p_FDR',
         'Spearman_Significant_Subject_Rate': 'SECONDARY_Spearman_Significant_Subject_Rate',
-        'Global_MAE_raw_minmax': 'SECONDARY_Global_MAE_raw_minmax',
-        'Global_MAE_first_diff_minmax': 'SECONDARY_Global_MAE_first_diff_minmax',
-        'Rank_Global_MAE_secondary': 'SECONDARY_Rank_Global_MAE',
+        'Global_Euclidean_distance': 'SECONDARY_Global_Euclidean_distance',
+        'Global_Cosine_similarity': 'SECONDARY_Global_Cosine_similarity',
     }
     glob = glob.rename(columns=rename_sections)
 
@@ -1080,19 +1695,29 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
     final_cols = [
         'Target', 'EEG_Metric',
         'PRIMARY_Best_Metric_Selected',
-        'Is_Negative_Correlation',
-        'MAE_Best_Metric_Selected',
         'PRIMARY_Global_Rank',
-        'MAE_Global_Rank',
+        'Spearman_Best_Metric_Selected',
+        'Euclidean_Best_Metric_Selected',
+        'Cosine_Best_Metric_Selected',
+        'All_Best_Metric_Selected',
+        'Spearman_Global_Rank',
+        'Euclidean_Global_Rank',
+        'Cosine_Global_Rank',
+        'Spearman_Cosine_Global_Rank',
+        'Spearman_Euclidean_Global_Rank',
+        'Euclidean_Cosine_Global_Rank',
+        'All_Global_Rank',
+        'Is_Negative_Correlation',
         'PRIMARY_Global_Spearman_rho_FisherZ',
-        'SECONDARY_Spearman_recommended_p_FDR',
+        'SECONDARY_Global_Spearman_Mean_Rank',
         'SECONDARY_Spearman_Significant_Subject_Rate',
-        'SECONDARY_Global_MAE_raw_minmax',
-        'SECONDARY_Global_MAE_first_diff_minmax',
+        'SECONDARY_Global_Euclidean_distance',
+        'SECONDARY_Global_Cosine_similarity',
     ]
     final_cols = [c for c in final_cols if c in glob.columns]
     glob = glob[final_cols].sort_values(['Target', 'PRIMARY_Global_Rank'])
     return glob
+
 
 def _merge_norm_dataframes(frames):
     """
@@ -1131,68 +1756,48 @@ def _merge_norm_dataframes(frames):
     return out
 
 
-def apply_hampel_filter(series, window=5, n_sigmas=3.0):
-    """
-    Filtro Hampel basato su MAD (Median Absolute Deviation) per la rimozione di outlier.
-    Window: dimensione della finestra mobile (default 5 campioni).
-    n_sigmas: soglia in numero di deviazioni MAD per identificare outlier (default 3.0).
-    """
-    if series is None:
-        return series
-    s = pd.Series(series).copy()
-    vals = s.to_numpy(dtype=float)
-    n = len(vals)
-    if n < window:
-        return s
-
-    k = window // 2
-    out = vals.copy()
-    for i in range(n):
-        if np.isnan(vals[i]):
-            continue
-        i_min = max(0, i - k)
-        i_max = min(n, i + k + 1)
-        w = vals[i_min:i_max]
-        w_valid = w[np.isfinite(w)]
-        if len(w_valid) < 3:
-            continue
-        med = np.median(w_valid)
-        mad = np.median(np.abs(w_valid - med))
-        threshold = n_sigmas * 1.4826 * mad
-        if abs(vals[i] - med) > threshold:
-            out[i] = med
-
-    return pd.Series(out, index=s.index)
-
-
-def calculate_coherence_metrics(series1, series2, alpha=0.05, apply_hampel=False, hampel_window=5, hampel_n_sigmas=3.0):
+def calculate_coherence_metrics(series1, series2, alpha=0.05):
     """
     Valuta la coerenza tra due serie (Opzione 2).
 
-    Il criterio primario usa Spearman sulle serie originali. MAE è calcolato sulle derivate
-    prime discrete normalizzate 0-1. Se le serie originali risultano autocorrelate,
-    il p-value raccomandato di Spearman usa circular shift.
-    Se apply_hampel è True, applica il filtro Hampel MAD prima del calcolo.
+    1. Applica smoothing configurato in CONSTANTS tramite StdMetrics._smooth_data (se cst.SMOOTH_DATA è abilitato).
+    2. Prepara la coppia stazionaria tramite _prepare_stationary_pair (ADF test / detrend lineare / differenze prime).
+    3. Valuta l'autocorrelazione (Ljung-Box) su entrambe le serie stazionarie.
+    4. Calcola il coefficiente di Spearman (rho) sulle serie smoothate come metrica principale.
+    5. Calcola il coefficiente di Spearman (rho) sulle serie stazionarie (x_stat, y_stat) per diagnostica.
+    6. Calcola l'intervallo di confidenza al (1-alpha)% per Spearman tramite Moving Block Bootstrap sui dati grezzi (x_raw, y_raw) senza smoothing.
+    7. Calcola la distanza euclidea normalizzata (RMSE) e la cosine similarity sui dati scalati in [0, 1].
     """
-    from scipy.stats import spearmanr
+    x_raw, y_raw = _clean_numeric_pair(series1, series2)
+    if getattr(cst, "SMOOTH_DATA", True):
+        x_smooth = np.asarray(StdMetrics._smooth_data(pd.Series(x_raw)), dtype=float)
+        y_smooth = np.asarray(StdMetrics._smooth_data(pd.Series(y_raw)), dtype=float)
+    else:
+        x_smooth = np.asarray(x_raw, dtype=float)
+        y_smooth = np.asarray(y_raw, dtype=float)
 
-    s1 = apply_hampel_filter(series1, window=hampel_window, n_sigmas=hampel_n_sigmas) if apply_hampel else series1
-    s2 = apply_hampel_filter(series2, window=hampel_window, n_sigmas=hampel_n_sigmas) if apply_hampel else series2
+    x_stat, y_stat, stat_method, stat_diag = _prepare_stationary_pair(x_smooth, y_smooth, alpha=alpha)
+    dx, dy = _first_difference_pair(x_smooth, y_smooth)
 
-    x_raw, y_raw = _clean_numeric_pair(s1, s2)
-    dx, dy = _first_difference_pair(x_raw, y_raw)
-
-    lb_stat_raw_x, lb_p_raw_x, lb_lag_raw_x, autocorr_raw_x = _safe_ljungbox(x_raw, alpha=alpha)
-    lb_stat_raw_y, lb_p_raw_y, lb_lag_raw_y, autocorr_raw_y = _safe_ljungbox(y_raw, alpha=alpha)
+    lb_stat_raw_x, lb_p_raw_x, lb_lag_raw_x, autocorr_raw_x = _safe_ljungbox(x_stat, alpha=alpha)
+    lb_stat_raw_y, lb_p_raw_y, lb_lag_raw_y, autocorr_raw_y = _safe_ljungbox(y_stat, alpha=alpha)
     lb_stat_x, lb_p_x, lb_lag_x, autocorr_x = _safe_ljungbox(dx, alpha=alpha)
     lb_stat_y, lb_p_y, lb_lag_y, autocorr_y = _safe_ljungbox(dy, alpha=alpha)
-    use_circular_shift = bool(autocorr_raw_x or autocorr_raw_y)
+
+    eucl_dist = _euclidean_distance_minmax(x_smooth, y_smooth)
+    cos_sim = _cosine_similarity_minmax(x_smooth, y_smooth)
 
     out = {
         "N_used": len(x_raw),
         "N_first_diff_used": len(dx),
-        "Transform_Method": "original_spearman_first_difference_errors",
-        "Spearman_Input": "original_series",
+        "Transform_Method": stat_method,
+        "Spearman_Input": "smoothed_raw",
+        "ADF_x_raw": stat_diag.get("ADF_x_raw", np.nan),
+        "ADF_y_raw": stat_diag.get("ADF_y_raw", np.nan),
+        "ADF_x_after": stat_diag.get("ADF_x_after", np.nan),
+        "ADF_y_after": stat_diag.get("ADF_y_after", np.nan),
+        "stationary_raw_both": stat_diag.get("stationary_raw_both", False),
+        "stationary_after_both": stat_diag.get("stationary_after_both", False),
         "Series_Autocorrelation_x": "Yes" if autocorr_raw_x else "No",
         "Series_Autocorrelation_y": "Yes" if autocorr_raw_y else "No",
         "Series_LjungBox_stat_x": lb_stat_raw_x,
@@ -1209,73 +1814,57 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05, apply_hampel=False
         "Derivative_LjungBox_stat_y": lb_stat_y,
         "Derivative_LjungBox_pvalue_y": lb_p_y,
         "Derivative_LjungBox_lag_y": lb_lag_y,
+        "Euclidean_distance": eucl_dist,
+        "Cosine_similarity": cos_sim,
     }
 
-    if len(x_raw) < 4 or np.nanstd(x_raw) == 0 or np.nanstd(y_raw) == 0:
-        mae_raw = _mae_minmax(x_raw, y_raw)
-        mae_diff = _mae_minmax(dx, dy)
-        out.update({
-            "Spearman_rho": np.nan,
-            "Spearman_pvalue": np.nan,
-            "Spearman_pvalue_standard": np.nan,
-            "Spearman_pvalue_circular_shift": np.nan,
-            "Spearman_pvalue_RECOMMENDED": np.nan,
-            "Spearman_pvalue_method": "insufficient_data",
-            "Spearman_pvalue_standard_NOT_RECOMMENDED": np.nan,
-            "Spearman_pvalue_perm": np.nan,
-            "Spearman_pvalue_circular_shift_RECOMMENDED": np.nan,
-            "N_circular_shifts": 0,
-            "MAE_raw_minmax": mae_raw,
-            "MAE_first_diff_minmax": mae_diff,
-        })
-        return out
+    rho_raw = np.nan
+    if len(x_smooth) >= 4 and np.nanstd(x_smooth) > 0 and np.nanstd(y_smooth) > 0:
+        try:
+            r_raw, _ = spearmanr(x_smooth, y_smooth)
+            if np.isfinite(r_raw):
+                rho_raw = float(r_raw)
+        except Exception:
+            rho_raw = np.nan
 
-    try:
-        rho_standard, p_standard = spearmanr(x_raw, y_raw)
-    except Exception:
-        rho_standard, p_standard = np.nan, np.nan
+    rho_stat = np.nan
+    if len(x_stat) >= 4 and np.nanstd(x_stat) > 0 and np.nanstd(y_stat) > 0:
+        try:
+            r_stat, _ = spearmanr(x_stat, y_stat)
+            if np.isfinite(r_stat):
+                rho_stat = float(r_stat)
+        except Exception:
+            rho_stat = np.nan
 
-    rho_shift, p_shift, n_shifts = _spearman_circular_shift_pvalue(x_raw, y_raw)
-    p_recommended = p_shift if use_circular_shift else p_standard
-    p_method = "circular_shift" if use_circular_shift else "standard"
-
-    mae_raw = _mae_minmax(x_raw, y_raw)
-    mae_diff = _mae_minmax(dx, dy)
+    ci_lower, ci_upper, n_boot, bl_len = _spearman_block_bootstrap_ci(x_raw, y_raw, n_bootstrap=2000, alpha=alpha)
+    sig_ci = bool(np.isfinite(ci_lower) and np.isfinite(ci_upper) and not (ci_lower <= 0 <= ci_upper))
 
     out.update({
-        "Spearman_rho": rho_shift if np.isfinite(rho_shift) else rho_standard,
-        "Spearman_pvalue": p_recommended,
-        "Spearman_pvalue_standard": p_standard,
-        "Spearman_pvalue_circular_shift": p_shift,
-        "Spearman_pvalue_RECOMMENDED": p_recommended,
-        "Spearman_pvalue_method": p_method,
-        "Spearman_pvalue_standard_NOT_RECOMMENDED": p_standard if use_circular_shift else np.nan,
-        "Spearman_pvalue_perm": p_recommended,
-        "Spearman_pvalue_circular_shift_RECOMMENDED": p_recommended,
-        "N_circular_shifts": n_shifts,
-        "MAE_raw_minmax": mae_raw,
-        "MAE_first_diff_minmax": mae_diff,
+        "Spearman_rho": rho_raw,
+        "Spearman_rho_stationary": rho_stat,
+        "Spearman_CI_lower": ci_lower,
+        "Spearman_CI_upper": ci_upper,
+        "Spearman_Significant_CI": sig_ci,
+        "Block_Bootstrap_N": n_boot,
+        "Block_Bootstrap_Length": bl_len,
     })
     return out
 
 
-def run_coherence_evaluation(apply_hampel=None):
+def run_coherence_evaluation():
     """
     Esegue la valutazione di coerenza (Opzione 2) sull'intera registrazione continua per tutti i soggetti in RESULTS/.
 
     Procedura:
     1. Scansiona le sottocartelle in RESULTS/ ed individua i file *_norm.csv e le predizioni di rete in FULL_RECORD/INFERENCE.
     2. Allinea e fonde i dati di carica cognitiva (1_cognitive_load), attenzione (2_attention) e stress (3_stress).
-    3. Calcola le metriche di coerenza (Spearman, p-value con test di autocorrelazione Ljung-Box/circular shift,
-       MAE e RMSE sulle derivate prime) per ciascuna coppia EEG-target.
-    4. Se apply_hampel è True, applica il filtro Hampel MAD sulle serie prima del calcolo.
+    3. Calcola le metriche di coerenza (Spearman su serie stazionaria, CI 95% con Moving Block Bootstrap,
+       Distanza Euclidea e Cosine Similarity) per ciascuna coppia EEG-target.
     """
     sys.setrecursionlimit(20000)
-    if apply_hampel is None:
-        apply_hampel = USE_HAMPEL_FILTER
     
     print("================================================================================")
-    print(f"      VALUTAZIONE DI COERENZA (SPEARMAN ORIGINALE, MAE/RMSE SU DIFFERENZE) {'[FILTRO HAMPEL MAD ATTIVO]' if apply_hampel else ''}")
+    print("      VALUTAZIONE DI COERENZA (SPEARMAN, DISTANZA EUCLIDEA, COSINE SIMILARITY)")
     print("================================================================================")
     
     if not RESULTS_DIR.exists():
@@ -1394,7 +1983,7 @@ def run_coherence_evaluation(apply_hampel=None):
 
             for feat_name, options in cl_features:
                 col_name = get_required_col(df_aligned_stew, options, feat_name, rec, task)
-                coh = calculate_coherence_metrics(df_aligned_stew[col_name], stew_pred, apply_hampel=apply_hampel)
+                coh = calculate_coherence_metrics(df_aligned_stew[col_name], stew_pred)
                 results.append({
                     'Subject': rec, 'Task': task,
                     'band/ratio': col_name, 'pm/tsc': 'tsc.stew',
@@ -1435,7 +2024,7 @@ def run_coherence_evaluation(apply_hampel=None):
                 target_series = df_target_data[msd_pred_col] if target_name == 'tsc.msd' else df_target_data[target_name]
                 for feat_name, options in stress_features:
                     col_name = get_required_col(df_target_data, options, feat_name, rec, task)
-                    coh = calculate_coherence_metrics(df_target_data[col_name], target_series, apply_hampel=apply_hampel)
+                    coh = calculate_coherence_metrics(df_target_data[col_name], target_series)
                     results.append({
                         'Subject': rec, 'Task': task,
                         'band/ratio': col_name, 'pm/tsc': target_name,
@@ -1478,7 +2067,7 @@ def run_coherence_evaluation(apply_hampel=None):
                     col_name = get_required_col(df_norm_merged, options, feat_name, rec, task, optional=is_optional)
                     if col_name is None and is_optional:
                         continue
-                    coh = calculate_coherence_metrics(df_norm_merged[col_name], target_series, apply_hampel=apply_hampel)
+                    coh = calculate_coherence_metrics(df_norm_merged[col_name], target_series)
                     results.append({
                         'Subject': rec, 'Task': task,
                         'band/ratio': col_name, 'pm/tsc': target_col,
@@ -1488,70 +2077,58 @@ def run_coherence_evaluation(apply_hampel=None):
     if results:
         df_res = pd.DataFrame(results)
 
-        # Correzione per confronti multipli sulla colonna raccomandata.
-        p_col = 'Spearman_pvalue_RECOMMENDED'
-        df_res['Spearman_pvalue_RECOMMENDED_FDR_BH'] = np.nan
-        if p_col in df_res.columns:
-            mask = np.isfinite(pd.to_numeric(df_res[p_col], errors='coerce'))
-            if mask.sum() > 0:
-                _, p_adj, _, _ = multipletests(df_res.loc[mask, p_col].astype(float), method='fdr_bh')
-                df_res.loc[mask, 'Spearman_pvalue_RECOMMENDED_FDR_BH'] = p_adj
-
         # Ranking locale per selezionare la metrica migliore per Subject/Target.
         df_res = _add_ranking_columns(df_res)
 
-        # CSV esteso: utile solo per audit/debug, non per la selezione finale.
-        debug_csv = RESULTS_DIR / 'coherence_evaluation_results_debug_full.csv'
+        # CSV esteso di audit/debug
+        VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
+        debug_csv = VALIDATION_DIR / 'coherence_evaluation_results_debug_full.csv'
         df_res.to_csv(debug_csv, index=False)
 
-        # CSV compatto: questo è il file da usare per selezionare le metriche migliori.
         df_selection = _build_selection_ready_dataframe(df_res)
-        output_csv = RESULTS_DIR / 'coherence_metric_selection.csv'
-        df_selection.to_csv(output_csv, index=False)
 
-        # CSV per singola registrazione: restano nella cartella RESULTS/{REC}.
-        per_recording_csvs = []
+        # File per singola registrazione: debug_full.csv, best_metric.xlsx e top3_metric.xlsx in RESULTS/{REC}.
+        per_recording_outputs = []
         for rec_name, df_rec_res in df_res.groupby('Subject', dropna=False):
             rec_dir = RESULTS_DIR / str(rec_name)
             rec_dir.mkdir(parents=True, exist_ok=True)
 
             rec_debug_csv = rec_dir / 'coherence_evaluation_results_debug_full.csv'
             df_rec_res.to_csv(rec_debug_csv, index=False)
-            per_recording_csvs.append(rec_debug_csv)
+            per_recording_outputs.append(rec_debug_csv)
 
             df_rec_selection = df_selection[df_selection['Subject'].astype(str) == str(rec_name)].copy()
-            rec_selection_csv = rec_dir / 'coherence_metric_selection.csv'
-            df_rec_selection.to_csv(rec_selection_csv, index=False)
-            per_recording_csvs.append(rec_selection_csv)
+            per_recording_outputs.extend(_save_local_selection_outputs(df_rec_selection, rec_dir))
 
-            rec_best_csv = rec_dir / 'coherence_best_metric_by_subject_target.csv'
-            if 'Best_Selected' in df_rec_selection.columns:
-                df_rec_best = df_rec_selection[df_rec_selection['Best_Selected']].copy()
-            else:
-                df_rec_best = df_rec_selection.copy()
-            df_rec_best.to_csv(rec_best_csv, index=False)
-            per_recording_csvs.append(rec_best_csv)
+        # File riepilogativo globale best_by_subject.xlsx con un foglio per ciascun soggetto + Legenda
+        best_by_subject_xlsx = VALIDATION_DIR / 'best_by_subject.xlsx'
+        df_legenda_local = _build_legenda_dataframe()
+        with pd.ExcelWriter(best_by_subject_xlsx, engine='openpyxl') as writer:
+            for rec_name, df_sub in df_selection.groupby('Subject', dropna=False):
+                if 'Best_Selected' in df_sub.columns:
+                    df_sub_best = df_sub[df_sub['Best_Selected'].astype(bool)].copy()
+                elif 'Final_Rank' in df_sub.columns:
+                    df_sub_best = df_sub[pd.to_numeric(df_sub['Final_Rank'], errors='coerce') == 1].copy()
+                else:
+                    df_sub_best = df_sub.copy()
+                sheet_name = re.sub(r'[\\/*?:\[\]]', '_', str(rec_name))[:31]
+                df_sub_best.to_excel(writer, sheet_name=sheet_name, index=False)
+            df_legenda_local.to_excel(writer, sheet_name='Legenda', index=False)
 
-            per_recording_csvs.extend(_save_local_selection_outputs(df_rec_selection, rec_dir))
-
-        # CSV riepilogativo globale dei biomarcatori vincenti per registrazione e metrica
-        if 'Best_Selected' in df_selection.columns:
-            df_all_bests = df_selection[df_selection['Best_Selected']].copy()
-        else:
-            df_all_bests = df_selection.copy()
-        summary_best_csv = RESULTS_DIR / 'coherence_best_metric_by_subject_target.csv'
-        df_all_bests.to_csv(summary_best_csv, index=False)
-
-        print(f"\n[OK] CSV compatto per selezione metriche salvato in: {output_csv}")
-        print(f"[OK] CSV biomarcatori vincenti per registrazione salvato in: {summary_best_csv}")
-        print(f"[OK] CSV esteso di debug/audit salvato in: {debug_csv}")
-        if per_recording_csvs:
-            print("[OK] CSV per registrazione salvati nelle rispettive cartelle RESULTS/{REC}.")
-        print("     Usa coherence_metric_selection.csv o coherence_best_metric_by_subject_target.csv come input dell'opzione 3.")
-        print("     I CSV best/top-3 locali sono dentro RESULTS/{REC}.")
-        print("     Usa i file debug_full solo per controlli metodologici.")
+        print(f"\n[OK] Riepilogo biomarcatori vincenti per soggetto salvato in: {best_by_subject_xlsx}")
+        print(f"[OK] File esteso di audit salvato in: {debug_csv}")
+        if per_recording_outputs:
+            print("[OK] Output per registrazione salvati nelle rispettive cartelle RESULTS/{REC}:")
+            print("     - coherence_evaluation_results_debug_full.csv")
+            print("     - best_metric.xlsx (fogli: FINAL, spearman, euclidean, cosine, all, Legenda)")
+            print("     - top3_metric.xlsx (fogli: spearman, euclidean, cosine, all, Legenda)")
 
         # Segnalazione correlazioni negative tra i biomarcatori vincenti locali
+        if 'Best_Selected' in df_selection.columns:
+            df_all_bests = df_selection[df_selection['Best_Selected'].astype(bool)].copy()
+        else:
+            df_all_bests = df_selection.copy()
+
         if 'Is_Negative_Correlation' in df_all_bests.columns:
             neg_bests = df_all_bests[df_all_bests['Is_Negative_Correlation'] == True]
             if not neg_bests.empty:
@@ -1569,72 +2146,108 @@ def run_coherence_evaluation(apply_hampel=None):
 # =============================================================================
 def run_global_metric_ranking():
     """
-    Esegue l'aggregazione globale (Opzione 3) leggendo 'coherence_metric_selection.csv'.
+    Esegue l'aggregazione globale (Opzione 3) caricando i risultati completi di coerenza.
 
     Procedura:
-    1. Legge i risultati compatti prodotti dall'opzione 2.
-    2. Aggrega i coefficienti di correlazione mediante trasformata z di Fisher ed i p-value con il metodo di Fisher.
-    3. Applica la correzione FDR (Benjamini-Hochberg) per controllo della falsa scoperta sui p-value combinati.
-    4. Assegna i rank globali primari (Spearman) e secondari (RMSE/MAE) per selezionare le migliori metriche per ciascun target.
-    5. Esporta i CSV globali di ranking e di selezione finale best-1/top-3.
+    1. Ricostruisce il DataFrame compatto di selezione dai risultati completi.
+    2. Aggrega i coefficienti di correlazione mediante trasformata z di Fisher e calcola il tasso di significatività CI 95%.
+    3. Assegna i rank globali deterministici per ciascuna metrica (Spearman, Distanza Euclidea, Cosine Similarity, All)
+       secondo l'EVALUATION_MODE configurato.
+    4. Esporta i file Excel global_ranking.xlsx e GLOBAL_BEST.xlsx.
     """
     print("================================================================================")
     print("      AGGREGAZIONE GLOBALE METRICHE EEG SU TUTTI I SOGGETTI")
     print("================================================================================")
 
-    input_csv = RESULTS_DIR / 'coherence_metric_selection.csv'
-    if not input_csv.exists():
-        print(f"[ERRORE] File non trovato: {input_csv}")
-        print("        Esegui prima l'opzione 2 per generare coherence_metric_selection.csv.")
-        return
+    VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
+    debug_csv = VALIDATION_DIR / 'coherence_evaluation_results_debug_full.csv'
+    if not debug_csv.exists():
+        debug_csv = RESULTS_DIR / 'coherence_evaluation_results_debug_full.csv'
 
-    try:
-        df_selection = pd.read_csv(input_csv)
-    except Exception as e:
-        print(f"[ERRORE] Impossibile leggere {input_csv}: {e}")
-        return
+    df_selection = None
+    if debug_csv.exists():
+        try:
+            df_debug = pd.read_csv(debug_csv)
+            df_selection = _build_selection_ready_dataframe(df_debug)
+        except Exception as e:
+            print(f"[WARN] Impossibile ricostruire df_selection da debug_full: {e}")
 
-    if df_selection.empty:
-        print(f"[WARNING] Il file {input_csv} è vuoto. Nessuna selezione globale Spearman+MAE/RMSE generata.")
+    if df_selection is None or df_selection.empty:
+        best_subj_xlsx = VALIDATION_DIR / 'best_by_subject.xlsx'
+        if best_subj_xlsx.exists():
+            try:
+                xl = pd.ExcelFile(best_subj_xlsx)
+                sheets = [s for s in xl.sheet_names if s.lower() != 'legenda']
+                dfs = [xl.parse(s) for s in sheets]
+                if dfs:
+                    df_selection = pd.concat(dfs, ignore_index=True)
+            except Exception:
+                pass
+
+    if df_selection is None or df_selection.empty:
+        print("[ERRORE] Dati di coerenza non trovati. Esegui prima l'opzione 2 per generare i risultati.")
         return
 
     df_global = _build_global_subject_aggregate_dataframe(df_selection)
     if df_global is None or df_global.empty:
-        print("[WARNING] Aggregazione globale non generata. Controlla colonne del CSV compatto.")
+        print("[WARNING] Aggregazione globale non generata. Controlla i dati di input.")
         return
 
-    global_csv = RESULTS_DIR / 'coherence_global_metric_ranking.csv'
-    df_global.to_csv(global_csv, index=False)
+    df_legenda_global = _build_global_legenda_dataframe()
+    _, eval_mode = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
 
-    global_best_csv = RESULTS_DIR / 'coherence_global_best_metric_by_target.csv'
+    # 1. global_ranking.xlsx: un foglio per ciascun Target + foglio Legenda
+    global_ranking_xlsx = VALIDATION_DIR / 'global_ranking.xlsx'
+    with pd.ExcelWriter(global_ranking_xlsx, engine='openpyxl') as writer:
+        for target_name, df_target in df_global.groupby('Target', dropna=False):
+            sheet_name = re.sub(r'[\\/*?:\[\]]', '_', str(target_name))[:31]
+            df_target.to_excel(writer, sheet_name=sheet_name, index=False)
+        df_legenda_global.to_excel(writer, sheet_name='Legenda', index=False)
+
+    # 2. GLOBAL_BEST.xlsx: fogli FINAL, spearman, euclidean, cosine, all, Legenda
+    global_best_xlsx = VALIDATION_DIR / 'GLOBAL_BEST.xlsx'
     if 'PRIMARY_Best_Metric_Selected' in df_global.columns:
-        df_global_best = df_global[df_global['PRIMARY_Best_Metric_Selected']].copy()
+        df_final_global = df_global[df_global['PRIMARY_Best_Metric_Selected'].astype(bool)].copy()
     else:
-        df_global_best = df_global.copy()
-    df_global_best.to_csv(global_best_csv, index=False)
+        df_final_global = df_global.copy()
+    df_final_global['Selection_Criterion'] = f'EVALUATION_MODE_{eval_mode}'
+    df_final_global['Criterion_Rank'] = 1
 
-    extra_global_best_specs = [
-        ('MAE_Best_Metric_Selected', 'coherence_global_best_metric_by_target_mae.csv'),
-    ]
-    extra_global_best_csvs = []
-    for flag_col, filename in extra_global_best_specs:
-        if flag_col not in df_global.columns:
-            continue
-        out_csv = RESULTS_DIR / filename
-        df_global[df_global[flag_col]].copy().to_csv(out_csv, index=False)
-        extra_global_best_csvs.append(out_csv)
+    mask_sp = df_global['Spearman_Best_Metric_Selected'].astype(bool) if 'Spearman_Best_Metric_Selected' in df_global.columns else (df_global.get('Spearman_Global_Rank') == 1)
+    df_sp_global = df_global.loc[mask_sp].copy()
+    df_sp_global['Selection_Criterion'] = 'Spearman'
+    df_sp_global['Criterion_Rank'] = 1
 
-    print(f"\n[OK] Selezione globale Spearman salvata in: {global_csv}")
-    print(f"[OK] Migliore metrica globale per target salvata in: {global_best_csv}")
-    if extra_global_best_csvs:
-        print("[OK] Migliori metriche globali aggiuntive salvate:")
-        for path in extra_global_best_csvs:
-            print(f"     - {path}")
-    print("     Questo è il risultato finale: selezione globale basata su Spearman delle serie originali e controllo MAE delle derivate prime.")
+    mask_eucl = df_global['Euclidean_Best_Metric_Selected'].astype(bool) if 'Euclidean_Best_Metric_Selected' in df_global.columns else (df_global.get('Euclidean_Global_Rank') == 1)
+    df_eucl_global = df_global.loc[mask_eucl].copy()
+    df_eucl_global['Selection_Criterion'] = 'Euclidean_distance'
+    df_eucl_global['Criterion_Rank'] = 1
+
+    mask_cos = df_global['Cosine_Best_Metric_Selected'].astype(bool) if 'Cosine_Best_Metric_Selected' in df_global.columns else (df_global.get('Cosine_Global_Rank') == 1)
+    df_cos_global = df_global.loc[mask_cos].copy()
+    df_cos_global['Selection_Criterion'] = 'Cosine_similarity'
+    df_cos_global['Criterion_Rank'] = 1
+
+    mask_all = df_global['All_Best_Metric_Selected'].astype(bool) if 'All_Best_Metric_Selected' in df_global.columns else (df_global.get('All_Global_Rank') == 1)
+    df_all_global = df_global.loc[mask_all].copy()
+    df_all_global['Selection_Criterion'] = 'Combined_All'
+    df_all_global['Criterion_Rank'] = 1
+
+    with pd.ExcelWriter(global_best_xlsx, engine='openpyxl') as writer:
+        df_final_global.to_excel(writer, sheet_name='FINAL', index=False)
+        df_sp_global.to_excel(writer, sheet_name='spearman', index=False)
+        df_eucl_global.to_excel(writer, sheet_name='euclidean', index=False)
+        df_cos_global.to_excel(writer, sheet_name='cosine', index=False)
+        df_all_global.to_excel(writer, sheet_name='all', index=False)
+        df_legenda_global.to_excel(writer, sheet_name='Legenda', index=False)
+
+    print(f"\n[OK] Ranking globale per target salvato in: {global_ranking_xlsx}")
+    print(f"[OK] Migliori biomarcatori globali salvati in: {global_best_xlsx}")
+    print(f"     Modalità di valutazione/selezione utilizzata: '{eval_mode.upper()}' (configurata in CONSTANTS.py).")
 
     # Segnalazione correlazioni negative globali tra i biomarcatori vincenti
-    if 'Is_Negative_Correlation' in df_global_best.columns:
-        neg_global = df_global_best[df_global_best['Is_Negative_Correlation'] == True]
+    if 'Is_Negative_Correlation' in df_final_global.columns:
+        neg_global = df_final_global[df_final_global['Is_Negative_Correlation'] == True]
         if not neg_global.empty:
             print("\n" + "!" * 80)
             print("  [SEGNALAZIONE CORRELAZIONI NEGATIVE SUI BIOMARCATORI VINCENTI GLOBALI]")
@@ -1687,14 +2300,6 @@ def run_durbin_watson_test():
             'Task': task,
             'Metric': metric_name,
             **diag,
-            # Colonne legacy per compatibilità con i vecchi CSV:
-            'ADF_stat': diag['ADF_stat_raw'],
-            'ADF_pvalue': diag['ADF_pvalue_raw'],
-            'ADF_Stationary': diag['ADF_Stationary_raw'],
-            'LjungBox_stat': diag['LjungBox_stat_raw'],
-            'LjungBox_pvalue': diag['LjungBox_pvalue_raw'],
-            'LjungBox_lag': diag['LjungBox_lag_raw'],
-            'Autocorrelation': diag['Autocorrelation_raw'],
         })
 
     for rec in sorted(recordings):
@@ -1761,7 +2366,8 @@ def run_durbin_watson_test():
 
     if results:
         df_stat = pd.DataFrame(results)
-        output_csv = RESULTS_DIR / "stationarity_autocorr_results.csv"
+        VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
+        output_csv = VALIDATION_DIR / "stationarity_autocorr_results.csv"
         df_stat.to_csv(output_csv, index=False)
         print(f"\n[OK] Risultati stazionarietà e autocorrelazione salvati in: {output_csv}")
         print("     Guarda Suggested_Transform e ADF_Stationary_after_transform per decidere come trattare ogni serie.")
@@ -1783,7 +2389,7 @@ def run_acf_pacf_plots():
         print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
         return
         
-    autocor_dir = RESULTS_DIR / "AUTOCOR"
+    autocor_dir = VALIDATION_DIR / "AUTOCOR"
     autocor_dir.mkdir(parents=True, exist_ok=True)
     
     recordings = [d for d in os.listdir(RESULTS_DIR) if os.path.isdir(RESULTS_DIR / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS]
@@ -2888,11 +3494,255 @@ def run_plot_curve_comparison(base_dir=None):
     app.root.mainloop()
 
 # =============================================================================
+# RIEPILOGO STATISTICO E TREND DELLE VARIAZIONI EEG (Opzione 4)
+# =============================================================================
+
+def summarize_variation_series(series, time_series):
+    """
+    Calcola le statistiche descrittive e il trend lineare per una serie di variazione di un biomarcatore.
+    """
+    from scipy.stats import linregress
+
+    y = pd.to_numeric(series, errors='coerce').to_numpy(dtype=float)
+    x = pd.to_numeric(time_series, errors='coerce').to_numpy(dtype=float)
+
+    valid_mask = np.isfinite(y) & np.isfinite(x)
+    n_epochs = int(np.sum(valid_mask))
+
+    if n_epochs < 3:
+        return {
+            'Biomarker': getattr(series, 'name', ''),
+            'Mean': np.nan,
+            'Median': np.nan,
+            'Slope': np.nan,
+            'Intercept': np.nan,
+            'R': np.nan,
+            'P': np.nan,
+            'N_epochs': n_epochs,
+        }
+
+    y_valid = y[valid_mask]
+    x_valid = x[valid_mask]
+
+    mean_val = float(np.mean(y_valid))
+    median_val = float(np.median(y_valid))
+
+    reg = linregress(x_valid, y_valid)
+
+    return {
+        'Biomarker': getattr(series, 'name', ''),
+        'Mean': mean_val,
+        'Median': median_val,
+        'Slope': float(reg.slope),
+        'Intercept': float(reg.intercept),
+        'R': float(reg.rvalue),
+        'P': float(reg.pvalue),
+        'N_epochs': n_epochs,
+    }
+
+
+def run_variation_evaluation():
+    """
+    Genera due file Excel di riepilogo delle variazioni EEG rispetto alla baseline:
+    1. BASE_DIR/coherence_variation_all_metrics.xlsx
+    2. BASE_DIR/coherence_variation_selected_metrics.xlsx
+    """
+    import re
+
+    print("================================================================================")
+    print("      RIEPILOGO VARIAZIONI EEG RISPETTO ALLA BASELINE (EXCEL)")
+    print("================================================================================")
+
+    results_root = RESULTS_DIR if RESULTS_DIR.exists() and any(d.name.startswith("Sub") for d in RESULTS_DIR.iterdir() if d.is_dir()) else BASE_DIR
+
+    recordings = sorted([
+        d for d in os.listdir(results_root)
+        if os.path.isdir(results_root / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS
+    ])
+
+    if not recordings:
+        print("[WARNING] Nessun soggetto valido trovato.")
+        return
+
+    # Selezione autonoma delle metriche vincenti secondo la logica di validazione globale
+    selected_metrics_set = set()
+    best_csv_candidates = [
+        VALIDATION_DIR / "GLOBAL_BEST.xlsx",
+        RESULTS_DIR / "GLOBAL_BEST.xlsx",
+        BASE_DIR / "GLOBAL_BEST.xlsx",
+        VALIDATION_DIR / "coherence_global_best_metric_by_target.csv",
+        RESULTS_DIR / "coherence_global_best_metric_by_target.csv",
+        BASE_DIR / "coherence_global_best_metric_by_target.csv",
+    ]
+    for best_csv in best_csv_candidates:
+        if best_csv.is_file():
+            try:
+                if str(best_csv).lower().endswith(('.xlsx', '.xls')):
+                    df_best = pd.read_excel(best_csv, sheet_name='FINAL')
+                else:
+                    df_best = pd.read_csv(best_csv)
+                if "EEG_Metric" in df_best.columns:
+                    if "Is_Negative_Correlation" in df_best.columns:
+                        df_best = df_best[df_best["Is_Negative_Correlation"].astype(str).str.lower() != "true"]
+
+                    target_col = "Target" if "Target" in df_best.columns else ("pm/tsc" if "pm/tsc" in df_best.columns else None)
+                    score_cols = [
+                        "PRIMARY_Global_Spearman_rho_FisherZ",
+                        "PRIMARY_Global_Pearson_r_FisherZ",
+                        "Spearman_rho",
+                        "Pearson_r",
+                    ]
+                    score_col = next((c for c in score_cols if c in df_best.columns), None)
+
+                    filtered_metrics = []
+                    stress_rows = []
+                    for _, row in df_best.iterrows():
+                        t_name = str(row[target_col]).strip().lower() if target_col else ""
+                        if "msd" in t_name or "stress" in t_name:
+                            stress_rows.append(row)
+                        else:
+                            filtered_metrics.append(str(row["EEG_Metric"]).strip())
+
+                    if stress_rows:
+                        if len(stress_rows) > 1 and score_col is not None:
+                            best_stress = max(
+                                stress_rows,
+                                key=lambda r: float(pd.to_numeric(r.get(score_col, -np.inf), errors="coerce"))
+                            )
+                            filtered_metrics.append(str(best_stress["EEG_Metric"]).strip())
+                        else:
+                            for r in stress_rows:
+                                filtered_metrics.append(str(r["EEG_Metric"]).strip())
+
+                    selected_metrics_set = {m.lower() for m in filtered_metrics if m}
+                    print(f"[INFO] Metriche selezionate calcolate autonomamente da VALIDATION: {sorted(selected_metrics_set)}")
+                    break
+            except Exception as exc:
+                print(f"[WARNING] Errore lettura metriche da {best_csv.name}: {exc}")
+
+    all_results_by_subj = {}
+    selected_results_by_subj = {}
+
+    def _task_sort_key(task_name):
+        match = re.match(r"^(\d+)", str(task_name))
+        return int(match.group(1)) if match else 10**9
+
+    for subj in recordings:
+        analysis_res_dir = results_root / subj / "TASK_RECORD" / "ANALYSIS_RES"
+        if not analysis_res_dir.is_dir():
+            continue
+
+        raw_tasks = [
+            d for d in os.listdir(analysis_res_dir)
+            if os.path.isdir(analysis_res_dir / d) and not d.startswith("0_baseline") and d != "baseline"
+        ]
+        sorted_tasks = sorted(raw_tasks, key=_task_sort_key)
+
+        subj_all_tasks = {}
+        subj_selected_tasks = {}
+
+        for task in sorted_tasks:
+            task_dir = analysis_res_dir / task
+            metric_subdirs = sorted([
+                d for d in task_dir.iterdir()
+                if d.is_dir() and d.name not in ("bp", "ratio", "variations")
+            ])
+
+            task_seen_biomarkers = set()
+            all_rows = []
+            sel_rows = []
+
+            for md in metric_subdirs:
+                csv_candidates = [
+                    f for f in md.glob("*.csv")
+                    if not f.stem.endswith("_norm") and "stats" not in f.stem
+                ]
+                if not csv_candidates:
+                    raise FileNotFoundError(
+                        f"File CSV non trovato per soggetto '{subj}', task '{task}', path atteso in: {md}"
+                    )
+                csv_file = csv_candidates[0]
+                df_metric = pd.read_csv(csv_file)
+
+                # Asse temporale X: SOLO start_timestamp_rel
+                if "start_timestamp_rel" not in df_metric.columns or df_metric["start_timestamp_rel"].dropna().empty:
+                    raise ValueError(f"Colonna 'start_timestamp_rel' mancante o non valida nel CSV: {csv_file}")
+                t_series = df_metric["start_timestamp_rel"]
+
+                metric_cols = [
+                    c for c in df_metric.columns
+                    if c.startswith("band.") or c.startswith("ratio.")
+                ]
+
+                for col in metric_cols:
+                    if col in task_seen_biomarkers:
+                        continue
+                    task_seen_biomarkers.add(col)
+
+                    series = df_metric[col]
+                    series.name = col
+                    stats = summarize_variation_series(series, t_series)
+                    all_rows.append(stats)
+                    if col.strip().lower() in selected_metrics_set:
+                        sel_rows.append(stats)
+
+            if all_rows:
+                df_all = pd.DataFrame(all_rows).sort_values("Biomarker")
+                subj_all_tasks[task] = df_all
+
+            if sel_rows:
+                df_sel = pd.DataFrame(sel_rows).sort_values("Biomarker")
+                subj_selected_tasks[task] = df_sel
+
+        if subj_all_tasks:
+            all_results_by_subj[subj] = subj_all_tasks
+        if subj_selected_tasks:
+            selected_results_by_subj[subj] = subj_selected_tasks
+
+    out_dir = RESULTS_DIR / "var_resume"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    def _write_excel_report(data_by_subj, file_path):
+        with pd.ExcelWriter(file_path, engine="openpyxl") as writer:
+            for subj in sorted(data_by_subj.keys()):
+                tasks_dict = data_by_subj[subj]
+                sheet_name = str(subj)[:31]
+                start_row = 0
+                for task_name, df_table in tasks_dict.items():
+                    title_df = pd.DataFrame([[f"Task: {task_name}"]])
+                    title_df.to_excel(
+                        writer,
+                        sheet_name=sheet_name,
+                        startrow=start_row,
+                        index=False,
+                        header=False
+                    )
+                    start_row += 1
+                    df_table.to_excel(
+                        writer,
+                        sheet_name=sheet_name,
+                        startrow=start_row,
+                        index=False,
+                        header=True
+                    )
+                    start_row += len(df_table) + 2
+
+    all_file = out_dir / "coherence_variation_all_metrics.xlsx"
+    selected_file = out_dir / "coherence_variation_selected_metrics.xlsx"
+
+    _write_excel_report(all_results_by_subj, all_file)
+    _write_excel_report(selected_results_by_subj, selected_file)
+
+    print(f"\n[OK] Report tutte le metriche salvato in: {all_file}")
+    print(f"[OK] Report metriche selezionate salvato in: {selected_file}")
+
+
+# =============================================================================
 def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","3"],
+        choices=["1","2","3","4","5"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
@@ -2911,7 +3761,9 @@ def main():
             print("\nOperazioni disponibili:")
             print("  1 -- Visualizza curve di confronto")
             print("  2 -- Valutazione di coerenza per soggetto")
-            print("  3 -- Aggregazione globale e best-1 finali su tutti i soggetti")
+            print("  3 -- Aggregazione globale e best-1 finali")
+            print("  4 -- Riepilogo variazioni EEG (Excel all & selected)")
+            print("  5 -- Esegui coerenza soggetto (2) + aggregazione globale (3)")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -2925,7 +3777,7 @@ def main():
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3'):
+        if scelta not in ('1', '2', '3', '4', '5'):
             print("Scelta non valida."); continue
 
         if scelta == '1':
@@ -2944,6 +3796,11 @@ def main():
         elif scelta == '2':
             run_coherence_evaluation()
         elif scelta == '3':
+            run_global_metric_ranking()
+        elif scelta == '4':
+            run_variation_evaluation()
+        elif scelta == '5':
+            run_coherence_evaluation()
             run_global_metric_ranking()
 
         if args.non_interactive:
