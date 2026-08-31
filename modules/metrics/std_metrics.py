@@ -237,7 +237,8 @@ class StdMetrics:
                     smoothed, _ = lfilter(b, a, data_to_smooth, zi=zi)
 
                 case "median":
-                    smoothed = median_filter(data_to_smooth, size=window_size, mode='reflect')
+                    series_s = pd.Series(data_series, dtype=float)
+                    smoothed = series_s.rolling(window=window_size, center=True, min_periods=1).median()
 
                 case "savgol":
                     smoothed = savgol_filter(data_to_smooth, window_size, getattr(cst, "SAVGOL_DEGREE", 2),

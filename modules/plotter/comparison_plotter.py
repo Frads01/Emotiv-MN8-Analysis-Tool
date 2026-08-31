@@ -162,15 +162,15 @@ class ComparisonPlotter:
     def _normalize_task_name(task_name: str | None) -> str:
         if not task_name:
             return ''
-        token = ''.join(ch if ch.isalnum() else '_' for ch in task_name.strip().lower()).strip('_')
+        token = ''.join(ch if ch.isalnum() else '_' for ch in str(task_name).strip().lower()).strip('_')
         token = re.sub(r'^\d+_', '', token)
         compact = token.replace('_', '')
-        if 'nextmind' in compact and 'calibration' in compact:
+        if 'calibration' in compact or 'calibrazione' in compact:
             return 'nextmind_calibration'
-        if 'nextmind' in compact and 'vise' in compact:
+        if 'vise' in compact:
             return 'vise_challenge'
-        if 'vise' in compact and ('challenge' in compact or 'challange' in compact):
-            return 'vise_challenge'
+        if 'nextmind' in compact:
+            return 'nextmind'
         if 'stroop' in token:
             return 'stroop'
         if 'sart' in token:
@@ -344,7 +344,13 @@ class ComparisonPlotter:
 
         matches = []
         for idx, row, marker_norm in marker_rows:
-            if task_norm.startswith('baseline'):
+            if task_norm == 'nextmind_calibration':
+                is_match = (marker_norm == 'nextmind_calibration' or 'calibration' in str(row.get('type', '')).lower() or 'calibrazione' in str(row.get('type', '')).lower())
+            elif task_norm in ('vise_challenge', 'vise'):
+                is_match = (marker_norm == 'vise_challenge' or 'vise' in str(row.get('type', '')).lower())
+            elif task_norm == 'nextmind':
+                is_match = ('nextmind' in marker_norm) or ('calibration' in marker_norm) or ('vise' in marker_norm)
+            elif task_norm.startswith('baseline'):
                 is_match = task_norm in marker_norm or target_baseline in marker_norm
             else:
                 is_match = task_norm in marker_norm or marker_norm in task_norm
@@ -364,10 +370,12 @@ class ComparisonPlotter:
     @staticmethod
     def _bounds_mask(values, task_bounds):
         bounds = task_bounds or []
-        mask = pd.Series(False, index=values.index)
-        for start, end in bounds:
-            mask |= (values >= start) & (values <= end)
-        return mask
+        if not bounds:
+            return pd.Series(True, index=values.index)
+        t_start, t_end = ComparisonPlotter._outer_bounds(bounds)
+        if t_start is None or t_end is None:
+            return pd.Series(True, index=values.index)
+        return (values >= t_start) & (values <= t_end)
 
     @staticmethod
     def _outer_bounds(task_bounds):
@@ -507,6 +515,84 @@ class ComparisonPlotter:
         if isinstance(value, str):
             return value.strip().lower() in {'true', '1', 'yes', 'y'}
         return bool(value)
+
+    def _plot_nextmind_marker_intervals(self, ax, t_global_start):
+        """Disegna gli intervalli dei marker per calibrazione (grigio) e vise (giallo/oro)."""
+        if not self.base_dir:
+            return
+        records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
+        marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
+        if not marker_files:
+            marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
+        if not marker_files:
+            return
+
+        try:
+            df_marker = pd.read_csv(marker_files[0])
+        except Exception:
+            return
+
+        has_cal_label = False
+        has_vise_label = False
+
+        for _, row in df_marker.iterrows():
+            m_type = str(row.get('type', '')).lower()
+            ts = pd.to_numeric(row.get('timestamp'), errors='coerce')
+            dur = pd.to_numeric(row.get('duration'), errors='coerce')
+            if not np.isfinite(ts) or not np.isfinite(dur):
+                continue
+
+            start = float(ts)
+            end = start + float(dur)
+            if t_global_start is not None:
+                start -= t_global_start
+                end -= t_global_start
+
+            if 'calibration' in m_type or 'calibrazione' in m_type:
+                label = 'Calibrazione' if not has_cal_label else '_nolegend_'
+                ax.axvspan(start, end, color='#808080', alpha=0.15, zorder=0, label=label)
+                has_cal_label = True
+            elif 'vise' in m_type:
+                label = 'Vise Challenge' if not has_vise_label else '_nolegend_'
+                ax.axvspan(start, end, color='#F1C40F', alpha=0.15, zorder=0, label=label)
+                has_vise_label = True
+
+    @staticmethod
+    def _find_raw_eeg_file(records_dir: str | None) -> str | None:
+        if not records_dir or not os.path.isdir(records_dir):
+            return None
+        candidates = (
+            glob.glob(os.path.join(records_dir, "*.pm.bp.fe.csv")) +
+            glob.glob(os.path.join(records_dir, "*.pm.bp.csv")) +
+            glob.glob(os.path.join(records_dir, "*_record.csv")) +
+            glob.glob(os.path.join(records_dir, "*.csv")) +
+            glob.glob(os.path.join(records_dir, "**", "*.pm.bp.fe.csv"), recursive=True) +
+            glob.glob(os.path.join(records_dir, "**", "*.pm.bp.csv"), recursive=True) +
+            glob.glob(os.path.join(records_dir, "**", "*.csv"), recursive=True)
+        )
+        for f in candidates:
+            name_lower = os.path.basename(f).lower()
+            if any(name_lower.endswith(s) for s in ["_intervalmarker.csv", "_results.csv", "_result.csv", "_info.csv", "_settings.csv", ".nohead.csv", "_norm.csv", "_norm_global.csv"]):
+                continue
+            return f
+        return None
+
+    @staticmethod
+    def _load_raw_eeg_df(raw_file: str | None) -> pd.DataFrame | None:
+        if not raw_file or not os.path.isfile(raw_file):
+            return None
+        try:
+            with open(raw_file, "r", encoding="utf-8", errors="ignore") as fp:
+                first_line = fp.readline()
+            skip = 1 if first_line.strip().startswith("title:") or "timestamp:" in first_line.lower() else 0
+            df = pd.read_csv(raw_file, skiprows=skip, low_memory=False)
+            time_col = "Timestamp" if "Timestamp" in df.columns else ("OriginalTimestamp" if "OriginalTimestamp" in df.columns else None)
+            if time_col and time_col != "Timestamp":
+                df["Timestamp"] = df[time_col]
+            return df
+        except Exception as e:
+            print(f"[plotter] Errore lettura file raw {raw_file}: {e}")
+            return None
 
     def _resolve_analysis_corr_dir(self):
         if self.analysis_corr_dir and os.path.isdir(self.analysis_corr_dir):
@@ -831,16 +917,16 @@ class ComparisonPlotter:
                 for ds_key in ds_keys:
                     df_net = net_frames.get(ds_key)
                     if df_net is not None and not df_net.empty:
-                        target_col_name = 'PROB_CLASS_1_PROCESSED' if prob_class_1 else 'PREDICTION'
+                        target_col_name = 'PROB_CLASS_1' if prob_class_1 else 'PREDICTION'
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1:
-                            pred_col = next((c for c in df_net.columns if c.upper() == 'PROB_CLASS_1'), None)
+                            pred_col = next((c for c in df_net.columns if c.upper() == 'PROB_CLASS_1_PROCESSED'), None)
                         if not pred_col and prob_class_1:
                             pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1 and (pred_col.upper() in ('PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1'))
+                            use_prob = prob_class_1 and (pred_col.upper() in ('PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED'))
                             
                             if not use_prob:
                                 if ds_key == 'stew':
@@ -912,66 +998,51 @@ class ComparisonPlotter:
         # EEG Quality
         selected_eq = selection.get('eeg_quality', [])
         if selected_eq:
-            import glob
             records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
-            marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
-            raw_files = [f for f in glob.glob(os.path.join(records_dir, '*.pm.bp.csv')) if not f.endswith('.NOHEAD.csv')]
-            
-            if not marker_files:
-                marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
-            if not raw_files:
-                raw_files = [f for f in glob.glob(os.path.join(records_dir, '**', '*.pm.bp.csv'), recursive=True) if not f.endswith('.NOHEAD.csv')]
-            
-            if raw_files and marker_files:
+            raw_file = self._find_raw_eeg_file(records_dir)
+            if raw_file:
                 try:
-                    df_raw = pd.read_csv(raw_files[0], header=1)
-                    df_marker = pd.read_csv(marker_files[0])
-                    
-                    t_start, t_end = self._outer_bounds(task_bounds) if task_bounds is not None else (None, None)
-                    if (t_start is None or t_end is None) and t_global_start is not None and t0 is not None and t1 is not None:
-                        t_start = t_global_start + t0
-                        t_end = t_global_start + t1
-                    
-                    if t_start is not None and t_end is not None:
-                        raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
-                        mask_raw = self._bounds_mask(raw_ts, task_bounds) if task_bounds is not None else (raw_ts >= t_start) & (raw_ts <= t_end)
-                        df_task_raw = df_raw[mask_raw].copy()
-                        
-                        if not df_task_raw.empty:
-                            if t_global_start is None:
-                                ts_m = pd.to_numeric(df_marker['timestamp'], errors='coerce')
-                                lat_m = pd.to_numeric(df_marker['latency'], errors='coerce')
-                                t_global_start = np.nanmedian(ts_m - lat_m)
-                            
-                            for col in selected_eq:
-                                if col in df_task_raw.columns:
-                                    vals = pd.to_numeric(df_task_raw[col], errors='coerce')
-                                    if col == 'EQ.OVERALL':
-                                        y_vals = vals / 100.0
-                                    elif col in ('EQ.T7', 'EQ.T8'):
-                                        y_vals = vals / 4.0
-                                    else:
-                                        y_vals = vals
-                                    
-                                    x_vals = pd.to_numeric(df_task_raw['Timestamp'], errors='coerce').to_numpy()
-                                    if t_global_start is not None:
-                                        x_vals = x_vals - t_global_start
-                                    
-                                    mask_finite = np.isfinite(x_vals) & np.isfinite(y_vals)
-                                    if mask_finite.any():
-                                        xv = x_vals[mask_finite]
-                                        yv = y_vals[mask_finite]
-                                        line, = ax.plot(xv, yv, 
-                                                        linestyle='--', linewidth=1.0,
-                                                        alpha=0.7, label=f'EEG {col}')
-                                        lines_for_tooltips.append(line)
-                                        all_x.append(xv)
-                                        plotted += 1
-                                        
-                                        if t0 is None or x_vals[mask_finite].min() < t0:
-                                            t0 = x_vals[mask_finite].min()
-                                        if t1 is None or x_vals[mask_finite].max() > t1:
-                                            t1 = x_vals[mask_finite].max()
+                    df_raw = self._load_raw_eeg_df(raw_file)
+                    if df_raw is not None and not df_raw.empty and 'Timestamp' in df_raw.columns:
+                        t_start, t_end = self._outer_bounds(task_bounds) if task_bounds is not None else (None, None)
+                        if (t_start is None or t_end is None) and t_global_start is not None and t0 is not None and t1 is not None:
+                            t_start = t_global_start + t0
+                            t_end = t_global_start + t1
+
+                        if t_start is not None and t_end is not None:
+                            raw_ts = pd.to_numeric(df_raw['Timestamp'], errors='coerce')
+                            mask_raw = self._bounds_mask(raw_ts, task_bounds) if task_bounds is not None else (raw_ts >= t_start) & (raw_ts <= t_end)
+                            df_task_raw = df_raw[mask_raw].copy()
+
+                            if not df_task_raw.empty:
+                                for col in selected_eq:
+                                    matched_col = next((c for c in df_task_raw.columns if c.lower() == col.lower()), None)
+                                    if matched_col:
+                                        vals = pd.to_numeric(df_task_raw[matched_col], errors='coerce')
+                                        if col.upper() == 'EQ.OVERALL':
+                                            y_vals = vals / 100.0
+                                        else:
+                                            y_vals = np.where(vals > 4.0, vals / 100.0, vals / 4.0)
+
+                                        x_vals = pd.to_numeric(df_task_raw['Timestamp'], errors='coerce').to_numpy()
+                                        if t_global_start is not None:
+                                            x_vals = x_vals - t_global_start
+
+                                        mask_finite = np.isfinite(x_vals) & np.isfinite(y_vals)
+                                        if mask_finite.any():
+                                            xv = x_vals[mask_finite]
+                                            yv = y_vals[mask_finite]
+                                            line, = ax.plot(xv, yv,
+                                                            linestyle='--', linewidth=1.0,
+                                                            alpha=0.7, label=f'EEG {col}')
+                                            lines_for_tooltips.append(line)
+                                            all_x.append(xv)
+                                            plotted += 1
+
+                                            if t0 is None or x_vals[mask_finite].min() < t0:
+                                                t0 = x_vals[mask_finite].min()
+                                            if t1 is None or x_vals[mask_finite].max() > t1:
+                                                t1 = x_vals[mask_finite].max()
                 except Exception as e:
                     print(f"[plotter] Errore caricamento o plot EEG Quality: {e}")
 
@@ -1008,12 +1079,14 @@ class ComparisonPlotter:
         if duration <= 0: duration = 100
         pad = duration * 0.05
         ax.set_xlim(t0 - pad, t1 + pad)
-        ax.set_xticks(np.linspace(t0, t1, 7))
+        ax.xaxis.set_major_locator(ticker.LinearLocator(numticks=5))
         
         ax.set_xlabel("Time (MM:SS)")
         ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
         current_task_norm = self._normalize_task_name(task_name)
-        if current_task_norm:
+        if current_task_norm == 'nextmind':
+            self._plot_nextmind_marker_intervals(ax, t_global_start)
+        elif current_task_norm:
             df_res = self._load_task_results(current_task_norm)
             self._plot_task_results_errors(ax, df_res, t_global_start)
 

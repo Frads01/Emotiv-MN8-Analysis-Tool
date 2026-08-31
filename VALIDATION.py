@@ -11,7 +11,7 @@ Operazioni disponibili (menu interattivo / CLI):
   2 -- Valutazione di coerenza per soggetto: Pipeline statistica per registrazioni continue complete (FULL_RECORD).
        Include test di stazionarietà ADF con eventuale trasformazione (detrend lineare o differenze prime),
        correlazione di Spearman sulla coppia stazionaria, intervallo di confidenza al 95% tramite Moving Block Bootstrap
-       sui dati grezzi, e calcolo di Distanza Euclidea (normalizzata RMSE) e Cosine Similarity su dati scalati [0, 1].
+       sui dati grezzi, e calcolo di Distanza Euclidea (normalizzata RMSE), Cosine Similarity e Dynamic Time Warping (DWT) su dati scalati [0, 1].
   3 -- Aggregazione globale e best-1 finali su tutti i soggetti: Meta-analisi dei risultati individuali.
        Aggrega i coefficienti di Spearman tramite trasformata z di Fisher, calcola il tasso di significatività inter-soggetto
        basato sull'esclusione dello zero dal CI al 95%, e produce i ranking globali secondo l'EVALUATION_MODE configurato.
@@ -29,7 +29,7 @@ Metodologia:
     (test ADF gerarchico: serie grezza -> detrend lineare -> differenze prime).
     Calcola la correlazione di rango di Spearman (rho) e verifica l'autocorrelazione (Ljung-Box) sulla coppia stazionaria,
     stima l'intervallo di confidenza al 95% con Moving Block Bootstrap (Künsch, 1989) sui dati grezzi,
-    e calcola Distanza Euclidea (RMSE) e Cosine Similarity su serie scalate in [0, 1].
+    e calcola Distanza Euclidea (RMSE), Cosine Similarity e Dynamic Time Warping (DWT) su serie scalate in [0, 1].
   - Aggregazione globale (Opzione 3): Combina i coefficienti rho individuali mediante trasformata z di Fisher,
     valuta la consistenza del CI 95% tra soggetti ed esegue il ranking deterministico secondo EVALUATION_MODE.
 """
@@ -318,6 +318,13 @@ def _collect_task_plot_payloads(base_dir):
                     network_paths[ds] = max(candidates, key=os.path.getmtime)
         task_payloads.append((task, eeg_files, network_paths or None))
 
+    has_nextmind = any(t == 'nextmind' for t, _, _ in task_payloads)
+    if has_nextmind:
+        nm_entry = next((item for item in task_payloads if item[0] == 'nextmind'), None)
+        if nm_entry:
+            task_payloads.append(('nextmind_calibration', nm_entry[1], nm_entry[2]))
+            task_payloads.append(('vise_challenge', nm_entry[1], nm_entry[2]))
+
     return results_session, task_payloads
 
 
@@ -450,7 +457,7 @@ def _align_metrics(df_metrics, df_inference):
     else:
         durations = 4.0
 
-    target_col = 'PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_inference.columns else ('PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else 'PREDICTION')
+    target_col = 'PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else ('PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_inference.columns else 'PREDICTION')
 
     aligned_values = []
     for _, row in df_metrics.iterrows():
@@ -879,6 +886,29 @@ def _cosine_similarity_minmax(x, y):
     return float(np.dot(xn, yn) / (norm_x * norm_y))
 
 
+def _dwt_distance_minmax(x, y):
+    """
+    Calcola la distanza Dynamic Time Warping (DTW) tra due serie temporali scalate indipendentemente in [0, 1].
+
+    Parameters:
+        x (np.ndarray): Prima serie.
+        y (np.ndarray): Seconda serie.
+
+    Returns:
+        float: Valore della distanza DTW normalizzata per la lunghezza del path.
+    """
+    x, y = _clean_numeric_pair(x, y)
+    if len(x) < 2:
+        return np.nan
+    xn = _minmax01(x)
+    yn = _minmax01(y)
+    try:
+        dist, path = fastdtw(xn, yn, dist=lambda a, b: abs(a - b))
+        return float(dist / len(path)) if len(path) > 0 else float(dist)
+    except Exception:
+        return np.nan
+
+
 def _first_difference_pair(x, y):
     """
     Allinea due serie e ne calcola le rispettive derivate prime discrete tramite differenze finite consecutive.
@@ -939,9 +969,9 @@ def _parse_evaluation_mode(raw_mode=None):
     """
     Interpreta il parametro EVALUATION_MODE.
     Supporta:
-      - Singola metrica: "spearman", "euclidean", "cosine"
-      - Due metriche: ("spearman", "cosine"), ["spearman", "euclidean"], "spearman, cosine", ecc.
-      - Tre metriche: "all", ("spearman", "euclidean", "cosine"), ecc.
+      - Singola metrica: "spearman", "euclidean", "cosine", "dwt"
+      - Due metriche: ("spearman", "cosine"), ["spearman", "euclidean"], ("euclidean", "dwt"), "spearman, cosine", ecc.
+      - Tre o piu metriche: "all", ("spearman", "euclidean", "cosine", "dwt"), ecc.
 
     Returns:
         tuple[list[str], str]: (lista ordinata delle metriche selezionate, stringa identificativa univoca)
@@ -954,17 +984,17 @@ def _parse_evaluation_mode(raw_mode=None):
     elif isinstance(raw_mode, str):
         s = raw_mode.lower().strip()
         if s == 'all':
-            raw_items = ['spearman', 'euclidean', 'cosine']
+            raw_items = ['spearman', 'euclidean', 'cosine', 'dwt']
         else:
             raw_items = [re.sub(r'[^a-z]', '', x) for x in re.split(r'[,+_\s/]+', s) if x.strip()]
     else:
         raw_items = [str(raw_mode).lower().strip()]
 
-    valid_canonical = ['spearman', 'euclidean', 'cosine']
+    valid_canonical = ['spearman', 'euclidean', 'cosine', 'dwt']
     selected = []
     for item in raw_items:
         for m in valid_canonical:
-            if m in item and m not in selected:
+            if (m in item or (m == 'dwt' and 'dtw' in item)) and m not in selected:
                 selected.append(m)
 
     if not selected:
@@ -979,9 +1009,9 @@ def _add_ranking_columns(df_res):
     Calcola e aggiunge le colonne di ranking locale per ogni coppia (Subject x Target).
 
     Criteri di ordinamento e tie-break:
-      - 1 metrica (es. "spearman"): Spearman rho (decrescente) > Distanza Euclidea (crescente) > Cosine Similarity (decrescente)
-      - 2 metriche (es. "spearman", "cosine"): Media combinata dei 2 ranghi con tie-break sulla rimanente (es. Distanza Euclidea)
-      - 3 metriche ("all"): Media combinata dei 3 ranghi con tie-break Spearman rho > Distanza Euclidea > Cosine Similarity
+      - 1 metrica (es. "spearman", "euclidean", "dwt"): Rango primario con tie-break ordinato sulle restanti
+      - 2 metriche (es. "euclidean", "dwt"): Media combinata dei 2 ranghi con tie-break sulle metriche rimanenti
+      - Tutte le metriche ("all"): Media combinata di tutti i ranghi con tie-break
 
     Assegna Final_Rank e Best_Selected in base alla modalità impostata in cst.EVALUATION_MODE.
 
@@ -995,7 +1025,7 @@ def _add_ranking_columns(df_res):
         return df_res
 
     df = df_res.copy()
-    numeric_cols = ['Spearman_rho', 'Spearman_CI_lower', 'Spearman_CI_upper', 'Euclidean_distance', 'Cosine_similarity']
+    numeric_cols = ['Spearman_rho', 'Spearman_CI_lower', 'Spearman_CI_upper', 'Euclidean_distance', 'Cosine_similarity', 'DWT_distance']
     for col in numeric_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
@@ -1019,19 +1049,25 @@ def _add_ranking_columns(df_res):
             df['Rank_Cosine'] = df.groupby(group_cols)['Cosine_similarity'].rank(
                 ascending=False, method='min', na_option='bottom'
             )
+        if 'DWT_distance' in df.columns:
+            df['Rank_DWT'] = df.groupby(group_cols)['DWT_distance'].rank(
+                ascending=True, method='min', na_option='bottom'
+            )
     else:
         df['Rank_Spearman'] = df['Spearman_primary_score'].rank(ascending=False, method='min', na_option='bottom')
         if 'Euclidean_distance' in df.columns:
             df['Rank_Euclidean'] = df['Euclidean_distance'].rank(ascending=True, method='min', na_option='bottom')
         if 'Cosine_similarity' in df.columns:
             df['Rank_Cosine'] = df['Cosine_similarity'].rank(ascending=False, method='min', na_option='bottom')
+        if 'DWT_distance' in df.columns:
+            df['Rank_DWT'] = df['DWT_distance'].rank(ascending=True, method='min', na_option='bottom')
 
     # 1. Metriche singole
     df = _assign_final_rank(
         df,
         group_cols,
-        ['Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
-        [True, False, True, False],
+        ['Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'DWT_distance', 'Cosine_similarity'],
+        [True, False, True, True, False],
         'Final_Rank_Spearman',
     )
 
@@ -1039,8 +1075,8 @@ def _add_ranking_columns(df_res):
         df = _assign_final_rank(
             df,
             group_cols,
-            ['Rank_Euclidean', 'Euclidean_distance', 'Spearman_primary_score', 'Cosine_similarity'],
-            [True, True, False, False],
+            ['Rank_Euclidean', 'Euclidean_distance', 'DWT_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, True, False, False],
             'Final_Rank_Euclidean',
         )
 
@@ -1048,19 +1084,28 @@ def _add_ranking_columns(df_res):
         df = _assign_final_rank(
             df,
             group_cols,
-            ['Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance'],
-            [True, False, False, True],
+            ['Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance', 'DWT_distance'],
+            [True, False, False, True, True],
             'Final_Rank_Cosine',
         )
 
-    # 2. Coppie di metriche con tie-break sulla metrica rimanente
+    if 'DWT_distance' in df.columns:
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_DWT', 'DWT_distance', 'Euclidean_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, True, False, False],
+            'Final_Rank_DWT',
+        )
+
+    # 2. Coppie di metriche con tie-break sulle metriche rimanenti
     if 'Rank_Spearman' in df.columns and 'Rank_Cosine' in df.columns:
         df['Rank_Spearman_Cosine_Mean'] = df[['Rank_Spearman', 'Rank_Cosine']].mean(axis=1)
         df = _assign_final_rank(
             df,
             group_cols,
-            ['Rank_Spearman_Cosine_Mean', 'Rank_Euclidean', 'Euclidean_distance', 'Spearman_primary_score', 'Cosine_similarity'],
-            [True, True, True, False, False],
+            ['Rank_Spearman_Cosine_Mean', 'Rank_Euclidean', 'Euclidean_distance', 'DWT_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, True, True, False, False],
             'Final_Rank_Spearman_Cosine',
         )
 
@@ -1069,8 +1114,8 @@ def _add_ranking_columns(df_res):
         df = _assign_final_rank(
             df,
             group_cols,
-            ['Rank_Spearman_Euclidean_Mean', 'Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance'],
-            [True, True, False, False, True],
+            ['Rank_Spearman_Euclidean_Mean', 'Rank_DWT', 'DWT_distance', 'Rank_Cosine', 'Cosine_similarity', 'Spearman_primary_score', 'Euclidean_distance'],
+            [True, True, True, True, False, False, True],
             'Final_Rank_Spearman_Euclidean',
         )
 
@@ -1079,13 +1124,43 @@ def _add_ranking_columns(df_res):
         df = _assign_final_rank(
             df,
             group_cols,
-            ['Rank_Euclidean_Cosine_Mean', 'Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
-            [True, True, False, True, False],
+            ['Rank_Euclidean_Cosine_Mean', 'Rank_Spearman', 'Spearman_primary_score', 'DWT_distance', 'Euclidean_distance', 'Cosine_similarity'],
+            [True, True, False, True, True, False],
             'Final_Rank_Euclidean_Cosine',
         )
 
+    if 'Rank_Euclidean' in df.columns and 'Rank_DWT' in df.columns:
+        df['Rank_Euclidean_DWT_Mean'] = df[['Rank_Euclidean', 'Rank_DWT']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Euclidean_DWT_Mean', 'Rank_Spearman', 'Spearman_primary_score', 'Euclidean_distance', 'DWT_distance', 'Cosine_similarity'],
+            [True, True, False, True, True, False],
+            'Final_Rank_Euclidean_DWT',
+        )
+
+    if 'Rank_Spearman' in df.columns and 'Rank_DWT' in df.columns:
+        df['Rank_Spearman_DWT_Mean'] = df[['Rank_Spearman', 'Rank_DWT']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Spearman_DWT_Mean', 'Rank_Euclidean', 'Euclidean_distance', 'Spearman_primary_score', 'DWT_distance', 'Cosine_similarity'],
+            [True, True, True, False, True, False],
+            'Final_Rank_Spearman_DWT',
+        )
+
+    if 'Rank_Cosine' in df.columns and 'Rank_DWT' in df.columns:
+        df['Rank_Cosine_DWT_Mean'] = df[['Rank_Cosine', 'Rank_DWT']].mean(axis=1)
+        df = _assign_final_rank(
+            df,
+            group_cols,
+            ['Rank_Cosine_DWT_Mean', 'Rank_Euclidean', 'Euclidean_distance', 'DWT_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+            [True, True, True, True, False, False],
+            'Final_Rank_Cosine_DWT',
+        )
+
     # 3. Tutte le metriche ("all")
-    rank_cols_for_all = [c for c in ['Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine'] if c in df.columns]
+    rank_cols_for_all = [c for c in ['Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine', 'Rank_DWT'] if c in df.columns]
     if rank_cols_for_all:
         df['Rank_All_Mean'] = df[rank_cols_for_all].mean(axis=1)
     else:
@@ -1094,8 +1169,8 @@ def _add_ranking_columns(df_res):
     df = _assign_final_rank(
         df,
         group_cols,
-        ['Rank_All_Mean', 'Spearman_primary_score', 'Euclidean_distance', 'Cosine_similarity'],
-        [True, False, True, False],
+        ['Rank_All_Mean', 'Euclidean_distance', 'DWT_distance', 'Spearman_primary_score', 'Cosine_similarity'],
+        [True, True, True, False, False],
         'Final_Rank_All',
     )
 
@@ -1109,15 +1184,23 @@ def _add_ranking_columns(df_res):
             df['Final_Rank'] = df['Final_Rank_Euclidean']
         elif metric == 'cosine' and 'Final_Rank_Cosine' in df.columns:
             df['Final_Rank'] = df['Final_Rank_Cosine']
+        elif metric == 'dwt' and 'Final_Rank_DWT' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_DWT']
         else:
             df['Final_Rank'] = df['Final_Rank_Spearman']
     elif len(selected_metrics) == 2:
-        if sel_set == {'spearman', 'cosine'} and 'Final_Rank_Spearman_Cosine' in df.columns:
+        if sel_set == {'euclidean', 'dwt'} and 'Final_Rank_Euclidean_DWT' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Euclidean_DWT']
+        elif sel_set == {'spearman', 'cosine'} and 'Final_Rank_Spearman_Cosine' in df.columns:
             df['Final_Rank'] = df['Final_Rank_Spearman_Cosine']
         elif sel_set == {'spearman', 'euclidean'} and 'Final_Rank_Spearman_Euclidean' in df.columns:
             df['Final_Rank'] = df['Final_Rank_Spearman_Euclidean']
         elif sel_set == {'euclidean', 'cosine'} and 'Final_Rank_Euclidean_Cosine' in df.columns:
             df['Final_Rank'] = df['Final_Rank_Euclidean_Cosine']
+        elif sel_set == {'spearman', 'dwt'} and 'Final_Rank_Spearman_DWT' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Spearman_DWT']
+        elif sel_set == {'cosine', 'dwt'} and 'Final_Rank_Cosine_DWT' in df.columns:
+            df['Final_Rank'] = df['Final_Rank_Cosine_DWT']
         else:
             df['Final_Rank'] = df['Final_Rank_Spearman']
     else:
@@ -1132,6 +1215,8 @@ def _add_ranking_columns(df_res):
         df['Best_Euclidean_Selected'] = df['Final_Rank_Euclidean'] == 1
     if 'Final_Rank_Cosine' in df.columns:
         df['Best_Cosine_Selected'] = df['Final_Rank_Cosine'] == 1
+    if 'Final_Rank_DWT' in df.columns:
+        df['Best_DWT_Selected'] = df['Final_Rank_DWT'] == 1
     if 'Final_Rank_All' in df.columns:
         df['Best_All_Selected'] = df['Final_Rank_All'] == 1
 
@@ -1183,9 +1268,13 @@ def _build_selection_ready_dataframe(df_res):
         'Final_Rank_Spearman',
         'Final_Rank_Euclidean',
         'Final_Rank_Cosine',
+        'Final_Rank_DWT',
         'Final_Rank_Spearman_Cosine',
         'Final_Rank_Spearman_Euclidean',
         'Final_Rank_Euclidean_Cosine',
+        'Final_Rank_Euclidean_DWT',
+        'Final_Rank_Spearman_DWT',
+        'Final_Rank_Cosine_DWT',
         'Final_Rank_All',
         'Spearman_rho',
         'Spearman_CI_lower',
@@ -1193,15 +1282,18 @@ def _build_selection_ready_dataframe(df_res):
         'Spearman_significant_CI',
         'Euclidean_distance',
         'Cosine_similarity',
+        'DWT_distance',
         'Rank_All_Mean',
         'Rank_Spearman_Cosine_Mean',
         'Rank_Spearman_Euclidean_Mean',
         'Rank_Euclidean_Cosine_Mean',
+        'Rank_Euclidean_DWT_Mean',
         'Block_Bootstrap_N',
         'Block_Bootstrap_Length',
         'Best_Spearman_Selected',
         'Best_Euclidean_Selected',
         'Best_Cosine_Selected',
+        'Best_DWT_Selected',
         'Best_All_Selected',
         'Is_Negative_Correlation',
         'N_used',
@@ -1234,6 +1326,18 @@ LOCAL_SELECTION_METHODS = [
         'label': 'Cosine_similarity',
         'rank_col': 'Final_Rank_Cosine',
         'best_col': 'Best_Cosine_Selected',
+    },
+    {
+        'key': 'dwt',
+        'label': 'DWT_distance',
+        'rank_col': 'Final_Rank_DWT',
+        'best_col': 'Best_DWT_Selected',
+    },
+    {
+        'key': 'euclidean_dwt',
+        'label': 'Euclidean_DWT',
+        'rank_col': 'Final_Rank_Euclidean_DWT',
+        'best_col': 'Best_Euclidean_DWT_Selected',
     },
     {
         'key': 'spearman_cosine',
@@ -1272,25 +1376,32 @@ def _build_legenda_dataframe():
         ("EEG_Metric", "Biomarcatore EEG analizzato (banda di frequenza o rapporto tra bande)."),
         ("Best_Selected", "Indicatore booleano (True per la metrica con rank 1 secondo l'EVALUATION_MODE attivo)."),
         ("Final_Rank", "Rango deterministico complessivo secondo l'EVALUATION_MODE attivo configurato."),
-        ("Final_Rank_Spearman", "Rango deterministico basato su Spearman rho con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
-        ("Final_Rank_Euclidean", "Rango deterministico basato su Distanza Euclidea con tie-break: Distanza Euclidea > Spearman > Cosine Similarity."),
-        ("Final_Rank_Cosine", "Rango deterministico basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea."),
+        ("Final_Rank_Spearman", "Rango deterministico basato su Spearman rho con tie-break: Spearman > Distanza Euclidea > DWT > Cosine Similarity."),
+        ("Final_Rank_Euclidean", "Rango deterministico basato su Distanza Euclidea con tie-break: Distanza Euclidea > DWT > Spearman > Cosine Similarity."),
+        ("Final_Rank_Cosine", "Rango deterministico basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea > DWT."),
+        ("Final_Rank_DWT", "Rango deterministico basato su Dynamic Time Warping (DTW) con tie-break: DWT > Distanza Euclidea > Spearman > Cosine Similarity."),
         ("Final_Rank_Spearman_Cosine", "Rango deterministico basato sulla media Spearman + Cosine con tie-break su Distanza Euclidea."),
-        ("Final_Rank_Spearman_Euclidean", "Rango deterministico basato sulla media Spearman + Euclidean con tie-break su Cosine Similarity."),
-        ("Final_Rank_Euclidean_Cosine", "Rango deterministico basato sulla media Euclidean + Cosine con tie-break su Spearman."),
-        ("Final_Rank_All", "Rango deterministico basato sulla media dei tre ranghi con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Final_Rank_Spearman_Euclidean", "Rango deterministico basato sulla media Spearman + Euclidean con tie-break su DWT."),
+        ("Final_Rank_Euclidean_Cosine", "Rango deterministico basato sulla media Euclidean + Cosine con tie-break su DWT."),
+        ("Final_Rank_Euclidean_DWT", "Rango deterministico basato sulla media Euclidean + DWT con tie-break su Spearman rho."),
+        ("Final_Rank_Spearman_DWT", "Rango deterministico basato sulla media Spearman + DWT con tie-break su Distanza Euclidea."),
+        ("Final_Rank_Cosine_DWT", "Rango deterministico basato sulla media Cosine + DWT con tie-break su Distanza Euclidea."),
+        ("Final_Rank_All", "Rango deterministico basato sulla media di tutti i ranghi con tie-break: Distanza Euclidea > DWT > Spearman > Cosine Similarity."),
         ("Spearman_rho", "Coefficiente di correlazione per ranghi di Spearman tra EEG e Target su serie raw."),
         ("Spearman_CI_lower", "Limite inferiore dell'intervallo di confidenza al 95% per Spearman rho (Moving Block Bootstrap)."),
         ("Spearman_CI_upper", "Limite superiore dell'intervallo di confidenza al 95% per Spearman rho (Moving Block Bootstrap)."),
         ("Spearman_significant_CI", "True se l'intervallo di confidenza al 95% non include lo zero (correlazione statisticamente significativa)."),
         ("Euclidean_distance", "Distanza Euclidea normalizzata (RMSE) tra le serie temporali scalate in [0, 1]."),
         ("Cosine_similarity", "Cosine similarity tra le serie temporali scalate in [0, 1]."),
-        ("Rank_All_Mean", "Media aritmetica dei ranghi Spearman, Distanza Euclidea e Cosine Similarity."),
+        ("DWT_distance", "Distanza Dynamic Time Warping (DTW) normalizzata tra le serie temporali scalate in [0, 1]."),
+        ("Rank_All_Mean", "Media aritmetica dei ranghi Spearman, Distanza Euclidea, Cosine Similarity e DWT."),
+        ("Rank_Euclidean_DWT_Mean", "Media aritmetica dei ranghi Distanza Euclidea e Dynamic Time Warping (DWT)."),
         ("Block_Bootstrap_N", "Numero di repliche bootstrap effettive calcolate (2000)."),
         ("Block_Bootstrap_Length", "Lunghezza del blocco temporale contiguo usato nel Moving Block Bootstrap."),
         ("Best_Spearman_Selected", "True per la metrica con rank 1 secondo il criterio Spearman."),
         ("Best_Euclidean_Selected", "True per la metrica con rank 1 secondo il criterio Distanza Euclidea."),
         ("Best_Cosine_Selected", "True per la metrica con rank 1 secondo il criterio Cosine Similarity."),
+        ("Best_DWT_Selected", "True per la metrica con rank 1 secondo il criterio Dynamic Time Warping (DWT)."),
         ("Best_All_Selected", "True per la metrica con rank 1 secondo il criterio combinato All."),
         ("Is_Negative_Correlation", "True se il coefficiente Spearman rho e' negativo (relazione inversa)."),
         ("N_used", "Numero di epoche temporali valide utilizzate nel calcolo."),
@@ -1312,20 +1423,26 @@ def _build_global_legenda_dataframe():
         ("Spearman_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Spearman Fisher-Z."),
         ("Euclidean_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Distanza Euclidea."),
         ("Cosine_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Cosine Similarity."),
+        ("DWT_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio Dynamic Time Warping (DWT)."),
         ("All_Best_Metric_Selected", "True per la metrica vincente globale secondo il criterio combinato All."),
-        ("Spearman_Global_Rank", "Rango globale basato su Spearman Fisher-Z con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
-        ("Euclidean_Global_Rank", "Rango globale basato su Distanza Euclidea con tie-break: Distanza Euclidea > Spearman > Cosine Similarity."),
-        ("Cosine_Global_Rank", "Rango globale basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea."),
+        ("Spearman_Global_Rank", "Rango globale basato su Spearman Fisher-Z con tie-break: Spearman > Distanza Euclidea > DWT > Cosine Similarity."),
+        ("Euclidean_Global_Rank", "Rango globale basato su Distanza Euclidea con tie-break: Distanza Euclidea > DWT > Spearman > Cosine Similarity."),
+        ("Cosine_Global_Rank", "Rango globale basato su Cosine Similarity con tie-break: Cosine Similarity > Spearman > Distanza Euclidea > DWT."),
+        ("DWT_Global_Rank", "Rango globale basato su Dynamic Time Warping (DWT) con tie-break: DWT > Distanza Euclidea > Spearman > Cosine Similarity."),
         ("Spearman_Cosine_Global_Rank", "Rango globale basato sulla media Spearman + Cosine con tie-break su Distanza Euclidea."),
-        ("Spearman_Euclidean_Global_Rank", "Rango globale basato sulla media Spearman + Euclidean con tie-break su Cosine Similarity."),
-        ("Euclidean_Cosine_Global_Rank", "Rango globale basato sulla media Euclidean + Cosine con tie-break su Spearman."),
-        ("All_Global_Rank", "Rango globale basato sulla media dei ranghi globali con tie-break: Spearman > Distanza Euclidea > Cosine Similarity."),
+        ("Spearman_Euclidean_Global_Rank", "Rango globale basato sulla media Spearman + Euclidean con tie-break su DWT."),
+        ("Euclidean_Cosine_Global_Rank", "Rango globale basato sulla media Euclidean + Cosine con tie-break su DWT."),
+        ("Euclidean_DWT_Global_Rank", "Rango globale basato sulla media Euclidean + DWT con tie-break su Spearman rho."),
+        ("Spearman_DWT_Global_Rank", "Rango globale basato sulla media Spearman + DWT con tie-break su Distanza Euclidea."),
+        ("Cosine_DWT_Global_Rank", "Rango globale basato sulla media Cosine + DWT con tie-break su Distanza Euclidea."),
+        ("All_Global_Rank", "Rango globale basato sulla media dei ranghi globali con tie-break: Distanza Euclidea > DWT > Spearman > Cosine Similarity."),
         ("Is_Negative_Correlation", "True se la correlazione globale Fisher-Z e' negativa (relazione inversa)."),
         ("PRIMARY_Global_Spearman_rho_FisherZ", "Media dei coefficienti Spearman calcolata tramite trasformata Z di Fisher su tutti i soggetti."),
         ("SECONDARY_Global_Spearman_Mean_Rank", "Media aritmetica dei ranghi locali assegnati alla metrica tra tutti i soggetti della coorte."),
         ("SECONDARY_Spearman_Significant_Subject_Rate", "Percentuale di soggetti (0.0 - 1.0) in cui l'intervallo di confidenza al 95% esclude lo zero."),
         ("SECONDARY_Global_Euclidean_distance", "Media della Distanza Euclidea normalizzata (RMSE) tra tutti i soggetti."),
         ("SECONDARY_Global_Cosine_similarity", "Media della Cosine Similarity tra tutti i soggetti."),
+        ("SECONDARY_Global_DWT_distance", "Media della Distanza Dynamic Time Warping (DTW) normalizzata tra tutti i soggetti."),
         ("Selection_Criterion", "Nome descrittivo del criterio di selezione applicato al foglio."),
         ("Criterion_Rank", "Rango progressivo della metrica secondo lo specifico criterio del foglio."),
     ]
@@ -1342,6 +1459,7 @@ def _save_local_selection_outputs(df_selection, output_dir):
       - spearman
       - euclidean
       - cosine
+      - dwt
       - all
       - Legenda
 
@@ -1362,7 +1480,7 @@ def _save_local_selection_outputs(df_selection, output_dir):
     df_legenda = _build_legenda_dataframe()
     _, eval_mode = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
 
-    # 1. best_metric.xlsx: fogli FINAL, spearman, euclidean, cosine, all, Legenda
+    # 1. best_metric.xlsx: fogli FINAL, spearman, euclidean, cosine, dwt, all, Legenda
     if 'Best_Selected' in df_selection.columns:
         df_final = df_selection[df_selection['Best_Selected'].astype(bool)].copy()
     elif 'Final_Rank' in df_selection.columns:
@@ -1390,6 +1508,12 @@ def _save_local_selection_outputs(df_selection, output_dir):
     df_cos_best['Selection_Criterion'] = 'Cosine_similarity'
     df_cos_best['Criterion_Rank'] = 1
 
+    # DWT sheet
+    mask_dwt = df_selection['Best_DWT_Selected'].astype(bool) if 'Best_DWT_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_DWT'), errors='coerce') == 1)
+    df_dwt_best = df_selection.loc[mask_dwt].copy()
+    df_dwt_best['Selection_Criterion'] = 'DWT_distance'
+    df_dwt_best['Criterion_Rank'] = 1
+
     # All sheet
     mask_all = df_selection['Best_All_Selected'].astype(bool) if 'Best_All_Selected' in df_selection.columns else (pd.to_numeric(df_selection.get('Final_Rank_All'), errors='coerce') == 1)
     df_all_best = df_selection.loc[mask_all].copy()
@@ -1402,11 +1526,12 @@ def _save_local_selection_outputs(df_selection, output_dir):
         df_sp_best.to_excel(writer, sheet_name='spearman', index=False)
         df_eucl_best.to_excel(writer, sheet_name='euclidean', index=False)
         df_cos_best.to_excel(writer, sheet_name='cosine', index=False)
+        df_dwt_best.to_excel(writer, sheet_name='dwt', index=False)
         df_all_best.to_excel(writer, sheet_name='all', index=False)
         df_legenda.to_excel(writer, sheet_name='Legenda', index=False)
     saved.append(best_xlsx)
 
-    # 2. top3_metric.xlsx: fogli spearman, euclidean, cosine, all, Legenda
+    # 2. top3_metric.xlsx: fogli spearman, euclidean, cosine, dwt, all, Legenda
     rank_sp = pd.to_numeric(df_selection.get('Final_Rank_Spearman'), errors='coerce')
     df_sp_top3 = df_selection.loc[rank_sp <= 3].copy() if rank_sp is not None else df_selection.copy()
     df_sp_top3['Selection_Criterion'] = 'Spearman'
@@ -1434,6 +1559,15 @@ def _save_local_selection_outputs(df_selection, output_dir):
     if sort_cos:
         df_cos_top3 = df_cos_top3.sort_values(sort_cos)
 
+    rank_dwt = pd.to_numeric(df_selection.get('Final_Rank_DWT'), errors='coerce')
+    df_dwt_top3 = df_selection.loc[rank_dwt <= 3].copy() if rank_dwt is not None else df_selection.copy()
+    df_dwt_top3['Selection_Criterion'] = 'DWT_distance'
+    if 'Final_Rank_DWT' in df_dwt_top3.columns:
+        df_dwt_top3['Criterion_Rank'] = pd.to_numeric(df_dwt_top3['Final_Rank_DWT'], errors='coerce')
+    sort_dwt = [c for c in ['Subject', 'Target', 'Criterion_Rank', 'EEG_Metric'] if c in df_dwt_top3.columns]
+    if sort_dwt:
+        df_dwt_top3 = df_dwt_top3.sort_values(sort_dwt)
+
     rank_all = pd.to_numeric(df_selection.get('Final_Rank_All'), errors='coerce')
     df_all_top3 = df_selection.loc[rank_all <= 3].copy() if rank_all is not None else df_selection.copy()
     df_all_top3['Selection_Criterion'] = 'Combined_All'
@@ -1448,10 +1582,9 @@ def _save_local_selection_outputs(df_selection, output_dir):
         df_sp_top3.to_excel(writer, sheet_name='spearman', index=False)
         df_eucl_top3.to_excel(writer, sheet_name='euclidean', index=False)
         df_cos_top3.to_excel(writer, sheet_name='cosine', index=False)
+        df_dwt_top3.to_excel(writer, sheet_name='dwt', index=False)
         df_all_top3.to_excel(writer, sheet_name='all', index=False)
         df_legenda.to_excel(writer, sheet_name='Legenda', index=False)
-    saved.append(top3_xlsx)
-
     return saved
 
 
@@ -1512,7 +1645,8 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
 
     numeric_cols = [
         'Spearman_rho', 'Spearman_primary_score',
-        'Euclidean_distance', 'Cosine_similarity', 'Final_Rank_Spearman', 'Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine'
+        'Euclidean_distance', 'Cosine_similarity', 'DWT_distance',
+        'Final_Rank_Spearman', 'Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine', 'Rank_DWT'
     ]
     for col in numeric_cols:
         if col in df.columns:
@@ -1536,6 +1670,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
         'Subject_Spearman_Significant': ('Spearman_significant', 'max'),
         'Subject_Euclidean_distance': ('Euclidean_distance', 'median') if 'Euclidean_distance' in df.columns else ('Spearman_rho', lambda x: np.nan),
         'Subject_Cosine_similarity': ('Cosine_similarity', 'median') if 'Cosine_similarity' in df.columns else ('Spearman_rho', lambda x: np.nan),
+        'Subject_DWT_distance': ('DWT_distance', 'median') if 'DWT_distance' in df.columns else ('Spearman_rho', lambda x: np.nan),
     }
     if rank_col_name:
         agg_spec['Subject_Rank_Spearman'] = (rank_col_name, 'mean')
@@ -1554,6 +1689,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
             'Global_Spearman_for_rank': global_rho if np.isfinite(global_rho) else np.nan,
             'Global_Euclidean_distance': float(pd.to_numeric(g['Subject_Euclidean_distance'], errors='coerce').mean()),
             'Global_Cosine_similarity': float(pd.to_numeric(g['Subject_Cosine_similarity'], errors='coerce').mean()),
+            'Global_DWT_distance': float(pd.to_numeric(g['Subject_DWT_distance'], errors='coerce').mean()),
             'Spearman_Significant_Subject_Rate': float(pd.to_numeric(g['Subject_Spearman_Significant'], errors='coerce').mean()),
         }
         rows.append(row)
@@ -1562,83 +1698,129 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
     if glob.empty:
         return glob
 
-    # 1. Spearman global rank: Spearman > Euclidean > Cosine
+    # 1. Spearman global rank: Spearman > Euclidean > DWT > Cosine
     glob['Rank_Global_Spearman'] = glob.groupby('Target')['Global_Spearman_for_rank'].rank(
         ascending=False, method='min', na_option='bottom'
     )
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Spearman_Significant_Subject_Rate', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
-        [True, False, False, True, False],
+        ['Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Spearman_Significant_Subject_Rate', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Cosine_similarity'],
+        [True, False, False, True, True, False],
         'Final_Global_Rank_Spearman',
     )
 
-    # 2. Euclidean global rank: Euclidean > Spearman > Cosine
+    # 2. Euclidean global rank: Euclidean > DWT > Spearman > Cosine
     glob['Rank_Global_Euclidean'] = glob.groupby('Target')['Global_Euclidean_distance'].rank(
         ascending=True, method='min', na_option='bottom'
     )
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
-        [True, True, False, False],
+        ['Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+        [True, True, True, False, False],
         'Final_Global_Rank_Euclidean',
     )
 
-    # 3. Cosine global rank: Cosine > Spearman > Euclidean
+    # 3. Cosine global rank: Cosine > Spearman > Euclidean > DWT
     glob['Rank_Global_Cosine'] = glob.groupby('Target')['Global_Cosine_similarity'].rank(
         ascending=False, method='min', na_option='bottom'
     )
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance'],
-        [True, False, False, True],
+        ['Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_DWT_distance'],
+        [True, False, False, True, True],
         'Final_Global_Rank_Cosine',
     )
 
-    # 4. Coppie di metriche globali con tie-break sulla metrica rimanente
-    # Spearman + Cosine (tie-break: Euclidean > Spearman > Cosine)
+    # 4. DWT global rank: DWT > Euclidean > Spearman > Cosine
+    glob['Rank_Global_DWT'] = glob.groupby('Target')['Global_DWT_distance'].rank(
+        ascending=True, method='min', na_option='bottom'
+    )
+    glob = _assign_final_rank(
+        glob,
+        ['Target'],
+        ['Rank_Global_DWT', 'Global_DWT_distance', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+        [True, True, True, False, False],
+        'Final_Global_Rank_DWT',
+    )
+
+    # 5. Coppie di metriche globali con tie-break sulla metrica rimanente
+    # Spearman + Cosine
     if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_Cosine' in glob.columns:
         glob['Rank_Global_Spearman_Cosine_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Cosine']].mean(axis=1)
         glob = _assign_final_rank(
             glob,
             ['Target'],
-            ['Rank_Global_Spearman_Cosine_Mean', 'Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
-            [True, True, True, False, False],
+            ['Rank_Global_Spearman_Cosine_Mean', 'Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+            [True, True, True, True, False, False],
             'Final_Global_Rank_Spearman_Cosine',
         )
 
-    # Spearman + Euclidean (tie-break: Cosine > Spearman > Euclidean)
+    # Spearman + Euclidean
     if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_Euclidean' in glob.columns:
         glob['Rank_Global_Spearman_Euclidean_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Euclidean']].mean(axis=1)
         glob = _assign_final_rank(
             glob,
             ['Target'],
-            ['Rank_Global_Spearman_Euclidean_Mean', 'Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance'],
-            [True, True, False, False, True],
+            ['Rank_Global_Spearman_Euclidean_Mean', 'Rank_Global_DWT', 'Global_DWT_distance', 'Rank_Global_Cosine', 'Global_Cosine_similarity', 'Global_Spearman_for_rank', 'Global_Euclidean_distance'],
+            [True, True, True, True, False, False, True],
             'Final_Global_Rank_Spearman_Euclidean',
         )
 
-    # Euclidean + Cosine (tie-break: Spearman > Euclidean > Cosine)
+    # Euclidean + Cosine
     if 'Rank_Global_Euclidean' in glob.columns and 'Rank_Global_Cosine' in glob.columns:
         glob['Rank_Global_Euclidean_Cosine_Mean'] = glob[['Rank_Global_Euclidean', 'Rank_Global_Cosine']].mean(axis=1)
         glob = _assign_final_rank(
             glob,
             ['Target'],
-            ['Rank_Global_Euclidean_Cosine_Mean', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
-            [True, True, False, True, False],
+            ['Rank_Global_Euclidean_Cosine_Mean', 'Rank_Global_DWT', 'Global_DWT_distance', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
+            [True, True, True, True, False, True, False],
             'Final_Global_Rank_Euclidean_Cosine',
         )
 
-    # 5. Tutte le metriche ("all")
-    glob['Rank_Global_All_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Euclidean', 'Rank_Global_Cosine']].mean(axis=1)
+    # Euclidean + DWT
+    if 'Rank_Global_Euclidean' in glob.columns and 'Rank_Global_DWT' in glob.columns:
+        glob['Rank_Global_Euclidean_DWT_Mean'] = glob[['Rank_Global_Euclidean', 'Rank_Global_DWT']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Euclidean_DWT_Mean', 'Rank_Global_Spearman', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Cosine_similarity'],
+            [True, True, False, True, True, False],
+            'Final_Global_Rank_Euclidean_DWT',
+        )
+
+    # Spearman + DWT
+    if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_DWT' in glob.columns:
+        glob['Rank_Global_Spearman_DWT_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_DWT']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Spearman_DWT_Mean', 'Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_Spearman_for_rank', 'Global_DWT_distance', 'Global_Cosine_similarity'],
+            [True, True, True, False, True, False],
+            'Final_Global_Rank_Spearman_DWT',
+        )
+
+    # Cosine + DWT
+    if 'Rank_Global_Cosine' in glob.columns and 'Rank_Global_DWT' in glob.columns:
+        glob['Rank_Global_Cosine_DWT_Mean'] = glob[['Rank_Global_Cosine', 'Rank_Global_DWT']].mean(axis=1)
+        glob = _assign_final_rank(
+            glob,
+            ['Target'],
+            ['Rank_Global_Cosine_DWT_Mean', 'Rank_Global_Euclidean', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+            [True, True, True, True, False, False],
+            'Final_Global_Rank_Cosine_DWT',
+        )
+
+    # 6. Tutte le metriche ("all")
+    all_rank_cols = [c for c in ['Rank_Global_Spearman', 'Rank_Global_Euclidean', 'Rank_Global_Cosine', 'Rank_Global_DWT'] if c in glob.columns]
+    glob['Rank_Global_All_Mean'] = glob[all_rank_cols].mean(axis=1)
     glob = _assign_final_rank(
         glob,
         ['Target'],
-        ['Rank_Global_All_Mean', 'Global_Spearman_for_rank', 'Global_Euclidean_distance', 'Global_Cosine_similarity'],
-        [True, False, True, False],
+        ['Rank_Global_All_Mean', 'Global_Euclidean_distance', 'Global_DWT_distance', 'Global_Spearman_for_rank', 'Global_Cosine_similarity'],
+        [True, True, True, False, False],
         'Final_Global_Rank_All',
     )
 
@@ -1651,15 +1833,23 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Euclidean']
         elif metric == 'cosine' and 'Final_Global_Rank_Cosine' in glob.columns:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Cosine']
+        elif metric == 'dwt' and 'Final_Global_Rank_DWT' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_DWT']
         else:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman']
     elif len(selected_metrics) == 2:
-        if sel_set == {'spearman', 'cosine'} and 'Final_Global_Rank_Spearman_Cosine' in glob.columns:
+        if sel_set == {'euclidean', 'dwt'} and 'Final_Global_Rank_Euclidean_DWT' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Euclidean_DWT']
+        elif sel_set == {'spearman', 'cosine'} and 'Final_Global_Rank_Spearman_Cosine' in glob.columns:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman_Cosine']
         elif sel_set == {'spearman', 'euclidean'} and 'Final_Global_Rank_Spearman_Euclidean' in glob.columns:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman_Euclidean']
         elif sel_set == {'euclidean', 'cosine'} and 'Final_Global_Rank_Euclidean_Cosine' in glob.columns:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Euclidean_Cosine']
+        elif sel_set == {'spearman', 'dwt'} and 'Final_Global_Rank_Spearman_DWT' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman_DWT']
+        elif sel_set == {'cosine', 'dwt'} and 'Final_Global_Rank_Cosine_DWT' in glob.columns:
+            glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Cosine_DWT']
         else:
             glob['PRIMARY_Global_Rank'] = glob['Final_Global_Rank_Spearman']
     else:
@@ -1672,21 +1862,28 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
     glob['Spearman_Best_Metric_Selected'] = glob['Final_Global_Rank_Spearman'] == 1
     glob['Euclidean_Best_Metric_Selected'] = glob['Final_Global_Rank_Euclidean'] == 1
     glob['Cosine_Best_Metric_Selected'] = glob['Final_Global_Rank_Cosine'] == 1
+    if 'Final_Global_Rank_DWT' in glob.columns:
+        glob['DWT_Best_Metric_Selected'] = glob['Final_Global_Rank_DWT'] == 1
     glob['All_Best_Metric_Selected'] = glob['Final_Global_Rank_All'] == 1
 
     rename_sections = {
         'Final_Global_Rank_Spearman': 'Spearman_Global_Rank',
         'Final_Global_Rank_Euclidean': 'Euclidean_Global_Rank',
         'Final_Global_Rank_Cosine': 'Cosine_Global_Rank',
+        'Final_Global_Rank_DWT': 'DWT_Global_Rank',
         'Final_Global_Rank_Spearman_Cosine': 'Spearman_Cosine_Global_Rank',
         'Final_Global_Rank_Spearman_Euclidean': 'Spearman_Euclidean_Global_Rank',
         'Final_Global_Rank_Euclidean_Cosine': 'Euclidean_Cosine_Global_Rank',
+        'Final_Global_Rank_Euclidean_DWT': 'Euclidean_DWT_Global_Rank',
+        'Final_Global_Rank_Spearman_DWT': 'Spearman_DWT_Global_Rank',
+        'Final_Global_Rank_Cosine_DWT': 'Cosine_DWT_Global_Rank',
         'Final_Global_Rank_All': 'All_Global_Rank',
         'Global_Spearman_Mean_Rank': 'SECONDARY_Global_Spearman_Mean_Rank',
         'Global_Spearman_rho_FisherZ': 'PRIMARY_Global_Spearman_rho_FisherZ',
         'Spearman_Significant_Subject_Rate': 'SECONDARY_Spearman_Significant_Subject_Rate',
         'Global_Euclidean_distance': 'SECONDARY_Global_Euclidean_distance',
         'Global_Cosine_similarity': 'SECONDARY_Global_Cosine_similarity',
+        'Global_DWT_distance': 'SECONDARY_Global_DWT_distance',
     }
     glob = glob.rename(columns=rename_sections)
 
@@ -1699,13 +1896,18 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
         'Spearman_Best_Metric_Selected',
         'Euclidean_Best_Metric_Selected',
         'Cosine_Best_Metric_Selected',
+        'DWT_Best_Metric_Selected',
         'All_Best_Metric_Selected',
         'Spearman_Global_Rank',
         'Euclidean_Global_Rank',
         'Cosine_Global_Rank',
+        'DWT_Global_Rank',
         'Spearman_Cosine_Global_Rank',
         'Spearman_Euclidean_Global_Rank',
         'Euclidean_Cosine_Global_Rank',
+        'Euclidean_DWT_Global_Rank',
+        'Spearman_DWT_Global_Rank',
+        'Cosine_DWT_Global_Rank',
         'All_Global_Rank',
         'Is_Negative_Correlation',
         'PRIMARY_Global_Spearman_rho_FisherZ',
@@ -1713,6 +1915,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
         'SECONDARY_Spearman_Significant_Subject_Rate',
         'SECONDARY_Global_Euclidean_distance',
         'SECONDARY_Global_Cosine_similarity',
+        'SECONDARY_Global_DWT_distance',
     ]
     final_cols = [c for c in final_cols if c in glob.columns]
     glob = glob[final_cols].sort_values(['Target', 'PRIMARY_Global_Rank'])
@@ -1768,13 +1971,18 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
     6. Calcola l'intervallo di confidenza al (1-alpha)% per Spearman tramite Moving Block Bootstrap sui dati grezzi (x_raw, y_raw) senza smoothing.
     7. Calcola la distanza euclidea normalizzata (RMSE) e la cosine similarity sui dati scalati in [0, 1].
     """
-    x_raw, y_raw = _clean_numeric_pair(series1, series2)
-    if getattr(cst, "SMOOTH_DATA", True):
-        x_smooth = np.asarray(StdMetrics._smooth_data(pd.Series(x_raw)), dtype=float)
-        y_smooth = np.asarray(StdMetrics._smooth_data(pd.Series(y_raw)), dtype=float)
-    else:
-        x_smooth = np.asarray(x_raw, dtype=float)
-        y_smooth = np.asarray(y_raw, dtype=float)
+    s1 = pd.Series(series1, dtype=float)
+    s2 = pd.Series(series2, dtype=float)
+
+    # if getattr(cst, "SMOOTH_DATA", True):
+    #     s1_smooth = StdMetrics._smooth_data(s1)
+    #     s2_smooth = StdMetrics._smooth_data(s2)
+    #     x_smooth, y_smooth = _clean_numeric_pair(s1_smooth, s2_smooth)
+    #     x_raw, y_raw = _clean_numeric_pair(s1, s2)
+    # else:
+    x_raw, y_raw = _clean_numeric_pair(s1, s2)
+    x_smooth = np.asarray(x_raw, dtype=float)
+    y_smooth = np.asarray(y_raw, dtype=float)
 
     x_stat, y_stat, stat_method, stat_diag = _prepare_stationary_pair(x_smooth, y_smooth, alpha=alpha)
     dx, dy = _first_difference_pair(x_smooth, y_smooth)
@@ -1786,6 +1994,7 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
 
     eucl_dist = _euclidean_distance_minmax(x_smooth, y_smooth)
     cos_sim = _cosine_similarity_minmax(x_smooth, y_smooth)
+    dwt_dist = _dwt_distance_minmax(x_smooth, y_smooth)
 
     out = {
         "N_used": len(x_raw),
@@ -1816,6 +2025,7 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
         "Derivative_LjungBox_lag_y": lb_lag_y,
         "Euclidean_distance": eucl_dist,
         "Cosine_similarity": cos_sim,
+        "DWT_distance": dwt_dist,
     }
 
     rho_raw = np.nan
@@ -1864,7 +2074,7 @@ def run_coherence_evaluation():
     sys.setrecursionlimit(20000)
     
     print("================================================================================")
-    print("      VALUTAZIONE DI COERENZA (SPEARMAN, DISTANZA EUCLIDEA, COSINE SIMILARITY)")
+    print("      VALUTAZIONE DI COERENZA (SPEARMAN, DISTANZA EUCLIDEA, COSINE SIMILARITY, DWT)")
     print("================================================================================")
     
     if not RESULTS_DIR.exists():
@@ -1967,7 +2177,7 @@ def run_coherence_evaluation():
             
             df_stew = pd.read_csv(stew_inf_file)
             df_aligned_stew = _align_metrics(df_cl_load, df_stew)
-            stew_pred_col = get_col(df_aligned_stew, ['PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1', 'PREDICTION'])
+            stew_pred_col = get_col(df_aligned_stew, ['PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED', 'PREDICTION'])
             if not stew_pred_col:
                 raise ValueError(f"[VALIDATION ERROR] Colonna di predizione STEW non trovata in {stew_inf_file} per '{rec}'.")
 
@@ -2004,7 +2214,7 @@ def run_coherence_evaluation():
 
             df_msd = pd.read_csv(msd_inf_file)
             df_aligned_msd = _align_metrics(df_norm_merged, df_msd)
-            msd_pred_col = get_col(df_aligned_msd, ['PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1', 'PREDICTION'])
+            msd_pred_col = get_col(df_aligned_msd, ['PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED', 'PREDICTION'])
             if not msd_pred_col:
                 raise ValueError(f"[VALIDATION ERROR] Colonna di predizione MSD non trovata in {msd_inf_file} per '{rec}'.")
 
@@ -2120,8 +2330,8 @@ def run_coherence_evaluation():
         if per_recording_outputs:
             print("[OK] Output per registrazione salvati nelle rispettive cartelle RESULTS/{REC}:")
             print("     - coherence_evaluation_results_debug_full.csv")
-            print("     - best_metric.xlsx (fogli: FINAL, spearman, euclidean, cosine, all, Legenda)")
-            print("     - top3_metric.xlsx (fogli: spearman, euclidean, cosine, all, Legenda)")
+            print("     - best_metric.xlsx (fogli: FINAL, spearman, euclidean, cosine, dwt, all, Legenda)")
+            print("     - top3_metric.xlsx (fogli: spearman, euclidean, cosine, dwt, all, Legenda)")
 
         # Segnalazione correlazioni negative tra i biomarcatori vincenti locali
         if 'Best_Selected' in df_selection.columns:
@@ -2204,7 +2414,7 @@ def run_global_metric_ranking():
             df_target.to_excel(writer, sheet_name=sheet_name, index=False)
         df_legenda_global.to_excel(writer, sheet_name='Legenda', index=False)
 
-    # 2. GLOBAL_BEST.xlsx: fogli FINAL, spearman, euclidean, cosine, all, Legenda
+    # 2. GLOBAL_BEST.xlsx: fogli FINAL, spearman, euclidean, cosine, dwt, all, Legenda
     global_best_xlsx = VALIDATION_DIR / 'GLOBAL_BEST.xlsx'
     if 'PRIMARY_Best_Metric_Selected' in df_global.columns:
         df_final_global = df_global[df_global['PRIMARY_Best_Metric_Selected'].astype(bool)].copy()
@@ -2228,6 +2438,11 @@ def run_global_metric_ranking():
     df_cos_global['Selection_Criterion'] = 'Cosine_similarity'
     df_cos_global['Criterion_Rank'] = 1
 
+    mask_dwt = df_global['DWT_Best_Metric_Selected'].astype(bool) if 'DWT_Best_Metric_Selected' in df_global.columns else (df_global.get('DWT_Global_Rank') == 1)
+    df_dwt_global = df_global.loc[mask_dwt].copy()
+    df_dwt_global['Selection_Criterion'] = 'DWT_distance'
+    df_dwt_global['Criterion_Rank'] = 1
+
     mask_all = df_global['All_Best_Metric_Selected'].astype(bool) if 'All_Best_Metric_Selected' in df_global.columns else (df_global.get('All_Global_Rank') == 1)
     df_all_global = df_global.loc[mask_all].copy()
     df_all_global['Selection_Criterion'] = 'Combined_All'
@@ -2238,6 +2453,7 @@ def run_global_metric_ranking():
         df_sp_global.to_excel(writer, sheet_name='spearman', index=False)
         df_eucl_global.to_excel(writer, sheet_name='euclidean', index=False)
         df_cos_global.to_excel(writer, sheet_name='cosine', index=False)
+        df_dwt_global.to_excel(writer, sheet_name='dwt', index=False)
         df_all_global.to_excel(writer, sheet_name='all', index=False)
         df_legenda_global.to_excel(writer, sheet_name='Legenda', index=False)
 
@@ -2507,7 +2723,7 @@ class InteractiveCurveComparisonApp:
         self.plotter = plotter
         self.task_payloads = task_payloads
         
-        order_pref = ['stroop', 'sart', 'arithmetic', 'baseline']
+        order_pref = ['stroop', 'sart', 'arithmetic', 'baseline', 'nextmind', 'nextmind_calibration', 'vise_challenge']
         def _sort_key(t):
             t_low = t.lower()
             for i, p in enumerate(order_pref):
@@ -2544,6 +2760,7 @@ class InteractiveCurveComparisonApp:
         self.cb_bg_widgets = {}
         self.show_stats_var = tk.BooleanVar(value=False)
         self.show_baseline_var = tk.BooleanVar(value=False)
+        self.split_nextmind_var = tk.BooleanVar(value=not getattr(cst, 'PLOT_NEXTMIND_AS_SINGLE_PLOT', True))
         self.show_baseline_vars = {}
         self.trend_pm_vars = {}
         self.prob_class_1_vars = {}
@@ -2668,8 +2885,8 @@ class InteractiveCurveComparisonApp:
         child_eq_vars = []
         child_eq_frame = tk.Frame(lf_eq)
         child_eq_frame.pack(fill='x', padx=(20, 0))
-        for col in ('EQ.T7', 'EQ.T8'):
-            short_text = col.split('.')[-1].upper()
+        for col in ('EQ.AF3', 'EQ.AF4', 'EQ.F4', 'EQ.T7', 'EQ.Pz', 'EQ.T8'):
+            short_text = col.split('.')[-1]
             c_var = self._add_checkbox(task, child_eq_frame, short_text, col, 'eeg_quality', None, indent=False, side='left')
             child_eq_vars.append(c_var)
             
@@ -2715,6 +2932,10 @@ class InteractiveCurveComparisonApp:
         self.prob_class_1_vars[task] = prob_class_1_var
         tk.Checkbutton(ctrl_frame, text="Predizioni come PROB_CLASS_1", variable=prob_class_1_var, font=("Arial", 9),
                        command=lambda t=task: self._on_prob_class_1_changed(t)).pack(side='left', padx=(10, 5))
+
+        if 'nextmind' in task.lower() or 'vise' in task.lower() or 'calib' in task.lower():
+            tk.Checkbutton(ctrl_frame, text="Separa Calibrazione / Vise", variable=self.split_nextmind_var, font=("Arial", 9),
+                           command=self._on_split_nextmind_changed).pack(side='left', padx=(10, 5))
 
         # Slider per N_COMPONENTS SSA (nascosto di default)
         ssa_var = tk.IntVar(value=2)
@@ -2806,9 +3027,13 @@ class InteractiveCurveComparisonApp:
         if hasattr(self.plotter, '_bounds_mask'):
             mask = self.plotter._bounds_mask(ts_abs, task_bounds)
         else:
-            mask = pd.Series(False, index=df.index)
-            for start, end in task_bounds:
-                mask |= (ts_abs >= start) & (ts_abs <= end)
+            bounds = task_bounds or []
+            if bounds:
+                t_start = min(s for s, _ in bounds)
+                t_end = max(e for _, e in bounds)
+                mask = (ts_abs >= t_start) & (ts_abs <= t_end)
+            else:
+                mask = pd.Series(True, index=df.index)
         return df[mask].copy()
 
     def _get_task_x_limits(self, task):
@@ -2845,7 +3070,7 @@ class InteractiveCurveComparisonApp:
         pad = duration * 0.05
         
         ax.set_xlim(t0 - pad, t1 + pad)
-        ax.set_xticks(np.linspace(t0, t1, 7))
+        ax.xaxis.set_major_locator(ticker.LinearLocator(numticks=5))
         
         def _time_formatter(val, pos):
             sign = "-" if val < 0 else ""
@@ -3156,35 +3381,26 @@ class InteractiveCurveComparisonApp:
             selected_eq = selection.get('eeg_quality', [])
             if selected_eq:
                 records_dir = self.base_dir
-                marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
-                raw_files = [f for f in glob.glob(os.path.join(records_dir, '*.pm.bp.csv')) if not f.endswith('.NOHEAD.csv')]
-                
-                if not marker_files:
-                    marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
-                if not raw_files:
-                    raw_files = [f for f in glob.glob(os.path.join(records_dir, '**', '*.pm.bp.csv'), recursive=True) if not f.endswith('.NOHEAD.csv')]
-                
-                if raw_files and marker_files:
-                    df_raw = pd.read_csv(raw_files[0], header=1)
-                    
-                    task_bounds = None
-                    if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds'):
-                        task_bounds = self.plotter._get_task_marker_bounds(task)
+                raw_file = self.plotter._find_raw_eeg_file(records_dir) if hasattr(self, 'plotter') and hasattr(self.plotter, '_find_raw_eeg_file') else None
+                if raw_file:
+                    df_raw = self.plotter._load_raw_eeg_df(raw_file) if hasattr(self, 'plotter') and hasattr(self.plotter, '_load_raw_eeg_df') else None
+                    if df_raw is not None and not df_raw.empty and 'Timestamp' in df_raw.columns:
+                        task_bounds = self.plotter._get_task_marker_bounds(task) if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds') else None
+                        if task_bounds:
+                            df_task_raw = self._filter_by_task_bounds(df_raw, 'Timestamp', task_bounds)
+                        else:
+                            df_task_raw = df_raw
 
-                    if task_bounds:
-                        df_task_raw = self._filter_by_task_bounds(df_raw, 'Timestamp', task_bounds)
-                        
                         if not df_task_raw.empty:
                             for col in selected_eq:
-                                if col in df_task_raw.columns:
-                                    vals = pd.to_numeric(df_task_raw[col], errors='coerce')
-                                    if col == 'EQ.OVERALL':
+                                matched_col = next((c for c in df_task_raw.columns if c.lower() == col.lower()), None)
+                                if matched_col:
+                                    vals = pd.to_numeric(df_task_raw[matched_col], errors='coerce')
+                                    if col.upper() == 'EQ.OVERALL':
                                         y_vals = vals / 100.0
-                                    elif col in ('EQ.T7', 'EQ.T8'):
-                                        y_vals = vals / 4.0
                                     else:
-                                        y_vals = vals
-                                    
+                                        y_vals = np.where(vals > 4.0, vals / 100.0, vals / 4.0)
+
                                     start_rel = df_task_raw['Timestamp'] - t_global_start if t_global_start is not None else None
                                     eq_cols = {
                                         col: y_vals,
@@ -3208,14 +3424,14 @@ class InteractiveCurveComparisonApp:
                             continue
                         df_net = pd.read_csv(network_paths[ds])
                         df_net = self._filter_by_task_bounds(df_net, 'timestamp', task_bounds)
-                        target_col_name = 'PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else ('PROB_CLASS_1' if prob_class_1_val else 'PREDICTION')
+                        target_col_name = 'PROB_CLASS_1' if (prob_class_1_val and 'PROB_CLASS_1' in df_net.columns) else ('PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else 'PREDICTION')
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1_val:
                             pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1_val and (pred_col.upper() in ('PROB_CLASS_1_PROCESSED', 'PROB_CLASS_1'))
+                            use_prob = prob_class_1_val and (pred_col.upper() in ('PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED'))
                             
                             if not use_prob:
                                 if label_col:
@@ -3330,22 +3546,44 @@ class InteractiveCurveComparisonApp:
             self._schedule_update(task)
 
     def _update_notebook_tabs(self):
+        split_nm = self.split_nextmind_var.get()
         visible_tasks = []
         for task in self.tasks_ordered:
-            is_bl = 'baseline' in task.lower()
-            if not is_bl or self.show_baseline_var.get():
-                visible_tasks.append(task)
+            t_low = task.lower()
+            is_bl = 'baseline' in t_low
+            if is_bl and not self.show_baseline_var.get():
+                continue
+            
+            is_nm_unified = (t_low == 'nextmind')
+            is_nm_split = ('calibration' in t_low or 'calibrazione' in t_low or 'vise' in t_low)
+            
+            if is_nm_unified and split_nm:
+                continue
+            if is_nm_split and not split_nm:
+                continue
+                
+            visible_tasks.append(task)
         
         current_tabs = self.notebook.tabs()
         for tab in current_tabs:
             self.notebook.forget(tab)
             
         for task in visible_tasks:
-            self.notebook.add(self.task_tabs[task], text=task.upper())
+            display_title = task.upper()
+            if 'calibration' in task.lower():
+                display_title = "CALIBRAZIONE"
+            elif 'vise' in task.lower():
+                display_title = "VISE CHALLENGE"
+            self.notebook.add(self.task_tabs[task], text=display_title)
         self.notebook.add(self.settings_tab, text="SETTINGS")
 
     def _on_show_baseline_tab_changed(self):
         self._update_notebook_tabs()
+
+    def _on_split_nextmind_changed(self):
+        self._update_notebook_tabs()
+        for task in self.tasks_ordered:
+            self._schedule_update(task)
 
     def _create_settings_tab(self):
         self.settings_tab = tk.Frame(self.notebook)
@@ -3363,6 +3601,10 @@ class InteractiveCurveComparisonApp:
         cb_baseline = tk.Checkbutton(stats_frame, text="Mostra scheda Baseline", 
                                      variable=self.show_baseline_var, command=self._on_show_baseline_tab_changed)
         cb_baseline.pack(anchor='w')
+
+        cb_split_nm = tk.Checkbutton(stats_frame, text="Separa NextMind per singolo task (Calibrazione / Vise Challenge)",
+                                     variable=self.split_nextmind_var, command=self._on_split_nextmind_changed)
+        cb_split_nm.pack(anchor='w')
 
         # Box per le costanti in evidenza
         highlight_frame = tk.LabelFrame(settings_tab, text="Parametri Chiave in Evidenza", padx=10, pady=10, fg="darkblue", font=("Arial", 10, "bold"))
@@ -3514,6 +3756,7 @@ def summarize_variation_series(series, time_series):
             'Biomarker': getattr(series, 'name', ''),
             'Mean': np.nan,
             'Median': np.nan,
+            'STD': np.nan,
             'Slope': np.nan,
             'Intercept': np.nan,
             'R': np.nan,
@@ -3526,6 +3769,7 @@ def summarize_variation_series(series, time_series):
 
     mean_val = float(np.mean(y_valid))
     median_val = float(np.median(y_valid))
+    std_val = float(np.nanstd(y_valid))
 
     reg = linregress(x_valid, y_valid)
 
@@ -3533,6 +3777,7 @@ def summarize_variation_series(series, time_series):
         'Biomarker': getattr(series, 'name', ''),
         'Mean': mean_val,
         'Median': median_val,
+        'STD': std_val,
         'Slope': float(reg.slope),
         'Intercept': float(reg.intercept),
         'R': float(reg.rvalue),

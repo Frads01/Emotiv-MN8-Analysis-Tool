@@ -33,7 +33,7 @@ class Bandpower:
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
                 bandwidth=1.0,  # NW = 0.75*4 = 3 → K=5 taper, corretto per T=4s fisso
-                adaptive=True,
+                adaptive=False,
                 normalization="full",
                 verbose=False,
                 n_jobs=-1
@@ -45,7 +45,7 @@ class Bandpower:
                 n_per_seg=int(sfreq),  # 1s → 1Hz risoluzione
                 n_fft=int(sfreq),
                 n_overlap=int(0.5 * sfreq),  # overlap 50% interno all'epoca
-                window="hamming",
+                window="hann",
                 verbose=False,
                 n_jobs=-1
             )

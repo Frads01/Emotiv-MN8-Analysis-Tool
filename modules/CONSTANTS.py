@@ -48,14 +48,14 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Soglia di reiezione artefatti
 DO_REJECT = False
-REJECT_VOLT_V = 350e-6    # Soglia Picco-Picco reiezione epoca (Volt)
+REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
 EQ_REJECT_THRESH = 50.0   # Soglia EQ.OVERALL per reiezione epoca (%)
 
 # =============================================================================
 # PARAMETRI BASELINE (3 mins)
 # =============================================================================
 
-BASELINE_START_OFFSET = 90  # Offset inizio baseline (secondi)
+BASELINE_START_OFFSET = 30  # Offset inizio baseline (secondi)
 BASELINE_END_OFFSET = 30    # Offset fine baseline (secondi)
 BASELINE_TYPE = "closed"   # Legacy: la baseline valida è sempre closed
 
@@ -66,7 +66,7 @@ BASELINE_TYPE = "closed"   # Legacy: la baseline valida è sempre closed
 
 # Definizione delle bande di frequenza EEG (Hz)
 BANDS = {
-    'theta': (4, 8),
+    'theta': (4, 7),
     'alpha': (8, 12),
     'betaL': (12, 16),
     'betaH': (16, 25),
@@ -247,6 +247,17 @@ INTERPOLATE_GRAPHS = True
 #   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
 THRESH_MODE = "tertile"
 
+# Modalità di normalizzazione/thresholding dei plot delle metriche:
+#   "percentile" -> quantili/tertili (comportamento standard)
+#   "mad"        -> z-score robusto basato su MAD
+PLOT_NORM = "percentile"
+
+# Fonte dati per calcolo Mediana e MAD (utilizzata quando PLOT_NORM == "mad"):
+#   "baseline"  -> solo epoche di baseline (resting-state)
+#   "cognitive" -> task cognitivi (es. stroop, sart, arithmetic) + baseline
+#   "alltasks"  -> tutti i task registrati + baseline
+MAD_SOURCE = "baseline"
+
 # Modalità comune di rappresentazione dell'asse Y per bande e rapporti:
 #   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
 #   "continue":  Scala lineare standard (continua)
@@ -313,11 +324,11 @@ PLOT_TOOLTIPS = False
 PLOT_VALIDATION = False
 
 # Criterio di valutazione e selezione per la validazione di coerenza:
-#   - Singola metrica:   "spearman", "euclidean", "cosine"
-#   - Due metriche:      ("spearman", "cosine"), ("spearman", "euclidean"), ("euclidean", "cosine")
+#   - Singola metrica:   "spearman", "euclidean", "cosine", "dwt"
+#   - Due metriche:      ("spearman", "cosine"), ("spearman", "euclidean"), ("euclidean", "dwt"), ecc.
 #                        (media combinata dei due ranghi con tie-break sulla metrica rimanente)
-#   - Tutte le metriche: "all" o ("spearman", "euclidean", "cosine")
-EVALUATION_MODE = "spearman", "cosine"
+#   - Tutte le metriche: "all" o ("spearman", "euclidean", "cosine", "dwt")
+EVALUATION_MODE = "euclidean", "dwt"
 
 
 # =============================================================================
@@ -373,6 +384,8 @@ RATIO_METRIC_CFG = {
     'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
 }
 
+PLOT_NEXTMIND_AS_SINGLE_PLOT = True  # Compatta calibrazione e vise in unico plot
+
 TASK_SHORT_LABELS = {
     'baseline':        'BL Closed',
     'baseline_closed': 'BL Closed',
@@ -381,9 +394,10 @@ TASK_SHORT_LABELS = {
     'arithmetic':      'Arithm',
     'nextmind_calibration': 'NextMind Cal',
     'vise_challenge':       'Vise',
+    'nextmind':        'NextMind',
 }
 
-ALL_TASKS_ORDERED = ['baseline', 'arithmetic', 'sart', 'stroop', 'nextmind_calibration', 'vise_challenge']
+ALL_TASKS_ORDERED = ['baseline', 'arithmetic', 'sart', 'stroop', 'nextmind']
 
 TASK_MAPPING = {
     'arithmetic': {

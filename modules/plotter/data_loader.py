@@ -301,12 +301,12 @@ class DataLoader:
             raw_items = [str(x).lower().strip() for x in raw_mode]
         elif isinstance(raw_mode, str):
             s = raw_mode.lower().strip()
-            raw_items = ['spearman', 'euclidean', 'cosine'] if s == 'all' else [re.sub(r'[^a-z]', '', x) for x in re.split(r'[,+_\s/]+', s) if x.strip()]
+            raw_items = ['spearman', 'euclidean', 'cosine', 'dwt'] if s == 'all' else [re.sub(r'[^a-z]', '', x) for x in re.split(r'[,+_\s/]+', s) if x.strip()]
         else:
             raw_items = [str(raw_mode).lower().strip()]
 
-        valid_canonical = ['spearman', 'euclidean', 'cosine']
-        selected = [m for m in valid_canonical if any(m in item for item in raw_items)]
+        valid_canonical = ['spearman', 'euclidean', 'cosine', 'dwt']
+        selected = [m for m in valid_canonical if any((m in item or (m == 'dwt' and 'dtw' in item)) for item in raw_items)]
         if not selected:
             selected = ['spearman']
         mode_str = '_'.join(selected) if len(selected) > 1 else selected[0]
@@ -329,30 +329,40 @@ class DataLoader:
             "PRIMARY_Global_Cosine_similarity_Median", "Cosine_similarity",
             "Subject_Cosine_similarity", "Final_Score_Cosine"
         ]
+        dwt_cols = [
+            "PRIMARY_Global_DWT_distance_Median", "DWT_distance",
+            "Subject_DWT_distance", "Final_Score_DWT", "SECONDARY_Global_DWT_distance"
+        ]
 
         def _sort_key(row):
             rho = _get_val(row, spearman_cols, -np.inf)
             eucl = _get_val(row, euclidean_cols, np.inf)
             cos = _get_val(row, cosine_cols, -np.inf)
+            dwt = _get_val(row, dwt_cols, np.inf)
 
             if mode_str == "spearman":
-                return (-rho, eucl, -cos)
+                return (-rho, eucl, dwt, -cos)
             elif mode_str == "euclidean":
-                return (eucl, -rho, -cos)
+                return (eucl, dwt, -rho, -cos)
             elif mode_str == "cosine":
-                return (-cos, -rho, eucl)
+                return (-cos, -rho, eucl, dwt)
+            elif mode_str == "dwt":
+                return (dwt, eucl, -rho, -cos)
+            elif mode_str == "euclidean_dwt":
+                rank_mean = _get_val(row, ["Rank_Euclidean_DWT_Mean", "PRIMARY_Global_Rank_Euclidean_DWT_Mean", "Euclidean_DWT_Global_Rank"], np.inf)
+                return (rank_mean, eucl, dwt, -rho, -cos)
             elif mode_str == "spearman_cosine":
                 rank_mean = _get_val(row, ["Rank_Spearman_Cosine_Mean", "PRIMARY_Global_Rank_Spearman_Cosine_Mean"], np.inf)
-                return (rank_mean, eucl, -rho, -cos)
+                return (rank_mean, eucl, dwt, -rho, -cos)
             elif mode_str == "spearman_euclidean":
                 rank_mean = _get_val(row, ["Rank_Spearman_Euclidean_Mean", "PRIMARY_Global_Rank_Spearman_Euclidean_Mean"], np.inf)
-                return (rank_mean, -cos, -rho, eucl)
+                return (rank_mean, -cos, -rho, eucl, dwt)
             elif mode_str == "euclidean_cosine":
                 rank_mean = _get_val(row, ["Rank_Euclidean_Cosine_Mean", "PRIMARY_Global_Rank_Euclidean_Cosine_Mean"], np.inf)
-                return (rank_mean, -rho, eucl, -cos)
+                return (rank_mean, -rho, eucl, dwt, -cos)
             else:
-                rank_mean = _get_val(row, ["Rank_All_Mean", "PRIMARY_Global_Rank_All_Mean"], np.inf)
-                return (rank_mean, -rho, eucl, -cos)
+                rank_mean = _get_val(row, ["Rank_All_Mean", "PRIMARY_Global_Rank_All_Mean", "All_Global_Rank"], np.inf)
+                return (rank_mean, eucl, dwt, -rho, -cos)
 
         sorted_rows = sorted(candidate_rows, key=_sort_key)
         return sorted_rows[0]

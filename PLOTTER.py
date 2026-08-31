@@ -26,12 +26,18 @@ def main(y_range=None):
         all_tasks_data=all_tasks_data,
         selected_metrics=selected_metrics,
         metric_labels=metric_labels,
+        records_base=records_base,
     )
 
     recording_name = os.path.basename(records_base)
     root = tk.Tk()
     root.title(f"EEG Analysis: {recording_name} (Mode: {cst.Y_PLOT_RANGE})")
     root.geometry("1400x900")
+
+    top_frame = tk.Frame(root)
+    top_frame.pack(fill="x", padx=10, pady=(10, 0))
+
+    plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", True))
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=10)
@@ -67,45 +73,79 @@ def main(y_range=None):
 
     notebook.bind("<<NotebookTabChanged>>", _sync_all_tabs)
 
-    # Raggruppamento dei task in gruppi principali e trial (C1, C2... / V1, V2...)
-    grouped_tasks = {}
-    for task_name, task_data in all_tasks_data.items():
-        t_lower = str(task_name).lower()
-        if "calibration" in t_lower:
-            group = "NEXTMIND CALIBRATION"
-            prefix = "C"
-        elif "vise" in t_lower:
-            group = "VISE CHALLENGE"
-            prefix = "V"
-        else:
-            group = plotter._task_label(task_name, task_data).upper()
-            prefix = ""
+    def rebuild_tabs():
+        for tab_id in notebook.tabs():
+            notebook.forget(tab_id)
+        all_metric_notebooks.clear()
 
-        if group not in grouped_tasks:
-            grouped_tasks[group] = []
-        grouped_tasks[group].append((task_name, task_data, prefix))
+        single_nextmind = plot_nextmind_single_var.get()
+        grouped_tasks = {}
+        nextmind_tuples = []
 
-    for group_name, trial_tuples in grouped_tasks.items():
-        main_tab = tk.Frame(notebook)
-        notebook.add(main_tab, text=group_name)
-
-        metric_notebook = ttk.Notebook(main_tab)
-        metric_notebook.pack(fill="both", expand=True, padx=5, pady=5)
-        metric_notebook.bind("<<NotebookTabChanged>>", _on_metric_tab_changed)
-        all_metric_notebooks.append(metric_notebook)
-
-        is_multi_trial = (len(trial_tuples) > 1 or bool(trial_tuples[0][2]))
-
-        for metric in selected_metrics:
-            metric_tab = tk.Frame(metric_notebook)
-            formatted_metric = metric_labels.get(metric, metric).upper()
-            metric_notebook.add(metric_tab, text=formatted_metric)
-
-            if is_multi_trial:
-                plotter.plot_multi_trial_metric(group_name, trial_tuples, metric, parent_frame=metric_tab)
+        for task_name, task_data in all_tasks_data.items():
+            t_lower = str(task_name).lower()
+            if "calibration" in t_lower or "calibrazione" in t_lower:
+                if single_nextmind:
+                    nextmind_tuples.append((task_name, task_data, "C"))
+                else:
+                    group = "NEXTMIND CALIBRATION"
+                    prefix = "C"
+                    if group not in grouped_tasks:
+                        grouped_tasks[group] = []
+                    grouped_tasks[group].append((task_name, task_data, prefix))
+            elif "vise" in t_lower:
+                if single_nextmind:
+                    nextmind_tuples.append((task_name, task_data, "V"))
+                else:
+                    group = "VISE CHALLENGE"
+                    prefix = "V"
+                    if group not in grouped_tasks:
+                        grouped_tasks[group] = []
+                    grouped_tasks[group].append((task_name, task_data, prefix))
             else:
-                t_name, t_data, _ = trial_tuples[0]
-                plotter.plot_single_metric(t_name, t_data, metric, parent_frame=metric_tab)
+                group = plotter._task_label(task_name, task_data).upper()
+                prefix = ""
+                if group not in grouped_tasks:
+                    grouped_tasks[group] = []
+                grouped_tasks[group].append((task_name, task_data, prefix))
+
+        if single_nextmind and nextmind_tuples:
+            grouped_tasks["NEXTMIND"] = nextmind_tuples
+
+        for group_name, trial_tuples in grouped_tasks.items():
+            main_tab = tk.Frame(notebook)
+            notebook.add(main_tab, text=group_name)
+
+            metric_notebook = ttk.Notebook(main_tab)
+            metric_notebook.pack(fill="both", expand=True, padx=5, pady=5)
+            metric_notebook.bind("<<NotebookTabChanged>>", _on_metric_tab_changed)
+            all_metric_notebooks.append(metric_notebook)
+
+            is_unified_nextmind = (group_name == "NEXTMIND" and single_nextmind)
+            is_multi_trial = (len(trial_tuples) > 1 or bool(trial_tuples[0][2])) and not is_unified_nextmind
+
+            for metric in selected_metrics:
+                metric_tab = tk.Frame(metric_notebook)
+                formatted_metric = metric_labels.get(metric, metric).upper()
+                metric_notebook.add(metric_tab, text=formatted_metric)
+
+                if is_unified_nextmind:
+                    plotter.plot_unified_nextmind_metric(group_name, trial_tuples, metric, parent_frame=metric_tab)
+                elif is_multi_trial:
+                    plotter.plot_multi_trial_metric(group_name, trial_tuples, metric, parent_frame=metric_tab)
+                else:
+                    t_name, t_data, _ = trial_tuples[0]
+                    plotter.plot_single_metric(t_name, t_data, metric, parent_frame=metric_tab)
+
+    chk_nextmind = ttk.Checkbutton(
+        top_frame,
+        text="Compatta NextMind (Calibrazione + Vise) in unico plot",
+        variable=plot_nextmind_single_var,
+        command=rebuild_tabs,
+    )
+    chk_nextmind.pack(side="left", padx=5, pady=2)
+
+    rebuild_tabs()
 
 
     print(f"\nUI generated successfully. Plots saved in: {plots_dir}")

@@ -15,7 +15,9 @@ lib/
 include/
 
 # --- 2. BLOCCO CARTELLE SPECIFICHE PROGETTO ---
-/RECORDS/
+/RECORDS/*
+!/RECORDS/emotiv_plot_visualizer.py
+!/RECORDS/fix_records_calibration.py
 /RECORDS_EMOTIV_APP/
 /RESULTS/
 /network/datasets/
