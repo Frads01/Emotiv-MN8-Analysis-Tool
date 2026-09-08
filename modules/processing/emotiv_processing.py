@@ -1,6 +1,8 @@
 from . import *
 
 class EmotivProcessing:
+    """Emulates Emotiv proprietary signal processing pipeline."""
+
     def __init__(self, raw: mne.io.Raw):
         self.raw = raw
         self.sfreq = raw.info['sfreq']
@@ -15,7 +17,7 @@ class EmotivProcessing:
         self.data = self.cp.array(data_cpu) if self.use_cupy else data_cpu
 
     def apply_slew_limit(self, limit_uv=30):
-        # Slew rate limitation (convert limit_uv to Volts to match MNE data)
+        """Applies slew rate limiting to clamp large transient artifacts."""
         limit_v = limit_uv * 1e-6
         if self.use_cupy:
             diff = self.cp.diff(self.data, axis=-1)
@@ -26,7 +28,7 @@ class EmotivProcessing:
         self.data[:, 1:] = self.data[:, :-1] + clipped_diff
 
     def apply_high_pass(self):
-        # Filtro IIR 2nd order
+        """Applies Emotiv 2nd-order IIR highpass filter."""
         b = [0.96588528974407006, -1.9317705794881401, 0.96588528974407006]
         a = [1.0, -1.9306064272196681, 0.93293473175661223]
         if self.use_cupy:
@@ -36,7 +38,7 @@ class EmotivProcessing:
             self.data = lfilter(b, a, self.data, axis=-1)
 
     def apply_rereference(self, method='mean'):
-        # Metodi di re-referencing
+        """Applies spatial re-referencing (mean, median, or interquartile mean)."""
         if self.use_cupy:
             np_module = self.cp
         else:
@@ -57,7 +59,7 @@ class EmotivProcessing:
         self.data -= ref
 
     def get_hanning_window(self, n=256):
-        # Finestra di Hanning
+        """Generates Hanning tapering window."""
         return np.array([0.5 * (1 - np.cos((2.0 * np.pi * (i + 1)) / (n + 1))) for i in range(n)])
 
     def calculate_band_power(self, n_fft=cst.EPOCH_SAMPLES, step=cst.STEP_SAMPLES, bands=cst.BANDS):

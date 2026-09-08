@@ -1,4 +1,4 @@
-"""Esegue MAIN.py -> network/inference.py -> VALIDATION.py su tutte le cartelle in RECORDS/."""
+"""Batch execution runner across all recording directories in RECORDS/."""
 
 import glob
 import os
@@ -24,11 +24,11 @@ MAX_WORKERS = min(4, os.cpu_count() or 1)
 
 
 def _list_records(records_dir):
+    """Scan and list valid subject recording directories matching 'Sub<ID>'."""
     if not os.path.isdir(records_dir):
         return []
 
-    # Considera solo cartelle che iniziano con "Sub" + numero soggetto.
-    # Esempi validi: Sub39, Sub39_TEST, Sub52_...
+    # Filter for directories matching 'Sub' followed by subject ID
     valid_name = re.compile(r"^Sub\d+")
 
     return sorted(
@@ -39,11 +39,13 @@ def _list_records(records_dir):
 
 
 def _find_first_pm_file(record_dir):
+    """Locate first .pm.bp*.csv file in the target recording directory."""
     matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
     return matches[0] if matches else None
 
 
 def _run(cmd):
+    """Execute command silently, returning boolean success."""
     return subprocess.run(
         cmd,
         check=False,
@@ -54,6 +56,7 @@ def _run(cmd):
 
 
 def _run_with_details(cmd, verbose=False):
+    """Execute subprocess and return status with trailing output on failure."""
     if verbose:
         process = subprocess.Popen(
             cmd,
@@ -99,7 +102,7 @@ def _run_with_details(cmd, verbose=False):
 
 
 def _clean_results_dir(results_dir):
-    # Pulisce solo la cartella RESULTS senza toccare RECORDS.
+    """Purge and recreate results directory."""
     if os.path.isdir(results_dir):
         shutil.rmtree(results_dir)
     os.makedirs(results_dir, exist_ok=True)
@@ -107,6 +110,7 @@ def _clean_results_dir(results_dir):
 
 
 def _ask_checkpoint_dir():
+    """Prompt user with file dialog to select model weights directory."""
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
@@ -123,6 +127,7 @@ from network.inference import preload_checkpoints, run_inference_on_record
 
 
 def run_main(eeg_file):
+    """Run preprocessing module on EEG recording file."""
     try:
         MAIN.main(raw_path_csv=eeg_file)
         return True
@@ -131,6 +136,7 @@ def run_main(eeg_file):
 
 
 def run_main_with_details(eeg_file, verbose=False):
+    """Run preprocessing module returning status flag and exception detail."""
     try:
         MAIN.main(raw_path_csv=eeg_file)
         return True, ""
@@ -139,6 +145,7 @@ def run_main_with_details(eeg_file, verbose=False):
 
 
 def run_inference(record_dir, checkpoint_dir, preloaded_models=None):
+    """Run neural inference on recording using preloaded model instances."""
     try:
         run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
         return True
@@ -147,6 +154,7 @@ def run_inference(record_dir, checkpoint_dir, preloaded_models=None):
 
 
 def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
+    """Run neural inference returning status flag and exception detail."""
     try:
         run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
         return True, ""
@@ -155,14 +163,17 @@ def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None
 
 
 def run_validation(record_dir):
+    """Stub for recording validation phase."""
     return True
 
 
 def run_validation_with_details(record_dir, verbose=False):
+    """Stub for recording validation phase returning status detail."""
     return True, "validation skipped (commented)"
 
 
 def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why):
+    """Export analysis configuration and session parameters to text file."""
     try:
         import modules.CONSTANTS as cst
         from datetime import datetime
@@ -176,7 +187,7 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
         lines.append(" RIEPILOGO SETTINGS E INFORMAZIONI DI ANALISI ".center(80, "="))
         lines.append("=" * 80)
 
-        # Informazioni Esecuzione e Inferenza
+        # Execution and inference metadata
         lines.append(f"\n{'INFORMAZIONI DI INFERENZA E SESSIONE':^80}")
         lines.append("-" * 80)
         lines.append(f"  Soggetto/Registrazione: {rec_name}")
@@ -187,13 +198,13 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
         if why:
             lines.append(f"  Dettagli Errore:        {why}")
 
-        # Parametri di acquisizione
+        # Acquisition parameters
         lines.append(f"\n{'ACQUISIZIONE E CAMPIONAMENTO':^80}")
         lines.append("-" * 80)
         lines.append(f"  Frequenza campionamento: {cst.SAMPLING_FREQ_HZ} Hz")
         lines.append(f"  Canali EEG: {list(cst.CHANS_ENUM.keys())}")
 
-        # Parametri epoching
+        # Epoching parameters
         lines.append(f"\n{'EPOCHING':^80}")
         lines.append("-" * 80)
         lines.append(f"  Durata epoca: {cst.EPOCH_SEC} s ({cst.EPOCH_SAMPLES} campioni)")
@@ -201,34 +212,34 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
         lines.append(f"  Overlap: {cst.OVERLAP_SEC} s ({cst.OVERLAP_SAMPLES} campioni)")
         lines.append(f"  Soglia reiezione: {cst.REJECT_VOLT_V * 1e6:.1f} µV")
 
-        # Baseline
+        # Baseline configuration
         lines.append(f"\n{'BASELINE':^80}")
         lines.append("-" * 80)
         lines.append(f"  Tipo baseline: {cst.BASELINE_TYPE.upper()}")
         lines.append(f"  Offset inizio: {cst.BASELINE_START_OFFSET} s")
         lines.append(f"  Offset fine: {cst.BASELINE_END_OFFSET} s")
 
-        # Bande di frequenza
+        # Frequency bands
         lines.append(f"\n{'BANDE DI FREQUENZA':^80}")
         lines.append("-" * 80)
         for band, (low, high) in cst.BANDS.items():
             lines.append(f"  {band:10s}: {low:5.1f} - {high:5.1f} Hz")
         lines.append(f"  Range totale: {cst.FREQ_RANGE[0]} - {cst.FREQ_RANGE[1]} Hz")
 
-        # Ratios
+        # Band ratios
         lines.append(f"\n{'RATIOS':^80}")
         lines.append("-" * 80)
         for ratio_name, bands in cst.RATIOS.items():
             lines.append(f"  {ratio_name.upper():5s}: {' / '.join(bands)}")
 
-        # Filtraggio
+        # Filtering parameters
         lines.append(f"\n{'FILTRAGGIO':^80}")
         lines.append("-" * 80)
         lines.append(f"  Passa-alto: {cst.HIGHPASS_FREQ_HZ} Hz")
         lines.append(f"  Passa-basso: {cst.LOWPASS_FREQ_HZ} Hz")
         lines.append(f"  Notch: {', '.join(map(str, cst.NOTCH_FREQ_HZ))} Hz")
 
-        # Preprocessing
+        # Preprocessing configuration
         lines.append(f"\n{'PREPROCESSING':^80}")
         lines.append("-" * 80)
         lines.append(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
@@ -238,7 +249,7 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
             lines.append(f"    → Metodo: {cst.FILTER_TYPE}")
             lines.append(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
 
-        # Calcoli
+        # Calculation methods
         lines.append(f"\n{'METODI DI CALCOLO':^80}")
         lines.append("-" * 80)
         lines.append(f"  Potenza relativa (vs assoluta): {'SÌ' if cst.GET_RELATIVE_POWER else 'NO'}")
@@ -252,7 +263,7 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
             cuda_available = False
         lines.append(f"  Uso GPU (se disponibile): {'SÌ' if cuda_available else 'NO'}")
 
-        # Metriche cognitive
+        # Cognitive metrics
         lines.append(f"\n{'METRICHE COGNITIVE':^80}")
         lines.append("-" * 80)
         for metric, config in cst.METRICS_CONFIG.items():
@@ -269,6 +280,7 @@ def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status,
 
 
 def main():
+    """Execute batch processing pipeline across all subject recordings."""
     print("\n" + "=" * 70)
     print("ALL_IN_ONE - AUTOMATIC BATCH")
     try:
@@ -302,10 +314,11 @@ def main():
     print(f"[PRELOAD] {len(preloaded_models)} checkpoint caricati con successo.")
 
     def _process_record(idx, total, record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
+        """Worker task executing preprocessing, inference, and validation for a single recording."""
         rec_name = os.path.basename(record_dir)
         rec_pbar = tqdm(total=4, desc=f"[{idx}/{total}] {rec_name}", leave=False) if HAS_TQDM else None
 
-        # Fase 1: Verifica File EEG
+        # Phase 1: Verify EEG file
         if rec_pbar:
             rec_pbar.set_postfix_str("Fase 1/4: Verifica File EEG")
         eeg_file = _find_first_pm_file(record_dir)
@@ -316,7 +329,7 @@ def main():
         if rec_pbar:
             rec_pbar.update(1)
 
-        # Fase 2: MAIN.py (Preprocessing & Epoching)
+        # Phase 2: Preprocessing and epoching (MAIN.py)
         if rec_pbar:
             rec_pbar.set_postfix_str("Fase 2/4: Preprocessing (MAIN.py)")
         ok_main, main_detail = run_main_with_details(eeg_file, verbose=verbose)
@@ -328,14 +341,14 @@ def main():
         if rec_pbar:
             rec_pbar.update(1)
 
-        # Fase 3: Inferenza Rete
+        # Phase 3: Neural network inference
         if rec_pbar:
             rec_pbar.set_postfix_str("Fase 3/4: Inferenza (Network)")
         ok_inf, inf_detail = run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=preloaded_models, verbose=verbose)
         if rec_pbar:
             rec_pbar.update(1)
 
-        # Fase 4: Validazione & Salvataggio
+        # Phase 4: Validation and output export
         if rec_pbar:
             rec_pbar.set_postfix_str("Fase 4/4: Validazione & Salvataggio")
         ok_val, val_detail = run_validation_with_details(record_dir, verbose=verbose)

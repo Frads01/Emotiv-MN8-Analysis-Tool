@@ -15,7 +15,7 @@ import glob
 #region HELPER METHODS
 
 def _refresh_derived_epoch_constants():
-    """Aggiorna le costanti derivate quando cambiano EPOCH_SEC/STEP_SEC a runtime."""
+    """Updates derived epoch sample counts when EPOCH_SEC or STEP_SEC change at runtime."""
     cst.OVERLAP_SEC = cst.EPOCH_SEC - cst.STEP_SEC
     cst.EPOCH_SAMPLES = int(cst.SAMPLING_FREQ_HZ * cst.EPOCH_SEC)
     cst.STEP_SAMPLES = int(cst.SAMPLING_FREQ_HZ * cst.STEP_SEC)
@@ -25,7 +25,7 @@ def _refresh_derived_epoch_constants():
 
 @contextmanager
 def temporary_processing_settings(**overrides):
-    """Applica temporaneamente un profilo di processamento senza contaminare gli altri rami."""
+    """Temporarily overrides processing configuration within a context manager."""
     keys = set(overrides) | {
         "OVERLAP_SEC",
         "EPOCH_SAMPLES",
@@ -47,11 +47,7 @@ def temporary_processing_settings(**overrides):
 
 
 def print_settings_summary():
-    """
-    Stampa un riepilogo dei parametri di configurazione e dei settings principali
-    utilizzati durante l'esecuzione dell'analisi EEG (frequenze, epoche, baseline,
-    filtri, preprocessing e metriche cognitive).
-    """
+    """Prints a console summary of active configuration parameters and filtering thresholds."""
     print("\n" + "="*80)
     print(" RIEPILOGO SETTINGS UTILIZZATI ".center(80, "="))
     print("="*80)
@@ -108,7 +104,7 @@ def print_settings_summary():
         print(f"    → Metodo: {cst.FILTER_TYPE}")
         print(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
 
-    # Calcoli
+    # Calculations
     print(f"\n{'METODI DI CALCOLO':^80}")
     print("-" * 80)
     print(f"  Potenza relativa (vs assoluta): {'SÌ' if cst.GET_RELATIVE_POWER else 'NO'}")
@@ -116,7 +112,7 @@ def print_settings_summary():
     print(f"  Variazione con STD (vs %): {'SÌ' if cst.USE_STD_FOR_VARIATION else 'NO'}")
     print(f"  Variazione con LOG : {'SÌ' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
 
-    # Metriche cognitive
+    # Cognitive metrics
     print(f"\n{'METRICHE COGNITIVE':^80}")
     print("-" * 80)
     for metric, config in cst.METRICS_CONFIG.items():
@@ -128,10 +124,7 @@ def print_settings_summary():
 
 
 def load_files(raw_path_csv=None):
-    """
-    Seleziona il CSV della registrazione EEG e identifica automaticamente:
-    - file marker (*_intervalMarker.csv)
-    - file Emotiv PM (*.pm.bp.csv o *.pm.bp.fe.csv)
+    """Select raw EEG CSV and resolve marker and PM context files.
 
     Returns:
         tuple: (raw_path_csv, markers_path)
@@ -169,10 +162,7 @@ def load_files(raw_path_csv=None):
 #endregion
 
 def main(raw_path_csv=None):
-    """
-    Punto di ingresso principale dell'applicazione di analisi.
-    Coordina il flusso di lavoro.
-    """
+    """Main execution pipeline for EEG signal processing, feature extraction, and metric export."""
     # 1. Loading and Initial Preprocessing
     raw_path_csv, markers_path = load_files(raw_path_csv=raw_path_csv)
     task_raw = processing.data_loader.DataManager.load_raw(raw_path_csv)
@@ -207,11 +197,11 @@ def main(raw_path_csv=None):
         }
         info['pm_df'] = pm_df_valid
 
-    # Rileva gli indici dei segmenti di tipo Baseline
+    # Identify baseline segment indices
     baseline_indices = [i for i, info in enumerate(infos_list) if "Baseline" in info.get('label', '')]
     num_baselines = len(baseline_indices)
 
-    # Scelta della baseline: la baseline valida è sempre quella closed.
+    # Baseline selection: prefer closed-eyes baseline
     if num_baselines == 0:
         raise ValueError("Nessuna baseline trovata nei marker.")
     else:
@@ -223,7 +213,7 @@ def main(raw_path_csv=None):
         ]
         selected_baseline_idx = closed_candidates[0] if closed_candidates else baseline_indices[0]
 
-    # Isola i task identificando i segmenti che non sono baseline
+    # Identify non-baseline task segments
     task_indices = [i for i in range(len(infos_list)) if i not in baseline_indices]
     if not task_indices:
         raise ValueError("Nessun task trovato nei marker.")
@@ -261,6 +251,7 @@ def main(raw_path_csv=None):
 
 
         def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
+            """Export baseline bandpower, ratio, and variation data structures in JSON and CSV formats."""
             for name, data, subfolder in [
                 ("baseline_bp", bl_bp, f"{name_task}/bp"),
                 ("baseline_bp_stats", bl_bp_s, f"{name_task}/bp"),
@@ -273,6 +264,7 @@ def main(raw_path_csv=None):
                 metrics.save_data_to_file(base_path, subfolder, name, data, "csv")
 
         def save_baseline_reference(base_path, baseline_reference_norm):
+            """Export normalized baseline reference data in JSON and CSV formats."""
             metrics.save_data_to_file(
                 base_path,
                 "baseline_reference",
@@ -289,6 +281,7 @@ def main(raw_path_csv=None):
             )
 
         def interpolate_epoch_dict(d_a, d_b, weight_a, weight_b):
+            """Linearly interpolate numerical values between two epoch dictionaries."""
             import copy
             import numpy as np
             res = {}
@@ -307,6 +300,7 @@ def main(raw_path_csv=None):
             return res
 
         def get_interpolated_epoch(epochs_list, t_target):
+            """Retrieve or linearly interpolate an epoch at a target relative timestamp."""
             import numpy as np
             if not epochs_list:
                 return None
@@ -335,6 +329,7 @@ def main(raw_path_csv=None):
             return interpolate_epoch_dict(epochs_list[idx_a], epochs_list[idx_b], weight_a, weight_b)
 
         def split_epochs_list(epochs_list, info):
+            """Extract and resample/clamp epochs matching a segment interval."""
             import copy
             tmin, tmax = info['tmin'], info['tmax']
             T_start_unix = info['start_timestamp']
@@ -362,6 +357,7 @@ def main(raw_path_csv=None):
             return split_list
 
         def calculate_bp_stats_from_epochs(bp_list):
+            """Compute aggregate statistics across epochs for each channel and band."""
             from modules.features.utils import _get_stats
             if not bp_list:
                 return {}
@@ -375,6 +371,7 @@ def main(raw_path_csv=None):
             return bp_stats
 
         def calculate_ratio_stats_from_epochs(ratio_list):
+            """Compute aggregate statistics across epochs for each ratio and channel."""
             from modules.features.utils import _get_stats
             if not ratio_list:
                 return {}
@@ -390,6 +387,7 @@ def main(raw_path_csv=None):
             return ratio_stats
 
         def calculate_variation_stats_from_epochs(vars_list):
+            """Compute aggregate statistics across epochs for baseline variations."""
             from modules.features.utils import _get_stats
             if not vars_list:
                 return {'bp': {}, 'ratio': {}}
@@ -564,10 +562,12 @@ def main(raw_path_csv=None):
             task_full_metrics_processed = all_task_metrics_full_source["full"]
 
             def reset_epoch_indices(data):
+                """Re-index epoch list sequentially from zero."""
                 for idx, epoch in enumerate(data):
                     epoch['epoch_idx'] = idx
 
             def canonical_segment_name(label, is_baseline):
+                """Normalize task segment label into canonical identifier."""
                 if is_baseline:
                     return "baseline"
                 name = slugify(label)
@@ -579,6 +579,7 @@ def main(raw_path_csv=None):
                 return name
 
             def build_step_names(infos):
+                """Build ordered mapping of canonical task names with numeric prefixes."""
                 step_names = {}
                 next_index = 0
                 for info in infos:
@@ -665,7 +666,7 @@ if __name__ == "__main__":
         "--raw-path",
         dest="raw_path",
         default=None,
-        help="Percorso assoluto del file .pm.bp.csv o .pm.bp.fe.csv da processare"
+        help="Absolute path to .pm.bp.csv or .pm.bp.fe.csv file to process"
     )
     args = parser.parse_args()
     main(raw_path_csv=args.raw_path)

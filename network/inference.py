@@ -1,35 +1,17 @@
-"""
-inference.py — Inferenza EEG su file EDF / CSV da Emotiv MN8 o Insight.
+"""inference.py — EEG inference on EDF / CSV files from Emotiv MN8 or Insight.
 
-Reti supportate: TSception.
+Supported architectures: TSception.
 
-Flusso operativo:
-1) seleziona il file EEG e il relativo *_intervalMarker.csv nella stessa cartella;
-2) estrae i segmenti task dai marker (escludendo gli intervalli intermedi);
-3) concatena i task, applica solo filtro (bandpass + notch),
-   poi risplitta nei singoli task preprocessati;
-4) esegue inferenza per task con checkpoint PyTorch (.pt);
-5) salva l'inferenza globale in RESULTS/<registrazione>/FULL_RECORD/INFERENCE
-   e le inferenze task in RESULTS/<registrazione>/TASK_RECORD/INFERENCE.
-
-I parametri (dataset, modello) vengono dedotti:
-  - prima dal nome del file checkpoint;
-  - poi (se mancanti) dal nome della cartella padre.
-
-Formato atteso del segnale, in base al device rilevato automaticamente:
-- Emotiv MN8 (due canali ear-EEG, T7/T8): flusso invariato — tutti i dataset
-  (SAM40/STEW/MSD) usano i canali T7/T8;
-- Emotiv Insight (cinque canali AF3/T7/Pz/T8/AF4): la selezione dei canali
-  dipende dal dataset del checkpoint —
-    * MSD e STEW → solo AF3, T7, T8, AF4 (escludono Pz);
-    * altri dataset non definiti su Insight → fallback su T7/T8.
-- fs target 128 Hz (ricampionamento automatico se necessario);
-- EDF: cerca i canali per nome (T7/T8 per MN8; AF3/T7/Pz/T8/AF4 per Insight),
-  fallback ai primi due canali se nulla viene trovato;
-- CSV/TSV: cerca le colonne corrispondenti, fallback a prime due colonne numeriche.
+Operational workflow:
+1) Select raw EEG and corresponding *_intervalMarker.csv in recording directory.
+2) Extract valid task intervals from marker timestamps.
+3) Filter and standardize concatenated EEG signal.
+4) Execute PyTorch model inference per task.
+5) Export full record predictions to RESULTS/<record>/FULL_RECORD/INFERENCE
+   and segmented task predictions to RESULTS/<record>/TASK_RECORD/INFERENCE.
 """
 
-# ── Dipendenze standard ───────────────────────────────────────────────────────
+# Standard dependencies
 import os
 import sys
 import glob
@@ -43,21 +25,21 @@ from datetime import datetime, timezone
 import scipy.signal
 warnings.filterwarnings("ignore")
 
-# ── tkinter (dialog always-on-top) ───────────────────────────────────────────
+# GUI dialogs
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-# ── Numerica ─────────────────────────────────────────────────────────────────
+# Numerics
 import numpy as np
 from scipy.signal import resample_poly, welch
 
-# ── PyTorch ──────────────────────────────────────────────────────────────────
+# PyTorch
 import torch
 import torch.nn as nn
 from einops import rearrange
 from einops.layers.torch import Rearrange
 
-# ── Pandas
+# Pandas
 import pandas as pd
 
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,9 +49,7 @@ if project_root not in sys.path:
 import modules.CONSTANTS as cst
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# COSTANTI — configurabili
-# ─────────────────────────────────────────────────────────────────────────────
+# Configuration constants
 FS_ORIGINAL    = cst.SAMPLING_FREQ_HZ
 WINDOW_SEC     = 4.0
 STEP_SEC       = cst.STEP_SEC
@@ -78,6 +58,7 @@ STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
 INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
 
 def update_constants(win_sec):
+    """Update window duration and dependent sample-count constants."""
     global WINDOW_SEC, WINDOW_SAMPLES, STEP_SAMPLES, INPUT_SIZE
     WINDOW_SEC     = float(win_sec)
     WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)
@@ -91,16 +72,13 @@ STEW_LABELS_4 = {0: 'Relaxed', 1: 'NormalWL', 2: 'ModerateWL', 3: 'HighWL'}
 SAM40_LABELS = {0: 'Relax',   1: 'Stress'}
 MSD_LABELS = {0: 'Relax', 1: 'Stress'}
 
-# ── Canali per device di registrazione ──────────────────────────────────────
-# MN8: due canali ear-EEG, usati invariati per tutti i dataset.
+# Recording channels per device
 MN8_CHANNELS          = ['T7', 'T8']
-# Insight: cinque canali headband. MSD usa tutti i canali; STEW solo il
-# sottoinsieme AF3/T7/T8/AF4 (esclude Pz), coerentemente con i notebook
-# di training aggiornati.
 INSIGHT_CHANNELS_ALL  = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
 INSIGHT_CHANNELS_STEW = ['AF3', 'T7', 'T8', 'AF4']
 
 def get_label_map(dataset, num_classes):
+    """Return dictionary mapping numeric class indices to qualitative labels."""
     if dataset == 'sam40':
         return SAM40_LABELS
     if dataset == 'stew':
@@ -121,7 +99,7 @@ _ORIGINAL_PRINT = builtins.print
 
 
 def configure_output():
-    """Configura output console minimo: mostra solo save CSV e abort."""
+    """Configure minimal console output filter for batch mode."""
     def _filtered_print(*args, **kwargs):
         msg = " ".join(str(a) for a in args)
         if "[SAVE]" in msg or "[ABORT]" in msg:
@@ -131,10 +109,7 @@ def configure_output():
 
 
 def _processed_prob_class_1(values: np.ndarray, timestamps_sec: np.ndarray | None = None, valid_intervals: list | None = None) -> np.ndarray:
-    """
-    Normalizza la probabilita' classe 1 su [0, 1] tramite Min-Max calcolato sul pool
-    delle epoche appartenenti a Baseline (closed) + Task validi, senza smoothing.
-    """
+    """Normalize class 1 probability to [0, 1] using min-max scaling across valid segment pool."""
     arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=np.float64)
     valid_mask = np.isfinite(arr)
     out = np.full(arr.shape, np.nan, dtype=np.float64)
@@ -168,17 +143,14 @@ def _processed_prob_class_1(values: np.ndarray, timestamps_sec: np.ndarray | Non
         out[valid_mask] = np.clip((arr[valid_mask] - vmin) / (vmax - vmin), 0.0, 1.0)
     return out
 
-# ─────────────────────────────────────────────────────────────────────────────
-# MODELLI
-# ─────────────────────────────────────────────────────────────────────────────
+# Models
 
 from network.networks import TSception
 
-# ─────────────────────────────────────────────────────────────────────────────
-# FACTORY
-# ─────────────────────────────────────────────────────────────────────────────
+# Model Factory
 
 def standardize_raw_data(data: np.ndarray) -> np.ndarray:
+    """Standardize multi-channel signal per-channel to zero mean and unit variance."""
     data = data.copy().astype(np.float32)
     for ch in range(data.shape[0]):
         mu = np.mean(data[ch])
@@ -190,6 +162,7 @@ def standardize_raw_data(data: np.ndarray) -> np.ndarray:
 
 def get_model(model_name: str, num_classes: int,
               input_size: tuple, hp: dict) -> nn.Module:
+    """Instantiate neural network model architecture."""
     if model_name in ('TSception', 'tsception'):
         return TSception(num_classes, input_size, FS_ORIGINAL,
                          hp.get('num_T', 15), hp.get('num_S', 6),
@@ -197,15 +170,10 @@ def get_model(model_name: str, num_classes: int,
     raise ValueError(f'Modello non riconosciuto: {model_name} '
                      f'(supportati: TSception)')
 
-# ─────────────────────────────────────────────────────────────────────────────
-# PREPROCESSING — identico al notebook
-# ─────────────────────────────────────────────────────────────────────────────
+# Preprocessing
 
 def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
-    """
-    Applica Bandpass (2-45 Hz), Notch (50 & 60 Hz) e rimozione DC offset.
-    data: (n_chan, n_samples)
-    """
+    """Apply bandpass (2-45 Hz), notch filters (50 & 60 Hz), and DC removal."""
     nyquist = fs / 2
     # 1. Bandpass 2-45 Hz (Butterworth ordine 3 come da richiesta)
     b_bp, a_bp = scipy.signal.butter(3, [2 / nyquist, 45 / nyquist], btype='band')
@@ -232,11 +200,7 @@ def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
 
 
 def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray, np.ndarray]:
-    """
-    data: (n_chan, n_samples) → (n_windows, 1, n_chan, WINDOW_SAMPLES)
-    Ritorna anche una maschera booleana: True = finestra completa, False = paddato.
-    Ciascuna finestra viene standardizzata window-wise (media 0, std 1 per canale).
-    """
+    """Slice multi-channel array into standardized overlapping windows."""
     windows, start = [], 0
     while start + WINDOW_SAMPLES <= data.shape[1]:
         win = data[:, start:start + WINDOW_SAMPLES].copy().astype(np.float32)
@@ -251,12 +215,11 @@ def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray,
     for _ in windows:
         is_partial.append(False)
 
-    # ── Frammento finale parziale ──────────────────────────────────────────────
+    # Optional trailing partial window
     if pad_last and start < data.shape[1]:
         partial = data[:, start:]
         n_pad   = WINDOW_SAMPLES - partial.shape[1]
 
-        # 'reflect' se ho abbastanza campioni, altrimenti replica l'ultimo ('edge')
         mode   = 'reflect' if partial.shape[1] > 1 else 'edge'
         padded = np.pad(partial, ((0, 0), (0, n_pad)), mode=mode).astype(np.float32)
 
@@ -280,7 +243,7 @@ def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray,
 
 
 def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
-    """Feature bandpower + Hjorth + asimmetria — identiche al notebook."""
+    """Extract bandpower, Hjorth parameters, and hemispheric asymmetry features."""
     N, _, n_chan, T = windows.shape
     n_bands = len(BANDS)
     n_features = (n_chan * (n_bands + 2)) + n_bands
@@ -322,12 +285,10 @@ def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
                                     np.log1p(ch_powers[1][b]))
     return feats
 
-# ─────────────────────────────────────────────────────────────────────────────
-# LETTURA FILE EDF / CSV
-# ─────────────────────────────────────────────────────────────────────────────
+# EDF / CSV Loading
 
 def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
-    """Ricampiona a FS_ORIGINAL se necessario."""
+    """Resample multi-channel signal to FS_ORIGINAL if input frequency differs."""
     if abs(fs_in - FS_ORIGINAL) < 1:
         return data
     print(f"  [INFO] Ricampionamento {fs_in:.1f} Hz → {FS_ORIGINAL} Hz …")
@@ -343,13 +304,7 @@ def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
 
 
 def load_edf(path: str):
-    """
-    Carica un file EDF Emotiv, rilevando automaticamente il device:
-    - Insight: se sono presenti tutti e 5 i canali AF3/T7/Pz/T8/AF4,
-      li carica nell'ordine [AF3, T7, Pz, T8, AF4];
-    - MN8: altrimenti cerca T7/T8, fallback ai primi due canali disponibili.
-    Ritorna (data, ch_names, device) con data: (n_chan, n_samples) float32.
-    """
+    """Load Emotiv EDF file, auto-detecting device channels (Insight vs MN8)."""
     try:
         import mne
     except ImportError:
@@ -386,20 +341,13 @@ def load_edf(path: str):
     data = raw.get_data(picks=[t7_idx, t8_idx]).astype(np.float32)
     data = _resample_if_needed(data, fs)
     print(f"  [EDF] {os.path.basename(path)} | device: MN8 | "
-          f"canali: [{raw.ch_names[t7_idx]}, {raw.ch_names[t8_idx]}] | "
-          f"campioni: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
+              f"canali: [{raw.ch_names[t7_idx]}, {raw.ch_names[t8_idx]}] | "
+              f"campioni: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
     return data, list(MN8_CHANNELS), 'mn8'
 
 
 def load_csv(path: str):
-    """
-    Carica un file CSV Emotiv, rilevando automaticamente il device:
-    - Insight: se sono presenti tutte e 5 le colonne AF3/T7/Pz/T8/AF4,
-      le carica nell'ordine [AF3, T7, Pz, T8, AF4];
-    - MN8: altrimenti cerca colonne T7/T8 (case-insensitive), fallback
-      alle prime due colonne numeriche.
-    Ritorna (data, ch_names, device) con data: (n_chan, n_samples) float32.
-    """
+    """Load Emotiv CSV file, auto-detecting device channels and sampling frequency."""
     import pandas as pd
 
     df = pd.read_csv(path, header=1)
@@ -454,7 +402,7 @@ def load_csv(path: str):
 
 
 def load_signal(path: str):
-    """Dispatcher EDF / CSV. Ritorna (data, ch_names, device)."""
+    """Dispatch file loading based on file extension (.edf, .csv, .tsv)."""
     ext = os.path.splitext(path)[1].lower()
     if ext == '.edf':
         return load_edf(path)
@@ -465,7 +413,7 @@ def load_signal(path: str):
 
 
 def find_interval_marker_file(eeg_path: str) -> str:
-    """Trova il file *_intervalMarker.csv nella stessa cartella del file EEG."""
+    """Locate matching *_intervalMarker.csv file within the same directory."""
     base_dir = os.path.dirname(eeg_path)
     marker_files = sorted(glob.glob(os.path.join(base_dir, "*_intervalMarker.csv")))
     if not marker_files:
@@ -483,7 +431,7 @@ def find_interval_marker_file(eeg_path: str) -> str:
 
 
 def _edf_start_unix(path: str):
-    """Restituisce timestamp UNIX di inizio EDF, se disponibile."""
+    """Extract start timestamp in UNIX seconds from EDF header if present."""
     try:
         import mne
         raw = mne.io.read_raw_edf(path, preload=False, verbose=False)
@@ -503,7 +451,7 @@ def _edf_start_unix(path: str):
 
 
 def _recording_start_unix_from_marker(marker_path: str):
-    """Stima l'inizio registrazione UNIX usando timestamp-latency del marker."""
+    """Estimate recording UNIX start timestamp from marker timestamp and latency."""
     try:
         df = pd.read_csv(marker_path)
         if 'timestamp' not in df.columns or 'latency' not in df.columns:
@@ -519,9 +467,7 @@ def _recording_start_unix_from_marker(marker_path: str):
 
 
 def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs: int = FS_ORIGINAL):
-    """
-    Legge i task validi da *_intervalMarker.csv.
-    """
+    """Load valid non-overlapping task intervals from interval marker CSV."""
     if not os.path.exists(marker_path):
         return []
 
@@ -598,7 +544,7 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
 
 
 def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float, fs: int = FS_ORIGINAL) -> np.ndarray:
-    """Estrae un singolo segmento [start_sec, end_sec] dal segnale (n_chan, n_samples)."""
+    """Extract temporal segment slice [start_sec, end_sec] from signal array."""
     n_samples = data.shape[1]
     i0 = max(0, int(round(start_sec * fs)))
     i1 = min(n_samples, int(round(end_sec * fs)))
@@ -610,20 +556,7 @@ def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float,
 def get_dataset_windows(dataset: str, device: str, data_full: np.ndarray,
                          ch_names_full: list, windows_global: np.ndarray,
                          mask_global: np.ndarray, cache: dict):
-    """
-    Restituisce le finestre (windows, mask) da usare per l'inferenza di un
-    determinato dataset, in base al device della registrazione:
-      - MN8: flusso invariato — ritorna sempre windows_global/mask_global
-        (T7/T8), già calcolate una sola volta sull'intera registrazione.
-      - Insight: seleziona i canali corretti per il dataset (vedi
-        `select_channels_for_dataset`) e ricalcola filtro + standardizzazione
-        + sliding window su quel sottoinsieme, con cache per evitare
-        ricalcoli quando più dataset condividono lo stesso set di canali.
-    Il numero di finestre risultante è identico per tutti i sottoinsiemi di
-    canali (dipende solo dalla lunghezza temporale della registrazione), per
-    cui `len(windows_global)` resta valido come riferimento per l'allineamento
-    dei task anche quando qui viene usato un array diverso per l'inferenza.
-    """
+    """Obtain sliding windows matching channel requirements of target dataset and device."""
     if device != 'insight':
         return windows_global, mask_global
 
@@ -645,12 +578,10 @@ def get_dataset_windows(dataset: str, device: str, data_full: np.ndarray,
     cache[cache_key] = (windows, mask)
     return windows, mask
 
-# ─────────────────────────────────────────────────────────────────────────────
-# CARICAMENTO CHECKPOINT
-# ─────────────────────────────────────────────────────────────────────────────
+# Checkpoint Loading
 
 def _dataset_from_path(ckpt_path: str) -> str:
-    """Inferisce il dataset (sam40 / stew / msd) dal percorso del checkpoint."""
+    """Infer dataset identifier (sam40 / stew / msd) from checkpoint filepath."""
     p = ckpt_path.lower()
     if 'sam40' in p:
         return 'sam40'
@@ -662,7 +593,7 @@ def _dataset_from_path(ckpt_path: str) -> str:
 
 
 def _model_from_path(ckpt_path: str) -> str:
-    """Inferisce il nome del modello dal percorso del checkpoint."""
+    """Infer model architecture name from checkpoint filepath."""
     p = ckpt_path.lower()
     if 'tsception' in p:
         return 'TSception'
@@ -670,13 +601,7 @@ def _model_from_path(ckpt_path: str) -> str:
 
 
 def get_num_channels(device: str, dataset: str) -> int:
-    """
-    Numero di canali attesi dal modello, in base al device della
-    registrazione e al dataset del checkpoint:
-      - MN8: sempre 2 canali (T7/T8), per qualsiasi dataset — flusso invariato.
-      - Insight: 4 canali per STEW e MSD (AF3/T7/T8/AF4, escluso Pz);
-        per dataset non definiti su Insight (es. SAM40) fallback a 2 (T7/T8).
-    """
+    """Return expected channel count for specified hardware device and dataset."""
     if device == 'insight':
         if dataset in ('stew', 'msd'):
             return len(INSIGHT_CHANNELS_STEW)
@@ -685,14 +610,7 @@ def get_num_channels(device: str, dataset: str) -> int:
 
 def select_channels_for_dataset(data_full: np.ndarray, ch_names_full: list,
                                  device: str, dataset: str):
-    """
-    Seleziona il sottoinsieme di canali corretto in base al device e al
-    dataset di destinazione:
-      - MN8: flusso invariato, ritorna i dati così come caricati (T7/T8).
-      - Insight, dataset='stew' o 'msd': solo AF3/T7/T8/AF4 (esclude Pz).
-      - Insight, altri dataset: fallback su T7/T8 (comportamento MN8-like).
-    Ritorna (data_sel, ch_sel).
-    """
+    """Select channel subset according to hardware device and target dataset requirements."""
     if device != 'insight':
         return data_full, ch_names_full
 
@@ -707,11 +625,7 @@ def select_channels_for_dataset(data_full: np.ndarray, ch_names_full: list,
 
 
 def load_pytorch_checkpoint(ckpt_path: str, device: str = 'mn8'):
-    """
-    Carica un checkpoint .pt e ricrea il modello.
-    `device` ('mn8' / 'insight') determina il numero di canali attesi in
-    input in base al dataset dedotto dal percorso del checkpoint.
-    """
+    """Load PyTorch checkpoint file and instantiate configured model architecture."""
     ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
     model_name  = ckpt.get('model_name',  _model_from_path(ckpt_path))
     hp          = ckpt.get('hp',          {})
@@ -746,9 +660,7 @@ def load_pytorch_checkpoint(ckpt_path: str, device: str = 'mn8'):
     }
     return model, meta
 
-# ─────────────────────────────────────────────────────────────────────────────
-# INFERENZA E PROBABILITÀ CONTINUA
-# ─────────────────────────────────────────────────────────────────────────────
+# Inference and Continuous Probability
 
 def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = False) -> np.ndarray:
     """
@@ -778,13 +690,13 @@ def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = Fa
 
 
 def majority_vote(preds: np.ndarray) -> int:
-    """Restituisce la classe con il maggior numero di voti."""
+    """Return class label with maximum vote count across predictions."""
     counts = np.bincount(preds)
     return int(np.argmax(counts))
 
 
 def print_result(meta: dict, preds: np.ndarray):
-    """Stampa il risultato dell'inferenza in modo leggibile."""
+    """Print formatted inference prediction summary and vote distribution."""
     num_classes = meta['num_classes']
     label_map = get_label_map(meta['dataset'], num_classes)
 
@@ -811,12 +723,10 @@ def print_result(meta: dict, preds: np.ndarray):
           f"[{vote}] {label.upper()}")
     print(border)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# RACCOLTA CHECKPOINT
-# ─────────────────────────────────────────────────────────────────────────────
+# Checkpoint Discovery
 
 def _extract_ds_model(text: str):
-    """Estrae (dataset, model) da una stringa."""
+    """Extract dataset and model tokens from string representation."""
     t = text.lower()
     dataset = 'sam40' if 'sam40' in t else ('stew' if 'stew' in t else ('msd' if 'msd' in t else None))
     model = None
@@ -826,7 +736,7 @@ def _extract_ds_model(text: str):
 
 
 def deduce_params_from_path(path: str):
-    """Deduce dataset e modello dal percorso."""
+    """Infer dataset and model name from directory hierarchy."""
     basename = os.path.splitext(os.path.basename(path))[0]
     ds, mod = _extract_ds_model(basename)
 
@@ -846,7 +756,7 @@ def deduce_params_from_path(path: str):
 
 
 def ask_missing_params(dataset, model):
-    """Chiede all'utente i parametri mancanti tramite GUI o console."""
+    """Prompt user for missing dataset or model architecture parameters."""
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
@@ -869,18 +779,17 @@ def ask_missing_params(dataset, model):
 
 
 def collect_checkpoints(ckpt_dir: str):
-    """Raccoglie tutti i .pt per TSception."""
+    """Discover valid PyTorch checkpoint files (.pt) within directory."""
     pt_all = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pt'), recursive=True))
     pt_all = [p for p in pt_all if _model_from_path(p) == 'TSception']
 
     print(f"  [INFO] Checkpoint validi trovati: {len(pt_all)} .pt")
     return pt_all, []
 
-# ─────────────────────────────────────────────────────────────────────────────
-# UI TKINTER
-# ─────────────────────────────────────────────────────────────────────────────
+# GUI Dialogs
 
 def _make_root() -> tk.Tk:
+    """Initialize topmost hidden Tkinter root window."""
     root = tk.Tk()
     root.withdraw()
     root.attributes('-topmost', True)
@@ -889,6 +798,7 @@ def _make_root() -> tk.Tk:
     return root
 
 def ask_record_dir() -> str:
+    """Open folder dialog to select subject recording directory."""
     root = _make_root()
     records_dir = os.path.join(os.getcwd(), 'RECORDS')
     path = filedialog.askdirectory(
@@ -900,6 +810,7 @@ def ask_record_dir() -> str:
     return path
 
 def ask_checkpoint_dir() -> str:
+    """Open folder dialog to select model checkpoints directory."""
     root = _make_root()
     weights_dir = os.path.join(os.getcwd(), 'network', 'weights')
     path = filedialog.askdirectory(
@@ -910,18 +821,10 @@ def ask_checkpoint_dir() -> str:
     root.destroy()
     return path
 
-# ─────────────────────────────────────────────────────────────────────────────
-# MAIN E ESPORTAZIONE CSV CON PROBABILITÀ CONTINUE
-# ─────────────────────────────────────────────────────────────────────────────
+# CSV Export and Main Pipeline
 
 def save_inference_csv(results, eeg_path, valid_intervals=None):
-    """
-    Salva i CSV di inferenza sotto RESULTS/<registrazione>:
-      - FULL_RECORD/INFERENCE per l'inferenza globale;
-      - TASK_RECORD/INFERENCE per le inferenze dei singoli task.
-    Include le inferenze binarie classiche e le nuove probabilità continue
-    dedotte via Softmax per la validazione incrociata.
-    """
+    """Export global and per-task prediction CSV files under RESULTS directory."""
     if not results:
         return
 
@@ -1030,7 +933,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
             'LABEL': pred_labels,
         })
 
-        # Aggiunta colonne per probabilità continue: perfette per Spearman contro PM Emotiv
+        # Append continuous class probability columns
         for c in range(num_classes):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
 
@@ -1051,7 +954,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
 
 
 def preload_checkpoints(ckpt_dir: str, device: str = 'insight') -> dict:
-    """Precarica e memorizza in memoria tutti i modelli PyTorch presenti in ckpt_dir."""
+    """Preload and cache all PyTorch models found in checkpoint directory."""
     pt_files, _ = collect_checkpoints(ckpt_dir)
     loaded = {}
     for p in pt_files:
@@ -1064,7 +967,7 @@ def preload_checkpoints(ckpt_dir: str, device: str = 'insight') -> dict:
 
 
 def run_inference_on_record(record_dir: str, checkpoint_dir: str, preloaded_models: dict = None, non_interactive: bool = True) -> bool:
-    """Esegue l'inferenza in-process su una singola cartella di registrazione."""
+    """Execute in-process inference pipeline on a single recording directory."""
     class _Args:
         def __init__(self):
             self.window = 4.0
@@ -1078,15 +981,16 @@ def run_inference_on_record(record_dir: str, checkpoint_dir: str, preloaded_mode
 
 
 def main(args=None, preloaded_models=None):
+    """Coordinate neural inference execution across full record and task intervals."""
     _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
     if args is None:
-        parser = argparse.ArgumentParser(description="Inferenza EEG — Emotiv MN8 / Insight")
-        parser.add_argument("--window", type=float, default=4.0, help="Durata finestra in secondi")
-        parser.add_argument("--record-dir", type=str, default=None, help="Cartella della registrazione")
-        parser.add_argument("--checkpoint-dir", type=str, default=None, help="Cartella checkpoint")
-        parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Dataset forzato")
-        parser.add_argument("--model", type=str, default=None, choices=["TSception"], help="Modello forzato")
-        parser.add_argument("--non-interactive", action="store_true", help="Disabilita richieste GUI/input")
+        parser = argparse.ArgumentParser(description="EEG inference — Emotiv MN8 / Insight")
+        parser.add_argument("--window", type=float, default=4.0, help="Window duration in seconds")
+        parser.add_argument("--record-dir", type=str, default=None, help="Recording folder path")
+        parser.add_argument("--checkpoint-dir", type=str, default=None, help="Checkpoint folder path")
+        parser.add_argument("--dataset", type=str, default=None, choices=["sam40", "stew", "msd"], help="Target dataset override")
+        parser.add_argument("--model", type=str, default=None, choices=["TSception"], help="Target model architecture override")
+        parser.add_argument("--non-interactive", action="store_true", help="Disable interactive GUI prompts")
         args, unknown = parser.parse_known_args()
 
     configure_output()
@@ -1286,6 +1190,7 @@ def main(args=None, preloaded_models=None):
     results_msd   = []
 
     def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_info, starts_clipped, ends_clipped):
+        """Construct unified inference result record for export and reporting."""
         num_classes = ensemble_meta['num_classes']
         label_map = get_label_map(ds_name, num_classes)
         vote = majority_vote(ensemble_preds)
@@ -1297,7 +1202,7 @@ def main(args=None, preloaded_models=None):
             'vote': vote,
             'label': label_map.get(vote, str(vote)),
             'preds': ensemble_preds,
-            'probs': task_probs, # Vettore continuo introdotto qui
+            'probs': task_probs,
             'task_index': task_info['task_index'],
             'task_label': task_info['task_label'],
             'task_start_sec': task_info['start_sec'],
@@ -1415,6 +1320,7 @@ def main(args=None, preloaded_models=None):
     print("═" * 70)
 
     def print_summary(results, dataset_name):
+        """Print aggregate prediction summary and majority vote distribution across models."""
         if not results:
             return
         print(f"\n  [{dataset_name.upper()}]")

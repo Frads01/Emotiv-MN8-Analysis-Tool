@@ -1,37 +1,29 @@
 """
 VALIDATION.py
-=======================
-Modulo per l'analisi statistica, validazione del segnale EEG e confronto
-con parametri di stato emotivo (Emotiv Performance Metrics) e modelli di Rete Neurale (TSception).
+=============
+Statistical analysis, EEG signal validation, and cross-modal comparison module
+supporting Emotiv Performance Metrics and neural network models (TSception).
 
-Operazioni disponibili (menu interattivo / CLI):
-  1 -- Visualizza curve di confronto: Interfaccia interattiva Tkinter per visualizzare
-       e confrontare simultaneamente curve EEG, indici Emotiv PM, predizioni di rete neurale (SAM40, STEW, MSD)
-       e metriche di qualità del segnale EEG.
-  2 -- Valutazione di coerenza per soggetto: Pipeline statistica per registrazioni continue complete (FULL_RECORD).
-       Include test di stazionarietà ADF con eventuale trasformazione (detrend lineare o differenze prime),
-       correlazione di Spearman sulla coppia stazionaria, intervallo di confidenza al 95% tramite Moving Block Bootstrap
-       sui dati grezzi, e calcolo di Distanza Euclidea (normalizzata RMSE), Cosine Similarity e Dynamic Time Warping (DWT) su dati scalati [0, 1].
-  3 -- Aggregazione globale e best-1 finali su tutti i soggetti: Meta-analisi dei risultati individuali.
-       Aggrega i coefficienti di Spearman tramite trasformata z di Fisher, calcola il tasso di significatività inter-soggetto
-       basato sull'esclusione dello zero dal CI al 95%, e produce i ranking globali secondo l'EVALUATION_MODE configurato.
+Available operations (Interactive menu / CLI):
+  1 -- Compare curves: Interactive Tkinter UI to inspect and compare EEG metric curves,
+       Emotiv PM indices, and TSception predictions (SAM40, STEW, MSD).
+  2 -- Single-subject coherence evaluation: Full-record time series statistical pipeline
+       incorporating ADF stationarity testing (raw, detrend, first difference), Spearman correlation,
+       95% Moving Block Bootstrap confidence intervals, Euclidean distance (RMSE),
+       Cosine Similarity, and Dynamic Time Warping (DTW).
+  3 -- Global aggregation and best-1 rankings: Group-level meta-analysis across all subjects.
+       Combines individual Spearman coefficients via Fisher z-transformation, evaluates 95% CI
+       consistency, and generates deterministic global rankings per evaluation mode.
+  4 -- EEG variation summary: Generates summary Excel reports of EEG biomarker variations relative to baseline.
+  5 -- Combined execution: Runs coherence evaluation (2) followed by global ranking aggregation (3).
 
-Output generati (cartella RESULTS/):
-  - RESULTS/validation/best_by_subject.xlsx: Risultati compatti per soggetto e target (Opzione 2).
-  - RESULTS/validation/coherence_evaluation_results_debug_full.csv: Risultati estesi completi con dettagli diagnostici (Opzione 2).
-  - RESULTS/validation/global_ranking.xlsx: Ranking globale consolidato con metriche aggregate (Opzione 3).
-  - RESULTS/validation/GLOBAL_BEST.xlsx: Biomarcatori EEG vincenti globali (Best-1) per ciascun target (Opzione 3).
-  - RESULTS/{REC}/best_metric.xlsx: Biomarcatori vincenti a livello individuale per registrazione.
-  - RESULTS/{REC}/top3_metric.xlsx: Top-3 locali per registrazione e target.
-
-Metodologia:
-  - Valutazione di coerenza (Opzione 2): Prepara la coppia di serie temporali rendendola stazionaria
-    (test ADF gerarchico: serie grezza -> detrend lineare -> differenze prime).
-    Calcola la correlazione di rango di Spearman (rho) e verifica l'autocorrelazione (Ljung-Box) sulla coppia stazionaria,
-    stima l'intervallo di confidenza al 95% con Moving Block Bootstrap (Künsch, 1989) sui dati grezzi,
-    e calcola Distanza Euclidea (RMSE), Cosine Similarity e Dynamic Time Warping (DWT) su serie scalate in [0, 1].
-  - Aggregazione globale (Opzione 3): Combina i coefficienti rho individuali mediante trasformata z di Fisher,
-    valuta la consistenza del CI 95% tra soggetti ed esegue il ranking deterministico secondo EVALUATION_MODE.
+Generated outputs (RESULTS/):
+  - RESULTS/validation/best_by_subject.xlsx: Compact results by subject and target (Option 2).
+  - RESULTS/validation/coherence_evaluation_results_debug_full.csv: Full diagnostic audit log (Option 2).
+  - RESULTS/validation/global_ranking.xlsx: Group-level consolidated ranking with aggregate metrics (Option 3).
+  - RESULTS/validation/GLOBAL_BEST.xlsx: Global best-1 EEG biomarkers per target (Option 3).
+  - RESULTS/{REC}/best_metric.xlsx: Individual best biomarkers per recording.
+  - RESULTS/{REC}/top3_metric.xlsx: Local top-3 biomarkers per recording and target.
 """
 import argparse
 import sys
@@ -77,17 +69,17 @@ warnings.filterwarnings("ignore")
 
 
 # =============================================================================
-# CONFIGURAZIONE E COSTANTI GLOBALI
+# CONFIGURATION AND GLOBAL CONSTANTS
 # =============================================================================
 
-# Percorsi base del modulo
+# Module base paths
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 RESULTS_DIR = BASE_DIR / "RESULTS"
 VALIDATION_DIR = RESULTS_DIR / "validation"
 
-# Costanti importate da CONSTANTS.py
+# Constants imported from CONSTANTS.py
 IGNORE_RECORDINGS = cst.IGNORE_RECORDINGS
 BP_METRICS_RAW = cst.BP_METRICS_RAW
 RATIO_METRICS_RAW = cst.RATIO_METRICS_RAW
@@ -103,18 +95,12 @@ TASK_MAPPING = cst.TASK_MAPPING
 
 
 # =============================================================================
-# UTILITIES GENERALI E GESTIONE FILE
+# GENERAL UTILITIES AND FILE MANAGEMENT
 # =============================================================================
 
 def _select_folder(title="Seleziona cartella soggetto"):
     """
-    Apre una finestra di dialogo modale Tkinter per selezionare una cartella sul filesystem.
-
-    Parameters:
-        title (str): Titolo della finestra di selezione.
-
-    Returns:
-        str | None: Percorso assoluto della cartella selezionata, oppure None se annullata.
+    Open Tkinter modal dialog to select a directory on the filesystem.
     """
     root = tk.Tk()
     root.withdraw()
@@ -126,16 +112,7 @@ def _select_folder(title="Seleziona cartella soggetto"):
 
 def _get_dynamic_tasks(search_root):
     """
-    Rileva dinamicamente i task e la baseline disponibili nella cartella dei risultati.
-
-    Parameters:
-        search_root (str): Cartella root in cui cercare i file di baseline.
-
-    Returns:
-        list[str]: Elenco ordinato dei task disponibili per il plotting.
-
-    Raises:
-        ValueError: Se non viene trovata alcuna baseline tra i risultati.
+    Dynamically detect available tasks and baseline in results directory.
     """
     candidate_bls = ['baseline', 'baseline_closed']
     found_bls = [bl for bl in candidate_bls if _find(search_root, f'{bl}_bp.csv')]
@@ -149,14 +126,7 @@ def _get_dynamic_tasks(search_root):
 
 def _find(folder, filename):
     """
-    Cerca ricorsivamente la prima occorrenza di un file in una directory.
-
-    Parameters:
-        folder (str): Directory di ricerca iniziale.
-        filename (str): Nome esatto del file da localizzare.
-
-    Returns:
-        str | None: Percorso del file se trovato, altrimenti None.
+    Recursively find the first occurrence of a file in a directory.
     """
     matches = glob.glob(os.path.join(folder, '**', filename), recursive=True)
     return matches[0] if matches else None
@@ -164,16 +134,7 @@ def _find(folder, filename):
 
 def _find_analysis_res(base_dir, task, subfolder, filename):
     """
-    Localizza il file di risultato di analisi per registrazioni intere (FULL_RECORD) o per task.
-
-    Parameters:
-        base_dir (str): Directory base di partenza (es. cartella della registrazione).
-        task (str): Nome del task o contesto.
-        subfolder (str): Sottocartella dell'analisi (es. '1_cognitive_load').
-        filename (str): Nome del file atteso.
-
-    Returns:
-        str | None: Percorso assoluto del file se esistente, altrimenti None.
+    Locate analysis result file for full recording or specific task.
     """
     parent = 'FULL_RECORD'
     full_filename = filename.replace(f"_{task}_", "_full_record_")
@@ -188,16 +149,7 @@ def _find_analysis_res(base_dir, task, subfolder, filename):
 
 def _find_metric_norm(base_dir, task, idx, fname):
     """
-    Localizza il file normalizzato `*_norm.csv` di una metrica per un task/registrazione.
-
-    Parameters:
-        base_dir (str): Cartella base.
-        task (str): Identificativo task.
-        idx (str | int): Prefisso numerico dell'indice (es. '1', '2', '3').
-        fname (str): Nome descrittivo della metrica (es. 'cognitive_load').
-
-    Returns:
-        str | None: Percorso del file se trovato, altrimenti None.
+    Locate normalized *_norm.csv metric file for a task or recording.
     """
     return _find_analysis_res(
         base_dir, task,
@@ -208,26 +160,14 @@ def _find_metric_norm(base_dir, task, idx, fname):
 
 def _normalize_token(value):
     """
-    Normalizza una stringa in un token minuscolo contenente solo caratteri alfanumerici e underscore.
-
-    Parameters:
-        value (any): Valore o stringa di input.
-
-    Returns:
-        str: Stringa normalizzata.
+    Normalize string into a lowercase alphanumeric token with underscores.
     """
     return re.sub(r'[^a-z0-9]+', '_', str(value).strip().lower()).strip('_')
 
 
 def _resolve_results_root_dir(base_dir):
     """
-    Risolve il percorso della cartella RESULTS corrispondente alla cartella RECORDS specificata.
-
-    Parameters:
-        base_dir (str): Percorso della sessione o cartella dati.
-
-    Returns:
-        str: Percorso della directory RESULTS corrispondente.
+    Resolve corresponding RESULTS directory path for a given RECORDS folder.
     """
     norm_base = os.path.normpath(base_dir)
     if 'results' in norm_base.lower().split(os.sep):
@@ -240,15 +180,7 @@ def _resolve_results_root_dir(base_dir):
 
 def _find_inference_csv(base_dir, dataset_key, task):
     """
-    Cerca il file CSV di inferenza TSception più recente nella cartella FULL_RECORD/INFERENCE.
-
-    Parameters:
-        base_dir (str): Percorso base della registrazione.
-        dataset_key (str): Chiave del dataset/modello (es. 'sam40', 'stew', 'msd').
-        task (str): Identificativo task.
-
-    Returns:
-        str | None: Percorso del file CSV di inferenza se trovato, altrimenti None.
+    Locate the most recent TSception inference CSV in FULL_RECORD/INFERENCE.
     """
     results_dir = _resolve_results_root_dir(base_dir)
     parent = os.path.join('FULL_RECORD', 'INFERENCE')
@@ -265,14 +197,7 @@ def _find_inference_csv(base_dir, dataset_key, task):
 
 def _find_task_norm_files(base_dir, task):
     """
-    Restituisce l'elenco ordinato di tutti i file `*_norm.csv` trovati all'interno della cartella FULL_RECORD.
-
-    Parameters:
-        base_dir (str): Cartella base della registrazione.
-        task (str): Nome del task (non usato direttamente poiché si opera su FULL_RECORD).
-
-    Returns:
-        list[str]: Lista dei percorsi dei file `*_norm.csv` validi.
+    Return sorted list of *_norm.csv files found within FULL_RECORD.
     """
     results_dir = _resolve_results_root_dir(base_dir)
     if not results_dir:
@@ -286,14 +211,7 @@ def _find_task_norm_files(base_dir, task):
 
 def _collect_task_plot_payloads(base_dir):
     """
-    Raccoglie e prepara i dati per la visualizzazione delle curve per tutti i task ordinati.
-
-    Parameters:
-        base_dir (str): Cartella base della sessione/soggetto.
-
-    Returns:
-        tuple[str, list[tuple[str, list[str], dict | None]]]:
-            Percorso della cartella RESULTS e lista di tuple (task, file EEG normalizzati, dizionario modelli inferenza).
+    Collect and prepare plotting data payloads across all ordered tasks.
     """
     results_session = _resolve_results_root_dir(base_dir)
     parent = os.path.join('FULL_RECORD', 'INFERENCE')
@@ -330,13 +248,7 @@ def _collect_task_plot_payloads(base_dir):
 
 def _metric_value_columns(df_m):
     """
-    Estrae i nomi delle colonne numeriche di feature da un DataFrame, escludendo timestamp e indici di epoca.
-
-    Parameters:
-        df_m (pd.DataFrame): DataFrame contenente le feature.
-
-    Returns:
-        list[str]: Lista dei nomi di colonna contenenti valori numerici di metrica.
+    Extract numeric feature column names, excluding timestamps and epoch indices.
     """
     skip_cols = {'epoch_idx', 'start_timestamp', 'start_timestamp_rel',
                  'tmin', 'tmax', 'csv_counter', 'csv_timestamp'}
@@ -346,27 +258,14 @@ def _metric_value_columns(df_m):
 
 def _resolve_metric_column(df, preferred_col):
     """
-    Verifica se la colonna preferita è presente nel DataFrame.
-
-    Parameters:
-        df (pd.DataFrame): DataFrame da verificare.
-        preferred_col (str): Nome della colonna cercata.
-
-    Returns:
-        str | None: Nome della colonna se presente, altrimenti None.
+    Check whether preferred column exists in DataFrame.
     """
     return preferred_col if preferred_col in df.columns else None
 
 
 def _ensure_dir(path):
     """
-    Assicura che la directory specificata esista creandola se necessario.
-
-    Parameters:
-        path (str): Percorso della directory.
-
-    Returns:
-        str: Percorso della directory.
+    Ensure target directory exists, creating parent directories if needed.
     """
     os.makedirs(path, exist_ok=True)
     return path
@@ -374,15 +273,7 @@ def _ensure_dir(path):
 
 def _save_csv(df, out_dir, filename):
     """
-    Salva un DataFrame in formato CSV nella directory specificata.
-
-    Parameters:
-        df (pd.DataFrame): DataFrame da salvare.
-        out_dir (str): Directory di destinazione.
-        filename (str): Nome del file CSV.
-
-    Returns:
-        str: Percorso completo del file salvato.
+    Save DataFrame to CSV in specified output directory.
     """
     path = os.path.join(out_dir, filename)
     df.to_csv(path, index=False)
@@ -392,13 +283,7 @@ def _save_csv(df, out_dir, filename):
 
 def _format_numeric_value(value):
     """
-    Formatta un singolo valore numerico per esportazione CSV (notazione scientifica per valori molto piccoli, altrimenti fino a 6 decimali).
-
-    Parameters:
-        value (any): Valore da formattare.
-
-    Returns:
-        str | any: Valore formattato come stringa o inalterato se NaN.
+    Format numeric value for CSV export with scientific notation for small floats.
     """
     if pd.isna(value):
         return value
@@ -410,14 +295,7 @@ def _format_numeric_value(value):
 
 def _format_csv_numeric_columns(df, numeric_cols):
     """
-    Formatta le colonne numeriche specificate in un DataFrame.
-
-    Parameters:
-        df (pd.DataFrame): DataFrame di input.
-        numeric_cols (list[str]): Elenco delle colonne numeriche da formattare.
-
-    Returns:
-        pd.DataFrame: Copia del DataFrame con le colonne formattate.
+    Format specified numeric columns in DataFrame for export.
     """
     if df is None or df.empty:
         return df
@@ -430,22 +308,12 @@ def _format_csv_numeric_columns(df, numeric_cols):
 
 
 # =============================================================================
-# COHERENCE EVALUATION (OPZIONE 2)
+# COHERENCE EVALUATION (OPTION 2)
 # =============================================================================
 
 def _align_metrics(df_metrics, df_inference):
     """
-    Allinea temporalmente le predizioni di rete neurale (inferenza) con le epoche delle metriche EEG.
-
-    Cerca per ciascuna epoca EEG la predizione con timestamp relativo sovrapposto all'intervallo temporale
-    dell'epoca, oppure seleziona il punto di inferenza temporalmente più vicino.
-
-    Parameters:
-        df_metrics (pd.DataFrame): DataFrame delle metriche EEG con colonna 'start_timestamp_rel'.
-        df_inference (pd.DataFrame): DataFrame di inferenza con colonna 'timestamp_rel'.
-
-    Returns:
-        pd.DataFrame: Copia di df_metrics con colonna 'PREDICTION' e colonna target allineate.
+    Temporally align neural network inference predictions with EEG metric epochs.
     """
     if df_metrics.empty or df_inference.empty:
         return pd.DataFrame()
@@ -479,13 +347,7 @@ def _align_metrics(df_metrics, df_inference):
 
 def _clean_numeric_series(x):
     """
-    Converte una sequenza in un array NumPy unidimensionale di float e rimuove NaN/Inf.
-
-    Parameters:
-        x (pd.Series | np.ndarray | list): Serie di input.
-
-    Returns:
-        np.ndarray: Array NumPy 1D contenente solo valori finiti.
+    Convert sequence to 1D float NumPy array and remove non-finite values.
     """
     arr = np.asarray(x, dtype=float)
     return arr[np.isfinite(arr)]
@@ -493,14 +355,7 @@ def _clean_numeric_series(x):
 
 def _clean_numeric_pair(x, y):
     """
-    Allinea a coppie due serie numeriche mantenendo solo le posizioni valide e finite in entrambe.
-
-    Parameters:
-        x (pd.Series | np.ndarray | list): Prima serie.
-        y (pd.Series | np.ndarray | list): Seconda serie.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray]: Coppia di array 1D allineati senza NaN o Inf.
+    Align two numeric series pairwise, retaining only mutually finite samples.
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -510,17 +365,7 @@ def _clean_numeric_pair(x, y):
 
 def _safe_adf(series, alpha=0.05):
     """
-    Esegue il test Augmented Dickey-Fuller (ADF) per testare la stazionarietà della serie.
-
-    Ipotesi nulla (H0): La serie possiede una radice unitaria (non stazionaria).
-    Ipotesi alternativa (H1): La serie è stazionaria (p < alpha).
-
-    Parameters:
-        series (pd.Series | np.ndarray): Serie temporale da analizzare.
-        alpha (float): Livello di significatività (default: 0.05).
-
-    Returns:
-        tuple[float, float, bool]: Statistica ADF, p-value, e flag booleano di stazionarietà.
+    Perform Augmented Dickey-Fuller (ADF) test for stationarity.
     """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
@@ -534,24 +379,13 @@ def _safe_adf(series, alpha=0.05):
 
 def _safe_ljungbox(series, lag=None, alpha=0.05):
     """
-    Esegue il test di Ljung-Box per valutare la presenza di autocorrelazione seriale.
-
-    Ipotesi nulla (H0): I residui sono indipendenti (assenza di autocorrelazione).
-    Ipotesi alternativa (H1): È presente autocorrelazione seriale significativa (p < alpha).
-
-    Parameters:
-        series (pd.Series | np.ndarray): Serie temporale.
-        lag (int | None): Numero di lag da considerare; se None, impostato a min(10, N//5).
-        alpha (float): Livello di significatività (default: 0.05).
-
-    Returns:
-        tuple[float, float, int, bool]: Statistica LB, p-value, lag utilizzato, flag di autocorrelazione.
+    Perform Ljung-Box test for serial autocorrelation.
     """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
         return np.nan, np.nan, np.nan, False
     if lag is None:
-        # Per serie ~300: lag 10 è una diagnostica semplice e leggibile.
+        # Lag 10 provides standard diagnostics for ~300 sample series
         lag = min(10, max(1, len(s) // 5))
     try:
         lb = acorr_ljungbox(s, lags=[lag], return_df=True)
@@ -564,13 +398,7 @@ def _safe_ljungbox(series, lag=None, alpha=0.05):
 
 def _lag1_autocorr(series):
     """
-    Calcola il coefficiente di autocorrelazione a lag 1 di una serie temporale.
-
-    Parameters:
-        series (pd.Series | np.ndarray): Serie temporale.
-
-    Returns:
-        float: Coefficiente di autocorrelazione r1 o NaN se dati insufficienti.
+    Compute lag-1 autocorrelation coefficient for a time series.
     """
     s = _clean_numeric_series(series)
     if len(s) < 3 or np.nanstd(s) == 0:
@@ -580,16 +408,7 @@ def _lag1_autocorr(series):
 
 def _first_zero_acf_lag(series, max_lag=50):
     """
-    Identifica il lag a cui la funzione di autocorrelazione (ACF) scende a zero o diventa negativa.
-
-    Fornisce una stima pratica della memoria temporale e della finestra di correlazione seriale.
-
-    Parameters:
-        series (pd.Series | np.ndarray): Serie temporale.
-        max_lag (int): Massimo numero di lag da valutare (default: 50).
-
-    Returns:
-        int | float: Primo lag con ACF <= 0, oppure NaN se non raggiunto.
+    Identify first lag where autocorrelation function (ACF) drops to or below zero.
     """
     s = _clean_numeric_series(series)
     if len(s) < 20 or np.nanstd(s) == 0:
@@ -609,17 +428,7 @@ def _first_zero_acf_lag(series, max_lag=50):
 
 def _diagnose_single_series(series, alpha=0.05):
     """
-    Esegue una diagnosi approfondita di stazionarietà (ADF) e autocorrelazione (Ljung-Box) su una serie singola.
-
-    Valuta la serie allo stato grezzo (raw), dopo detrend lineare e dopo differenziazione prima,
-    determinando la trasformazione consigliata per renderla stazionaria.
-
-    Parameters:
-        series (pd.Series | np.ndarray): Serie temporale.
-        alpha (float): Livello di significatività per i test (default: 0.05).
-
-    Returns:
-        dict: Dizionario completo con statistiche ADF, Ljung-Box, lag1 autocorr e trasformazione suggerita.
+    Run stationarity (ADF) and autocorrelation (Ljung-Box, ACF) diagnostics on a single series.
     """
     s = _clean_numeric_series(series)
     adf_stat_raw, adf_p_raw, stationary_raw = _safe_adf(s, alpha=alpha)
@@ -676,22 +485,7 @@ def _diagnose_single_series(series, alpha=0.05):
 
 def _prepare_stationary_pair(x, y, alpha=0.05):
     """
-    Prepara una coppia di serie temporali per il calcolo della correlazione rendendole entrambe stazionarie.
-
-    Pipeline gerarchica decisionale:
-      1. Se entrambe le serie sono già stazionarie (ADF p < alpha): usa le serie originali ('raw').
-      2. Altrimenti prova ad applicare il detrend lineare a entrambe ('linear_detrend').
-      3. Se non basta a raggiungere la stazionarietà congiunta: calcola le differenze prime discrete ('first_difference').
-
-    Parameters:
-        x (np.ndarray): Prima serie temporale.
-        y (np.ndarray): Seconda serie temporale.
-        alpha (float): Soglia di significatività del test ADF (default: 0.05).
-
-    Returns:
-        tuple[np.ndarray, np.ndarray, str, dict]:
-            Serie x trasformata, serie y trasformata, nome del metodo applicato ('raw', 'linear_detrend', 'first_difference'),
-            e dizionario diagnostico dei valori ADF.
+    Prepare pair of time series for correlation by ensuring stationarity (raw -> detrend -> diff).
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 3:
@@ -734,22 +528,7 @@ def _prepare_stationary_pair(x, y, alpha=0.05):
 
 def _spearman_block_bootstrap_ci(x, y, block_length=None, n_bootstrap=2000, alpha=0.05):
     """
-    Calcola l'intervallo di confidenza bootstrap al (1-alpha)% per il coefficiente di Spearman (rho)
-    utilizzando il Moving Block Bootstrap (Künsch, 1989).
-
-    Ricampiona blocchi temporali contigui sovrapposti di lunghezza `block_length`
-    simultaneamente su x e y per preservare sia la struttura di dipendenza seriale interna
-    sia la relazione temporale tra le due serie.
-
-    Parameters:
-        x (pd.Series | np.ndarray | list): Prima serie temporale (dati grezzi).
-        y (pd.Series | np.ndarray | list): Seconda serie temporale (dati grezzi).
-        block_length (int | None): Lunghezza del blocco. Se None, stimata come round(n**(1/3)), min 2.
-        n_bootstrap (int): Numero di repliche bootstrap (default: 2000).
-        alpha (float): Livello di significatività (default: 0.05 per CI 95%).
-
-    Returns:
-        tuple[float, float, int, int]: (ci_lower, ci_upper, n_bootstrap_effettivo, block_length_usato).
+    Compute moving block bootstrap confidence interval for Spearman rho on time series data.
     """
     x, y = _clean_numeric_pair(x, y)
     n = len(x)
@@ -810,13 +589,7 @@ def _spearman_block_bootstrap_ci(x, y, block_length=None, n_bootstrap=2000, alph
 
 def _zscore_series(x):
     """
-    Standardizza una serie numerica sottraendo la media e dividendo per la deviazione standard (z-score).
-
-    Parameters:
-        x (np.ndarray): Serie di input.
-
-    Returns:
-        np.ndarray: Serie z-score normalizzata.
+    Standardize numeric series by subtracting mean and dividing by standard deviation.
     """
     x = np.asarray(x, dtype=float)
     mu = np.nanmean(x)
@@ -828,13 +601,7 @@ def _zscore_series(x):
 
 def _minmax01(x):
     """
-    Scala una serie numerica nell'intervallo [0, 1] tramite trasformazione Min-Max.
-
-    Parameters:
-        x (np.ndarray): Serie di input.
-
-    Returns:
-        np.ndarray: Serie scalata in [0, 1].
+    Scale numeric series into [0, 1] range using Min-Max normalization.
     """
     x = np.asarray(x, dtype=float)
     mn = np.nanmin(x)
@@ -846,14 +613,7 @@ def _minmax01(x):
 
 def _euclidean_distance_minmax(x, y):
     """
-    Calcola la distanza euclidea normalizzata (RMSE) tra due serie temporali scalate indipendentemente in [0, 1].
-
-    Parameters:
-        x (np.ndarray): Prima serie.
-        y (np.ndarray): Seconda serie.
-
-    Returns:
-        float: Valore della distanza euclidea normalizzata in scala [0, 1].
+    Calculate normalized Euclidean distance (RMSE) between two [0, 1] scaled series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
@@ -865,14 +625,7 @@ def _euclidean_distance_minmax(x, y):
 
 def _cosine_similarity_minmax(x, y):
     """
-    Calcola la cosine similarity tra due serie temporali scalate indipendentemente in [0, 1].
-
-    Parameters:
-        x (np.ndarray): Prima serie.
-        y (np.ndarray): Seconda serie.
-
-    Returns:
-        float: Valore di cosine similarity compreso tra 0 e 1 (o [-1, 1]).
+    Calculate cosine similarity between two [0, 1] scaled series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
@@ -888,14 +641,7 @@ def _cosine_similarity_minmax(x, y):
 
 def _dwt_distance_minmax(x, y):
     """
-    Calcola la distanza Dynamic Time Warping (DTW) tra due serie temporali scalate indipendentemente in [0, 1].
-
-    Parameters:
-        x (np.ndarray): Prima serie.
-        y (np.ndarray): Seconda serie.
-
-    Returns:
-        float: Valore della distanza DTW normalizzata per la lunghezza del path.
+    Calculate normalized Dynamic Time Warping (DTW) distance on [0, 1] scaled series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
@@ -911,14 +657,7 @@ def _dwt_distance_minmax(x, y):
 
 def _first_difference_pair(x, y):
     """
-    Allinea due serie e ne calcola le rispettive derivate prime discrete tramite differenze finite consecutive.
-
-    Parameters:
-        x (np.ndarray): Prima serie temporale.
-        y (np.ndarray): Seconda serie temporale.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray]: Coppia di array contenenti le differenze prime discrete (dx, dy).
+    Compute discrete first differences for aligned pair of time series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
@@ -928,17 +667,7 @@ def _first_difference_pair(x, y):
 
 def _assign_final_rank(df, group_cols, sort_cols, ascending, output_col):
     """
-    Assegna un ranking intero progressivo deterministico e stabile gestendo esplicitamente i criteri di tie-break.
-
-    Parameters:
-        df (pd.DataFrame): DataFrame da ordinare e rankare.
-        group_cols (list[str]): Colonne su cui raggruppare (es. ['Subject', 'Target']).
-        sort_cols (list[str]): Colonne gerarchiche di ordinamento per il tie-break.
-        ascending (list[bool]): Direzioni di ordinamento corrispondenti a sort_cols.
-        output_col (str): Nome della colonna di output in cui salvare il rank finale.
-
-    Returns:
-        pd.DataFrame: DataFrame con la nuova colonna di rank aggiunta.
+    Assign stable deterministic integer ranks handling multi-column sorting and tie-breaking.
     """
     if df is None or df.empty:
         return df
@@ -967,14 +696,7 @@ def _assign_final_rank(df, group_cols, sort_cols, ascending, output_col):
 
 def _parse_evaluation_mode(raw_mode=None):
     """
-    Interpreta il parametro EVALUATION_MODE.
-    Supporta:
-      - Singola metrica: "spearman", "euclidean", "cosine", "dwt"
-      - Due metriche: ("spearman", "cosine"), ["spearman", "euclidean"], ("euclidean", "dwt"), "spearman, cosine", ecc.
-      - Tre o piu metriche: "all", ("spearman", "euclidean", "cosine", "dwt"), ecc.
-
-    Returns:
-        tuple[list[str], str]: (lista ordinata delle metriche selezionate, stringa identificativa univoca)
+    Parse EVALUATION_MODE configuration into active metrics and tie-breaking hierarchy.
     """
     if raw_mode is None:
         raw_mode = getattr(cst, 'EVALUATION_MODE', 'spearman')
@@ -1006,20 +728,7 @@ def _parse_evaluation_mode(raw_mode=None):
 
 def _add_ranking_columns(df_res):
     """
-    Calcola e aggiunge le colonne di ranking locale per ogni coppia (Subject x Target).
-
-    Criteri di ordinamento e tie-break:
-      - 1 metrica (es. "spearman", "euclidean", "dwt"): Rango primario con tie-break ordinato sulle restanti
-      - 2 metriche (es. "euclidean", "dwt"): Media combinata dei 2 ranghi con tie-break sulle metriche rimanenti
-      - Tutte le metriche ("all"): Media combinata di tutti i ranghi con tie-break
-
-    Assegna Final_Rank e Best_Selected in base alla modalità impostata in cst.EVALUATION_MODE.
-
-    Parameters:
-        df_res (pd.DataFrame): DataFrame contenente i risultati di coerenza del soggetto.
-
-    Returns:
-        pd.DataFrame: DataFrame arricchito con rank locali e indicatori di significatività.
+    Compute and append local ranking columns for each Subject x Target pair.
     """
     if df_res is None or df_res.empty:
         return df_res
@@ -1062,7 +771,7 @@ def _add_ranking_columns(df_res):
         if 'DWT_distance' in df.columns:
             df['Rank_DWT'] = df['DWT_distance'].rank(ascending=True, method='min', na_option='bottom')
 
-    # 1. Metriche singole
+    # 1. Single metrics
     df = _assign_final_rank(
         df,
         group_cols,
@@ -1098,7 +807,7 @@ def _add_ranking_columns(df_res):
             'Final_Rank_DWT',
         )
 
-    # 2. Coppie di metriche con tie-break sulle metriche rimanenti
+    # 2. Metric pairs with tie-breaker hierarchy
     if 'Rank_Spearman' in df.columns and 'Rank_Cosine' in df.columns:
         df['Rank_Spearman_Cosine_Mean'] = df[['Rank_Spearman', 'Rank_Cosine']].mean(axis=1)
         df = _assign_final_rank(
@@ -1159,7 +868,7 @@ def _add_ranking_columns(df_res):
             'Final_Rank_Cosine_DWT',
         )
 
-    # 3. Tutte le metriche ("all")
+    # 3. Combined all metrics ("all")
     rank_cols_for_all = [c for c in ['Rank_Spearman', 'Rank_Euclidean', 'Rank_Cosine', 'Rank_DWT'] if c in df.columns]
     if rank_cols_for_all:
         df['Rank_All_Mean'] = df[rank_cols_for_all].mean(axis=1)
@@ -1174,7 +883,7 @@ def _add_ranking_columns(df_res):
         'Final_Rank_All',
     )
 
-    # Risoluzione del Final_Rank attivo secondo EVALUATION_MODE
+    # Active Final_Rank resolution based on EVALUATION_MODE
     selected_metrics, eval_mode_str = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
     sel_set = set(selected_metrics)
 
@@ -1235,16 +944,7 @@ def _add_ranking_columns(df_res):
 
 def _build_selection_ready_dataframe(df_res):
     """
-    Genera il DataFrame compatto contenente solo le colonne essenziali per la selezione e la meta-analisi.
-
-    Una riga = Subject x Target x EEG_Metric.
-    Rinomina le colonne con nomenclature standard per la pubblicazione e l'aggregazione.
-
-    Parameters:
-        df_res (pd.DataFrame): DataFrame completo con i risultati per tutti i soggetti.
-
-    Returns:
-        pd.DataFrame: DataFrame compatto ordinato per Subject, Target e Final_Rank.
+    Generate compact DataFrame containing essential columns for selection and meta-analysis.
     """
     if df_res is None or df_res.empty:
         return df_res
@@ -1368,7 +1068,7 @@ LOCAL_SELECTION_METHODS = [
 
 def _build_legenda_dataframe():
     """
-    Restituisce un DataFrame con la legenda descrittiva di tutte le colonne usate nelle tabelle di selezione.
+    Construct DataFrame containing descriptions for selection table columns.
     """
     legenda = [
         ("Subject", "Identificativo della registrazione/soggetto."),
@@ -1413,7 +1113,7 @@ def _build_legenda_dataframe():
 
 def _build_global_legenda_dataframe():
     """
-    Restituisce un DataFrame con la legenda descrittiva delle colonne della meta-analisi globale di coorte.
+    Construct DataFrame containing descriptions for global meta-analysis columns.
     """
     legenda = [
         ("Target", "Metrica target di riferimento (Stress, Cognitive Load, Attention, PM o Inferenza rete)."),
@@ -1451,24 +1151,7 @@ def _build_global_legenda_dataframe():
 
 def _save_local_selection_outputs(df_selection, output_dir):
     """
-    Esporta i file Excel compatti dei biomarcatori vincenti (best_metric.xlsx)
-    e della Top-3 (top3_metric.xlsx) con foglio di Legenda per ciascuna registrazione.
-
-    Fogli inclusi:
-      - FINAL (in base a EVALUATION_MODE attivo)
-      - spearman
-      - euclidean
-      - cosine
-      - dwt
-      - all
-      - Legenda
-
-    Parameters:
-        df_selection (pd.DataFrame): DataFrame compatto filtrato per singola registrazione.
-        output_dir (str | Path): Cartella del soggetto (es. RESULTS/{REC}/).
-
-    Returns:
-        list[Path]: Percorsi dei file Excel salvati.
+    Export local winner (best_metric.xlsx) and top-3 (top3_metric.xlsx) workbooks per subject.
     """
     if df_selection is None or df_selection.empty:
         return []
@@ -1480,7 +1163,7 @@ def _save_local_selection_outputs(df_selection, output_dir):
     df_legenda = _build_legenda_dataframe()
     _, eval_mode = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
 
-    # 1. best_metric.xlsx: fogli FINAL, spearman, euclidean, cosine, dwt, all, Legenda
+    # 1. best_metric.xlsx: FINAL, individual metrics, all, and Legend sheets
     if 'Best_Selected' in df_selection.columns:
         df_final = df_selection[df_selection['Best_Selected'].astype(bool)].copy()
     elif 'Final_Rank' in df_selection.columns:
@@ -1531,7 +1214,7 @@ def _save_local_selection_outputs(df_selection, output_dir):
         df_legenda.to_excel(writer, sheet_name='Legenda', index=False)
     saved.append(best_xlsx)
 
-    # 2. top3_metric.xlsx: fogli spearman, euclidean, cosine, dwt, all, Legenda
+    # 2. top3_metric.xlsx: individual criteria sheets and Legend
     rank_sp = pd.to_numeric(df_selection.get('Final_Rank_Spearman'), errors='coerce')
     df_sp_top3 = df_selection.loc[rank_sp <= 3].copy() if rank_sp is not None else df_selection.copy()
     df_sp_top3['Selection_Criterion'] = 'Spearman'
@@ -1590,18 +1273,7 @@ def _save_local_selection_outputs(df_selection, output_dir):
 
 def _fisher_z_mean(rhos):
     """
-    Calcola la media di un insieme di coefficienti di correlazione mediante la trasformata z di Fisher.
-
-    Formula:
-        z = arctanh(r)
-        z_mean = mean(z)
-        r_mean = tanh(z_mean)
-
-    Parameters:
-        rhos (list[float] | pd.Series | np.ndarray): Insieme di coefficienti di correlazione r.
-
-    Returns:
-        float: Coefficiente medio rho aggregato, o NaN se dati vuoti.
+    Compute average correlation coefficient using Fisher z-transformation.
     """
     vals = pd.to_numeric(pd.Series(rhos), errors='coerce').dropna().astype(float)
     if len(vals) == 0:
@@ -1612,26 +1284,7 @@ def _fisher_z_mean(rhos):
 
 def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subject'):
     """
-    Aggrega i risultati di coerenza dei singoli soggetti in una valutazione globale di gruppo su tutti i soggetti.
-
-    Procedura di aggregazione:
-      1. Calcola per ciascuna coppia (Target x EEG_Metric) la media Fisher-z dei coefficienti Spearman (rho).
-      2. Calcola il rank medio tra i soggetti (`Global_Spearman_Mean_Rank`).
-      3. Calcola la quota di soggetti con CI 95% che esclude lo zero (`Spearman_Significant_Subject_Rate`).
-      4. Calcola le medie globali di Distanza Euclidea e Cosine Similarity.
-      5. Assegna i rank globali con ordinamento deterministico e tie-break:
-         - Spearman: Spearman > Distanza Euclidea > Cosine Similarity
-         - Euclidean: Distanza Euclidea > Spearman > Cosine Similarity
-         - Cosine: Cosine Similarity > Spearman > Distanza Euclidea
-         - All: Media dei 3 ranghi > Spearman > Distanza Euclidea > Cosine Similarity
-      6. Assegna PRIMARY_Global_Rank e PRIMARY_Best_Metric_Selected in base a cst.EVALUATION_MODE.
-
-    Parameters:
-        df_selection (pd.DataFrame): DataFrame compatto di selezione contenente i dati di tutti i soggetti.
-        subject_group (str): Nome della colonna di raggruppamento soggetto.
-
-    Returns:
-        pd.DataFrame: Tabella globale consolidata ordinata per Target e PRIMARY_Global_Rank.
+    Aggregate single-subject coherence results into group-level meta-analysis.
     """
     if df_selection is None or df_selection.empty:
         return df_selection
@@ -1746,7 +1399,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
         'Final_Global_Rank_DWT',
     )
 
-    # 5. Coppie di metriche globali con tie-break sulla metrica rimanente
+    # 5. Global metric pairs with tie-breakers on remaining metrics
     # Spearman + Cosine
     if 'Rank_Global_Spearman' in glob.columns and 'Rank_Global_Cosine' in glob.columns:
         glob['Rank_Global_Spearman_Cosine_Mean'] = glob[['Rank_Global_Spearman', 'Rank_Global_Cosine']].mean(axis=1)
@@ -1813,7 +1466,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
             'Final_Global_Rank_Cosine_DWT',
         )
 
-    # 6. Tutte le metriche ("all")
+    # 6. Combined all metrics ("all")
     all_rank_cols = [c for c in ['Rank_Global_Spearman', 'Rank_Global_Euclidean', 'Rank_Global_Cosine', 'Rank_Global_DWT'] if c in glob.columns]
     glob['Rank_Global_All_Mean'] = glob[all_rank_cols].mean(axis=1)
     glob = _assign_final_rank(
@@ -1924,9 +1577,7 @@ def _build_global_subject_aggregate_dataframe(df_selection, subject_group='Subje
 
 def _merge_norm_dataframes(frames):
     """
-    Merge sicuro dei file *_norm.
-    Evita il merge su tutte le colonne comuni, che può eliminare righe se due file
-    condividono colonne numeriche non identiche. Usa invece chiavi temporali/epoch.
+    Safely merge multiple *_norm.csv DataFrames on timestamp and epoch index keys.
     """
     frames = [df.copy() for df in frames if df is not None and not df.empty]
     if not frames:
@@ -1947,13 +1598,13 @@ def _merge_norm_dataframes(frames):
             break
 
     if keys is None:
-        # Fallback: concat per posizione, rimuovendo colonne duplicate.
+        # Fallback: concatenate by position, removing duplicate columns.
         out = pd.concat([df.reset_index(drop=True) for df in frames], axis=1)
         return out.loc[:, ~out.columns.duplicated()]
 
     out = frames[0]
     for i, df in enumerate(frames[1:], start=2):
-        # Tieni tutte le colonne nuove + le chiavi; evita duplicati non necessari.
+        # Retain all new columns and merge keys, avoiding duplicates.
         cols_to_use = keys + [c for c in df.columns if c not in out.columns]
         out = pd.merge(out, df[cols_to_use], on=keys, how="inner", validate="one_to_one")
     return out
@@ -1961,15 +1612,7 @@ def _merge_norm_dataframes(frames):
 
 def calculate_coherence_metrics(series1, series2, alpha=0.05):
     """
-    Valuta la coerenza tra due serie (Opzione 2).
-
-    1. Applica smoothing configurato in CONSTANTS tramite StdMetrics._smooth_data (se cst.SMOOTH_DATA è abilitato).
-    2. Prepara la coppia stazionaria tramite _prepare_stationary_pair (ADF test / detrend lineare / differenze prime).
-    3. Valuta l'autocorrelazione (Ljung-Box) su entrambe le serie stazionarie.
-    4. Calcola il coefficiente di Spearman (rho) sulle serie smoothate come metrica principale.
-    5. Calcola il coefficiente di Spearman (rho) sulle serie stazionarie (x_stat, y_stat) per diagnostica.
-    6. Calcola l'intervallo di confidenza al (1-alpha)% per Spearman tramite Moving Block Bootstrap sui dati grezzi (x_raw, y_raw) senza smoothing.
-    7. Calcola la distanza euclidea normalizzata (RMSE) e la cosine similarity sui dati scalati in [0, 1].
+    Evaluate coherence metrics between two time series (stationarity, Spearman, bootstrap CI, DTW, RMSE).
     """
     s1 = pd.Series(series1, dtype=float)
     s2 = pd.Series(series2, dtype=float)
@@ -2063,13 +1706,7 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
 
 def run_coherence_evaluation():
     """
-    Esegue la valutazione di coerenza (Opzione 2) sull'intera registrazione continua per tutti i soggetti in RESULTS/.
-
-    Procedura:
-    1. Scansiona le sottocartelle in RESULTS/ ed individua i file *_norm.csv e le predizioni di rete in FULL_RECORD/INFERENCE.
-    2. Allinea e fonde i dati di carica cognitiva (1_cognitive_load), attenzione (2_attention) e stress (3_stress).
-    3. Calcola le metriche di coerenza (Spearman su serie stazionaria, CI 95% con Moving Block Bootstrap,
-       Distanza Euclidea e Cosine Similarity) per ciascuna coppia EEG-target.
+    Execute full-record coherence evaluation (Option 2) across all subjects and targets.
     """
     sys.setrecursionlimit(20000)
     
@@ -2156,7 +1793,7 @@ def run_coherence_evaluation():
             att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
             att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
 
-            # Check existence of norm files
+            # Verify existence of normalized files
             if not (cl_file and os.path.exists(cl_file)):
                 raise ValueError(f"[VALIDATION ERROR] File cognitive_load_norm non trovato per '{rec}' (Task: '{task}'). Prefix: {task_info['c_load_prefix']}")
             if not (str_file and os.path.exists(str_file)):
@@ -2287,17 +1924,17 @@ def run_coherence_evaluation():
     if results:
         df_res = pd.DataFrame(results)
 
-        # Ranking locale per selezionare la metrica migliore per Subject/Target.
+        # Local ranking to select top biomarker per Subject/Target.
         df_res = _add_ranking_columns(df_res)
 
-        # CSV esteso di audit/debug
+        # Extended diagnostic audit CSV export
         VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
         debug_csv = VALIDATION_DIR / 'coherence_evaluation_results_debug_full.csv'
         df_res.to_csv(debug_csv, index=False)
 
         df_selection = _build_selection_ready_dataframe(df_res)
 
-        # File per singola registrazione: debug_full.csv, best_metric.xlsx e top3_metric.xlsx in RESULTS/{REC}.
+        # Per-recording files: debug_full.csv, best_metric.xlsx, and top3_metric.xlsx in RESULTS/{REC}.
         per_recording_outputs = []
         for rec_name, df_rec_res in df_res.groupby('Subject', dropna=False):
             rec_dir = RESULTS_DIR / str(rec_name)
@@ -2310,7 +1947,7 @@ def run_coherence_evaluation():
             df_rec_selection = df_selection[df_selection['Subject'].astype(str) == str(rec_name)].copy()
             per_recording_outputs.extend(_save_local_selection_outputs(df_rec_selection, rec_dir))
 
-        # File riepilogativo globale best_by_subject.xlsx con un foglio per ciascun soggetto + Legenda
+        # Global summary file best_by_subject.xlsx with one sheet per subject + Legend
         best_by_subject_xlsx = VALIDATION_DIR / 'best_by_subject.xlsx'
         df_legenda_local = _build_legenda_dataframe()
         with pd.ExcelWriter(best_by_subject_xlsx, engine='openpyxl') as writer:
@@ -2333,7 +1970,7 @@ def run_coherence_evaluation():
             print("     - best_metric.xlsx (fogli: FINAL, spearman, euclidean, cosine, dwt, all, Legenda)")
             print("     - top3_metric.xlsx (fogli: spearman, euclidean, cosine, dwt, all, Legenda)")
 
-        # Segnalazione correlazioni negative tra i biomarcatori vincenti locali
+        # Report negative correlations among local winning biomarkers
         if 'Best_Selected' in df_selection.columns:
             df_all_bests = df_selection[df_selection['Best_Selected'].astype(bool)].copy()
         else:
@@ -2352,18 +1989,11 @@ def run_coherence_evaluation():
         print("\n[WARNING] Nessun risultato generato.")
 
 
-# AGGREGAZIONE GLOBALE DELLE METRICHE (opzione 3)
+# GLOBAL METRIC AGGREGATION (OPTION 3)
 # =============================================================================
 def run_global_metric_ranking():
     """
-    Esegue l'aggregazione globale (Opzione 3) caricando i risultati completi di coerenza.
-
-    Procedura:
-    1. Ricostruisce il DataFrame compatto di selezione dai risultati completi.
-    2. Aggrega i coefficienti di correlazione mediante trasformata z di Fisher e calcola il tasso di significatività CI 95%.
-    3. Assegna i rank globali deterministici per ciascuna metrica (Spearman, Distanza Euclidea, Cosine Similarity, All)
-       secondo l'EVALUATION_MODE configurato.
-    4. Esporta i file Excel global_ranking.xlsx e GLOBAL_BEST.xlsx.
+    Execute global metric aggregation and ranking (Option 3) from coherence evaluation results.
     """
     print("================================================================================")
     print("      AGGREGAZIONE GLOBALE METRICHE EEG SU TUTTI I SOGGETTI")
@@ -2406,7 +2036,7 @@ def run_global_metric_ranking():
     df_legenda_global = _build_global_legenda_dataframe()
     _, eval_mode = _parse_evaluation_mode(getattr(cst, 'EVALUATION_MODE', 'spearman'))
 
-    # 1. global_ranking.xlsx: un foglio per ciascun Target + foglio Legenda
+    # 1. global_ranking.xlsx: one sheet per Target + Legend sheet
     global_ranking_xlsx = VALIDATION_DIR / 'global_ranking.xlsx'
     with pd.ExcelWriter(global_ranking_xlsx, engine='openpyxl') as writer:
         for target_name, df_target in df_global.groupby('Target', dropna=False):
@@ -2414,7 +2044,7 @@ def run_global_metric_ranking():
             df_target.to_excel(writer, sheet_name=sheet_name, index=False)
         df_legenda_global.to_excel(writer, sheet_name='Legenda', index=False)
 
-    # 2. GLOBAL_BEST.xlsx: fogli FINAL, spearman, euclidean, cosine, dwt, all, Legenda
+    # 2. GLOBAL_BEST.xlsx: FINAL, individual metrics, all, and Legend sheets
     global_best_xlsx = VALIDATION_DIR / 'GLOBAL_BEST.xlsx'
     if 'PRIMARY_Best_Metric_Selected' in df_global.columns:
         df_final_global = df_global[df_global['PRIMARY_Best_Metric_Selected'].astype(bool)].copy()
@@ -2461,7 +2091,7 @@ def run_global_metric_ranking():
     print(f"[OK] Migliori biomarcatori globali salvati in: {global_best_xlsx}")
     print(f"     Modalità di valutazione/selezione utilizzata: '{eval_mode.upper()}' (configurata in CONSTANTS.py).")
 
-    # Segnalazione correlazioni negative globali tra i biomarcatori vincenti
+    # Report negative correlations among global winning biomarkers
     if 'Is_Negative_Correlation' in df_final_global.columns:
         neg_global = df_final_global[df_final_global['Is_Negative_Correlation'] == True]
         if not neg_global.empty:
@@ -2473,16 +2103,11 @@ def run_global_metric_ranking():
             print("!" * 80)
 
 
-# TEST STATISTICI DI STAZIONARIETA' E AUTOCORRELAZIONE (opzione 3)
+# STATIONARITY AND AUTOCORRELATION DIAGNOSTICS (OPTION 3)
 # =============================================================================
 def run_durbin_watson_test():
     """
-    Opzione 3 corretta.
-    Mantiene ADF e Ljung-Box sul segnale raw, ma aggiunge anche:
-    - trasformazione suggerita;
-    - ADF dopo detrend/differenze;
-    - ADF e Ljung-Box dopo la trasformazione scelta;
-    - lag-1 autocorrelation e lag indicativo di memoria temporale.
+    Run Durbin-Watson, ADF, and Ljung-Box diagnostic tests on EEG and target time series.
     """
     print("================================================================================")
     print("      TEST STATISTICI DI STAZIONARIETA' (ADF) E AUTOCORRELAZIONE (LJUNG-BOX)")
@@ -2567,7 +2192,7 @@ def run_durbin_watson_test():
                         if len(series) > 5:
                             _append_series_diagnostics(rec, task, col, series)
 
-            # Diagnostica anche sulle inferenze TSception.
+            # Diagnostics on TSception inference time series.
             for ds, inf_file in [('stew', stew_inf_file), ('msd', msd_inf_file)]:
                 if inf_file and inf_file.exists():
                     try:
@@ -2591,9 +2216,12 @@ def run_durbin_watson_test():
         print("\n[WARNING] Nessun risultato generato.")
 
 
-# GENERAZIONE ACF/PACF (opzione 5)
+# ACF / PACF PLOT GENERATION (OPTION 5)
 # =============================================================================
 def run_acf_pacf_plots():
+    """
+    Generate and save ACF/PACF autocorrelation diagnostic plots for EEG metrics.
+    """
     from statsmodels.graphics.tsaplots import plot_acf, plot_pacf
     import matplotlib.pyplot as plt
     
@@ -2702,10 +2330,13 @@ def run_acf_pacf_plots():
     print(f"\n[OK] Generati e salvati {saved_count} grafici ACF/PACF in: {autocor_dir}")
 
 
-# VISUALIZZAZIONE CURVE (opzione 5)
+# CURVE VISUALIZATION (OPTION 1)
 # =============================================================================
 
 def _curve_metric_from_filename(filename):
+    """
+    Map metric file name substring to corresponding canonical biomarker token.
+    """
     fname = os.path.basename(filename).lower()
     if 'load' in fname:   return 'tli'
     if 'stress' in fname: return 'bar'
@@ -2718,6 +2349,9 @@ import tkinter as tk
 from tkinter import ttk
 
 class InteractiveCurveComparisonApp:
+    """
+    Interactive Tkinter application for multi-modal EEG, Emotiv, and TSception curve inspection.
+    """
     def __init__(self, base_dir, plotter, task_payloads):
         self.base_dir = base_dir
         self.plotter = plotter
@@ -2825,7 +2459,7 @@ class InteractiveCurveComparisonApp:
         left_scrollbar.pack(side='right', fill='y')
         left_canvas.pack(side='left', fill='both', expand=True)
 
-        # Frame interno che contiene effettivamente i checkbox
+        # Inner frame containing checkboxes
         left_panel = tk.Frame(left_canvas)
         left_canvas_window = left_canvas.create_window((0, 0), window=left_panel, anchor='nw')
 
@@ -2838,7 +2472,7 @@ class InteractiveCurveComparisonApp:
         left_panel.bind('<Configure>', _on_left_frame_configure)
         left_canvas.bind('<Configure>', _on_canvas_configure)
 
-        # Scroll con rotella del mouse
+        # Mouse wheel scrolling
         def _on_mousewheel(event):
             left_canvas.yview_scroll(int(-1 * (event.delta / 120)), 'units')
 
@@ -2897,7 +2531,7 @@ class InteractiveCurveComparisonApp:
             return _toggle
         parent_eq_var.trace_add('write', make_eq_toggle(parent_eq_var, child_eq_vars))
             
-        # Control Frame for Trend Method Dropdown
+        # Control frame for trend method dropdown
         ctrl_frame = tk.Frame(right_panel)
         ctrl_frame.pack(fill='x', pady=(0, 5))
         
@@ -2937,7 +2571,7 @@ class InteractiveCurveComparisonApp:
             tk.Checkbutton(ctrl_frame, text="Separa Calibrazione / Vise", variable=self.split_nextmind_var, font=("Arial", 9),
                            command=self._on_split_nextmind_changed).pack(side='left', padx=(10, 5))
 
-        # Slider per N_COMPONENTS SSA (nascosto di default)
+        # SSA N_COMPONENTS slider (hidden by default)
         ssa_var = tk.IntVar(value=2)
         self.ssa_components_vars[task] = ssa_var
         
@@ -3119,12 +2753,12 @@ class InteractiveCurveComparisonApp:
             self._ignore_updates = True
             new_val = var.get()
 
-            # Propaga la selezione a tutti gli altri task
+            # Propagate selection to all other tasks
             for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
                 if ot != task and ocat == category and ovid == value_id:
                     ovar.set(new_val)
 
-            # Mutua esclusione globale
+            # Global mutual exclusion
             if new_val:
                 if category == 'network':
                     for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
@@ -3251,7 +2885,7 @@ class InteractiveCurveComparisonApp:
         fig = self.fig_map[task]
         canvas = self.canvas_map[task]
         
-        # Rimuove il vecchio cursore se presente per evitare tooltip "nel vuoto"
+        # Remove stale cursor to avoid detached hover tooltips
         if task in self.cursors_map and self.cursors_map[task] is not None:
             try:
                 self.cursors_map[task].remove()
@@ -3590,7 +3224,7 @@ class InteractiveCurveComparisonApp:
         self.notebook.add(self.settings_tab, text="SETTINGS")
         settings_tab = self.settings_tab
         
-        # Checkbox per attivare/disattivare visualizzazione statistiche
+        # Statistics display toggle checkbox
         stats_frame = tk.LabelFrame(settings_tab, text="Visualizzazione Curve & Metriche", padx=10, pady=10)
         stats_frame.pack(fill='x', padx=10, pady=5)
         
@@ -3606,7 +3240,7 @@ class InteractiveCurveComparisonApp:
                                      variable=self.split_nextmind_var, command=self._on_split_nextmind_changed)
         cb_split_nm.pack(anchor='w')
 
-        # Box per le costanti in evidenza
+        # Summary constants highlight box
         highlight_frame = tk.LabelFrame(settings_tab, text="Parametri Chiave in Evidenza", padx=10, pady=10, fg="darkblue", font=("Arial", 10, "bold"))
         highlight_frame.pack(fill='x', padx=10, pady=5)
         
@@ -3697,8 +3331,7 @@ class InteractiveCurveComparisonApp:
                 cst_text += f"  {k:20} : {v}\n"
             cst_text += "\n"
 
-        # Carica le impostazioni di analisi salvate sul disco per questo soggetto (tramite plotter),
-        # altrimenti fa fallback sulle costanti globali correnti.
+        # Load persisted analysis settings from disk, falling back to current global constants.
         loaded_settings = ""
         try:
             loaded_settings = self.plotter.load_analysis_settings()
@@ -3718,6 +3351,9 @@ class InteractiveCurveComparisonApp:
         txt_widget.config(state="disabled")
 
 def run_plot_curve_comparison(base_dir=None):
+    """
+    Launch interactive curve comparison UI for a selected session.
+    """
     if not base_dir:
         print("\n[1/1] Seleziona cartella sessione (RECORDS/<sessione>)...")
         base_dir = _select_folder("Seleziona cartella sessione (RECORDS/<sessione>)")
@@ -3736,12 +3372,12 @@ def run_plot_curve_comparison(base_dir=None):
     app.root.mainloop()
 
 # =============================================================================
-# RIEPILOGO STATISTICO E TREND DELLE VARIAZIONI EEG (Opzione 4)
+# EEG VARIATION STATISTICAL SUMMARY (OPTION 4)
 # =============================================================================
 
 def summarize_variation_series(series, time_series):
     """
-    Calcola le statistiche descrittive e il trend lineare per una serie di variazione di un biomarcatore.
+    Compute descriptive statistics and linear regression trend for biomarker variation series.
     """
     from scipy.stats import linregress
 
@@ -3788,9 +3424,7 @@ def summarize_variation_series(series, time_series):
 
 def run_variation_evaluation():
     """
-    Genera due file Excel di riepilogo delle variazioni EEG rispetto alla baseline:
-    1. BASE_DIR/coherence_variation_all_metrics.xlsx
-    2. BASE_DIR/coherence_variation_selected_metrics.xlsx
+    Generate summary Excel reports of EEG biomarker variations relative to baseline.
     """
     import re
 
@@ -3809,7 +3443,7 @@ def run_variation_evaluation():
         print("[WARNING] Nessun soggetto valido trovato.")
         return
 
-    # Selezione autonoma delle metriche vincenti secondo la logica di validazione globale
+    # Autonomous biomarker selection based on global validation rankings
     selected_metrics_set = set()
     best_csv_candidates = [
         VALIDATION_DIR / "GLOBAL_BEST.xlsx",
@@ -3909,7 +3543,7 @@ def run_variation_evaluation():
                 csv_file = csv_candidates[0]
                 df_metric = pd.read_csv(csv_file)
 
-                # Asse temporale X: SOLO start_timestamp_rel
+                # Temporal axis: start_timestamp_rel
                 if "start_timestamp_rel" not in df_metric.columns or df_metric["start_timestamp_rel"].dropna().empty:
                     raise ValueError(f"Colonna 'start_timestamp_rel' mancante o non valida nel CSV: {csv_file}")
                 t_series = df_metric["start_timestamp_rel"]
@@ -3984,6 +3618,9 @@ def run_variation_evaluation():
 
 # =============================================================================
 def main():
+    """
+    Main CLI and interactive entrypoint for statistical validation and curve inspection.
+    """
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,

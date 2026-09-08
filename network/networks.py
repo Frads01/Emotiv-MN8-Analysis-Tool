@@ -1,9 +1,12 @@
+"""Neural network architectures for EEG classification (TSception, Attention, Transformer, EEGDeformer)."""
+
 import torch
 import torch.nn as nn
 from einops import rearrange
 from einops.layers.torch import Rearrange
 
 class FeedForward(nn.Module):
+    """Two-layer feed-forward network with LayerNorm, GELU, and Dropout."""
     def __init__(self, dim, hidden_dim, dropout=0.):
         super().__init__()
         self.net = nn.Sequential(
@@ -18,6 +21,7 @@ class FeedForward(nn.Module):
         return self.net(x)
 
 class Attention(nn.Module):
+    """Multi-head self-attention module."""
     def __init__(self, dim, heads=8, dim_head=64, dropout=0.):
         super().__init__()
         inner_dim = dim_head * heads
@@ -40,6 +44,7 @@ class Attention(nn.Module):
         return self.to_out(out)
 
 class Transformer(nn.Module):
+    """Multi-layer Transformer encoder combining self-attention, feed-forward, and 1D CNN blocks."""
     def cnn_block(self, in_chan, kernel_size, dp):
         return nn.Sequential(
             nn.Dropout(p=dp),
@@ -79,6 +84,7 @@ class Transformer(nn.Module):
         return int(0.5 * (kernel - 1))
 
 class Conv2dWithConstraint(nn.Conv2d):
+    """2D Convolution layer with max-norm weight constraint."""
     def __init__(self, *args, doWeightNorm=True, max_norm=1, **kwargs):
         self.max_norm = max_norm
         self.doWeightNorm = doWeightNorm
@@ -88,9 +94,10 @@ class Conv2dWithConstraint(nn.Conv2d):
             self.weight.data = torch.renorm(self.weight.data, p=2, dim=0, maxnorm=self.max_norm)
         return super(Conv2dWithConstraint, self).forward(x)
 
-# --------
+# TSception Architecture
 
 class TSception(nn.Module):
+    """TSception architecture combining multi-scale temporal and spatial convolutions for EEG."""
     def conv_block(self, in_chan, out_chan, kernel, step, pool):
         return nn.Sequential(
             nn.Conv2d(in_channels=in_chan, out_channels=out_chan,
@@ -139,11 +146,7 @@ class TSception(nn.Module):
         return out
 
 class TSceptionIJCNN(nn.Module):
-    """
-    Y. Ding et al., "TSception:A Deep Learning Framework for Emotion Detection Using EEG,"
-    2020 International Joint Conference on Neural Networks (IJCNN), Glasgow, UK, 2020, pp. 1-7,
-    doi: 10.1109/IJCNN48605.2020.9206750.
-    """
+    """Original TSception reference architecture (Ding et al., IJCNN 2020)."""
     def conv_block(self, in_chan, out_chan, kernel, step, pool):
         return nn.Sequential(
             nn.Conv2d(in_channels=in_chan, out_channels=out_chan,
@@ -214,6 +217,7 @@ class TSceptionIJCNN(nn.Module):
         return out.size()
 
 class EEGDeformer(nn.Module):
+    """Hybrid CNN-Transformer network for spatio-temporal EEG representation learning."""
     def cnn_block(self, out_chan, kernel_size, num_chan):
         return nn.Sequential(
             Conv2dWithConstraint(1, out_chan, kernel_size, padding=self.get_padding(kernel_size[-1]), max_norm=2),

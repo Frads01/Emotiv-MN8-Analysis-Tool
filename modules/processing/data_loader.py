@@ -4,6 +4,7 @@ from .mne_processing import MNEProcessing
 class DataManager:
     @staticmethod
     def load_raw(filepath):
+        """Loads raw EEG recording from CSV or EDF and returns an MNE RawArray."""
         if filepath.endswith('.csv'):
             df = pd.read_csv(filepath, skiprows=1)
             insight_cols = ['EEG.AF3', 'EEG.T7', 'EEG.Pz', 'EEG.T8', 'EEG.AF4']
@@ -17,9 +18,7 @@ class DataManager:
             data = df[eeg_cols].values.T  # Shape (n_channels, n_samples)
             data = data * 1e-6
 
-            # Definiamo le info per MNE
             sfreq = cst.SAMPLING_FREQ_HZ
-
             info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types='eeg')
 
             try:
@@ -50,21 +49,17 @@ class DataManager:
             print(raw.info)
             return raw
 
-
-    # Markers file loading
     @staticmethod
     def load_markers(filepath):
+        """Loads interval marker definitions from CSV."""
         markers = pandas.read_csv(filepath, header=0).to_dict(orient='records')
         return markers
 
     @staticmethod
     def load_emotiv_context(pm_csv_path):
         """
-        Carica il tracciato PM valido preservando l'ordine di riga.
-        Usa PM.CognitiveStress per MN8; se manca, usa PM.Stress come sorgente
-        equivalente e la espone con i nomi canonici PM.CognitiveStress.*.
-        Carica anche PM.Relaxation, PM.Engagement, PM.Focus se presenti.
-        Se USE_EMOTIV_BANDS=True include anche le colonne POW.*.
+        Loads valid Emotiv PM track while preserving row order.
+        Maps PM.CognitiveStress / PM.Stress and optional metrics (Relaxation, Engagement, Focus).
         """
         pm_df = pd.read_csv(pm_csv_path, skiprows=1)
 
@@ -134,13 +129,7 @@ class DataManager:
 
     @staticmethod
     def build_segment_infos(raw, markers):
-        """
-        Costruisce solo i metadati temporali dei segmenti sperimentali.
-
-        Nella pipeline corrente il segnale non viene ritagliato prima
-        dell'epoching: baseline e task sono ricavati alla fine splittando le
-        epoche/features del record completo con questi intervalli.
-        """
+        """Constructs temporal metadata and window boundaries for experimental task and baseline segments."""
         infos = []
 
         for idx, marker in enumerate(markers):

@@ -1,3 +1,5 @@
+"""Recalculate classification metrics from cross-validation JSON state files and export CSV summaries."""
+
 import json
 import os
 import numpy as np
@@ -8,6 +10,7 @@ from sklearn.metrics import f1_score, accuracy_score
 
 
 def recompute_from_json(json_path, avg="macro"):
+    """Recompute fold-wise and aggregate accuracy and F1 score from raw predictions."""
     with open(json_path) as f:
         state = json.load(f)
 
@@ -19,7 +22,6 @@ def recompute_from_json(json_path, avg="macro"):
         pred = np.array(d["pred"])
         true = np.array(d["true"])
 
-        # Ricalcola dalle predizioni grezze (fonte di verità)
         acc = accuracy_score(true, pred)
         f1 = f1_score(true, pred, average=avg, zero_division=0)
 
@@ -40,20 +42,15 @@ def recompute_from_json(json_path, avg="macro"):
 
 
 def parse_filename_components(fpath):
-    """
-    Estrae validation, dataset e hp_str dal pattern:
-    {validation}_state_{dataset}_{hyperparams}.json
-    """
+    """Extract validation scheme, dataset, and hyperparameter tokens from state filename."""
     name = os.path.basename(fpath).replace(".json", "")
     parts = name.split("_state_")
     if len(parts) < 2:
-        # Fallback se il nome non segue rigorosamente il pattern dello stato
         return "validation", "unknown", name
 
     validation = parts[0]
     rest = parts[1]
 
-    # Estrae il dataset (es. msd, stew, sam40) convertendolo in maiuscolo
     sub_parts = rest.split("_")
     dataset = sub_parts[0].upper()
 
@@ -61,16 +58,14 @@ def parse_filename_components(fpath):
 
 
 def process_files(files, selected_averages):
+    """Process state JSON files, recompute performance metrics, and export ranking CSV tables."""
     if not selected_averages:
         messagebox.showwarning("Attenzione", "Seleziona almeno un tipo di F1 (avg).")
         return
 
     model = "TSception"
 
-    # Struttura temporanea per raggruppare i file per dataset e validazione
     for avg_mode in selected_averages:
-        # Dizionario per accumulare le righe relative alla specifica combinazione
-        # Chiave: (validation, dataset) -> Valore: lista di righe
         dataset_groups = {}
 
         for fpath in files:
@@ -104,7 +99,6 @@ def process_files(files, selected_averages):
 
             dataset_groups[group_key].append(row)
 
-        # Genera i CSV per ciascun gruppo identificato
         for (validation, dataset), rows in dataset_groups.items():
             out_dir = f"weights/{model}-{dataset}_val"
             os.makedirs(out_dir, exist_ok=True)
@@ -112,7 +106,6 @@ def process_files(files, selected_averages):
             out_filename = f"{validation}_results_{model}_{dataset}_{avg_mode.upper()}.csv"
             out_path = os.path.join(out_dir, out_filename)
 
-            # Riordina in verso decrescente PRIMA per f1_mean e POI per acc_mean
             df = pd.DataFrame(rows).sort_values(by=["acc_mean", "f1_mean"], ascending=False).reset_index(drop=True)
             df.to_csv(out_path, index=False)
             print(f"[OK] Salvato: {out_path}")
@@ -121,6 +114,7 @@ def process_files(files, selected_averages):
 
 
 def main():
+    """GUI entrypoint for selecting state JSON files and metric averaging schemes."""
     # Finestra principale nascosta per il primo dialogo
     root = tk.Tk()
     root.withdraw()

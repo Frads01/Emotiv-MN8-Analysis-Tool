@@ -45,9 +45,7 @@ def _get_stats(data):
 
 
 def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
-    """
-    Interpola i valori mancanti nelle epoche scartate per qualsiasi insieme di canali/cluster.
-    """
+    """Linearly interpolates missing epoch values across channels and bands for dropped segments."""
     import pandas as pd
 
     if not data_list:
@@ -104,7 +102,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
             if nan_entry is not None:
                 complete_data.append(nan_entry)
 
-    # Interpola metadati temporali
+    # Linearly interpolate temporal metadata
     timestamps     = pd.Series([e['start_timestamp']     for e in complete_data]).interpolate('linear')
     timestamps_rel = pd.Series([e['start_timestamp_rel'] for e in complete_data]).interpolate('linear')
 
@@ -120,7 +118,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
             e['tmin'] = round(float(tmin_vals.iloc[i]), 5)
             e['tmax'] = round(float(tmax_vals.iloc[i]), 5)
 
-    # Indicizzazione metadati PM per riga CSV
+    # Map Emotiv PM metadata by CSV row index
     if isinstance(pm_row_ctx, dict):
         row0 = pm_row_ctx.get('row0')
         counter_arr = pm_row_ctx.get('counter')
@@ -311,10 +309,7 @@ def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
 
 
 def calculate_task_data(epochs, info, pm_row_ctx=None):
-    """
-    Calcola bandpower e ratio per tutte le epoche (wrapper retrocompatibile).
-    """
-
+    """Computes bandpowers, ratios, and summary statistics across task epochs."""
     bp = calculate_bp_only(epochs, info, pm_row_ctx)
     bp_stats, ratio, ratio_stats = calculate_ratios_and_stats(bp, info, pm_row_ctx)
     return bp, bp_stats, ratio, ratio_stats
@@ -343,9 +338,8 @@ def is_epoch_in_valid_infos(epoch, valid_infos):
 
 def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
     """
-    Applica la winsorizzazione globale ai valori di bandpower grezzi (bp).
-    I limiti (percentili) vengono calcolati su un pool globale per banda e canale,
-    considerando solo le epoche dei task/baseline se valid_infos è fornito.
+    Applies global percentile winsorization to raw bandpowers.
+    Limits are computed across sessions per band and channel.
     """
     if not getattr(cst, "WINSORIZE", False):
         return all_bp
@@ -457,7 +451,7 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
 
         task_variations.append(epoch_var)
 
-    # Statistiche variazioni
+    # Variation statistics
     task_variations_stats = {
         'bp':      {ch: {} for ch in chans_bp},
         'ratio':   {ch: {} for ch in chans_ratio},

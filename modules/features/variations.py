@@ -1,7 +1,7 @@
 from . import *
 
 class Variations:
-    """Calcola variazioni rispetto alla baseline (default: ERDS)"""
+    """Calculates variations relative to baseline (ERD/ERS, log dB, or standardized z-score)."""
 
     @staticmethod
     def calculate_variation(baseline_m, current_value,
@@ -19,12 +19,8 @@ class Variations:
 
         safe_s = max(baseline_s, 1e-12) if (baseline_s is not None and np.isfinite(baseline_s) and baseline_s > 0) else 1e-12
 
-        # ----------------------------------------
-
         if get_log_variation:
-            # Il logaritmo richiede valori strettamente positivi > 0.
-            # Se la metrica o la baseline assumono valori <= 0 (es. PM.Stress.Raw),
-            # si calcola la variazione differenziale lineare (current_value - baseline_m).
+            # Log requires strictly positive values > 0; fall back to linear difference if non-positive
             if current_value > 0 and baseline_m > 0:
                 safe_current = max(current_value, 1e-12)
                 safe_m = max(baseline_m, 1e-12)

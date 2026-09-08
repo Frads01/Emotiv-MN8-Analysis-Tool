@@ -1,3 +1,5 @@
+"""GUI application for visualizing computed EEG metrics and band variations across tasks."""
+
 import argparse
 import os
 import tkinter as tk
@@ -8,7 +10,7 @@ from modules.plotter import DataLoader, MetricPlotter
 
 
 def main(y_range=None):
-    """Apre una scheda per ogni task della TASK_RECORD e una summary finale."""
+    """Launch interactive Tkinter notebook displaying per-task and summary metric plots."""
     if y_range:
         cst.Y_PLOT_RANGE = y_range
 
@@ -47,6 +49,7 @@ def main(y_range=None):
     is_syncing = [False]
 
     def _sync_all_tabs(event=None):
+        """Synchronize active sub-tab index across all task metric notebooks."""
         if is_syncing[0]:
             return
         is_syncing[0] = True
@@ -62,6 +65,7 @@ def main(y_range=None):
             is_syncing[0] = False
 
     def _on_metric_tab_changed(event):
+        """Handle sub-tab change event to synchronize across notebook widgets."""
         if is_syncing[0]:
             return
         nb = event.widget
@@ -74,6 +78,7 @@ def main(y_range=None):
     notebook.bind("<<NotebookTabChanged>>", _sync_all_tabs)
 
     def rebuild_tabs():
+        """Construct notebook hierarchy and render per-task matplotlib canvases."""
         for tab_id in notebook.tabs():
             notebook.forget(tab_id)
         all_metric_notebooks.clear()
@@ -147,10 +152,10 @@ def main(y_range=None):
 
     rebuild_tabs()
 
-
     print(f"\nUI generated successfully. Plots saved in: {plots_dir}")
 
     def _on_close():
+        """Handle window close event and terminate Tkinter main loop."""
         try:
             root.quit()
         except Exception:
@@ -170,7 +175,7 @@ if __name__ == "__main__":
         "--y-range",
         choices=["threshold", "continue", "discrete"],
         default=cst.Y_PLOT_RANGE,
-        help="Modalita asse Y comune a bande e rapporti",
+        help="Common Y-axis scaling mode across bands and ratios",
     )
     args = parser.parse_args()
     main(y_range=args.y_range)

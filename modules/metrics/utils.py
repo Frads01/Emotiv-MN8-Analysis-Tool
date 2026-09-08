@@ -79,13 +79,13 @@ def _remap_stats_column_name(col_name):
 
 def load_emotiv_pm(path):
     """
-    Carica il file delle Performance Metrics di Emotiv (.pm.bp.csv).
+    Loads Emotiv Performance Metrics file (.pm.bp.csv).
 
     Args:
-        path (str): Percorso del file CSV Emotiv.
+        path (str): File path to Emotiv CSV.
 
     Returns:
-        list[dict]: Lista di record (righe) contenenti i valori PM e i timestamp.
+        list[dict]: List of records containing PM values and timestamps.
     """
     emotiv_rec = pandas.read_csv(path, header=1)
     pm_columns = [col for col in emotiv_rec.columns if "PM." in col or "Timestamp" in col]
@@ -271,17 +271,16 @@ def filter_metric_pm_fields_for_norm(data):
 
 def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
     """
-    Salva i dati in un file (JSON o CSV) all'interno della struttura ANALYSIS_RES.
-    Il percorso finale sarà: <save_path>/ANALYSIS_RES/<subfolder>/<var_name>.<ext>
+    Saves structured data (JSON or CSV) inside the target analysis directory.
 
     Args:
-        save_path (str): Directory base del soggetto (es. RESULTS/Sub49_...).
-        subfolder (str): Sottocartella relativa (es. 'stroop/bp').
-        var_name (str): Nome del file (senza estensione).
-        data (dict | list | pd.DataFrame): Dati da salvare.
-        ext (str): Estensione del file ('csv' o 'json'). Default 'csv'.
+        save_path (str): Subject base directory (e.g. RESULTS/Sub49_...).
+        subfolder (str): Relative subfolder (e.g. 'stroop/bp').
+        var_name (str): Filename without extension.
+        data (dict | list | pd.DataFrame): Data payload.
+        ext (str): File extension ('csv' or 'json'). Default is 'csv'.
     """
-    # Usa save_path direttamente per formare il percorso
+    # Use save_path directly for path resolution
     if "FULL_RECORD" in save_path:
         parts = subfolder.split('/')
         if len(parts) > 1 and parts[0] == "full_record":
@@ -309,7 +308,7 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
             remapped_cols.append(new_col_name)
         df_export.columns = remapped_cols
 
-        # Metadata di contesto PM non esportata nei CSV finali
+        # Strip PM metadata from final exported CSVs
         cols_to_drop = {
             c for c in df_export.columns
             if c in {'csv_counter', 'csv_timestamp'}
@@ -333,21 +332,18 @@ def save_task_results(save_path, name_task,
                       t_vars, t_vars_s,
                       t_metrics):
     """
-    Esporta tutti i risultati di un singolo task (BP, Ratio, Variazioni, Metriche Cognitive).
-    Organizza i file in sottocartelle dedicate all'interno di ANALYSIS_RES/<name_task>.
-    Per ogni metrica cognitiva, salva sia la versione robust-scaled che quella
-    normalizzata per-task ([0,1]).
+    Exports single-task results (bandpowers, ratios, variations) to disk.
 
     Args:
-        save_path (str): Directory base del soggetto.
-        name_task (str): Nome del task (slug).
-        t_bp (list): Dati Bandpower.
-        t_bp_stats (dict): Statistiche Bandpower.
-        t_ratio (list): Dati Ratio.
-        t_ratio_stats (dict): Statistiche Ratio.
-        t_vars (list): Variazioni dalla baseline.
-        t_vars_s (dict): Statistiche delle variazioni.
-        t_metrics (dict): Metriche cognitive prodotte da StdMetrics.
+        save_path (str): Subject base directory.
+        name_task (str): Task identifier slug.
+        t_bp (list): Bandpower records.
+        t_bp_stats (dict): Bandpower summary statistics.
+        t_ratio (list): Cognitive ratio records.
+        t_ratio_stats (dict): Ratio summary statistics.
+        t_vars (list): Baseline-relative variation records.
+        t_vars_s (dict): Variation summary statistics.
+        t_metrics (dict): Cognitive metric outputs from StdMetrics.
     """
     # --- Bandpower ---
     for var_name, data in [
@@ -371,7 +367,10 @@ def save_task_results(save_path, name_task,
         (f"{name_task}_variations_stats", t_vars_s),
     ]:
         save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "json")
-        save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "csv")def is_epoch_in_valid_infos(epoch, valid_infos):
+        save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "csv")
+
+
+def is_epoch_in_valid_infos(epoch, valid_infos):
     if valid_infos is None:
         return True
     w_start = epoch.get('start_timestamp_rel', epoch.get('tmin'))
@@ -575,7 +574,7 @@ def apply_global_processing_pipeline(
         valid_infos: list | None = None,
 ):
     """
-    Esegue la pipeline di processamento globale:
+    Executes global processing pipeline:
     1. Winsorization
     2. Smoothing
     3. Global Normalization
@@ -617,9 +616,7 @@ def global_normalization(
         baseline_metrics: dict | None = None,
         valid_infos: list | None = None,
 ) -> tuple[dict, dict]:
-    """
-    Normalizzazione 0-1 globale unificata per EEG e PM.
-    """
+    """Unified global [0, 1] normalization for EEG metrics and Emotiv PMs."""
     from collections import defaultdict
 
     def _valid(v):
@@ -894,9 +891,7 @@ def normalize_baseline_reference(
 
 
 def save_processed_global(save_path, name_task, t_metrics):
-    """
-    Esporta i risultati processati (winsorizzati e/o smoothati).
-    """
+    """Exports processed (winsorized and/or smoothed) results."""
     for metric_key, mcfg in cst.METRICS_CONFIG.items():
         idx = mcfg["idx"]
         fname = mcfg["fname"]
@@ -960,10 +955,7 @@ def save_processed_global(save_path, name_task, t_metrics):
 
 
 def save_norm_global(save_path, name_task, t_metrics):
-    """
-    Esporta i risultati normalizzati globalmente (*_norm),
-    mantenendo solo metadati + valori normalizzati.
-    """
+    """Exports globally normalized results (*_norm), preserving metadata and normalized values."""
     for metric_key, mcfg in cst.METRICS_CONFIG.items():
         idx = mcfg["idx"]
         fname = mcfg["fname"]

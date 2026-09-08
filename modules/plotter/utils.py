@@ -5,9 +5,7 @@ from scipy.interpolate import make_interp_spline, CubicSpline
 from . import *
 
 def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
-    """
-    Salva un plot delle metriche nella cartella specificata.
-    """
+    """Saves metrics plot figure to specified directory."""
     os.makedirs(save_dir, exist_ok=True)
     filepath = os.path.join(save_dir, filename)
     fig.savefig(filepath, dpi=dpi, bbox_inches=bbox_inches)
@@ -15,7 +13,7 @@ def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
 
 
 def _annotate_stat(ax, stars, cohens_d, n_eff, label, y_frac=0.97):
-    """Annotazione statistica compatta: 'TLI avg: * | d=+0.62 (medium) | N=45'"""
+    """Compact statistical annotation: 'TLI avg: * | d=+0.62 (medium) | N=45'"""
     if stars == "ns" and (cohens_d is None or (isinstance(cohens_d, float) and (np.isnan(cohens_d) or abs(cohens_d) < 0.2))):
         return
     d_label = ""
@@ -75,16 +73,7 @@ def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTE
 # ---------------------------------------------------------------------------
 
 def _variation_unit_label(data_type='bp'):
-    """
-    Etichetta asse Y coerente con la scala effettivamente usata in std_metrics.py.
-
-    Priorità:
-      1. USE_LOG_FOR_VARIATION (solo bp)  → 'Variation (dB)'
-      2. USE_STD_FOR_VARIATION             → 'Variation (Z-score vs baseline)'
-      3. IS_ROBUST_SCALING=True            → 'Robust scale (IQR units, task)'
-         con annotazione clip se CLIP_OUTLIERS=True
-      4. Fallback                          → 'Variation (% vs baseline)'
-    """
+    """Returns Y-axis label consistent with variation scaling in CONSTANTS."""
     if getattr(cst, 'USE_LOG_FOR_VARIATION', False) and data_type == 'bp':
         return 'Variation (dB)'
     if getattr(cst, 'USE_STD_FOR_VARIATION', False):
@@ -98,15 +87,7 @@ def _variation_unit_label(data_type='bp'):
 
 
 def add_plot_tooltips(lines, unit='', t_global_start=None):
-    """
-    Abilita i tooltip interattivi per una lista di linee Matplotlib
-    usando mplcursors, se PLOT_TOOLTIPS è True.
-
-    Args:
-        lines: Lista di linee Matplotlib
-        unit: Unità di misura per il valore
-        t_global_start: Timestamp globale di inizio per convertire timestamp assoluti in relativi (MM:SS)
-    """
+    """Enables interactive hover tooltips for Matplotlib line artists using mplcursors."""
     if not getattr(cst, 'PLOT_TOOLTIPS', True) or not lines:
         return None
 
@@ -139,7 +120,7 @@ def add_plot_tooltips(lines, unit='', t_global_start=None):
 
 
 def _extend_step(x, y, dt=None):
-    """Estensione intervallo finale per ax.step."""
+    """Extends final step interval for step plots."""
     x = np.asarray(x)
     y = np.asarray(y)
     if len(x) < 2:
@@ -149,7 +130,7 @@ def _extend_step(x, y, dt=None):
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
 def clip_data_series(series_data):
-    """Applica l'eventuale clipping comune alle serie mostrate dal plotter."""
+    """Clips percentage series at zero when CLIP_PLOTTED_DATA is enabled."""
     is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
     if getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage:
         return np.maximum(series_data, 0.0)

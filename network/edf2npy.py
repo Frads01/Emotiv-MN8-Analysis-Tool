@@ -1,3 +1,5 @@
+"""Utility script for loading Emotiv EDF files and exporting filtered arrays to NumPy .npy format."""
+
 from pathlib import Path
 
 import mne
@@ -7,6 +9,7 @@ from scipy import signal
 
 
 def edf_to_npy_pyedflib(edf_file_path):
+    """Load EDF file, pick T7 and T8 channels, and return signal data with sampling frequency."""
     raw = mne.io.read_raw_edf(edf_file_path, preload=True, verbose=False)
     raw.pick_channels(['T7', 'T8'])
     data = raw.get_data()
@@ -16,9 +19,10 @@ def edf_to_npy_pyedflib(edf_file_path):
 
 
 def process(raw_data):
+    """Apply dual notch (50/60 Hz) and bandpass (1-45 Hz) filters to multi-channel data."""
     NOTCH_FREQ = [50, 60]  # Hz
     BP_FREQ = [1, 45]  # Hz
-    ORIGINAL_FS = 128  # Hz (sostituisci con il tuo valore)
+    ORIGINAL_FS = 128  # Hz
 
     # Notch filter 50 Hz
     nyquist = ORIGINAL_FS / 2
@@ -38,7 +42,7 @@ def process(raw_data):
 
     filtered_data = np.zeros_like(raw_data)
 
-    for ch in range(data.shape[0]):
+    for ch in range(raw_data.shape[0]):
         temp = signal.filtfilt(b_notch_50, a_notch_50, raw_data[ch, :])
         temp = signal.filtfilt(b_notch_60, a_notch_60, temp)
         filtered_data[ch, :] = signal.filtfilt(b_bp, a_bp, temp)

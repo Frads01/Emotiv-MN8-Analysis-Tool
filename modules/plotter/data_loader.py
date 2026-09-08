@@ -32,7 +32,7 @@ def get_metric_components(metric_str: str):
 
 
 class DataLoader:
-    """Carica le metriche selezionate per i plot task."""
+    """Loads selected EEG and PM metrics for task and recording plots."""
 
     METRIC_DIR_RE = re.compile(r"^\d+_")
     VALIDATION_SELECTION_FILES = (

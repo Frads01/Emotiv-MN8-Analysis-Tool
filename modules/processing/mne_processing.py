@@ -13,9 +13,11 @@ from autoreject import AutoReject
 
 
 class MNEProcessing:
+    """MNE-based signal conditioning, filtering, and epoching utilities."""
 
     @staticmethod
     def epoch_data(r, raw_path_csv=None, info=None):
+        """Segments raw continuous EEG into fixed-duration overlapping epochs."""
         event_len = cst.EPOCH_SEC
         event_overlap = cst.OVERLAP_SEC
 
@@ -34,6 +36,7 @@ class MNEProcessing:
 
     @staticmethod
     def filter(raw):
+        """Applies notch and bandpass filters to raw EEG signals."""
         cleaned_raw = raw.copy()
 
         cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=-1)
@@ -46,6 +49,7 @@ class MNEProcessing:
 
     @staticmethod
     def remove_dc(raw):
+        """Subtracts per-channel mean to remove DC offset."""
         data = raw.get_data()
         mean = data.mean(axis=1, keepdims=True)
         cleaned_raw = mne.io.RawArray(data - mean, raw.info)

@@ -33,7 +33,7 @@ def get_metric_components(metric_str: str):
 
 
 class MetricPlotter:
-    """Visualizza soltanto le metriche EEG scelte dal ranking globale."""
+    """Renders interactive plots of selected EEG metrics, ratios, and performance metrics."""
 
     NEXTMIND_STATUS_COLORS = {
         "success": "green",

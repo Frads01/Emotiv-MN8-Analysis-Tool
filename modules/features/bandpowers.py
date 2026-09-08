@@ -1,38 +1,28 @@
 from . import *
 
 class Bandpower:
-    """
-    Calcola bandpower assoluta o relativa usando mne_features.
-
-    Il metodo principale è `calculate_task_bp`, che chiama
-    `_compute_pow_freq_bands_for_epoch` una sola volta per epoca e
-    restituisce tutte le bande in un unico dizionario.
-    Il dizionario risultante può essere riutilizzato da `Indexes`
-    senza ricalcolare la PSD.
-    """
+    """Calculates absolute or relative bandpowers using multitaper or Welch PSD."""
 
     @staticmethod
     def _compute_pow_freq_bands_for_epoch(data_2d, sfreq, relative=False, log=False):
         """
-        Calcola la potenza per banda con mne_features per una singola epoca.
-
-        `freq_bands` è configurato come dict { name: (fmin, fmax) }
-        per garantire la compatibilità con mne_features.
+        Computes frequency band power for a single 2D epoch.
 
         Args:
-            data_2d  : np.ndarray, shape (n_channels, n_times)
-            sfreq    : float, frequenza di campionamento
-            relative : bool, se True restituisce potenza relativa
+            data_2d: np.ndarray, shape (n_channels, n_times)
+            sfreq: Sampling frequency in Hz
+            relative: Return relative band power if True
+            log: Return natural logarithm of power if True
 
         Returns:
-            dict  { band_name: { 'T7': float, 'T8': float } }
+            dict: { band_name: { channel_name: power_value } }
         """
 
         if cst.PSD_ALGORITHM == "multitaper":
             psds, freqs = psd_array_multitaper(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                bandwidth=1.0,  # NW = 0.75*4 = 3 → K=5 taper, corretto per T=4s fisso
+                bandwidth=1.0,
                 adaptive=False,
                 normalization="full",
                 verbose=False,
@@ -42,9 +32,9 @@ class Bandpower:
             psds, freqs = psd_array_welch(
                 data_2d, sfreq=sfreq,
                 fmin=cst.FREQ_RANGE[0], fmax=cst.FREQ_RANGE[1],
-                n_per_seg=int(sfreq),  # 1s → 1Hz risoluzione
+                n_per_seg=int(sfreq),
                 n_fft=int(sfreq),
-                n_overlap=int(0.5 * sfreq),  # overlap 50% interno all'epoca
+                n_overlap=int(0.5 * sfreq),
                 window="hann",
                 verbose=False,
                 n_jobs=-1
@@ -53,7 +43,7 @@ class Bandpower:
             raise ValueError("Invalid PSD algorithm")
 
         band_names = list(cst.BANDS.keys())
-        total_power = simpson(psds, x=freqs, axis=-1)  # (n_channels,)
+        total_power = simpson(psds, x=freqs, axis=-1)
 
         n_ch = data_2d.shape[0]
         ch_list = cst.CHANS_INSIGHT if n_ch == 5 else cst.CHANS_MN8
@@ -62,7 +52,7 @@ class Bandpower:
         for b_name in band_names:
             fmin, fmax = cst.BANDS[b_name]
             idx = (freqs >= fmin) & (freqs <= fmax)
-            bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² → µV²
+            bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² -> µV²
 
             if relative:
                 vals = bp / (total_power * 1e12)
@@ -77,26 +67,16 @@ class Bandpower:
 
         return result
 
-    # ------------------------------------------------------------------
-    # Metodi principali
-    # ------------------------------------------------------------------
-
     @staticmethod
     def get_bandpowers(bp_dict, band_name):
-        """
-        Estrae il dizionario { channel: power } per una singola banda dal dizionario
-        pre-calcolato da `calculate_task_bandpowers`.
-        """
+        """Extracts channel-to-power dict for a single band from precomputed bandpower dict."""
         return bp_dict[band_name]
 
     @staticmethod
     def calculate_task_bandpowers(data_2d, sfreq,
                                   get_relative=cst.GET_RELATIVE_POWER,
                                   get_log=cst.GET_LOG_POWER):
-        """
-        Calcola la potenza per TUTTE le bande di cst.BANDS per l'epoca.
-        """
-        # Calcola sempre la potenza assoluta
+        """Computes power across all configured frequency bands for an epoch."""
         bp_dict_abs = Bandpower._compute_pow_freq_bands_for_epoch(data_2d, sfreq)
 
         sample_band = list(cst.BANDS.keys())[0]

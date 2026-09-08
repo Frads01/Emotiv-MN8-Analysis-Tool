@@ -45,9 +45,7 @@ class ComparisonPlotter:
         
 
     def _scale_semantically(self, values, thresholds):
-        """
-        Mappa i valori reali in uno spazio semantico equidistante [0.0..1.0] per N soglie.
-        """
+        """Maps raw values into equidistant semantic intervals [0.0, 1.0] based on thresholds."""
         if not thresholds or not isinstance(thresholds, dict):
             return values
             
@@ -671,9 +669,8 @@ class ComparisonPlotter:
 
     def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False, task_name=None):
         """
-        Mostra un unico plot con le sole curve selezionate dall'utente.
-        Sincronizzazione tramite timestamp globali assoluti (start_timestamp per EEG, timestamp per rete).
-        Label asse X in formato MM:SS calcolato tramite t_global_start.
+        Renders unified comparison plot of selected EEG curves, Emotiv PM, and neural predictions.
+        Synchronizes series using absolute UNIX timestamps and formats X axis as MM:SS.
         """
         import pandas as pd
         import matplotlib.pyplot as plt

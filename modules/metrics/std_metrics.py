@@ -5,20 +5,17 @@ from ..plotter import BasePlotter
 class StdMetrics:
     def __init__(self, bl_bp_stats, bl_ratio_stats):
         """
-        Inizializza l'oggetto StdMetrics con le statistiche della baseline.
-        
+        Initializes StdMetrics with baseline statistics.
+
         Args:
-            bl_bp_stats (dict): Statistiche della potenza di banda (BP) in baseline.
-            bl_ratio_stats (dict): Statistiche dei ratio in baseline.
+            bl_bp_stats (dict): Baseline bandpower statistics.
+            bl_ratio_stats (dict): Baseline ratio statistics.
         """
         self.baseline_bandpower_stats = bl_bp_stats
         self.baseline_ratio_stats = bl_ratio_stats
 
     def calculate_raw_metrics(self, task_vars):
-        """
-        Calcola le metriche cognitive finali per un task.
-        In questa fase produce SOLO variazioni raw (eventualmente smoothate).
-        """
+        """Computes raw (optionally smoothed) variations for all configured cognitive metrics."""
         results = {}
 
         for metric_key, config in cst.METRICS_CONFIG.items():
@@ -26,13 +23,13 @@ class StdMetrics:
             ratios_involved = config['ratios']
             metric_data = []
 
-            # 1) Estrazione raw variations
+            # 1) Extract raw variations
             self.extract_variations(metric_data, bands_involved, ratios_involved, task_vars)
 
-            # 2) Smooth se abilitato
+            # 2) Smooth if enabled
             self.smooth_variations(metric_data, bands_involved, ratios_involved)
 
-            # 3) Output raw-only
+            # 3) Package output
             raw_list = []
             for data in metric_data:
                 info = data['info']
@@ -66,15 +63,9 @@ class StdMetrics:
 
         return results
 
-
-    ### Main Methods ###
-
-
     def extract_variations(self, metric_data, bands_involved,
                            ratios_involved, task_vars):
-        """
-        Estrae le variazioni rilevanti per una metrica cognitiva dai dati del task.
-        """
+        """Extracts variations relevant to each metric from task variations."""
         for epoch_vars in task_vars:
             bp_chans = list(epoch_vars['bp'].keys())
             ratio_chans = list(epoch_vars['ratio'].keys())
@@ -113,9 +104,7 @@ class StdMetrics:
             })
 
     def smooth_variations(self, metric_data, bands_involved, ratios_involved):
-        """
-        Applica lo smoothing alle variazioni sui canali presenti nei dati.
-        """
+        """Applies smoothing to variations across all channels."""
         if cst.SMOOTH_DATA and len(metric_data) > 0:
             bp_chans = list(metric_data[0]['variations']['bp'][bands_involved[0]].keys()) if bands_involved else []
             ratio_chans = list(metric_data[0]['variations']['ratio'][ratios_involved[0]].keys()) if ratios_involved else []
@@ -152,9 +141,7 @@ class StdMetrics:
 
     @staticmethod
     def _smooth_data(data_series, window_size=None, smooth_mode=None):
-        """
-        Applica smoothing su Pandas Series.
-        """
+        """Applies temporal smoothing across a pandas Series."""
 
         if window_size is None:
             window_size = getattr(cst, "FILTER_WINLEN_EPOCH", 1)
@@ -167,15 +154,15 @@ class StdMetrics:
 
         if smooth_type == "filter":
             if len(data_series) < window_size:
-                return data_series  # Not enough data to smooth
+                return data_series
         elif smooth_type == "ssa":
             if len(data_series) < 2:
                 return data_series
 
-        # Maschera dei NaN originali
+        # Mask original NaNs
         nan_mask = data_series.isna()
 
-        # Interpolazione pre-filtro
+        # Pre-filter interpolation
         if nan_mask.any():
             data_to_smooth = data_series.interpolate(method='linear').fillna(0.0)
             if data_to_smooth.isna().all():
@@ -212,21 +199,16 @@ class StdMetrics:
                 smoothed = data_series.copy()
         else:
             if smooth_mode == "savgol":
-                # Savitzky-Golay richiede una finestra dispari.
-                # Il filtro mediano di scipy.ndimage accetta anche finestre pari:
-                # lo lasciamo invariato per rispettare la durata richiesta in secondi.
                 if window_size % 2 == 0:
                     window_size += 1
 
             match smooth_mode:
                 case "sma":
-                    # uniform_filter1d con mode='nearest' gestisce i bordi in modo analogo a min_periods=1
                     smoothed = uniform_filter1d(data_to_smooth, size=window_size, mode='nearest')
 
                 case "ema":
                     alpha = 2 / (window_size + 1)
                     b, a = [alpha], [1, -(1 - alpha)]
-                    # lfilter_zi inizializza il filtro replicando il comportamento di adjust=False
                     zi = lfilter_zi(b, a) * data_to_smooth[0]
                     smoothed, _ = lfilter(b, a, data_to_smooth, zi=zi)
 
@@ -266,6 +248,6 @@ class StdMetrics:
             # Converte l'output di numpy in Series per consentire l'uso di .loc
             if isinstance(smoothed, np.ndarray):
                 smoothed = pd.Series(smoothed, index=data_series.index)
-        # Ripristino dei NaN nei segmenti originariamente vuoti
+        # Restore NaNs in originally unrecorded segments
         smoothed.loc[nan_mask] = np.nan
         return smoothed

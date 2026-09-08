@@ -1,152 +1,179 @@
-# Python EEG Analysis Tool for Emotiv MN8
+# Python EEG Analysis Tool for Emotiv Devices
 
-Tool for the analysis of EEG data from Emotiv MN8 devices.
-Provides pipelines for preprocessing, feature extraction, neural inference, and validation — covering both interactive and batch workflows for research and cognitive metric evaluation.
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Main Constants & Configuration](#main-constants--configuration)
-- [Main Functions & Entrypoints](#main-functions--entrypoints)
-- [Repository Structure & Modules](#repository-structure--modules)
-- [How to Run](#how-to-run)
-- [License](#license)
+A high-performance pipeline for preprocessing, feature extraction, neural inference, and statistical validation of EEG data collected from Emotiv MN8 (2 channels: T7, T8) and Emotiv Insight (5 channels: AF3, T7, Pz, T8, AF4).
 
 ---
 
 ## Overview
 
-This project implements a full pipeline for EEG analysis focusing on cognitive states (such as cognitive load, attention, and stress) estimation.  
-It takes Emotiv MN8 `.pm.bp.csv` files and associated marker files, preprocesses the signals, extracts bandpower features and ratios, and applies neural network models for advanced metric inference and validation.
+The toolkit provides an end-to-end workflow designed for cognitive state assessment (cognitive load, attention, and stress):
 
-> **Note:**  
-> The deep neural network inference provided here is trained using two datasets:
-> - **SAM40**: For stress detection  
-> - **STEW**: For cognitive load estimation
+1. **Preprocessing & Feature Extraction (`MAIN.py`)**:
+   - Ingests Emotiv raw data (`.csv` or `.edf`) and synchronization markers (`*_intervalMarker.csv`).
+   - Applies signal conditioning (DC offset removal, notch filtering, bandpass filtering).
+   - Segments signals by task and segments them into overlapping epochs.
+   - Computes power spectral density (PSD) using Multitaper or Welch algorithms.
+   - Computes absolute/relative frequency band powers (theta, alpha, beta low, beta high, beta) and cognitive ratios (e.g., Task Load Index, Beta/Theta Ratio, Engagement Index).
+   - Normalizes task features against baseline periods using ERD/ERS percentage changes, logarithmic decibel ratios, or z-scores.
 
----
+2. **Deep Neural Network Inference (`network/inference.py`)**:
+   - Uses deep convolutional networks (TSception) trained on public benchmark datasets:
+     - **SAM40 / MSD**: Mental stress detection.
+     - **STEW**: Cognitive workload assessment.
+   - Automatically adapts input tensors based on device configuration (MN8 2-channel vs Insight multi-channel).
 
-## Main Constants & Configuration
+3. **Statistical Validation & Biomarker Discovery (`VALIDATION.py`)**:
+   - **Mode 1 (Interactive Visual Curve Inspection)**: Tkinter-based GUI to overlay and compare EEG metric trajectories, Emotiv Performance Metrics (PM), and neural inference predictions.
+   - **Mode 2 (Per-Subject Coherence Evaluation)**: Rigorous stationarity analysis via Augmented Dickey-Fuller (ADF) tests, automatic stationarization (linear detrend or first differencing), Spearman rank correlation (\(\rho\)), 95% confidence intervals via Moving Block Bootstrap (Künsch, 1989), autocorrelation checks (Ljung-Box), Euclidean distance (RMSE), Cosine similarity, and Fast Dynamic Time Warping (FastDTW).
+   - **Mode 3 (Global Meta-Analysis & Ranking)**: Multi-subject aggregation using Fisher z-transformations, cross-subject confidence interval consistency evaluation, and deterministic best-performing EEG biomarker ranking per cognitive target.
 
-The analysis behavior and data processing are driven by configuration constants defined in `modules/CONSTANTS.py`. Notable constants include:
-
-- **SAMPLING_FREQ_HZ**: EEG sampling frequency (e.g., 128 Hz).
-- **CHANS_ENUM**: Channel enumeration (typically T7, T8).
-- **EPOCH_SEC / STEP_SEC**: Epoch window length and step overlap for analysis.
-- **BANDS**: Frequency bands definitions (theta, alpha, betaL, betaH, beta).
-- **RATIOS & METRICS_CONFIG**: Cognitive ratios (theta/alpha, betaH/theta, etc.) and metrics such as Cognitive Load, Attention, Stress.
-- **Filtering Parameters**: Bandpass and notch filter configurations.
-- **Normalization & Smoothing**: Controls for normalization method, adaptive thresholds, smoothing window and statistical processing.
-
-*Full details can be found by inspecting the [`CONSTANTS.py`](https://github.com/Frads01/python_eeg_analysis/blob/main/modules/CONSTANTS.py) file.*
-
----
-
-## Main Functions & Entrypoints
-
-**Batch pipeline and core scripts:**
-- **ALL_IN_ONE.py**  
-  Batch script to run the full pipeline (preprocessing, neural network inference, and validation) for all subject folders in `RECORDS/`.
-- **RECORD_FULL_ANALYSIS.py**  
-  Runs the analysis pipeline for a single subject/session folder.
-- **MAIN.py**  
-  Main entrypoint for data preprocessing — loads raw EEG, applies filters, splits by task, extracts features, and prepares results.
-  - Entrypoint: `main(raw_path_csv=None)`
-- **PLOTTER.py**  
-  User interface and plotting tool for visual exploration of extracted metrics.
-  - Entrypoint: `main(y_range=None, show_levels=None)`
-- **network/inference.py**  
-  Neural network inference on processed signals; can be run with various checkpoint models.
-
-**Neural Dataset Utilities:**
-- Major data preparation and preprocessing scripts under `network/DeepAttNet/`, such as:
-  - `dataset_gen.py`, `mixed_gen_25secs.py`, `organize_sam40.py` — for dataset construction, trial selection, and signal windowing.
+4. **Multi-Session Orchestration & Visualization**:
+   - **`ANALYSIS_SINGLE.py`**: Executes the full pipeline for a selected subject recording.
+   - **`ANALYSIS_MULTI.py` / `ANALYSIS_MULTI+STATS.py`**: Batch processing engine with worker pools, exception isolation, and timing profilers.
+   - **`PLOTTER.py`**: Interactive tabbed GUI for exploratory data analysis across recording tasks.
 
 ---
 
-## Repository Structure & Modules
+## Repository Structure
 
-- Main scripts:**  
-  `ALL_IN_ONE.py`, `MAIN.py`, `RECORD_FULL_ANALYSIS.py`, `PLOTTER.py`, `VALIDATION.py`:  
-  Pipeline control, preprocessing, plotting, and validation workflows.
-
-- **modules/**
-  - `CONSTANTS.py`: Configuration constants and analysis parameters.
-  - Subfolders:  
-    - `features/`, `metrics/`, `processing/`, `plotter/`: Signal processing, feature computation, and plotting utilities.
-    - `LEGACY/`: **Deprecated code and scripts.**  
-      The `LEGACY` folder contains old or discontinued analysis and validation scripts (e.g., `VALIDATION_MULTI.py`).  
-      **These scripts are not used in the current workflow and should be ignored by users.**
-
-- **network/**
-  - `inference.py`: Inference routines for neural networks trained on SAM40 and STEW datasets (see above).
-  - `DeepAttNet/`: Contains dataset processing, organization, and network code.
+```
+├── MAIN.py                 # Core preprocessing and feature extraction pipeline
+├── ANALYSIS_SINGLE.py      # End-to-end pipeline runner for a single recording
+├── ANALYSIS_MULTI.py       # Batch processing runner across all subject records
+├── ANALYSIS_MULTI+STATS.py # Batch runner with warning capture and phase profiling
+├── PLOTTER.py              # Interactive multi-tab GUI for metric plotting
+├── VALIDATION.py           # Statistical validation, ADF test, bootstrap CI, ranking
+│
+├── modules/
+│   ├── CONSTANTS.py        # Central configuration: sampling rates, filters, bands, ratios
+│   ├── features/           # Spectral analysis, bandpower calculation, cognitive ratios
+│   ├── metrics/            # Standard metric aggregation and Emotiv PM alignment
+│   ├── processing/         # Data managers, MNE filtering, epoching, and wavelet utilities
+│   └── plotter/            # Base plotting helpers, Tkinter components, and UI styling
+│
+├── network/
+│   ├── inference.py        # Neural inference on EEG recordings (TSception PyTorch models)
+│   ├── networks.py         # PyTorch neural network architectures (TSception, Attention)
+│   ├── csv_fixer.py        # Post-processing evaluation utility for cross-validation JSONs
+│   ├── edf2npy.py          # EDF to NumPy array converter
+│   └── weights/            # Pre-trained PyTorch model checkpoints (.pt)
+│
+├── RECORDS/                # Raw subject recording directories
+└── RESULTS/                # Generated feature CSVs, inference outputs, plots, validation tables
+```
 
 ---
 
-## How to Run
+## Input Data Layout
 
-### Requirements
+Recordings must be organized inside the `RECORDS/` folder under subject directories matching the naming pattern `Sub<ID>*` (e.g., `RECORDS/Sub76__035507_26lug16/`):
 
-- Python 3.8+
-- See `requirements.txt` for dependencies (NumPy, pandas, mne, tkinter, etc.)
-- Optionally: Trained neural network weights for inference tasks
+Each subject directory should contain:
+- **EEG Raw File**: Either `.pm.bp.csv` (Emotiv CSV format) or `.edf`.
+- **Interval Markers**: `*_intervalMarker.csv` containing task labels and timestamps (`baseline_closed`, `arithmetic`, `sart`, `stroop`).
+- **Optional Context Logs**: Task metadata files such as `game_info.csv`, `arithmetic_results.csv`, `sart_results.csv`, `stroop_results.csv`.
 
-### Quickstart
+---
 
-1. **Clone and install dependencies**
-   ```bash
-   git clone https://github.com/Frads01/python_eeg_analysis.git
-   cd python_eeg_analysis
-   pip install -r requirements.txt
-   ```
+## Configuration (`modules/CONSTANTS.py`)
 
-2. **Prepare your data:**  
-   Place your Emotiv `.pm.bp.csv` files and marker files in a folder under `RECORDS/` (e.g., `RECORDS/SubXX`).
+Key parameters can be adjusted in [`modules/CONSTANTS.py`](modules/CONSTANTS.py):
 
-3. **(Option 1) Full batch analysis for all subjects:**
-   ```bash
-   python ALL_IN_ONE.py
-   ```
-   - Follows a GUI for selecting checkpoints; auto-runs all pipeline steps.
+| Parameter | Default | Description |
+| :--- | :--- | :--- |
+| `SAMPLING_FREQ_HZ` | `128.0` | EEG sampling frequency in Hertz. |
+| `CHANS_MN8` | `['T7', 'T8']` | Channel configuration for Emotiv MN8. |
+| `CHANS_INSIGHT` | `['AF3', 'T7', 'Pz', 'T8', 'AF4']` | Channel configuration for Emotiv Insight. |
+| `EPOCH_SEC` / `STEP_SEC` | `4.0` / `4.0` | Epoch window length and step stride in seconds. |
+| `PSD_ALGORITHM` | `"multitaper"` | Spectral estimation method (`"multitaper"` or `"welch"`). |
+| `HIGHPASS_FREQ_HZ` | `4.0` | Highpass filter cutoff frequency in Hz. |
+| `LOWPASS_FREQ_HZ` | `45.0` | Lowpass filter cutoff frequency in Hz. |
+| `NOTCH_FREQ_HZ` | `50.0` | Notch filter frequency for power-line rejection (50 Hz / 60 Hz). |
+| `BANDS` | `theta, alpha, betaL, betaH, beta` | Frequency band boundaries. |
+| `USE_LOG_FOR_VARIATION` | `False` | Computes variations in decibels (\(10 \log_{10}(P / P_{base})\)). |
+| `USE_STD_FOR_VARIATION` | `True` | Standardizes variations against baseline standard deviation (z-score). |
 
-4. **(Option 2) Process a single subject/folder:**
-   ```bash
-   python RECORD_FULL_ANALYSIS.py
-   ```
+---
 
-5. **(Option 3) Run preprocessing/debug step manually:**
-   ```bash
-   python MAIN.py --raw-path PATH_TO_PM_BP.CSV
-   ```
+## Usage
 
-6. **Explore metrics visually:**
-   ```bash
-   python PLOTTER.py
-   ```
+### 1. Installation
 
-7. **Neural network inference (standalone):**
-   ```bash
-   python network/inference.py --eeg-path PATH_TO_PREPROCESSED_NPY --checkpoint-dir PATH_TO_WEIGHTS
-   ```
+```bash
+git clone https://github.com/Frads01/python_eeg_analysis.git
+cd python_eeg_analysis
+pip install -r requirements.txt
+```
 
-### Notes
+*Requirements include: `numpy`, `scipy`, `pandas`, `mne`, `mne-features`, `torch`, `scikit-learn`, `fastdtw`, `statsmodels`, `openpyxl`, `matplotlib`.*
 
-- Many scripts use graphical dialogs (Tkinter) for folder/file selection if arguments are omitted.
-- Advanced users may customize parameters in `modules/CONSTANTS.py` for specific experimental needs.
-- Outputs (plots, CSVs, summaries) are saved under the `RESULTS/` directory.
-- For deep learning workflow (preprocessing EEG to NPY, dataset gen, etc.), refer to relevant scripts in `network/DeepAttNet/`.
+### 2. Single Subject Analysis
+
+To run the complete pipeline (`MAIN.py` \(\rightarrow\) `inference.py` \(\rightarrow\) `VALIDATION.py`) on a single subject folder:
+
+```bash
+python ANALYSIS_SINGLE.py
+```
+*A graphical dialog prompts for the target subject folder in `RECORDS/` and the model weights directory.*
+
+### 3. Batch Multi-Subject Pipeline
+
+To process all subject folders located in `RECORDS/`:
+
+```bash
+python ANALYSIS_MULTI.py
+```
+
+For batch processing with execution profiling and warnings capture:
+
+```bash
+python ANALYSIS_MULTI+STATS.py
+```
+
+### 4. Manual Preprocessing & Feature Extraction
+
+To run preprocessing on a single Emotiv CSV:
+
+```bash
+python MAIN.py --raw-path RECORDS/Sub76/recording.pm.bp.csv
+```
+
+### 5. Neural Network Inference Standalone
+
+```bash
+python network/inference.py --record-dir RECORDS/Sub76/ --checkpoint-dir network/weights/
+```
+
+### 6. Interactive Statistical Validation & Curves
+
+```bash
+python VALIDATION.py
+```
+*Provides a terminal menu or CLI flags:*
+- **Mode 1**: Interactive GUI for visual inspection.
+- **Mode 2**: Coherence and distance evaluation per subject.
+- **Mode 3**: Multi-subject meta-analysis and global ranking.
+
+### 7. Interactive Visual Plotter
+
+```bash
+python PLOTTER.py
+```
+
+---
+
+## Validation Outputs
+
+Outputs are saved in the `RESULTS/` directory:
+- `RESULTS/<Subject>/FULL_RECORD/`: Continuous session features, variations, and neural predictions.
+- `RESULTS/<Subject>/TASK_RECORD/`: Task-segmented features, baseline-normalized variations, and plots.
+- `RESULTS/validation/best_by_subject.xlsx`: Top-performing biomarkers per subject.
+- `RESULTS/validation/coherence_evaluation_results_debug_full.csv`: Full statistical metrics.
+- `RESULTS/validation/global_ranking.xlsx`: Aggregated ranking table across all subjects.
+- `RESULTS/validation/GLOBAL_BEST.xlsx`: Winner biomarker for each cognitive target.
 
 ---
 
 ## License
 
-MIT
-
----
-
-*For detailed questions or contributions, please open an issue or PR on [GitHub](https://github.com/Frads01/python_eeg_analysis).*
-
-
+MIT License

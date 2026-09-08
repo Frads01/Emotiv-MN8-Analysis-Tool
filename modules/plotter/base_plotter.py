@@ -3,6 +3,8 @@ from .utils import plot_line, _setup_ax, _variation_unit_label, add_plot_tooltip
 
 
 class BasePlotter:
+    """Generates baseline, raw signal, PSD, and feature variation plots."""
+
     def __init__(self, save_dir=None, reset_dir=False):
         self.save_dir = save_dir if save_dir else os.path.join('PLOTS', 'base_plots')
         if reset_dir and os.path.isdir(self.save_dir):
@@ -10,6 +12,7 @@ class BasePlotter:
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_raw(self, raw, task_name):
+        """Plots raw time-domain EEG channels."""
         data, times = raw.get_data(picks="eeg", return_times=True)
         ch_names = raw.ch_names
         
@@ -29,6 +32,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_psd(self, raw, task_name):
+        """Plots Welch power spectral density with highlighted frequency bands."""
         n_fft = min(256, int(raw.n_times))
         spectrum = raw.compute_psd(
             method='welch', fmin=1.0, fmax=45.0,
@@ -72,6 +76,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_tfr(self, raw, task_name):
+        """Plots Morlet wavelet time-frequency representation."""
         import mne
         from mne.time_frequency import tfr_array_morlet
         
@@ -115,6 +120,7 @@ class BasePlotter:
         plt.close(fig)
 
     def plot_bandpowers(self, results, task_name, bands_filter=None, bl_stats=None):
+        """Plots bandpower trajectories over time."""
         if not cst.PLOT_BANDPOWERS: return
         print("Plotting Bandpowers...")
         fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
@@ -127,7 +133,6 @@ class BasePlotter:
                 if band in results[0]['bandpower'][ch]:
                     y = np.array([e['bandpower'][ch][band] for e in results])
                     
-                    # Recupero BL info se disponibile
                     l = plot_line(ax, times, y, label=f"{band}")
                     lines.append(l)
             _setup_ax(ax, f'{ch} Bandpowers', 'Power (µV²/Hz)')
@@ -138,6 +143,7 @@ class BasePlotter:
         plt.show()
 
     def plot_ratios(self, results, task_name, ratios_filter=None, bl_stats=None):
+        """Plots cognitive ratio trajectories over time."""
         if not cst.PLOT_RATIO: return
         print("Plotting Ratios...")
         times = np.array([e['start_timestamp_rel'] for e in results])
@@ -146,7 +152,6 @@ class BasePlotter:
         for ratio in ratios_filter:
             if ratio not in results[0]['ratios']:
                 continue
-            # Configurazione pannelli per metriche
             is_avg_only = results[0]['ratios'][ratio].get('T7') is None
             n_panels = 1 if is_avg_only else 3
             fig, axes = plt.subplots(n_panels, 1, figsize=(12, 4 * n_panels), sharex=True)
@@ -172,6 +177,7 @@ class BasePlotter:
 
     def plot_variations(self, bp_results=None, ratio_results=None,
                         task_name="", bl_stats=None, bands_filter=None, ratios_filter=None):
+        """Plots baseline-normalized bandpower and ratio variations."""
         if not cst.PLOT_VARIATIONS: return
         print("Plotting Variations...")
 

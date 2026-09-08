@@ -1,7 +1,6 @@
-"""Analizza una singola registrazione selezionata tramite interfaccia grafica.
+"""Single-recording analysis runner.
 
-Basato su ALL_IN_ONE.py, adattato per il processamento di una singola cartella.
-Esegue: MAIN.py -> network/inference.py -> VALIDATION.py (Mode 1 & 2).
+Executes sequential pipeline: MAIN.py -> network/inference.py -> VALIDATION.py (Mode 1 & 2).
 """
 
 import glob
@@ -11,20 +10,20 @@ import sys
 import tkinter as tk
 from tkinter import filedialog
 
-# Percorsi di default
+# Default paths
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 
 
 def _find_first_pm_file(record_dir):
-    """Trova il primo file .pm.bp.csv nella cartella indicata."""
+    """Locate first .pm.bp*.csv file in the target directory."""
     matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
     return matches[0] if matches else None
 
 
 def _run_with_details(cmd):
-    """Esegue un comando e restituisce l'esito con dettagli in caso di errore."""
+    """Execute subprocess command and return exit status with stderr/stdout tail on failure."""
     completed = subprocess.run(
         cmd,
         check=False,
@@ -55,7 +54,7 @@ def _run_with_details(cmd):
 
 
 def _ask_record_dir():
-    """Apre una finestra di dialogo per selezionare la cartella della registrazione."""
+    """Prompt user with file dialog to select recording directory."""
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
@@ -68,7 +67,7 @@ def _ask_record_dir():
 
 
 def _ask_checkpoint_dir():
-    """Apre una finestra di dialogo per selezionare la cartella dei pesi."""
+    """Prompt user with file dialog to select model weights directory."""
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
@@ -81,12 +80,12 @@ def _ask_checkpoint_dir():
 
 
 def run_main_with_details(eeg_file):
-    """Esegue la pipeline di preprocessing (MAIN.py)."""
+    """Execute preprocessing pipeline via MAIN.py."""
     return _run_with_details([sys.executable, "MAIN.py", "--raw-path", eeg_file])
 
 
 def run_inference_with_details(record_dir, checkpoint_dir):
-    """Esegue l'inferenza tramite rete neurale."""
+    """Execute neural inference via network/inference.py."""
     return _run_with_details([
         sys.executable,
         "network/inference.py",
@@ -99,8 +98,8 @@ def run_inference_with_details(record_dir, checkpoint_dir):
 
 
 def run_validation_with_details(record_dir):
-    """Esegue la validazione e il plotting (VALIDATION.py Mode 1 e 2)."""
-    # Mode 1: Calcolo metriche e fit
+    """Execute validation and plotting via VALIDATION.py (Modes 1 and 2)."""
+    # Mode 1: Metric computation and fitting
     ok1, det1 = _run_with_details([
         sys.executable,
         "VALIDATION.py",
@@ -113,7 +112,7 @@ def run_validation_with_details(record_dir):
     if not ok1:
         return False, f"mode1: {det1}"
 
-    # Mode 2: Plotting risultati
+    # Mode 2: Plotting results
     ok2, det2 = _run_with_details([
         sys.executable,
         "VALIDATION.py",
@@ -130,15 +129,12 @@ def run_validation_with_details(record_dir):
 
 
 def main():
-    """
-    Gestisce l'analisi di una singola registrazione: chiede le cartelle di input
-    e lancia in sequenza MAIN.py, inference.py e VALIDATION.py.
-    """
+    """Coordinate single recording processing across preprocessing, inference, and validation."""
     print("\n" + "=" * 70)
     print("RECORD_FULL_ANALYSIS - SINGLE RECORD")
     print("=" * 70)
 
-    # Selezione input
+    # Input selection
     record_dir = _ask_record_dir()
     if not record_dir:
         print("[ABORT] Nessuna cartella registrazione selezionata.")
@@ -160,7 +156,7 @@ def main():
         print(f"[FAIL] Nessun file .pm.bp.csv o .pm.bp.fe.csv trovato in: {record_dir}")
         return
 
-    # Esecuzione pipeline
+    # Pipeline execution
     print("\n[1/3] Preprocessing (MAIN.py)...")
     ok_main, main_det = run_main_with_details(eeg_file)
     if not ok_main:
@@ -182,7 +178,7 @@ def main():
     else:
         print("[OK] Validazione completata.")
 
-    # Report finale
+    # Final summary
     print("\n" + "=" * 70)
     print("ANALISI COMPLETATA")
     print("=" * 70)

@@ -1,63 +1,52 @@
-"""
-Configurazione costanti per l'analisi EEG.
-
-Questo modulo contiene tutte le costanti e i parametri di configurazione
-utilizzati nell'analisi dei dati EEG, inclusi parametri di campionamento,
-filtraggio, normalizzazione, bande di frequenza e metriche cognitive.
-"""
+"""EEG analysis configuration and processing constants."""
 
 import numpy as np
 
 
 # =============================================================================
-# PARAMETRI DI ACQUISIZIONE E CAMPIONAMENTO
+# ACQUISITION AND SAMPLING PARAMETERS
 # =============================================================================
 
-SAMPLING_FREQ_HZ = 128.0  # Frequenza di campionamento MN8 (Hz)
+SAMPLING_FREQ_HZ = 128.0
 
-# Canali EEG disponibili
+# Available EEG channels
 CHANS_MN8 = ['T7', 'T8']
 CHANS_INSIGHT = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
 
 CHANS_ENUM_MN8 = {'T7': 0, 'T8': 1}
 CHANS_ENUM_INSIGHT = {'AF3': 0, 'T7': 1, 'Pz': 2, 'T8': 3, 'AF4': 4}
 
-CHANS_ENUM = CHANS_ENUM_MN8  # Default fallback
-
+CHANS_ENUM = CHANS_ENUM_MN8
 
 
 # =============================================================================
-# PARAMETRI DI EPOCHING
+# EPOCHING PARAMETERS
 # =============================================================================
 
-# --- Bande pre-calcolate da Emotiv ---
-USE_EMOTIV_BANDS = False  # True: usa POW.* dal .pm.bp.csv invece di PSD calcolata con MT/Welch
-EMOTIV_PROCESSING = False  # True: usa la pipeline di processing di emotiv
-EMOTIV_BANDS_SFREQ_HZ = 8.0  # Frequenza campionamento POW Emotiv (Hz)
+USE_EMOTIV_BANDS = False
+EMOTIV_PROCESSING = False
+EMOTIV_BANDS_SFREQ_HZ = 8.0
 
-# Durata e sovrapposizione delle epoche
-EPOCH_SEC = 4.0           # Lunghezza epoca (secondi)
-STEP_SEC = 4.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ         # Scorrimento epoca (secondi)
-OVERLAP_SEC = EPOCH_SEC - STEP_SEC  # Sovrapposizione epoca (secondi)
-PSD_ALGORITHM = "multitaper" # "multitaper" or "welch"
+EPOCH_SEC = 4.0
+STEP_SEC = 4.0 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ
+OVERLAP_SEC = EPOCH_SEC - STEP_SEC
+PSD_ALGORITHM = "multitaper"
 
-# Epoche in campioni
 EPOCH_SAMPLES = int(SAMPLING_FREQ_HZ * EPOCH_SEC)
 STEP_SAMPLES = int(SAMPLING_FREQ_HZ * STEP_SEC)
 OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
-# Soglia di reiezione artefatti
 DO_REJECT = False
-REJECT_VOLT_V = 300e-6    # Soglia Picco-Picco reiezione epoca (Volt)
-EQ_REJECT_THRESH = 50.0   # Soglia EQ.OVERALL per reiezione epoca (%)
+REJECT_VOLT_V = 300e-6
+EQ_REJECT_THRESH = 50.0
 
 # =============================================================================
-# PARAMETRI BASELINE (3 mins)
+# BASELINE PARAMETERS
 # =============================================================================
 
-BASELINE_START_OFFSET = 30  # Offset inizio baseline (secondi)
-BASELINE_END_OFFSET = 30    # Offset fine baseline (secondi)
-BASELINE_TYPE = "closed"   # Legacy: la baseline valida è sempre closed
+BASELINE_START_OFFSET = 30
+BASELINE_END_OFFSET = 30
+BASELINE_TYPE = "closed"
 
 
 # =============================================================================
@@ -74,20 +63,18 @@ BANDS = {
     # 'gamma': (25, 45),
 }
 
-# Range di frequenze per l'analisi
-FREQ_RANGE = (4, 25)  # Range per calcolo potenza totale (Hz)
+# Range for total power calculation (Hz)
+FREQ_RANGE = (4, 25)
 
-# Intestazioni delle colonne di bandpower calcolate da Emotiv
+# Precomputed Emotiv bandpower column headers
 pbt7_heads = ['POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH']
 pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
 
 
-
 # =============================================================================
-# RATIOS E METRICHE COGNITIVE
+# RATIOS AND COGNITIVE METRICS
 # =============================================================================
 
-# Definizione dei rapporti tra bande
 RATIOS = {
     'tli': ('theta', 'alpha'),           # Theta/Alpha Index
     'btr': ('beta', 'theta'),           # Beta High/Theta Ratio
@@ -101,7 +88,6 @@ ALPHA_WEIGHTS = {
     'bar': 1
 }
 
-# Configurazione metriche cognitive
 METRICS_CONFIG = {
     "load": {
         "idx":    1,
@@ -131,16 +117,14 @@ METRICS_CONFIG = {
 
 
 # =============================================================================
-# PARAMETRI DI FILTRAGGIO
+# FILTERING PARAMETERS
 # =============================================================================
 
-# Filtri passa-banda
 BUTTER_ORDER = 2
-HIGHPASS_FREQ_HZ = 2.0     # Frequenza taglio filtro passa-alto (Hz)
-LOWPASS_FREQ_HZ = 35.0     # Frequenza taglio filtro passa-basso (Hz)
-NOTCH_FREQ_HZ = 50.0, 60.0 # Frequenze notch filter (Hz)
+HIGHPASS_FREQ_HZ = 2.0
+LOWPASS_FREQ_HZ = 35.0
+NOTCH_FREQ_HZ = 50.0, 60.0
 
-# Coefficienti filtro EMOTIV (passa-alto)
 FILTER_COEFFS = {
     "b": np.array([0.96588528974407006000, -1.93177057948814010000, 0.96588528974407006000]),
     "a": np.array([1.00000000000000000000, -1.93060642721966810000, 0.93293473175661223000])
@@ -148,25 +132,21 @@ FILTER_COEFFS = {
 
 
 # =============================================================================
-# PARAMETRI DI NORMALIZZAZIONE E PREPROCESSING
+# NORMALIZATION AND PREPROCESSING PARAMETERS
 # =============================================================================
 
-# Interpolazione epoche mancanti
-INTERPOLATE_MISSING_EPOCHS = True  # Interpola valori per epoche scartate
+INTERPOLATE_MISSING_EPOCHS = True
 
-# Calcola sempre FULL_RECORD e TASK_RECORD come due pipeline esplicite.
+# Separate processing profiles for continuous vs task-segmented data
 SEPARATE_RECORD_PIPELINES = True
 
-# Profili di calcolo per le due viste principali.
 FULL_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
     "STEP_SEC": 4.0,
     "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
     "SMOOTH_DATA": False,
-    "REJECT_VOLT_V": 300e-6,  # Soglia Picco-Picco reiezione epoca (Volt)
-    # "SMOOTH_TYPE": "filter",
-    # "FILTER_WINLEN_SEC": 10,
+    "REJECT_VOLT_V": 300e-6,
     "USE_LOG_FOR_VARIATION": True,
     "WINSORIZE": False,
 }
@@ -176,163 +156,95 @@ TASK_RECORD_SETTINGS = {
     "STEP_SEC": 1.0,
     "DO_REJECT": False,
     "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 300e-6,  # Soglia Picco-Picco reiezione epoca (Volt)
+    "REJECT_VOLT_V": 300e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
     "FILTER_WINLEN_SEC": 10,
     "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": False,
-    "WINSOR_LOWER_Q": 0.00,  # Percentile inferiore (es. 0.05 = 5%)
-    "WINSOR_UPPER_Q": 0.90,  # Percentile superiore (es. 0.95 = 95%)
+    "WINSOR_LOWER_Q": 0.00,
+    "WINSOR_UPPER_Q": 0.90,
     "WINSORIZE": True,
     "WINSOR_ON_BANDS": False,
 }
 
 USE_BAND_AVG = False
-"""
-Aggregazione ratios
- - True: ratio = ratio delle medie di banda per canale
- - False: ratio = media dei ratios per canale
-"""
 
-# ---------------------------------------------------------------
-# Calcolo bandpower (potenza relativa)
-#   True: potenza relativa
-#   False: potenza assoluta
 GET_RELATIVE_POWER = False
-
-# Calcolo bandpower (logaritmica)
-#   True: potenza assoluta lineare + logaritmica
-#   False: potenza assoluta lineare
 GET_LOG_POWER = True
 
-# ---------------------------------------------------------------
-# Usa deviazione standard per calcolo variazioni
-#   True: usa variazione calcolata tramite Z-score rispetto alla baseline
-#   False: usa variazione percentuale rispetto alla baseline
 USE_STD_FOR_VARIATION = False
 STD_LIM = 2.5
 
-# Usa variazione/normalizzazione logaritmica
-#   True: Normalizzazione logaritmica
-#   False: Normalizzazione lineare (percentuale rispetto alla baseline)
 USE_LOG_FOR_VARIATION = True
 
-# Statistiche baseline usate globalmente nel dominio variazioni:
-# - STD mode  -> center=mean,   scale=std
-# - %/LOG mode -> center=median, scale=iqr
 BASELINE_CENTER_STAT = 'median'
 BASELINE_SCALE_STAT = 'iqr'
 
-# ---------------------------------------------------------------
-# Normalizzazione 0 - 100
-#   minmax: Min Max
-#   center: Centrata sullo zero/mediana (= 0.5)
-#   exp: Logistica (simil-Emotiv)
 NORM_TYPE = "minmax"
 NORM_RANGE = None
 
-# Inclusione baseline nel pool globale della normalizzazione:
-#   True  -> task + baseline
-#   False -> solo task
 INCLUDE_BASELINE = True
 
-# ---------------------------------------------------------------
-
-# Opzioni grafici generali
 INTERPOLATE_GRAPHS = True
 
-# Soglie Adattive
-#   kmeans: Calcola soglie usando k-means (3 clusters -> 2 split points per 4 livelli)
-#   tertile: Calcola soglie usando tertili (T33, T66, T100 per 4 livelli incluso baseline)
 THRESH_MODE = "tertile"
-
-# Modalità di normalizzazione/thresholding dei plot delle metriche:
-#   "percentile" -> quantili/tertili (comportamento standard)
-#   "mad"        -> z-score robusto basato su MAD
 PLOT_NORM = "percentile"
-
-# Fonte dati per calcolo Mediana e MAD (utilizzata quando PLOT_NORM == "mad"):
-#   "baseline"  -> solo epoche di baseline (resting-state)
-#   "cognitive" -> task cognitivi (es. stroop, sart, arithmetic) + baseline
-#   "alltasks"  -> tutti i task registrati + baseline
 MAD_SOURCE = "baseline"
 
-# Modalità comune di rappresentazione dell'asse Y per bande e rapporti:
-#   "threshold": Scaling semantico (soglie equidistanti Low/Normal/Moderate/High)
-#   "continue":  Scala lineare standard (continua)
-#   "discrete":  Grafico a gradini basato sui livelli discreti
 Y_PLOT_RANGE = "threshold"
-
-# Clipping a 0.0 delle sole serie mostrate dal Metrics Plotter.
-# Applicato in modo uniforme sia alle bande sia ai rapporti.
 CLIP_PLOTTED_DATA = False
 
-# Winsorizzazione delle variazioni (limiti percentili globali)
 WINSORIZE       = True
-WINSOR_ON_BANDS = True  # True: winsorizzazione prima dei rapporti e dopo il calcolo di bande.
-                        # False: winsorizzazione sui rapporti
-WINSOR_LOWER_Q  = 0.10  # Percentile inferiore (es. 0.05 = 5%)
-WINSOR_UPPER_Q  = 0.90  # Percentile superiore (es. 0.95 = 95%)
+WINSOR_ON_BANDS = True
+WINSOR_LOWER_Q  = 0.10
+WINSOR_UPPER_Q  = 0.90
 
 
 # =============================================================================
-# PARAMETRI DI SMOOTHING
+# SMOOTHING PARAMETERS
 # =============================================================================
 
-SMOOTH_DATA = True                               # Abilita smoothing dei dati
-SMOOTH_TYPE = "filter"                             # SSA / Filter
+SMOOTH_DATA = True
+SMOOTH_TYPE = "filter"
 
-# SSA Params
 SSA_DEGREE = 2
 
-# Filter Params
-FILTER_WINLEN_SEC = 5                         # Finestra smoothing (secondi)
-FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)   # Finestra smoothing (epoche)
-FILTER_TYPE = "median"                           # Modalità: "sma", "ewma", "ema", "median", "savgol", "lowess", "hampel"
+FILTER_WINLEN_SEC = 5
+FILTER_WINLEN_EPOCH = int(FILTER_WINLEN_SEC / STEP_SEC)
+FILTER_TYPE = "median"
 SAVGOL_DEGREE = 2
 HAMPEL_SIGMAS = 3.0
 
 
 # =============================================================================
-# METRICHE EMOTIV
+# EMOTIV PERFORMANCE METRICS
 # =============================================================================
 
-# PM.Stress viene accettato dal loader come fallback di PM.CognitiveStress se presente.
 PM_CHANNELS = ['PM.CognitiveStress', 'PM.Stress', 'PM.Attention', 'PM.Relaxation', 'PM.Engagement', 'PM.Focus']
 
 
 # =============================================================================
-# OPZIONI DI VISUALIZZAZIONE
+# VISUALIZATION OPTIONS
 # =============================================================================
 
-# Plot dati grezzi e PSD
 PLOT_RAW = False
 PLOT_PSD = False
 
-# Plot features spettrali
 PLOT_BANDPOWERS = False
 PLOT_RATIO = False
 PLOT_VARIATIONS = False
 
-# Plot analisi statistiche
 PLOT_CORRELATION = False
 
-# Compatibilita: il Metrics Plotter non costruisce piu tooltip o pannelli di
-# validazione, indipendentemente da questi valori.
 PLOT_TOOLTIPS = False
 PLOT_VALIDATION = False
 
-# Criterio di valutazione e selezione per la validazione di coerenza:
-#   - Singola metrica:   "spearman", "euclidean", "cosine", "dwt"
-#   - Due metriche:      ("spearman", "cosine"), ("spearman", "euclidean"), ("euclidean", "dwt"), ecc.
-#                        (media combinata dei due ranghi con tie-break sulla metrica rimanente)
-#   - Tutte le metriche: "all" o ("spearman", "euclidean", "cosine", "dwt")
 EVALUATION_MODE = "euclidean", "dwt"
 
 
 # =============================================================================
-# COSTANTI DI VALIDAZIONE E COERENZA
+# VALIDATION AND COHERENCE CONSTANTS
 # =============================================================================
 
 IGNORE_RECORDINGS = []
@@ -384,7 +296,7 @@ RATIO_METRIC_CFG = {
     'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
 }
 
-PLOT_NEXTMIND_AS_SINGLE_PLOT = True  # Compatta calibrazione e vise in unico plot
+PLOT_NEXTMIND_AS_SINGLE_PLOT = True
 
 TASK_SHORT_LABELS = {
     'baseline':        'BL Closed',

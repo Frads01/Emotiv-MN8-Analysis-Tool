@@ -1,3 +1,12 @@
+"""Automated multi-subject batch analysis and statistical validation pipeline.
+
+Executes four sequential phases:
+1. Batch processing via ANALYSIS_MULTI.
+2. Subject-level coherence evaluation (VALIDATION Option 2).
+3. Global statistical ranking across subjects (VALIDATION Option 3).
+4. EEG variations summary export to Excel (VALIDATION Option 4).
+"""
+
 import sys
 import os
 import gc
@@ -17,10 +26,11 @@ import ANALYSIS_MULTI
 WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\final_weights"
 ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
 
-# Silenzia l'output standard di MAIN.main nei thread worker per evitare sovrapposizioni a console
+# Silence stdout from MAIN.main in worker threads to prevent console interleaving
 _orig_run_main_with_details = ANALYSIS_MULTI.run_main_with_details
 
 def _clean_run_main_with_details(eeg_file, verbose=False):
+    """Execute MAIN.main redirecting stdout to buffer unless verbose."""
     if not verbose:
         buffer = io.StringIO()
         try:
@@ -36,10 +46,12 @@ ANALYSIS_MULTI.run_main_with_details = _clean_run_main_with_details
 
 
 def _format_warning(w):
+    """Format warning object as category name and message."""
     return f"{w.category.__name__}: {w.message}"
 
 
 def _run_phase(phase_name, phase_func, *args, **kwargs):
+    """Execute a pipeline phase with timing, exception handling, and warning capture."""
     print("\n" + "=" * 80)
     print(f" {phase_name} ".center(80, "="))
     print("=" * 80)
@@ -84,6 +96,7 @@ def _run_phase(phase_name, phase_func, *args, **kwargs):
 
 
 def main():
+    """Execute end-to-end multi-subject analysis and validation phases."""
     total_start = time.perf_counter()
     print("\n" + "#" * 80)
     print(" PIPELINE DI ANALISI MULTI-SOGGETTO E STATISTICHE ".center(80, "#"))
@@ -92,20 +105,20 @@ def main():
 
     phase_reports = []
 
-    # Fase 1: ANALYSIS_MULTI
+    # Phase 1: Batch processing (ANALYSIS_MULTI)
     p1 = _run_phase("FASE 1/4: PIPELINE BATCH (ANALYSIS_MULTI)", ANALYSIS_MULTI.main)
     phase_reports.append(p1)
 
-    # Fase 2: VALIDATION Coherence Evaluation (Opzione 2)
+    # Phase 2: Subject-level coherence evaluation (VALIDATION Option 2)
     import VALIDATION
     p2 = _run_phase("FASE 2/4: VALUTAZIONE COERENZA PER SOGGETTO (VALIDATION OPZ. 2)", VALIDATION.run_coherence_evaluation)
     phase_reports.append(p2)
 
-    # Fase 3: VALIDATION Global Metric Ranking (Opzione 3)
+    # Phase 3: Global statistical ranking across subjects (VALIDATION Option 3)
     p3 = _run_phase("FASE 3/4: AGGREGAZIONE STATISTICA GLOBALE (VALIDATION OPZ. 3)", VALIDATION.run_global_metric_ranking)
     phase_reports.append(p3)
 
-    # Fase 4: VALIDATION EEG Variations Summary (Opzione 4)
+    # Phase 4: EEG variations summary export to Excel (VALIDATION Option 4)
     p4 = _run_phase("FASE 4/4: RIEPILOGO VARIAZIONI EEG EXCEL (VALIDATION OPZ. 4)", VALIDATION.run_variation_evaluation)
     phase_reports.append(p4)
 

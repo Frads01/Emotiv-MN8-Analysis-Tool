@@ -5,12 +5,7 @@ btr_wt = 1
 
 
 class Indexes:
-    """
-    Calcola indici cognitivi dalla potenza per banda.
-
-    I metodi ricevono `bp_dict` (prodotto da `Bandpower.calculate_task_bp`)
-    per ottimizzare il calcolo della PSD per ogni epoca.
-    """
+    """Computes cognitive ratios and indexes from frequency band powers."""
 
     @staticmethod
     def _get_val(bp_dict, ch, band_name):
@@ -21,7 +16,7 @@ class Indexes:
         raise KeyError(f"Band '{band_name}' for channel '{ch}' not found in bp_dict.")
 
     def calculate_beta_theta_ratio(self, bp_dict):
-        """Beta/Theta Ratio (BTR) — associato all'attenzione."""
+        """Calculates Beta/Theta Ratio (BTR) associated with attention."""
         res = {}
         ch_list = [ch for ch in bp_dict.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
 
@@ -49,7 +44,7 @@ class Indexes:
         return res
 
     def calculate_task_load_index(self, bp_dict):
-        """Task Load Index (TLI = Theta/Alpha) — carico cognitivo."""
+        """Calculates Task Load Index (TLI = Theta/Alpha) for cognitive load."""
         res = {}
         tli_w = float(cst.ALPHA_WEIGHTS.get('tli', 1.0))
         ch_list = [ch for ch in bp_dict.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
@@ -82,7 +77,7 @@ class Indexes:
         return res
 
     def calculate_engagement_index(self, bp_dict):
-        """Engagement Index (EI = BetaH / (Alpha + Theta)) — focus."""
+        """Calculates Engagement Index (EI = BetaH / (Alpha + Theta))."""
         res = {}
         ei_w = float(cst.ALPHA_WEIGHTS.get('ei', 1.0))
         ch_list = [ch for ch in bp_dict.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
@@ -123,7 +118,7 @@ class Indexes:
         return res
 
     def calculate_beta_alpha_ratio(self, bp_dict):
-        """Beta/Alpha Ratio (BAR = BetaH/Alpha) — rilassamento."""
+        """Calculates Beta/Alpha Ratio (BAR = BetaH/Alpha) associated with stress."""
         res = {}
         bar_w = float(cst.ALPHA_WEIGHTS.get('bar', 1.0))
         ch_list = [ch for ch in bp_dict.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
@@ -152,10 +147,7 @@ class Indexes:
         return res
 
     def calculate_task_ratios(self, bp_dict):
-        """
-        Calcola tutti i ratio definiti in cst.RATIOS dal dizionario
-        di bandpower pre-calcolato.
-        """
+        """Computes all ratios configured in cst.RATIOS from a precomputed bandpower dict."""
         mapping = {
             'btr': self.calculate_beta_theta_ratio,
             'tli': self.calculate_task_load_index,
@@ -170,9 +162,7 @@ class Indexes:
 
     @staticmethod
     def calculate_task_indexes(bp_list):
-        """
-        Calcola tutti i ratio per una lista di epoche con la chiave 'bandpower'.
-        """
+        """Computes all ratios across a list of epochs containing 'bandpower' keys."""
         indexer = Indexes()
         return [
             {

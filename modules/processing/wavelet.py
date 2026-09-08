@@ -1,11 +1,12 @@
 def wavelet_denoise(data, srate=None, wavelet_type='sym4', threshold_factor=0.04, soft_thresh=False, method='original'):
+    """Wavelet denoising wrapper supporting 'original' and 'adjusted' decomposition strategies."""
     if method == 'original':
         return wavelet_denoise_original(data, wavelet_type=wavelet_type, threshold_factor=threshold_factor)
     elif method == 'adjusted':
         return wavelet_denoise_adjusted(data, srate=srate, soft_thresh=soft_thresh, wavelet_type=wavelet_type, threshold_factor=threshold_factor)
 
 def wavelet_denoise_original(data, wavelet_type='sym4', threshold_factor=0.04):
-    # Determine if data is multi-channel
+    """Applies discrete wavelet decomposition, thresholding, and signal reconstruction."""
     is_multi_channel = len(data.shape) > 1
     channels = data.shape[0] if is_multi_channel else 1
     denoised_data = []
@@ -28,6 +29,7 @@ def wavelet_denoise_original(data, wavelet_type='sym4', threshold_factor=0.04):
     return np.array(denoised_data) if is_multi_channel else denoised_data[0]
 
 def wavelet_denoise_adjusted(data, srate, paradigm_erp=True, soft_thresh=False, wavelet_type=None, threshold_factor=0.04):
+    """Wavelet denoising adapted to sampling rate and ERP/continuous paradigm."""
     # Determine if data is multi-channel
     is_multi_channel = len(data.shape) > 1
     channels = data.shape[0] if is_multi_channel else 1
