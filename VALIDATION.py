@@ -16,12 +16,15 @@ Available operations (Interactive menu / CLI):
        consistency, and generates deterministic global rankings per evaluation mode.
   4 -- EEG variation summary: Generates summary Excel reports of EEG biomarker variations relative to baseline.
   5 -- Combined execution: Runs coherence evaluation (2) followed by global ranking aggregation (3).
+  6 -- Cross-correlation and lag evaluation: Generates multi-sheet Excel report of time-lagged cross-correlations
+       across all subjects (one sheet per subject + global summary sheet).
 
 Generated outputs (RESULTS/):
   - RESULTS/validation/best_by_subject.xlsx: Compact results by subject and target (Option 2).
   - RESULTS/validation/coherence_evaluation_results_debug_full.csv: Full diagnostic audit log (Option 2).
   - RESULTS/validation/global_ranking.xlsx: Group-level consolidated ranking with aggregate metrics (Option 3).
   - RESULTS/validation/GLOBAL_BEST.xlsx: Global best-1 EEG biomarkers per target (Option 3).
+  - RESULTS/validation/cross_correlation_analysis.xlsx: Multi-sheet cross-correlation and lag report (Option 6).
   - RESULTS/{REC}/best_metric.xlsx: Individual best biomarkers per recording.
   - RESULTS/{REC}/top3_metric.xlsx: Local top-3 biomarkers per recording and target.
 """
@@ -592,6 +595,8 @@ def _zscore_series(x):
     Standardize numeric series by subtracting mean and dividing by standard deviation.
     """
     x = np.asarray(x, dtype=float)
+    if len(x) == 0:
+        return x
     mu = np.nanmean(x)
     sd = np.nanstd(x)
     if not np.isfinite(sd) or sd == 0:
@@ -599,39 +604,28 @@ def _zscore_series(x):
     return (x - mu) / sd
 
 
-def _minmax01(x):
-    """
-    Scale numeric series into [0, 1] range using Min-Max normalization.
-    """
-    x = np.asarray(x, dtype=float)
-    mn = np.nanmin(x)
-    mx = np.nanmax(x)
-    if not np.isfinite(mx - mn) or (mx - mn) == 0:
-        return np.zeros_like(x, dtype=float)
-    return (x - mn) / (mx - mn)
-
 
 def _euclidean_distance_minmax(x, y):
     """
-    Calculate normalized Euclidean distance (RMSE) between two [0, 1] scaled series.
+    Calculate normalized Euclidean distance (RMSE) between two z-score standardized series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
         return np.nan
-    xn = _minmax01(x)
-    yn = _minmax01(y)
+    xn = _zscore_series(x)
+    yn = _zscore_series(y)
     return float(np.sqrt(np.nanmean((xn - yn) ** 2)))
 
 
 def _cosine_similarity_minmax(x, y):
     """
-    Calculate cosine similarity between two [0, 1] scaled series.
+    Calculate cosine similarity between two z-score standardized series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
         return np.nan
-    xn = _minmax01(x)
-    yn = _minmax01(y)
+    xn = _zscore_series(x)
+    yn = _zscore_series(y)
     norm_x = np.linalg.norm(xn)
     norm_y = np.linalg.norm(yn)
     if norm_x == 0 or norm_y == 0:
@@ -641,13 +635,13 @@ def _cosine_similarity_minmax(x, y):
 
 def _dwt_distance_minmax(x, y):
     """
-    Calculate normalized Dynamic Time Warping (DTW) distance on [0, 1] scaled series.
+    Calculate normalized Dynamic Time Warping (DTW) distance on z-score standardized series.
     """
     x, y = _clean_numeric_pair(x, y)
     if len(x) < 2:
         return np.nan
-    xn = _minmax01(x)
-    yn = _minmax01(y)
+    xn = _zscore_series(x)
+    yn = _zscore_series(y)
     try:
         dist, path = fastdtw(xn, yn, dist=lambda a, b: abs(a - b))
         return float(dist / len(path)) if len(path) > 0 else float(dist)
@@ -1624,6 +1618,8 @@ def calculate_coherence_metrics(series1, series2, alpha=0.05):
     #     x_raw, y_raw = _clean_numeric_pair(s1, s2)
     # else:
     x_raw, y_raw = _clean_numeric_pair(s1, s2)
+    x_raw = _zscore_series(x_raw)
+    y_raw = _zscore_series(y_raw)
     x_smooth = np.asarray(x_raw, dtype=float)
     y_smooth = np.asarray(y_raw, dtype=float)
 
@@ -1987,6 +1983,351 @@ def run_coherence_evaluation():
                 print("!" * 80)
     else:
         print("\n[WARNING] Nessun risultato generato.")
+
+
+# =============================================================================
+# CROSS-CORRELATION & TIME LAG EVALUATION (OPTION 6)
+# =============================================================================
+
+def _compute_pair_cross_correlation(series1, series2, max_lag=15, epoch_sec=4.0):
+    """
+    Compute time-lagged cross-correlation (Spearman) between series1 (feature) and series2 (target).
+    
+    Lag convention:
+      tau > 0: series1 leads series2 (Feature leads Target by tau epochs / tau*epoch_sec seconds)
+      tau < 0: series1 lags series2 (Feature lags Target by |tau| epochs / |tau|*epoch_sec seconds)
+      tau = 0: synchronous (In Phase)
+    """
+    x_raw, y_raw = _clean_numeric_pair(series1, series2)
+    x = _zscore_series(np.asarray(x_raw, dtype=float))
+    y = _zscore_series(np.asarray(y_raw, dtype=float))
+    n = len(x)
+    
+    lags = np.arange(-max_lag, max_lag + 1)
+    corrs = []
+    pvals = []
+    
+    for lag in lags:
+        if lag > 0:
+            s1 = x[:-lag]
+            s2 = y[lag:]
+        elif lag < 0:
+            k = -lag
+            s1 = x[k:]
+            s2 = y[:-k]
+        else:
+            s1 = x
+            s2 = y
+            
+        if len(s1) < 4 or np.nanstd(s1) == 0 or np.nanstd(s2) == 0:
+            corrs.append(np.nan)
+            pvals.append(np.nan)
+        else:
+            try:
+                r, p = spearmanr(s1, s2)
+                corrs.append(float(r) if np.isfinite(r) else np.nan)
+                pvals.append(float(p) if np.isfinite(p) else np.nan)
+            except Exception:
+                corrs.append(np.nan)
+                pvals.append(np.nan)
+                
+    corrs = np.array(corrs)
+    pvals = np.array(pvals)
+    valid_idx = np.where(np.isfinite(corrs))[0]
+    
+    lag_0_idx = max_lag
+    lag0_corr = float(corrs[lag_0_idx]) if np.isfinite(corrs[lag_0_idx]) else np.nan
+    lag0_pval = float(pvals[lag_0_idx]) if np.isfinite(pvals[lag_0_idx]) else np.nan
+    
+    if len(valid_idx) == 0:
+        return {
+            'N_used': n,
+            'Optimal_Lag_Epochs': 0,
+            'Optimal_Lag_Seconds': 0.0,
+            'Peak_Spearman': np.nan,
+            'p_value_peak': np.nan,
+            'Lag0_Spearman': lag0_corr,
+            'p_value_lag0': lag0_pval,
+            'Delta_Correlation': np.nan,
+            'Phase_State': 'Indeterminato'
+        }
+        
+    best_local_idx = valid_idx[np.argmax(np.abs(corrs[valid_idx]))]
+    optimal_lag = int(lags[best_local_idx])
+    peak_corr = float(corrs[best_local_idx])
+    peak_pval = float(pvals[best_local_idx])
+    delta_corr = peak_corr - lag0_corr if (np.isfinite(peak_corr) and np.isfinite(lag0_corr)) else np.nan
+    
+    if optimal_lag == 0:
+        phase_state = 'In Fase'
+    elif optimal_lag > 0:
+        phase_state = 'Anticipo Feature'
+    else:
+        phase_state = 'Ritardo Feature'
+        
+    return {
+        'N_used': n,
+        'Optimal_Lag_Epochs': optimal_lag,
+        'Optimal_Lag_Seconds': round(optimal_lag * epoch_sec, 2),
+        'Peak_Spearman': peak_corr,
+        'p_value_peak': peak_pval,
+        'Lag0_Spearman': lag0_corr,
+        'p_value_lag0': lag0_pval,
+        'Delta_Correlation': delta_corr,
+        'Phase_State': phase_state
+    }
+
+
+def run_cross_correlation_evaluation(max_lag=15):
+    """
+    Execute time-lagged cross-correlation evaluation (Option 6) across all subjects and cognitive targets.
+    Generates multi-sheet Excel file with one sheet per subject + one global summary sheet.
+    """
+    print("================================================================================")
+    print("      ANALISI CROSS-CORRELAZIONE E RITARDO TEMPORALE (LAG TEMPORALE)")
+    print("================================================================================")
+
+    if not RESULTS_DIR.exists():
+        print(f"Errore: Cartella RESULTS non trovata in {RESULTS_DIR}")
+        return
+
+    recordings = [d for d in os.listdir(RESULTS_DIR) if os.path.isdir(RESULTS_DIR / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS]
+
+    if not recordings:
+        print("Nessuna registrazione trovata in RESULTS.")
+        return
+
+    print(f"Trovate {len(recordings)} registrazioni:")
+    for r in sorted(recordings):
+        print(f" - {r}")
+    print("================================================================================\n")
+
+    def get_col(df, options):
+        if df is None:
+            return None
+        for opt in options:
+            if opt in df.columns:
+                return opt
+        return None
+
+    def get_required_col(df, options, series_label, record_id, task_name, optional=False):
+        col = get_col(df, options)
+        if col is not None:
+            return col
+        if optional:
+            return None
+        available = list(df.columns) if df is not None else []
+        raise ValueError(
+            f"[VALIDATION ERROR] Serie obbligatoria '{series_label}' non trovata per la registrazione '{record_id}' (Task: '{task_name}'). "
+            f"Opzioni cercate: {options}. Colonne disponibili: {available}"
+        )
+
+    all_subject_rows = []
+    subject_dfs = {}
+
+    for rec in sorted(recordings):
+        rec_path = RESULTS_DIR / rec
+        full_record_dir = rec_path / "FULL_RECORD"
+        if not full_record_dir.is_dir():
+            print(f"  [SKIP] Cartella FULL_RECORD non trovata per {rec}.")
+            continue
+
+        subj = rec.split('_')[0].lower()
+        task_info = {
+            'inf_suffix': subj,
+            'c_load_prefix': f'1_{subj}_cognitive_load',
+            'att_prefix': f'2_{subj}_attention',
+            'str_prefix': f'3_{subj}_stress',
+            'analysis_res_dir': full_record_dir,
+            'inference_dir': full_record_dir / "INFERENCE"
+        }
+
+        task_path = task_info['analysis_res_dir']
+        inference_dir = task_info['inference_dir']
+
+        cl_files = glob.glob(str(task_path / "1_cognitive_load" / f"{task_info['c_load_prefix']}*.csv"))
+        cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
+        stew_inf_file = inference_dir / f"inference_results_stew_TSception_{task_info['inf_suffix']}.csv"
+
+        str_files = glob.glob(str(task_path / "3_stress" / f"{task_info['str_prefix']}*.csv"))
+        str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
+        msd_inf_file = inference_dir / f"inference_results_msd_TSception_{task_info['inf_suffix']}.csv"
+
+        att_files = glob.glob(str(task_path / "2_attention" / f"{task_info['att_prefix']}*.csv"))
+        att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
+
+        if not (cl_file and os.path.exists(cl_file) and str_file and os.path.exists(str_file) and att_file and os.path.exists(att_file)):
+            print(f"  [SKIP] File normalizzati mancanti per {rec}.")
+            continue
+
+        df_cl_load = pd.read_csv(cl_file)
+        df_att_load = pd.read_csv(att_file)
+        df_str_load = pd.read_csv(str_file)
+        df_norm_merged = _merge_norm_dataframes([df_cl_load, df_att_load, df_str_load])
+
+        epoch_sec = 4.0
+        if 'tmax' in df_cl_load.columns and 'tmin' in df_cl_load.columns and len(df_cl_load) > 0:
+            diff_t = df_cl_load['tmax'].iloc[0] - df_cl_load['tmin'].iloc[0]
+            if diff_t > 0:
+                epoch_sec = float(diff_t)
+
+        sub_results = []
+
+        # 1. Cognitive Load (tsc.stew)
+        if stew_inf_file.exists():
+            df_stew = pd.read_csv(stew_inf_file)
+            df_aligned_stew = _align_metrics(df_cl_load, df_stew)
+            stew_pred_col = get_col(df_aligned_stew, ['PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED', 'PREDICTION'])
+            if stew_pred_col:
+                stew_pred = df_aligned_stew[stew_pred_col]
+                cl_features = [
+                    ('band.theta.avg', ['band.theta.avg']),
+                    ('band.theta.af', ['band.theta.avg_af', 'band.theta.af']),
+                    ('band.theta.all', ['band.theta.avg_all', 'band.theta.all']),
+                    ('ratio.tli.avg', ['ratio.tli.avg']),
+                    ('ratio.tli.af_pz', ['ratio.tli.af_pz']),
+                ]
+                for feat_name, options in cl_features:
+                    col_name = get_required_col(df_aligned_stew, options, feat_name, rec, 'full_record', optional=True)
+                    if col_name and col_name in df_aligned_stew.columns:
+                        stats = _compute_pair_cross_correlation(df_aligned_stew[col_name], stew_pred, max_lag=max_lag, epoch_sec=epoch_sec)
+                        sub_results.append({
+                            'Subject': rec, 'Target': 'tsc.stew', 'Feature': col_name, **stats
+                        })
+
+        # 2. Stress (pm.stress.scaled & tsc.msd)
+        pm_stress_scaled_col = get_col(df_norm_merged, ['pm.stress.scaled', 'PM.Stress.Scaled'])
+        stress_features = [
+            ('band.betaH.avg', ['band.betaH.avg']),
+            ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
+            ('ratio.bar.avg', ['ratio.bar.avg']),
+            ('ratio.bar.avg_all', ['ratio.bar.avg_all', 'ratio.bar.all']),
+        ]
+
+        if pm_stress_scaled_col:
+            pm_stress_series = df_norm_merged[pm_stress_scaled_col]
+            for feat_name, options in stress_features:
+                col_name = get_required_col(df_norm_merged, options, feat_name, rec, 'full_record', optional=True)
+                if col_name and col_name in df_norm_merged.columns:
+                    stats = _compute_pair_cross_correlation(df_norm_merged[col_name], pm_stress_series, max_lag=max_lag, epoch_sec=epoch_sec)
+                    sub_results.append({
+                        'Subject': rec, 'Target': pm_stress_scaled_col, 'Feature': col_name, **stats
+                    })
+
+        if msd_inf_file.exists():
+            df_msd = pd.read_csv(msd_inf_file)
+            df_aligned_msd = _align_metrics(df_norm_merged, df_msd)
+            msd_pred_col = get_col(df_aligned_msd, ['PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED', 'PREDICTION'])
+            if msd_pred_col:
+                msd_pred = df_aligned_msd[msd_pred_col]
+                for feat_name, options in stress_features:
+                    col_name = get_required_col(df_aligned_msd, options, feat_name, rec, 'full_record', optional=True)
+                    if col_name and col_name in df_aligned_msd.columns:
+                        stats = _compute_pair_cross_correlation(df_aligned_msd[col_name], msd_pred, max_lag=max_lag, epoch_sec=epoch_sec)
+                        sub_results.append({
+                            'Subject': rec, 'Target': 'tsc.msd', 'Feature': col_name, **stats
+                        })
+
+        # 3. Attention & Engagement (pm.attention.scaled & pm.engagement.scaled)
+        pm_att_scaled_col = get_col(df_norm_merged, ['pm.attention.scaled', 'PM.Attention.Scaled'])
+        pm_eng_scaled_col = get_col(df_norm_merged, ['pm.engagement.scaled', 'PM.Engagement.Scaled'])
+        att_eng_targets = [c for c in [pm_att_scaled_col, pm_eng_scaled_col] if c is not None]
+
+        att_eng_features = [
+            ('band.betaH.avg', ['band.betaH.avg']),
+            ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
+            ('band.betaL.avg', ['band.betaL.avg']),
+            ('band.betaL.avg_all', ['band.betaL.avg_all', 'band.betaL.all']),
+            ('band.beta.avg', ['band.beta.avg']),
+            ('band.beta.avg_all', ['band.beta.avg_all', 'band.beta.all']),
+            ('ratio.ei.avg', ['ratio.ei.avg']),
+            ('ratio.ei.avg_all', ['ratio.ei.avg_all', 'ratio.ei.all']),
+            ('ratio.btr.avg', ['ratio.btr.avg']),
+            ('ratio.btr.avg_all', ['ratio.btr.avg_all', 'ratio.btr.all']),
+        ]
+
+        for target_col in att_eng_targets:
+            target_series = df_norm_merged[target_col]
+            for feat_name, options in att_eng_features:
+                col_name = get_required_col(df_norm_merged, options, feat_name, rec, 'full_record', optional=True)
+                if col_name and col_name in df_norm_merged.columns:
+                    stats = _compute_pair_cross_correlation(df_norm_merged[col_name], target_series, max_lag=max_lag, epoch_sec=epoch_sec)
+                    sub_results.append({
+                        'Subject': rec, 'Target': target_col, 'Feature': col_name, **stats
+                    })
+
+        if sub_results:
+            df_sub_out = pd.DataFrame(sub_results)
+            subject_dfs[rec] = df_sub_out
+            all_subject_rows.extend(sub_results)
+            print(f"  [OK] {rec}: {len(df_sub_out)} coppie elaborate.")
+
+    if not all_subject_rows:
+        print("\n[WARNING] Nessun risultato di cross-correlazione generato.")
+        return
+
+    df_all = pd.DataFrame(all_subject_rows)
+
+    # Aggregazione Globale
+    global_rows = []
+    for (target, feat), group in df_all.groupby(['Target', 'Feature'], dropna=False):
+        n_subs = len(group)
+        lags_ep = group['Optimal_Lag_Epochs']
+        lags_sec = group['Optimal_Lag_Seconds']
+        mean_lag_ep = float(lags_ep.mean())
+        median_lag_ep = float(lags_ep.median())
+        std_lag_ep = float(lags_ep.std()) if n_subs > 1 else 0.0
+        mean_lag_sec = float(lags_sec.mean())
+        median_lag_sec = float(lags_sec.median())
+        fisher_peak = _fisher_z_mean(group['Peak_Spearman'])
+        fisher_lag0 = _fisher_z_mean(group['Lag0_Spearman'])
+
+        n_in_phase = int((lags_ep == 0).sum())
+        n_leads = int((lags_ep > 0).sum())
+        n_lags = int((lags_ep < 0).sum())
+
+        pct_in_phase = round(100.0 * n_in_phase / n_subs, 1)
+        pct_leads = round(100.0 * n_leads / n_subs, 1)
+        pct_lags = round(100.0 * n_lags / n_subs, 1)
+
+        if n_in_phase >= n_leads and n_in_phase >= n_lags:
+            dominant = "In Fase"
+        elif n_leads > n_lags:
+            dominant = "Anticipo Feature"
+        else:
+            dominant = "Ritardo Feature"
+
+        global_rows.append({
+            'Target': target,
+            'Feature': feat,
+            'Soggetti_Totali': n_subs,
+            'Mean_Lag_Epochs': round(mean_lag_ep, 2),
+            'Median_Lag_Epochs': round(median_lag_ep, 2),
+            'Std_Lag_Epochs': round(std_lag_ep, 2),
+            'Mean_Lag_Seconds': round(mean_lag_sec, 2),
+            'Median_Lag_Seconds': round(median_lag_sec, 2),
+            'Fisher_Z_Mean_Peak_Spearman': round(fisher_peak, 4) if np.isfinite(fisher_peak) else np.nan,
+            'Fisher_Z_Mean_Lag0_Spearman': round(fisher_lag0, 4) if np.isfinite(fisher_lag0) else np.nan,
+            'Pct_In_Phase': pct_in_phase,
+            'Pct_Feature_Leads': pct_leads,
+            'Pct_Feature_Lags': pct_lags,
+            'Stato_Dominante': dominant
+        })
+
+    df_global = pd.DataFrame(global_rows)
+
+    VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
+    out_xlsx = VALIDATION_DIR / 'cross_correlation_analysis.xlsx'
+
+    with pd.ExcelWriter(out_xlsx, engine='openpyxl') as writer:
+        df_global.to_excel(writer, sheet_name='GLOBALE', index=False)
+        for rec_name, df_sub in subject_dfs.items():
+            sheet_name = re.sub(r'[\\/*?:\[\]]', '_', str(rec_name))[:31]
+            df_sub.to_excel(writer, sheet_name=sheet_name, index=False)
+
+    print(f"\n[OK] Analisi cross-correlazione salvata in: {out_xlsx}")
+    print(f"     - Foglio 'GLOBALE': {len(df_global)} coppie aggregate.")
+    print(f"     - Fogli per soggetto: {len(subject_dfs)} soggetti.")
 
 
 # GLOBAL METRIC AGGREGATION (OPTION 3)
@@ -3624,7 +3965,7 @@ def main():
     parser = argparse.ArgumentParser(description="Analisi statistica singolo soggetto")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1","2","3","4","5"],
+        choices=["1","2","3","4","5","6"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
@@ -3646,6 +3987,7 @@ def main():
             print("  3 -- Aggregazione globale e best-1 finali")
             print("  4 -- Riepilogo variazioni EEG (Excel all & selected)")
             print("  5 -- Esegui coerenza soggetto (2) + aggregazione globale (3)")
+            print("  6 -- Analisi cross-correlazione e lag temporale (Excel per soggetto + globale)")
             print("  0 -- Esci\n")
 
         if args.mode:
@@ -3659,7 +4001,7 @@ def main():
         if scelta == '0':
             print("Uscita..."); break
 
-        if scelta not in ('1', '2', '3', '4', '5'):
+        if scelta not in ('1', '2', '3', '4', '5', '6'):
             print("Scelta non valida."); continue
 
         if scelta == '1':
@@ -3684,6 +4026,8 @@ def main():
         elif scelta == '5':
             run_coherence_evaluation()
             run_global_metric_ranking()
+        elif scelta == '6':
+            run_cross_correlation_evaluation()
 
         if args.non_interactive:
             break
