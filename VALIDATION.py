@@ -1803,7 +1803,7 @@ def run_coherence_evaluation():
             df_norm_merged = _merge_norm_dataframes([df_cl_load, df_att_load, df_str_load])
 
             # =========================================================================
-            # ----- COGNITIVE LOAD: tsc.stew VS theta.avg, theta.af, theta.all, tli.avg, tli.af_pz -----
+            # ----- COGNITIVE LOAD: tsc.stew VS theta.avg, tli.avg -----
             # =========================================================================
             if not stew_inf_file.exists():
                 raise ValueError(f"[VALIDATION ERROR] File di inferenza STEW ('tsc.stew') non trovato per '{rec}' (Task: '{task}'). Path: {stew_inf_file}")
@@ -1818,10 +1818,7 @@ def run_coherence_evaluation():
 
             cl_features = [
                 ('band.theta.avg', ['band.theta.avg']),
-                ('band.theta.af', ['band.theta.avg_af', 'band.theta.af']),
-                ('band.theta.all', ['band.theta.avg_all', 'band.theta.all']),
                 ('ratio.tli.avg', ['ratio.tli.avg']),
-                ('ratio.tli.af_pz', ['ratio.tli.af_pz']),
             ]
 
             for feat_name, options in cl_features:
@@ -1834,7 +1831,7 @@ def run_coherence_evaluation():
                 })
 
             # =========================================================================
-            # ----- STRESS: pm.stress.scaled & tsc.msd VS betaH.avg, betaH.avg_all, bar.avg, bar.avg_all -----
+            # ----- STRESS: pm.stress.scaled & tsc.msd VS betaH.avg, bar.avg -----
             # =========================================================================
             pm_stress_scaled_col = get_required_col(
                 df_norm_merged,
@@ -1858,9 +1855,7 @@ def run_coherence_evaluation():
 
             stress_features = [
                 ('band.betaH.avg', ['band.betaH.avg']),
-                ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
                 ('ratio.bar.avg', ['ratio.bar.avg']),
-                ('ratio.bar.avg_all', ['ratio.bar.avg_all', 'ratio.bar.all']),
             ]
 
             for target_name, df_target_data in stress_targets:
@@ -1875,7 +1870,7 @@ def run_coherence_evaluation():
                     })
 
             # =========================================================================
-            # ----- ATTENTION & ENGAGEMENT: pm.attention.scaled & pm.engagement.scaled VS betaH.avg, betaH.avg_all, betaL.avg, betaL.avg_all, beta.avg, beta.avg_all, ei.avg, ei.avg_all, btr.avg, btr.avg_all -----
+            # ----- ATTENTION: pm.attention.scaled VS betaH.avg, betaL.avg, beta.avg, ei.avg, btr.avg -----
             # =========================================================================
             pm_att_scaled_col = get_required_col(
                 df_norm_merged,
@@ -1883,30 +1878,19 @@ def run_coherence_evaluation():
                 'pm.attention.scaled', rec, task
             )
 
-            pm_eng_scaled_col = get_required_col(
-                df_norm_merged,
-                ['pm.engagement.scaled', 'PM.Engagement.Scaled'],
-                'pm.engagement.scaled', rec, task
-            )
+            att_targets = [pm_att_scaled_col]
 
-            att_eng_targets = [pm_att_scaled_col, pm_eng_scaled_col]
-
-            att_eng_features = [
+            att_features = [
                 ('band.betaH.avg', ['band.betaH.avg'], False),
-                ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all'], False),
                 ('band.betaL.avg', ['band.betaL.avg'], False),
-                ('band.betaL.avg_all', ['band.betaL.avg_all', 'band.betaL.all'], False),
                 ('band.beta.avg', ['band.beta.avg'], True), # Optional if available
-                ('band.beta.avg_all', ['band.beta.avg_all', 'band.beta.all'], True), # Optional if available
                 ('ratio.ei.avg', ['ratio.ei.avg'], False),
-                ('ratio.ei.avg_all', ['ratio.ei.avg_all', 'ratio.ei.all'], False),
                 ('ratio.btr.avg', ['ratio.btr.avg'], False),
-                ('ratio.btr.avg_all', ['ratio.btr.avg_all', 'ratio.btr.all'], False),
             ]
 
-            for target_col in att_eng_targets:
+            for target_col in att_targets:
                 target_series = df_norm_merged[target_col]
-                for feat_name, options, is_optional in att_eng_features:
+                for feat_name, options, is_optional in att_features:
                     col_name = get_required_col(df_norm_merged, options, feat_name, rec, task, optional=is_optional)
                     if col_name is None and is_optional:
                         continue
@@ -2182,10 +2166,7 @@ def run_cross_correlation_evaluation(max_lag=15):
                 stew_pred = df_aligned_stew[stew_pred_col]
                 cl_features = [
                     ('band.theta.avg', ['band.theta.avg']),
-                    ('band.theta.af', ['band.theta.avg_af', 'band.theta.af']),
-                    ('band.theta.all', ['band.theta.avg_all', 'band.theta.all']),
                     ('ratio.tli.avg', ['ratio.tli.avg']),
-                    ('ratio.tli.af_pz', ['ratio.tli.af_pz']),
                 ]
                 for feat_name, options in cl_features:
                     col_name = get_required_col(df_aligned_stew, options, feat_name, rec, 'full_record', optional=True)
@@ -2199,9 +2180,7 @@ def run_cross_correlation_evaluation(max_lag=15):
         pm_stress_scaled_col = get_col(df_norm_merged, ['pm.stress.scaled', 'PM.Stress.Scaled'])
         stress_features = [
             ('band.betaH.avg', ['band.betaH.avg']),
-            ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
             ('ratio.bar.avg', ['ratio.bar.avg']),
-            ('ratio.bar.avg_all', ['ratio.bar.avg_all', 'ratio.bar.all']),
         ]
 
         if pm_stress_scaled_col:
@@ -2228,27 +2207,21 @@ def run_cross_correlation_evaluation(max_lag=15):
                             'Subject': rec, 'Target': 'tsc.msd', 'Feature': col_name, **stats
                         })
 
-        # 3. Attention & Engagement (pm.attention.scaled & pm.engagement.scaled)
+        # 3. Attention (pm.attention.scaled)
         pm_att_scaled_col = get_col(df_norm_merged, ['pm.attention.scaled', 'PM.Attention.Scaled'])
-        pm_eng_scaled_col = get_col(df_norm_merged, ['pm.engagement.scaled', 'PM.Engagement.Scaled'])
-        att_eng_targets = [c for c in [pm_att_scaled_col, pm_eng_scaled_col] if c is not None]
+        att_targets = [pm_att_scaled_col] if pm_att_scaled_col is not None else []
 
-        att_eng_features = [
+        att_features = [
             ('band.betaH.avg', ['band.betaH.avg']),
-            ('band.betaH.avg_all', ['band.betaH.avg_all', 'band.betaH.all']),
             ('band.betaL.avg', ['band.betaL.avg']),
-            ('band.betaL.avg_all', ['band.betaL.avg_all', 'band.betaL.all']),
             ('band.beta.avg', ['band.beta.avg']),
-            ('band.beta.avg_all', ['band.beta.avg_all', 'band.beta.all']),
             ('ratio.ei.avg', ['ratio.ei.avg']),
-            ('ratio.ei.avg_all', ['ratio.ei.avg_all', 'ratio.ei.all']),
             ('ratio.btr.avg', ['ratio.btr.avg']),
-            ('ratio.btr.avg_all', ['ratio.btr.avg_all', 'ratio.btr.all']),
         ]
 
-        for target_col in att_eng_targets:
+        for target_col in att_targets:
             target_series = df_norm_merged[target_col]
-            for feat_name, options in att_eng_features:
+            for feat_name, options in att_features:
                 col_name = get_required_col(df_norm_merged, options, feat_name, rec, 'full_record', optional=True)
                 if col_name and col_name in df_norm_merged.columns:
                     stats = _compute_pair_cross_correlation(df_norm_merged[col_name], target_series, max_lag=max_lag, epoch_sec=epoch_sec)
@@ -2860,7 +2833,7 @@ class InteractiveCurveComparisonApp:
         child_eq_vars = []
         child_eq_frame = tk.Frame(lf_eq)
         child_eq_frame.pack(fill='x', padx=(20, 0))
-        for col in ('EQ.AF3', 'EQ.AF4', 'EQ.F4', 'EQ.T7', 'EQ.Pz', 'EQ.T8'):
+        for col in ('EQ.T7', 'EQ.T8'):
             short_text = col.split('.')[-1]
             c_var = self._add_checkbox(task, child_eq_frame, short_text, col, 'eeg_quality', None, indent=False, side='left')
             child_eq_vars.append(c_var)

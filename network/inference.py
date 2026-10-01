@@ -1,4 +1,4 @@
-"""inference.py — EEG inference on EDF / CSV files from Emotiv MN8 or Insight.
+"""inference.py — EEG inference on EDF / CSV files from Emotiv MN8.
 
 Supported architectures: TSception.
 
@@ -74,8 +74,6 @@ MSD_LABELS = {0: 'Relax', 1: 'Stress'}
 
 # Recording channels per device
 MN8_CHANNELS          = ['T7', 'T8']
-INSIGHT_CHANNELS_ALL  = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
-INSIGHT_CHANNELS_STEW = ['AF3', 'T7', 'T8', 'AF4']
 
 def get_label_map(dataset, num_classes):
     """Return dictionary mapping numeric class indices to qualitative labels."""
@@ -304,7 +302,7 @@ def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
 
 
 def load_edf(path: str):
-    """Load Emotiv EDF file, auto-detecting device channels (Insight vs MN8)."""
+    """Load Emotiv EDF file for MN8 (T7, T8)."""
     try:
         import mne
     except ImportError:
@@ -319,18 +317,6 @@ def load_edf(path: str):
 
     t7_idx  = _find('t7')
     t8_idx  = _find('t8')
-    af3_idx = _find('af3')
-    af4_idx = _find('af4')
-    pz_idx  = _find('pz')
-
-    if None not in (af3_idx, t7_idx, pz_idx, t8_idx, af4_idx):
-        picks = [af3_idx, t7_idx, pz_idx, t8_idx, af4_idx]
-        data = raw.get_data(picks=picks).astype(np.float32)
-        data = _resample_if_needed(data, fs)
-        print(f"  [EDF] {os.path.basename(path)} | device: INSIGHT | "
-              f"canali: {[raw.ch_names[i] for i in picks]} | "
-              f"campioni: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
-        return data, list(INSIGHT_CHANNELS_ALL), 'insight'
 
     if t7_idx is None or t8_idx is None:
         print(f"  [WARN] Canali T7/T8 non trovati. "
@@ -347,7 +333,7 @@ def load_edf(path: str):
 
 
 def load_csv(path: str):
-    """Load Emotiv CSV file, auto-detecting device channels and sampling frequency."""
+    """Load Emotiv CSV file for MN8 (T7, T8)."""
     import pandas as pd
 
     df = pd.read_csv(path, header=1)
@@ -358,17 +344,8 @@ def load_csv(path: str):
 
     t7_col  = _find_col('t7')
     t8_col  = _find_col('t8')
-    af3_col = _find_col('af3')
-    af4_col = _find_col('af4')
-    pz_col  = _find_col('pz')
 
-    if None not in (af3_col, t7_col, pz_col, t8_col, af4_col):
-        cols = [af3_col, t7_col, pz_col, t8_col, af4_col]
-        data = df[cols].to_numpy(dtype=np.float32).T
-        ch_names_out = list(INSIGHT_CHANNELS_ALL)
-        device = 'insight'
-        print(f"  [CSV] device: INSIGHT | Colonne usate: {cols}")
-    elif t7_col and t8_col:
+    if t7_col and t8_col:
         data = df[[t7_col, t8_col]].to_numpy(dtype=np.float32).T
         ch_names_out = list(MN8_CHANNELS)
         device = 'mn8'
@@ -557,26 +534,8 @@ def get_dataset_windows(dataset: str, device: str, data_full: np.ndarray,
                          ch_names_full: list, windows_global: np.ndarray,
                          mask_global: np.ndarray, cache: dict):
     """Obtain sliding windows matching channel requirements of target dataset and device."""
-    if device != 'insight':
-        return windows_global, mask_global
+    return windows_global, mask_global
 
-    data_sel, ch_sel = select_channels_for_dataset(data_full, ch_names_full, device, dataset)
-    cache_key = tuple(ch_sel)
-    if cache_key in cache:
-        return cache[cache_key]
-
-    print(f"  [PRE] ({dataset.upper()}) Canali Insight: {ch_sel} — "
-          f"Bandpass (2-45Hz) + Notch (50/60Hz) + standardizzazione …")
-    data_pre = filter_signal(data_sel)
-    data_pre = standardize_raw_data(data_pre)
-
-    windows, mask = sliding_window(data_pre, pad_last=False)
-    if len(windows) > 0:
-        windows = windows[1:]
-        mask = mask[1:]
-
-    cache[cache_key] = (windows, mask)
-    return windows, mask
 
 # Checkpoint Loading
 
@@ -601,27 +560,14 @@ def _model_from_path(ckpt_path: str) -> str:
 
 
 def get_num_channels(device: str, dataset: str) -> int:
-    """Return expected channel count for specified hardware device and dataset."""
-    if device == 'insight':
-        if dataset in ('stew', 'msd'):
-            return len(INSIGHT_CHANNELS_STEW)
+    """Return expected channel count for MN8 device (2 channels: T7, T8)."""
     return len(MN8_CHANNELS)
 
 
 def select_channels_for_dataset(data_full: np.ndarray, ch_names_full: list,
                                  device: str, dataset: str):
-    """Select channel subset according to hardware device and target dataset requirements."""
-    if device != 'insight':
-        return data_full, ch_names_full
-
-    if dataset in ('stew', 'msd'):
-        idx = [ch_names_full.index(c) for c in INSIGHT_CHANNELS_STEW]
-        return data_full[idx, :], list(INSIGHT_CHANNELS_STEW)
-
-    print(f"  [WARN] Nessuna regola canali definita per dataset='{dataset}' "
-          f"su Insight. Uso il fallback T7/T8.")
-    idx = [ch_names_full.index(c) for c in MN8_CHANNELS]
-    return data_full[idx, :], list(MN8_CHANNELS)
+    """Return data and channels for MN8 (T7, T8)."""
+    return data_full, ch_names_full
 
 
 def load_pytorch_checkpoint(ckpt_path: str, device: str = 'mn8'):
@@ -953,7 +899,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
 
-def preload_checkpoints(ckpt_dir: str, device: str = 'insight') -> dict:
+def preload_checkpoints(ckpt_dir: str, device: str = 'mn8') -> dict:
     """Preload and cache all PyTorch models found in checkpoint directory."""
     pt_files, _ = collect_checkpoints(ckpt_dir)
     loaded = {}
@@ -984,7 +930,7 @@ def main(args=None, preloaded_models=None):
     """Coordinate neural inference execution across full record and task intervals."""
     _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
     if args is None:
-        parser = argparse.ArgumentParser(description="EEG inference — Emotiv MN8 / Insight")
+        parser = argparse.ArgumentParser(description="EEG inference — Emotiv MN8")
         parser.add_argument("--window", type=float, default=4.0, help="Window duration in seconds")
         parser.add_argument("--record-dir", type=str, default=None, help="Recording folder path")
         parser.add_argument("--checkpoint-dir", type=str, default=None, help="Checkpoint folder path")
@@ -999,7 +945,7 @@ def main(args=None, preloaded_models=None):
         update_constants(args.window)
 
     print("=" * 70)
-    print("  Inferenza EEG — Emotiv MN8 / Insight  |  SAM40 + STEW + MSD")
+    print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW + MSD")
     print("=" * 70)
 
     record_dir = args.record_dir if args.record_dir else ask_record_dir()
@@ -1097,9 +1043,6 @@ def main(args=None, preloaded_models=None):
     print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Finestra: {WINDOW_SEC}s")
 
     print("\n[STEP 3] Preprocessing sull'intera registrazione …")
-    if device == 'insight':
-        print("  [PRE] Device Insight: preprocessing di riferimento su tutti i canali "
-              "(la selezione canali per-dataset avviene in fase di inferenza) …")
     print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sull'intera registrazione …")
     try:
         data_pre = filter_signal(data)

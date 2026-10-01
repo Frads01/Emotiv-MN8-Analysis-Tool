@@ -21,12 +21,7 @@ def get_metric_components(metric_str: str):
         primary = "avg"
         base_metric = metric_str
 
-    if primary in {"avg_af", "af_pz"}:
-        secondaries = ["AF3", "AF4"]
-    elif primary in {"avg_all", "avg"}:
-        secondaries = ["T7", "T8"]
-    else:
-        secondaries = ["T7", "T8"]
+    secondaries = ["T7", "T8"]
 
     return base_metric, primary, secondaries
 

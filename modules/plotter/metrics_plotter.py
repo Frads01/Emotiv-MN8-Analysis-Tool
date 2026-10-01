@@ -22,12 +22,7 @@ def get_metric_components(metric_str: str):
         primary = "avg"
         base_metric = metric_str
 
-    if primary in {"avg_af", "af_pz"}:
-        secondaries = ["AF3", "AF4"]
-    elif primary in {"avg_all", "avg"}:
-        secondaries = ["T7", "T8"]
-    else:
-        secondaries = ["T7", "T8"]
+    secondaries = ["T7", "T8"]
 
     return base_metric, primary, secondaries
 
@@ -318,7 +313,7 @@ class MetricPlotter:
             alpha = 1.0 if is_primary else 0.5
             zorder = 4 if is_primary else 2
 
-            comp_label = component.upper() if component in {"avg", "avg_af", "avg_all", "af_pz"} else component
+            comp_label = component.upper() if component == "avg" else component
 
             kwargs = {
                 "color": color,

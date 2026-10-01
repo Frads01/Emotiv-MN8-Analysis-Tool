@@ -32,7 +32,7 @@ def _remap_output_column_name(col_name):
     if match_variations_bp:
         first = match_variations_bp.group(1)
         second = match_variations_bp.group(2)
-        if first in {"T7", "T8", "AF3", "Pz", "AF4", "avg", "avg_af", "avg_all"}:
+        if first in {"T7", "T8", "avg"}:
             return f"band.{second}.{first}"
         return f"band.{first}.{second}"
 
@@ -47,7 +47,7 @@ def _remap_output_column_name(col_name):
     if match_variations_ratio:
         first = match_variations_ratio.group(1)
         second = match_variations_ratio.group(2)
-        if first in {"T7", "T8", "AF3", "Pz", "AF4", "avg", "avg_af", "avg_all"}:
+        if first in {"T7", "T8", "avg"}:
             return f"ratio.{second}.{first}"
         return f"ratio.{first}.{second}"
 
@@ -132,16 +132,14 @@ def extract_pm_baseline_stats(pm_df_valid, baseline_info):
     empty_stats = {'mean': np.nan, 'std': np.nan, 'median': np.nan, 'iqr': np.nan, 'min_val': np.nan,
                    'max_val': np.nan}
 
-    # Mapping nome_interno → nome_colonna CSV (con fallback per stress)
+    # Mapping nome_interno → nome_colonna CSV per MN8 / Insight
     pm_col_map = {}
-    if 'PM.Stress.Raw' in pm_df_valid.columns:
-        pm_col_map['stress'] = 'PM.Stress.Raw'
-    elif 'PM.CognitiveStress.Raw' in pm_df_valid.columns:
+    if 'PM.CognitiveStress.Raw' in pm_df_valid.columns:
         pm_col_map['stress'] = 'PM.CognitiveStress.Raw'
-    for key, col in [('attention', 'PM.Attention.Raw'), ('relaxation', 'PM.Relaxation.Raw'),
-                     ('engagement', 'PM.Engagement.Raw'), ('focus', 'PM.Focus.Raw')]:
-        if col in pm_df_valid.columns:
-            pm_col_map[key] = col
+    elif 'PM.Stress.Raw' in pm_df_valid.columns:
+        pm_col_map['stress'] = 'PM.Stress.Raw'
+    if 'PM.Attention.Raw' in pm_df_valid.columns:
+        pm_col_map['attention'] = 'PM.Attention.Raw'
 
     out = {k: dict(empty_stats) for k in pm_col_map}
 
@@ -168,7 +166,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
 
     pm_timestamp = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
 
-    # Definizione sorgenti PM con fallback (Insight usa PM.Stress, MN8 usa PM.CognitiveStress)
+    # Definizione sorgenti PM per MN8 / Insight (PM.CognitiveStress o PM.Stress, e PM.Attention)
     def _get_pm_col(name, field):
         col = f'PM.{name}.{field}'
         if col in pm_df_valid.columns:
@@ -176,28 +174,26 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         return None
 
     pm_sources = {}
-    # Stress: prova PM.Stress, fallback PM.CognitiveStress
-    stress_raw = _get_pm_col('Stress', 'Raw')
+    # Stress: alimentato da PM.CognitiveStress (con fallback PM.Stress per Insight)
+    stress_raw = _get_pm_col('CognitiveStress', 'Raw')
     if stress_raw is None:
-        stress_raw = _get_pm_col('CognitiveStress', 'Raw')
-    stress_scaled = _get_pm_col('Stress', 'Scaled')
+        stress_raw = _get_pm_col('Stress', 'Raw')
+    stress_scaled = _get_pm_col('CognitiveStress', 'Scaled')
     if stress_scaled is None:
-        stress_scaled = _get_pm_col('CognitiveStress', 'Scaled')
+        stress_scaled = _get_pm_col('Stress', 'Scaled')
     if stress_raw is not None and stress_scaled is not None:
         pm_sources['stress'] = {'raw': stress_raw, 'scaled': stress_scaled}
 
-    # Altre PM standard
-    for pm_name, col_name in [('attention', 'Attention'), ('relaxation', 'Relaxation'),
-                               ('engagement', 'Engagement'), ('focus', 'Focus')]:
-        raw = _get_pm_col(col_name, 'Raw')
-        scaled = _get_pm_col(col_name, 'Scaled')
-        if raw is not None and scaled is not None:
-            pm_sources[pm_name] = {'raw': raw, 'scaled': scaled}
+    # Attention: alimentato da PM.Attention
+    att_raw = _get_pm_col('Attention', 'Raw')
+    att_scaled = _get_pm_col('Attention', 'Scaled')
+    if att_raw is not None and att_scaled is not None:
+        pm_sources['attention'] = {'raw': att_raw, 'scaled': att_scaled}
 
     # Mapping: metrica → lista di PM da agganciare
     metric_to_pm = {
-        'stress':  [pm for pm in ['stress', 'relaxation'] if pm in pm_sources],
-        'att':     [pm for pm in ['attention', 'engagement', 'focus'] if pm in pm_sources],
+        'stress':  [pm for pm in ['stress'] if pm in pm_sources],
+        'att':     [pm for pm in ['attention'] if pm in pm_sources],
     }
 
     for metric_key, pm_names in metric_to_pm.items():

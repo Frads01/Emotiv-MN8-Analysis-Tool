@@ -7,13 +7,11 @@ class DataManager:
         """Loads raw EEG recording from CSV or EDF and returns an MNE RawArray."""
         if filepath.endswith('.csv'):
             df = pd.read_csv(filepath, skiprows=1)
-            insight_cols = ['EEG.AF3', 'EEG.T7', 'EEG.Pz', 'EEG.T8', 'EEG.AF4']
-            if all(col in df.columns for col in insight_cols):
-                ch_names = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
-                eeg_cols = insight_cols
-            else:
-                ch_names = ['T7', 'T8']
-                eeg_cols = ['EEG.T7', 'EEG.T8']
+            ch_names = list(cst.CHANS_MN8)
+            eeg_cols = []
+            for ch in ch_names:
+                matching = [c for c in df.columns if c.lower() in (f'eeg.{ch.lower()}', ch.lower())]
+                eeg_cols.append(matching[0] if matching else f'EEG.{ch}')
 
             data = df[eeg_cols].values.T  # Shape (n_channels, n_samples)
             data = data * 1e-6
@@ -38,11 +36,10 @@ class DataManager:
 
         else:
             raw = mne.io.read_raw_edf(filepath, preload=True, encoding="latin1", infer_types=True)
-            insight_chans = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
-            if all(ch in raw.ch_names for ch in insight_chans):
-                chans = insight_chans
-            else:
-                chans = ['T7', 'T8']
+            chans = [ch for ch in cst.CHANS_MN8 if ch in raw.ch_names]
+            if len(chans) < len(cst.CHANS_MN8):
+                lower_map = {c.lower(): c for c in raw.ch_names}
+                chans = [lower_map[ch.lower()] for ch in cst.CHANS_MN8 if ch.lower() in lower_map]
             raw.pick(chans)
             raw.set_channel_types({ch: 'eeg' for ch in chans})
             raw.set_montage(mne.channels.make_standard_montage('standard_1005'))
@@ -59,29 +56,24 @@ class DataManager:
     def load_emotiv_context(pm_csv_path):
         """
         Loads valid Emotiv PM track while preserving row order.
-        Maps PM.CognitiveStress / PM.Stress and optional metrics (Relaxation, Engagement, Focus).
+        Maps PM.CognitiveStress or PM.Stress (for Insight) and PM.Attention.
         """
         pm_df = pd.read_csv(pm_csv_path, skiprows=1)
+
+        stress_source = 'PM.CognitiveStress'
+        if 'PM.CognitiveStress.Raw' not in pm_df.columns:
+            if 'PM.Stress.Raw' in pm_df.columns:
+                stress_source = 'PM.Stress'
 
         required_cols = [
             'EEG.Counter',
             'Timestamp',
             'PM.Attention.Raw',
             'PM.Attention.Scaled',
+            f'{stress_source}.Raw',
+            f'{stress_source}.Scaled',
         ]
         missing_cols = [col for col in required_cols if col not in pm_df.columns]
-
-        stress_prefix = None
-        for candidate in ('PM.CognitiveStress', 'PM.Stress'):
-            if f'{candidate}.Raw' in pm_df.columns and f'{candidate}.Scaled' in pm_df.columns:
-                stress_prefix = candidate
-                break
-        if stress_prefix is None:
-            missing_cols.extend([
-                'PM.CognitiveStress.Raw|PM.Stress.Raw',
-                'PM.CognitiveStress.Scaled|PM.Stress.Scaled',
-            ])
-
         if missing_cols:
             raise ValueError(f"Missing required columns in input CSV (Emotiv PM): {missing_cols}")
 
@@ -89,35 +81,19 @@ class DataManager:
         timestamp_col = pd.to_numeric(pm_df['Timestamp'], errors='coerce')
         valid_rows = pd.notna(counter_col) & pd.notna(timestamp_col)
 
+        stress_raw = pd.to_numeric(pm_df[f'{stress_source}.Raw'], errors='coerce')[valid_rows]
+        stress_scaled = pd.to_numeric(pm_df[f'{stress_source}.Scaled'], errors='coerce')[valid_rows]
+
         out_dict = {
             'EEG.Counter': counter_col[valid_rows],
             'Timestamp': timestamp_col[valid_rows],
-            'PM.CognitiveStress.Raw': pd.to_numeric(
-                pm_df[f'{stress_prefix}.Raw'], errors='coerce'
-            )[valid_rows],
-            'PM.CognitiveStress.Scaled': pd.to_numeric(
-                pm_df[f'{stress_prefix}.Scaled'], errors='coerce'
-            )[valid_rows],
+            'PM.CognitiveStress.Raw': stress_raw,
+            'PM.CognitiveStress.Scaled': stress_scaled,
+            'PM.Stress.Raw': stress_raw,
+            'PM.Stress.Scaled': stress_scaled,
             'PM.Attention.Raw': pd.to_numeric(pm_df['PM.Attention.Raw'], errors='coerce')[valid_rows],
             'PM.Attention.Scaled': pd.to_numeric(pm_df['PM.Attention.Scaled'], errors='coerce')[valid_rows],
         }
-
-        # Se disponibile, aggiunge esplicitamente anche PM.Stress
-        if 'PM.Stress.Raw' in pm_df.columns and 'PM.Stress.Scaled' in pm_df.columns:
-            out_dict['PM.Stress.Raw'] = pd.to_numeric(pm_df['PM.Stress.Raw'], errors='coerce')[valid_rows]
-            out_dict['PM.Stress.Scaled'] = pd.to_numeric(pm_df['PM.Stress.Scaled'], errors='coerce')[valid_rows]
-
-        # Altre metriche PM Emotiv (Insight)
-        optional_pms = ['PM.Relaxation', 'PM.Engagement', 'PM.Focus', 'PM.Excitement', 'PM.Interest']
-        for pm in optional_pms:
-            if f'{pm}.Raw' in pm_df.columns and f'{pm}.Scaled' in pm_df.columns:
-                out_dict[f'{pm}.Raw'] = pd.to_numeric(pm_df[f'{pm}.Raw'], errors='coerce')[valid_rows]
-                out_dict[f'{pm}.Scaled'] = pd.to_numeric(pm_df[f'{pm}.Scaled'], errors='coerce')[valid_rows]
-
-        # POW cols dinamiche
-        pow_cols = [col for col in pm_df.columns if col.startswith('POW.')]
-        for col in pow_cols:
-            out_dict[col] = pd.to_numeric(pm_df[col], errors='coerce')[valid_rows]
 
         pm_df_valid = pd.DataFrame(out_dict)
         if pm_df_valid.empty:

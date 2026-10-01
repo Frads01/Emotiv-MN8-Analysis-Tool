@@ -11,10 +11,8 @@ SAMPLING_FREQ_HZ = 128.0
 
 # Available EEG channels
 CHANS_MN8 = ['T7', 'T8']
-CHANS_INSIGHT = ['AF3', 'T7', 'Pz', 'T8', 'AF4']
 
 CHANS_ENUM_MN8 = {'T7': 0, 'T8': 1}
-CHANS_ENUM_INSIGHT = {'AF3': 0, 'T7': 1, 'Pz': 2, 'T8': 3, 'AF4': 4}
 
 CHANS_ENUM = CHANS_ENUM_MN8
 
@@ -221,7 +219,7 @@ HAMPEL_SIGMAS = 3.0
 # EMOTIV PERFORMANCE METRICS
 # =============================================================================
 
-PM_CHANNELS = ['PM.CognitiveStress', 'PM.Stress', 'PM.Attention', 'PM.Relaxation', 'PM.Engagement', 'PM.Focus']
+PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 
 
 # =============================================================================
@@ -282,7 +280,6 @@ VALIDATION_TASKS = ['stroop', 'sart', 'arithmetic']
 METRIC_EMOTIV_REF = {
     'stress': 'pm.stress',
     'att':    'pm.attention',
-    'eng':    'pm.engagement',
 }
 
 METRIC_NETWORK_REF = {
