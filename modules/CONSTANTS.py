@@ -238,7 +238,7 @@ PLOT_CORRELATION = False
 PLOT_TOOLTIPS = False
 PLOT_VALIDATION = False
 
-EVALUATION_MODE = "euclidean", "dwt"
+EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 
 
 # =============================================================================
