@@ -11,13 +11,15 @@ Available operations (Interactive menu / CLI):
      Euclidean distance, and DTW distance across 19 candidate-target pairs for each subject.
 3 -- Global evaluation: Determines closest candidate B* by mean rank, performs Friedman omnibus test,
      and evaluates Wilcoxon signed-rank paired tests with Holm step-down correction.
-4 -- EEG variation summary: Generates summary Excel reports of EEG biomarker variations relative to baseline.
+4 -- Subject report generation: Generates per-subject multi-sheet Excel reports (report.xlsx, report_closest_group.xlsx).
 5 -- Combined execution: Runs single-subject evaluation (2) followed by global evaluation (3).
 
 Generated outputs (RESULTS/):
 - RESULTS/validation/per_subject.xlsx: Per-subject metrics and initial summary_stats sheet (Option 2).
 - RESULTS/validation/global.xlsx: Closest candidates, Wilcoxon tests, Friedman analysis, and legend (Option 3).
-- RESULTS/eeg_variations.xlsx: Summary of biomarker variations relative to baseline with sheets 'selected' and 'all' (Option 4).
+- RESULTS/{sub}/report.xlsx: Per-subject task report for closest biomarkers (Option 4).
+- RESULTS/{sub}/report_closest_group.xlsx: Per-subject task report for closest group competitors (Option 4).
+- RESULTS/global_report.xlsx: Aggregated group-level report across all subjects for closest biomarkers (Option 4).
 """
 import argparse
 import sys
@@ -264,8 +266,29 @@ def _collect_task_plot_payloads(base_dir):
     if has_nextmind:
         nm_entry = next((item for item in task_payloads if item[0] == 'nextmind'), None)
         if nm_entry:
-            task_payloads.append(('nextmind_calibration', nm_entry[1], nm_entry[2]))
-            task_payloads.append(('vise_challenge', nm_entry[1], nm_entry[2]))
+            marker_files = sorted(Path(base_dir).glob("*_intervalMarker.csv"))
+            n_calib = 0
+            n_vise = 0
+            if marker_files:
+                try:
+                    df_m = pd.read_csv(marker_files[0])
+                    m_types = df_m['type'].dropna().astype(str).str.lower().tolist() if 'type' in df_m.columns else []
+                    n_calib = sum(1 for t in m_types if 'calib' in t)
+                    n_vise = sum(1 for t in m_types if 'vise' in t)
+                except Exception:
+                    pass
+
+            if n_calib > 1:
+                for i in range(1, n_calib + 1):
+                    task_payloads.append((f'nextmind_calibration_{i}', nm_entry[1], nm_entry[2]))
+            else:
+                task_payloads.append(('nextmind_calibration', nm_entry[1], nm_entry[2]))
+
+            if n_vise > 1:
+                for i in range(1, n_vise + 1):
+                    task_payloads.append((f'vise_challenge_{i}', nm_entry[1], nm_entry[2]))
+            else:
+                task_payloads.append(('vise_challenge', nm_entry[1], nm_entry[2]))
 
     return results_session, task_payloads
 
@@ -324,11 +347,6 @@ def _get_recordings_root():
     """
     Resolve base directory containing subject recordings.
     """
-    if RESULTS_DIR.exists() and any(d.name.startswith("Sub") for d in RESULTS_DIR.iterdir() if d.is_dir()):
-        return RESULTS_DIR
-    legacy_dir = BASE_DIR / "legacy_insight" / "RESULTS"
-    if legacy_dir.exists() and any(d.name.startswith("Sub") for d in legacy_dir.iterdir() if d.is_dir()):
-        return legacy_dir
     return RESULTS_DIR
 
 
@@ -1888,10 +1906,12 @@ class InteractiveCurveComparisonApp:
             
         for task in visible_tasks:
             display_title = task.upper()
+            m_tr = re.search(r"_(\d+)$", task)
+            trial_suffix = f" {m_tr.group(1)}" if m_tr else ""
             if 'calibration' in task.lower():
-                display_title = "CALIBRAZIONE"
+                display_title = f"CALIBRAZIONE{trial_suffix}"
             elif 'vise' in task.lower():
-                display_title = "VISE CHALLENGE"
+                display_title = f"VISE CHALLENGE{trial_suffix}"
             self.notebook.add(self.task_tabs[task], text=display_title)
         self.notebook.add(self.settings_tab, text="SETTINGS")
 
@@ -2057,62 +2077,737 @@ def run_plot_curve_comparison(base_dir=None):
 
 
 # =============================================================================
-# EEG VARIATION STATISTICAL SUMMARY (OPTION 4)
+# EEG REPORT GENERATION PER SUBJECT (OPTION 4)
 # =============================================================================
 
-def summarize_variation_series(series, time_series):
+def _find_subject_records_dir(rec, results_root):
     """
-    Compute descriptive statistics and linear regression trend for biomarker variation series.
+    Locate corresponding RECORDS directory for a subject recording folder.
     """
-    from scipy.stats import linregress
+    candidate = results_root.parent / "RECORDS" / rec
+    if candidate.is_dir():
+        return candidate
+    candidate = BASE_DIR / "RECORDS" / rec
+    if candidate.is_dir():
+        return candidate
+    return None
 
-    y = pd.to_numeric(series, errors='coerce').to_numpy(dtype=float)
-    x = pd.to_numeric(time_series, errors='coerce').to_numpy(dtype=float)
 
-    valid_mask = np.isfinite(y) & np.isfinite(x)
-    n_epochs = int(np.sum(valid_mask))
+def _parse_delimited_blocks(csv_path):
+    """
+    Parse CSV files where distinct runs/sessions are delimited by lines starting with '========'.
+    """
+    if not csv_path or not Path(csv_path).is_file():
+        return []
+    with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
+        lines = f.readlines()
+    if not lines:
+        return []
+    header = lines[0].strip()
+    blocks = []
+    current_lines = []
+    for line in lines[1:]:
+        stripped = line.strip()
+        if stripped.startswith("========"):
+            if current_lines:
+                blocks.append(current_lines)
+                current_lines = []
+        elif stripped:
+            current_lines.append(stripped)
+    if current_lines:
+        blocks.append(current_lines)
 
-    if n_epochs < 3:
-        return {
-            'biomarker': getattr(series, 'name', ''),
-            'mean': np.nan,
-            'median': np.nan,
-            'std': np.nan,
-            'slope': np.nan,
-            'intercept': np.nan,
-            'r': np.nan,
-            'p': np.nan,
-            'n_epochs': n_epochs,
-        }
+    import io
+    dfs = []
+    for blk in blocks:
+        csv_data = header + "\n" + "\n".join(blk)
+        dfs.append(pd.read_csv(io.StringIO(csv_data)))
+    return dfs
 
-    y_valid = y[valid_mask]
-    x_valid = x[valid_mask]
 
-    mean_val = float(np.mean(y_valid))
-    median_val = float(np.median(y_valid))
-    std_val = float(np.nanstd(y_valid))
+def _load_task_eeg(task_dir):
+    """
+    Load non-normative EEG feature series across cognitive load, attention, and stress subfolders.
+    """
+    if not task_dir or not task_dir.is_dir():
+        return pd.DataFrame()
+    dfs = []
+    for sub in ["1_cognitive_load", "2_attention", "3_stress"]:
+        sub_dir = task_dir / sub
+        if not sub_dir.is_dir():
+            continue
+        csvs = [f for f in sub_dir.glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem]
+        if csvs:
+            df = pd.read_csv(csvs[0])
+            keep_cols = ["epoch_idx", "start_timestamp"] + [c for c in df.columns if c.endswith(".avg") or c.endswith("avg")]
+            keep_cols = [c for c in keep_cols if c in df.columns]
+            dfs.append(df[keep_cols])
+    if not dfs:
+        return pd.DataFrame()
+    res = dfs[0]
+    for d in dfs[1:]:
+        on_cols = [c for c in ["epoch_idx", "start_timestamp"] if c in res.columns and c in d.columns]
+        overlap_cols = [c for c in d.columns if c in res.columns and c not in on_cols]
+        d_clean = d.drop(columns=overlap_cols)
+        res = pd.merge(res, d_clean, on=on_cols, how="outer")
+    return res.sort_values("start_timestamp")
 
-    reg = linregress(x_valid, y_valid)
 
-    return {
-        'biomarker': getattr(series, 'name', ''),
-        'mean': mean_val,
-        'median': median_val,
-        'std': std_val,
-        'slope': float(reg.slope),
-        'intercept': float(reg.intercept),
-        'r': float(reg.rvalue),
-        'p': float(reg.pvalue),
-        'n_epochs': n_epochs,
-    }
+def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=None):
+    """
+    Compute mean and sample standard deviation for requested biomarkers within an optional time window.
+    """
+    rows = []
+    if df_eeg.empty or (t_start is not None and t_end is not None and (pd.isna(t_start) or pd.isna(t_end))):
+        for bm in selected_biomarkers:
+            rows.append({"Metric": bm, "Mean": np.nan, "Std": np.nan})
+        return pd.DataFrame(rows)
+
+    df_sub = df_eeg
+    if t_start is not None and t_end is not None:
+        mask = (df_eeg["start_timestamp"] >= t_start) & (df_eeg["start_timestamp"] <= t_end)
+        if mask.sum() > 0:
+            df_sub = df_eeg[mask]
+        else:
+            mid = (t_start + t_end) / 2.0
+            idx = (df_eeg["start_timestamp"] - mid).abs().idxmin()
+            df_sub = df_eeg.loc[[idx]]
+
+    col_map = {c.lower(): c for c in df_sub.columns}
+    for bm in selected_biomarkers:
+        col = col_map.get(bm.lower())
+        if col is not None:
+            vals = pd.to_numeric(df_sub[col], errors="coerce").dropna()
+            mean_val = float(vals.mean()) if not vals.empty else np.nan
+            std_val = float(vals.std(ddof=1)) if len(vals) > 1 else (0.0 if len(vals) == 1 else np.nan)
+        else:
+            mean_val = np.nan
+            std_val = np.nan
+        rows.append({"Metric": bm, "Mean": mean_val, "Std": std_val})
+    return pd.DataFrame(rows)
+
+
+def _parse_triggers(onset_time, raw_json):
+    """
+    Calculate mean and standard deviation of trigger intervals from Nextmind JSON selectionTriggers.
+    """
+    if not raw_json or not isinstance(raw_json, str) or str(raw_json).strip() in ("", "nan"):
+        return np.nan, np.nan
+    try:
+        data = json.loads(raw_json)
+        if not data:
+            return np.nan, np.nan
+        ts = [float(item["timestampUnix"]) for item in data if "timestampUnix" in item]
+        if not ts:
+            return np.nan, np.nan
+        deltas = [ts[0] - onset_time]
+        for i in range(1, len(ts)):
+            deltas.append(ts[i] - ts[i - 1])
+        m = float(np.mean(deltas))
+        s = float(np.std(deltas, ddof=1)) if len(deltas) > 1 else 0.0
+        return m, s
+    except Exception:
+        return np.nan, np.nan
+
+
+def _append_table_to_sheet(ws, start_row, df_data, title=None, metadata_rows=None):
+    """
+    Append formatted table and metadata to an openpyxl worksheet, returning next starting row.
+    """
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+
+    row = start_row
+    font_bold = Font(name="Calibri", size=11, bold=True)
+    font_title = Font(name="Calibri", size=11, bold=True, color="1F497D")
+    font_regular = Font(name="Calibri", size=11)
+    fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    fill_meta = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+    border_thin = Border(
+        left=Side(style="thin", color="D9D9D9"),
+        right=Side(style="thin", color="D9D9D9"),
+        top=Side(style="thin", color="D9D9D9"),
+        bottom=Side(style="thin", color="D9D9D9"),
+    )
+
+    if title:
+        ws.cell(row=row, column=1, value=title).font = font_title
+        row += 1
+
+    headers = ["Metric", "Mean", "Std"]
+    for col_idx, h in enumerate(headers, 1):
+        cell = ws.cell(row=row, column=col_idx, value=h)
+        cell.font = font_bold
+        cell.fill = fill_header
+        cell.alignment = Alignment(horizontal="center" if col_idx > 1 else "left")
+        cell.border = border_thin
+    row += 1
+
+    if df_data is not None and not df_data.empty:
+        for _, r in df_data.iterrows():
+            c1 = ws.cell(row=row, column=1, value=r["Metric"])
+            c1.font = font_regular
+            c1.border = border_thin
+
+            m_val = r["Mean"]
+            c2 = ws.cell(row=row, column=2)
+            c2.font = font_regular
+            c2.border = border_thin
+            c2.alignment = Alignment(horizontal="right")
+            if pd.isna(m_val):
+                c2.value = "N/A"
+            elif isinstance(m_val, (int, np.integer)) or (isinstance(m_val, float) and m_val.is_integer() and str(r["Metric"]).endswith("_count")):
+                c2.value = int(m_val)
+                c2.number_format = "0"
+            else:
+                c2.value = float(m_val)
+                c2.number_format = "0.0000"
+
+            s_val = r["Std"]
+            c3 = ws.cell(row=row, column=3)
+            c3.font = font_regular
+            c3.border = border_thin
+            c3.alignment = Alignment(horizontal="right")
+            if pd.isna(s_val):
+                c3.value = "N/A"
+            else:
+                c3.value = float(s_val)
+                c3.number_format = "0.0000"
+
+            row += 1
+
+    if metadata_rows:
+        for k, v in metadata_rows:
+            c1 = ws.cell(row=row, column=1, value=k)
+            c1.font = font_bold
+            c1.fill = fill_meta
+            c1.border = border_thin
+
+            c2 = ws.cell(row=row, column=2)
+            c2.font = font_regular
+            c2.fill = fill_meta
+            c2.border = border_thin
+            if pd.isna(v) or v is None:
+                c2.value = "N/A"
+                c2.alignment = Alignment(horizontal="center")
+            elif isinstance(v, (int, np.integer)):
+                c2.value = int(v)
+                c2.alignment = Alignment(horizontal="right")
+                c2.number_format = "0"
+            elif isinstance(v, (float, np.floating)):
+                c2.value = float(v)
+                c2.alignment = Alignment(horizontal="right")
+                c2.number_format = "0.0000"
+            else:
+                c2.value = str(v)
+                c2.alignment = Alignment(horizontal="left")
+
+            c3 = ws.cell(row=row, column=3, value="")
+            c3.fill = fill_meta
+            c3.border = border_thin
+            row += 1
+
+    return row
+
+
+def _autofit_columns(ws):
+    """
+    Adjust worksheet column dimensions according to maximum text length.
+    """
+    from openpyxl.utils import get_column_letter
+    for col in ws.columns:
+        max_len = 0
+        col_letter = get_column_letter(col[0].column)
+        for cell in col:
+            val_str = str(cell.value or "")
+            if len(val_str) > max_len:
+                max_len = len(val_str)
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 16)
+
+
+def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biomarkers):
+    """
+    Build multi-sheet openpyxl Workbook containing task-level and trial-level EEG summaries and behavioral metrics.
+    """
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    default_sheet = wb.active
+    wb.remove(default_sheet)
+
+    ar_dir = rec_results_dir / "TASK_RECORD" / "ANALYSIS_RES"
+    if not ar_dir.is_dir():
+        return None
+
+    df_im = pd.DataFrame()
+    if rec_records_dir:
+        im_files = list(rec_records_dir.glob("*_intervalMarker.csv"))
+        if im_files:
+            try:
+                df_im = pd.read_csv(im_files[0])
+            except Exception:
+                pass
+
+    all_task_dirs = [d for d in ar_dir.iterdir() if d.is_dir()]
+
+    # 1. Baseline
+    bl_dir = next((d for d in all_task_dirs if "baseline" in d.name.lower()), None)
+    if bl_dir:
+        df_eeg = _load_task_eeg(bl_dir)
+        t_start, t_end = None, None
+        if not df_im.empty and "type" in df_im.columns:
+            m = df_im[df_im["type"].astype(str).str.lower().str.contains("baseline")]
+            if not m.empty:
+                t_start = float(m.iloc[0]["timestamp"])
+                t_end = t_start + float(m.iloc[0]["duration"])
+        df_summary = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start, t_end)
+        ws = wb.create_sheet(title="baseline")
+        _append_table_to_sheet(ws, 1, df_summary)
+        _autofit_columns(ws)
+
+    # 2. Standard cognitive tasks: sart, stroop, arithmetic
+    for task_name in ["sart", "stroop", "arithmetic"]:
+        t_dir = next((d for d in all_task_dirs if task_name in d.name.lower()), None)
+        if not t_dir:
+            continue
+        df_eeg = _load_task_eeg(t_dir)
+        t_start, t_end = None, None
+        if not df_im.empty and "type" in df_im.columns:
+            m = df_im[df_im["type"].astype(str).str.lower().str.contains(task_name)]
+            if not m.empty:
+                t_start = float(m.iloc[0]["timestamp"])
+                t_end = t_start + float(m.iloc[0]["duration"])
+        df_summary = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start, t_end)
+
+        meta_rows = []
+        if rec_records_dir:
+            behav_file = rec_records_dir / f"{task_name}_results.csv"
+            if behav_file.is_file():
+                try:
+                    df_b = pd.read_csv(behav_file)
+                    rts = pd.to_numeric(df_b["reactionTime"], errors="coerce").dropna()
+                    rt_mean = float(rts.mean()) if not rts.empty else np.nan
+                    rt_std = float(rts.std(ddof=1)) if len(rts) > 1 else (0.0 if len(rts) == 1 else np.nan)
+                    err_cnt = int((df_b["isCorrect"].astype(str).str.lower() == "false").sum()) if "isCorrect" in df_b.columns else 0
+                    to_cnt = int((df_b["isTimeout"].astype(str).str.lower() == "true").sum()) if "isTimeout" in df_b.columns else 0
+                    meta_rows = [
+                        ("reactionTime", rt_mean),
+                        ("error", err_cnt),
+                        ("timeout", to_cnt),
+                    ]
+                except Exception:
+                    pass
+
+        ws = wb.create_sheet(title=task_name)
+        _append_table_to_sheet(ws, 1, df_summary, metadata_rows=meta_rows)
+        _autofit_columns(ws)
+
+    # 3. Nextmind Calibration
+    cal_file = rec_records_dir / "nextmind_calibration_results.csv" if rec_records_dir else None
+    if cal_file and cal_file.is_file():
+        cal_blocks = _parse_delimited_blocks(cal_file)
+        im_cal = df_im[df_im["type"] == "NextmindCalibration"] if not df_im.empty and "type" in df_im.columns else pd.DataFrame()
+
+        for b_idx, df_blk in enumerate(cal_blocks, 1):
+            sheet_title = f"calibration_{b_idx}"
+            task_dir = next((d for d in all_task_dirs if "calibration" in d.name.lower() and d.name.endswith(f"_{b_idx}")), None)
+            if not task_dir:
+                task_dir = next((d for d in all_task_dirs if "calibration" in d.name.lower()), None)
+            df_eeg = _load_task_eeg(task_dir)
+
+            if not im_cal.empty and (b_idx - 1) < len(im_cal):
+                row_im = im_cal.iloc[b_idx - 1]
+                t_glob_start = float(row_im["timestamp"])
+                t_glob_end = t_glob_start + float(row_im["duration"])
+            else:
+                t_glob_start = float(df_blk["effectiveOnsetTime"].min()) if "effectiveOnsetTime" in df_blk.columns else None
+                t_glob_end = float(df_blk["responseTime"].max()) if "responseTime" in df_blk.columns else None
+
+            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end)
+
+            triggered_mask = (df_blk["maxConfidence"] >= 0.999) if "maxConfidence" in df_blk.columns else pd.Series(False, index=df_blk.index)
+            if triggered_mask.any() and "effectiveOnsetTime" in df_blk.columns and "maxConfidenceTime" in df_blk.columns:
+                diffs = (df_blk.loc[triggered_mask, "effectiveOnsetTime"] - df_blk.loc[triggered_mask, "maxConfidenceTime"]).abs()
+                diff_mean = float(diffs.mean()) if not diffs.empty else np.nan
+                diff_std = float(diffs.std(ddof=1)) if len(diffs) > 1 else (0.0 if len(diffs) == 1 else np.nan)
+            else:
+                diff_mean, diff_std = np.nan, np.nan
+
+            confs = pd.to_numeric(df_blk["maxConfidence"], errors="coerce").dropna() if "maxConfidence" in df_blk.columns else pd.Series()
+            conf_mean = float(confs.mean()) if not confs.empty else np.nan
+            conf_std = float(confs.std(ddof=1)) if len(confs) > 1 else (0.0 if len(confs) == 1 else np.nan)
+            triggered_count = int(triggered_mask.sum())
+
+            extra_rows = pd.DataFrame([
+                {"Metric": "diff_onset_maxconf_sec", "Mean": diff_mean, "Std": diff_std},
+                {"Metric": "maxConfidence", "Mean": conf_mean, "Std": conf_std},
+                {"Metric": "neurotag_activated_count", "Mean": triggered_count, "Std": np.nan},
+            ])
+            df_summary_glob = pd.concat([df_summary_glob, extra_rows], ignore_index=True)
+
+            ws = wb.create_sheet(title=sheet_title)
+            curr_row = 1
+            curr_row = _append_table_to_sheet(ws, curr_row, df_summary_glob, title="Global")
+            curr_row += 2
+
+            for _, trial in df_blk.iterrows():
+                t_idx = int(trial["trialIndex"]) if "trialIndex" in trial and not pd.isna(trial["trialIndex"]) else 0
+                max_conf = float(trial["maxConfidence"]) if "maxConfidence" in trial and not pd.isna(trial["maxConfidence"]) else 0.0
+                eff_onset = float(trial["effectiveOnsetTime"]) if "effectiveOnsetTime" in trial and not pd.isna(trial["effectiveOnsetTime"]) else np.nan
+                max_conf_time = float(trial["maxConfidenceTime"]) if "maxConfidenceTime" in trial and not pd.isna(trial["maxConfidenceTime"]) else np.nan
+                resp_time = float(trial["responseTime"]) if "responseTime" in trial and not pd.isna(trial["responseTime"]) else np.nan
+
+                if max_conf >= 0.999 and not np.isnan(eff_onset) and not np.isnan(max_conf_time):
+                    df_trial_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, eff_onset, max_conf_time)
+                    diff_val = abs(eff_onset - max_conf_time)
+                else:
+                    t_trial_end = resp_time if not np.isnan(resp_time) else max_conf_time
+                    df_trial_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, eff_onset, t_trial_end)
+                    diff_val = np.nan
+
+                target_pos = trial.get("targetPosition", "N/A")
+                if pd.isna(target_pos) or str(target_pos).strip() == "":
+                    target_pos = "N/A"
+
+                meta_trial = [
+                    ("trialIndex", t_idx),
+                    ("targetPosition", target_pos),
+                    ("diff_onset_maxconf_sec", diff_val),
+                    ("maxConfidence", max_conf),
+                ]
+
+                curr_row = _append_table_to_sheet(ws, curr_row, df_trial_eeg, title=f"Trial {t_idx}", metadata_rows=meta_trial)
+                curr_row += 1
+
+            _autofit_columns(ws)
+
+    # 4. Nextmind Vise Challenge
+    vise_file = rec_records_dir / "nextmind_results.csv" if rec_records_dir else None
+    if vise_file and vise_file.is_file():
+        vise_blocks = _parse_delimited_blocks(vise_file)
+        im_vise = df_im[df_im["type"] == "ViseChallenge"] if not df_im.empty and "type" in df_im.columns else pd.DataFrame()
+
+        for b_idx, df_blk in enumerate(vise_blocks, 1):
+            sheet_title = f"visechallenge_{b_idx}"
+            task_dir = next((d for d in all_task_dirs if "vise" in d.name.lower() and d.name.endswith(f"_{b_idx}")), None)
+            if not task_dir:
+                task_dir = next((d for d in all_task_dirs if "vise" in d.name.lower()), None)
+            df_eeg = _load_task_eeg(task_dir)
+
+            if not im_vise.empty and (b_idx - 1) < len(im_vise):
+                row_im = im_vise.iloc[b_idx - 1]
+                t_glob_start = float(row_im["timestamp"])
+                t_glob_end = t_glob_start + float(row_im["duration"])
+            else:
+                t_glob_start = float(df_blk["onsetTime"].min()) if "onsetTime" in df_blk.columns else None
+                t_glob_end = float(df_blk["responseTime"].max()) if "responseTime" in df_blk.columns else None
+
+            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end)
+
+            rts = pd.to_numeric(df_blk["reactionTime"], errors="coerce").dropna() if "reactionTime" in df_blk.columns else pd.Series()
+            rt_mean = float(rts.mean()) if not rts.empty else np.nan
+            rt_std = float(rts.std(ddof=1)) if len(rts) > 1 else (0.0 if len(rts) == 1 else np.nan)
+
+            errs = pd.to_numeric(df_blk["errorCount"], errors="coerce").dropna() if "errorCount" in df_blk.columns else pd.Series()
+            err_mean = float(errs.mean()) if not errs.empty else np.nan
+            err_std = float(errs.std(ddof=1)) if len(errs) > 1 else (0.0 if len(errs) == 1 else np.nan)
+
+            extra_rows = pd.DataFrame([
+                {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std},
+                {"Metric": "errorCount", "Mean": err_mean, "Std": err_std},
+            ])
+            df_summary_glob = pd.concat([df_summary_glob, extra_rows], ignore_index=True)
+
+            ws = wb.create_sheet(title=sheet_title)
+            curr_row = 1
+            curr_row = _append_table_to_sheet(ws, curr_row, df_summary_glob, title="Global")
+            curr_row += 2
+
+            for a_idx, action_row in df_blk.iterrows():
+                onset = float(action_row["onsetTime"]) if "onsetTime" in action_row and not pd.isna(action_row["onsetTime"]) else np.nan
+                resp = float(action_row["responseTime"]) if "responseTime" in action_row and not pd.isna(action_row["responseTime"]) else np.nan
+                act_name = str(action_row.get("action", f"Action {a_idx}"))
+                rt_val = float(action_row["reactionTime"]) if "reactionTime" in action_row and not pd.isna(action_row["reactionTime"]) else np.nan
+                err_val = int(action_row["errorCount"]) if "errorCount" in action_row and not pd.isna(action_row["errorCount"]) else 0
+                trig_m, trig_s = _parse_triggers(onset, action_row.get("selectionTriggers"))
+
+                df_action_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, onset, resp)
+                meta_action = [
+                    ("action", act_name),
+                    ("reactionTime", rt_val),
+                    ("errorCount", err_val),
+                    ("selectionTriggers_interval_mean", trig_m),
+                    ("selectionTriggers_interval_std", trig_s),
+                ]
+
+                curr_row = _append_table_to_sheet(ws, curr_row, df_action_eeg, title=f"Action: {act_name}", metadata_rows=meta_action)
+                curr_row += 1
+
+            _autofit_columns(ws)
+
+    return wb
+
+
+def build_global_report(results_root, out_file):
+    """
+    Generate aggregated group-level Excel report across all subjects (RESULTS/global_report.xlsx)
+    considering only winning closest biomarkers (B*).
+    """
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    recordings = sorted([
+        d for d in results_root.iterdir()
+        if d.is_dir() and d.name.startswith("Sub") and d.name not in IGNORE_RECORDINGS
+    ])
+
+    parsed_subjects = []
+    for subj_dir in recordings:
+        rep_path = subj_dir / "report.xlsx"
+        if not rep_path.is_file():
+            continue
+        wb = openpyxl.load_workbook(rep_path, data_only=True)
+        subj_data = {}
+        for sname in wb.sheetnames:
+            ws = wb[sname]
+            rows = list(ws.iter_rows(values_only=True))
+            if not rows:
+                continue
+
+            if sname == "baseline":
+                bms = {}
+                for r in rows:
+                    if r[0] and str(r[0]).endswith(".avg"):
+                        val = pd.to_numeric(r[1], errors="coerce")
+                        if pd.notna(val):
+                            bms[str(r[0])] = float(val)
+                subj_data[sname] = {"global_bms": bms}
+
+            elif sname in ["sart", "stroop", "arithmetic"]:
+                bms = {}
+                meta = {}
+                for r in rows:
+                    if not r[0]:
+                        continue
+                    k = str(r[0]).strip()
+                    val = pd.to_numeric(r[1], errors="coerce")
+                    if pd.notna(val):
+                        if k.endswith(".avg"):
+                            bms[k] = float(val)
+                        elif k in ["reactionTime", "reactionTime_mean"]:
+                            meta["reactionTime"] = float(val)
+                        elif k in ["error", "error_count"]:
+                            meta["error"] = float(val)
+                        elif k in ["timeout", "timeout_count"]:
+                            meta["timeout"] = float(val)
+                subj_data[sname] = {"global_bms": bms, "meta": meta}
+
+            elif sname.startswith("calibration_"):
+                bms = {}
+                meta = {}
+                for r in rows:
+                    if not r[0]:
+                        if bms or meta:
+                            break
+                        continue
+                    k = str(r[0]).strip()
+                    if k in ["Global", "Metric"]:
+                        continue
+                    val = pd.to_numeric(r[1], errors="coerce")
+                    if pd.notna(val):
+                        if k.endswith(".avg"):
+                            bms[k] = float(val)
+                        elif k == "diff_onset_maxconf_sec":
+                            meta["diff_onset_maxconf_sec"] = float(val)
+                        elif k == "neurotag_activated_count":
+                            meta["neurotag_activated_count"] = float(val)
+                subj_data[sname] = {"global_bms": bms, "meta": meta}
+
+            elif sname.startswith("visechallenge_"):
+                global_bms = {}
+                global_meta = {}
+                actions = {}
+                current_action = None
+                action_bms = {}
+                action_meta = {}
+                in_global = False
+                for r in rows:
+                    if not r[0]:
+                        if current_action:
+                            actions[current_action] = {"bms": action_bms, "meta": action_meta}
+                            current_action = None
+                            action_bms = {}
+                            action_meta = {}
+                        continue
+                    k = str(r[0]).strip()
+                    if k == "Global":
+                        in_global = True
+                        continue
+                    val = pd.to_numeric(r[1], errors="coerce") if len(r) > 1 and r[1] is not None else np.nan
+                    if in_global:
+                        if k == "Metric":
+                            continue
+                        if k.endswith(".avg") and pd.notna(val):
+                            global_bms[k] = float(val)
+                        elif k == "reactionTime" and pd.notna(val):
+                            global_meta["reactionTime"] = float(val)
+                        elif k == "errorCount" and pd.notna(val):
+                            global_meta["errorCount"] = float(val)
+                        elif str(r[0]).startswith("Action:"):
+                            in_global = False
+                            current_action = str(r[0]).replace("Action:", "").strip()
+                    elif str(r[0]).startswith("Action:"):
+                        if current_action:
+                            actions[current_action] = {"bms": action_bms, "meta": action_meta}
+                            action_bms = {}
+                            action_meta = {}
+                        current_action = str(r[0]).replace("Action:", "").strip()
+                    elif current_action:
+                        if k == "Metric":
+                            continue
+                        if k.endswith(".avg") and pd.notna(val):
+                            action_bms[k] = float(val)
+                        elif k in ["reactionTime", "errorCount", "selectionTriggers_interval_mean"] and pd.notna(val):
+                            action_meta[k] = float(val)
+                if current_action:
+                    actions[current_action] = {"bms": action_bms, "meta": action_meta}
+                subj_data[sname] = {"global_bms": global_bms, "global_meta": global_meta, "actions": actions}
+
+        parsed_subjects.append(subj_data)
+
+    if not parsed_subjects:
+        print("[WARNING] Nessun report.xlsx trovato per generare global_report.xlsx.")
+        return
+
+    sheet_order_ref = ["baseline", "sart", "stroop", "arithmetic"]
+    all_sheets = []
+    for sd in parsed_subjects:
+        for sn in sd.keys():
+            if sn not in all_sheets:
+                all_sheets.append(sn)
+
+    def _sheet_sort_key(sn):
+        if sn in sheet_order_ref:
+            return (0, sheet_order_ref.index(sn))
+        m = re.match(r"^(calibration|visechallenge)_(\d+)$", sn)
+        if m:
+            prefix = 1 if m.group(1) == "calibration" else 2
+            return (prefix, int(m.group(2)))
+        return (3, sn)
+
+    sorted_sheets = sorted(all_sheets, key=_sheet_sort_key)
+
+    wb_out = openpyxl.Workbook()
+    wb_out.remove(wb_out.active)
+
+    def _agg_mean_std(v_list):
+        arr = [float(x) for x in v_list if pd.notna(x)]
+        if not arr:
+            return np.nan, np.nan
+        m = float(np.mean(arr))
+        s = float(np.std(arr, ddof=1)) if len(arr) > 1 else np.nan
+        return m, s
+
+    for sname in sorted_sheets:
+        ws = wb_out.create_sheet(title=sname)
+
+        bms_ordered = []
+        for sd in parsed_subjects:
+            if sname in sd and "global_bms" in sd[sname]:
+                for bm in sd[sname]["global_bms"].keys():
+                    if bm not in bms_ordered:
+                        bms_ordered.append(bm)
+
+        if sname == "baseline":
+            rows_data = []
+            for bm in bms_ordered:
+                vals = [sd[sname]["global_bms"][bm] for sd in parsed_subjects if sname in sd and bm in sd[sname].get("global_bms", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": bm, "Mean": m, "Std": s})
+            df_table = pd.DataFrame(rows_data)
+            _append_table_to_sheet(ws, 1, df_table)
+            _autofit_columns(ws)
+
+        elif sname in ["sart", "stroop", "arithmetic"]:
+            rows_data = []
+            for bm in bms_ordered:
+                vals = [sd[sname]["global_bms"][bm] for sd in parsed_subjects if sname in sd and bm in sd[sname].get("global_bms", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": bm, "Mean": m, "Std": s})
+            for mkey in ["reactionTime", "error", "timeout"]:
+                vals = [sd[sname]["meta"][mkey] for sd in parsed_subjects if sname in sd and mkey in sd[sname].get("meta", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": mkey, "Mean": m, "Std": s})
+            df_table = pd.DataFrame(rows_data)
+            _append_table_to_sheet(ws, 1, df_table)
+            _autofit_columns(ws)
+
+        elif sname.startswith("calibration_"):
+            rows_data = []
+            for bm in bms_ordered:
+                vals = [sd[sname]["global_bms"][bm] for sd in parsed_subjects if sname in sd and bm in sd[sname].get("global_bms", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": bm, "Mean": m, "Std": s})
+            for mkey in ["diff_onset_maxconf_sec", "neurotag_activated_count"]:
+                vals = [sd[sname]["meta"][mkey] for sd in parsed_subjects if sname in sd and mkey in sd[sname].get("meta", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": mkey, "Mean": m, "Std": s})
+            df_table = pd.DataFrame(rows_data)
+            _append_table_to_sheet(ws, 1, df_table)
+            _autofit_columns(ws)
+
+        elif sname.startswith("visechallenge_"):
+            # Global table
+            rows_data = []
+            for bm in bms_ordered:
+                vals = [sd[sname]["global_bms"][bm] for sd in parsed_subjects if sname in sd and bm in sd[sname].get("global_bms", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": bm, "Mean": m, "Std": s})
+            for mkey in ["reactionTime", "errorCount"]:
+                vals = [sd[sname]["global_meta"][mkey] for sd in parsed_subjects if sname in sd and mkey in sd[sname].get("global_meta", {})]
+                m, s = _agg_mean_std(vals)
+                rows_data.append({"Metric": mkey, "Mean": m, "Std": s})
+            df_glob = pd.DataFrame(rows_data)
+            curr_row = 1
+            curr_row = _append_table_to_sheet(ws, curr_row, df_glob, title="Global")
+            curr_row += 2
+
+            # Action tables
+            action_names_ordered = []
+            for sd in parsed_subjects:
+                if sname in sd and "actions" in sd[sname]:
+                    for aname in sd[sname]["actions"].keys():
+                        if aname not in action_names_ordered:
+                            action_names_ordered.append(aname)
+
+            for aname in action_names_ordered:
+                act_rows = []
+                for bm in bms_ordered:
+                    vals = [sd[sname]["actions"][aname]["bms"][bm] for sd in parsed_subjects if sname in sd and aname in sd[sname].get("actions", {}) and bm in sd[sname]["actions"][aname].get("bms", {})]
+                    m, s = _agg_mean_std(vals)
+                    act_rows.append({"Metric": bm, "Mean": m, "Std": s})
+                for mkey in ["reactionTime", "errorCount", "selectionTriggers_interval_mean"]:
+                    vals = [sd[sname]["actions"][aname]["meta"][mkey] for sd in parsed_subjects if sname in sd and aname in sd[sname].get("actions", {}) and mkey in sd[sname]["actions"][aname].get("meta", {})]
+                    m, s = _agg_mean_std(vals)
+                    act_rows.append({"Metric": mkey, "Mean": m, "Std": s})
+                df_act = pd.DataFrame(act_rows)
+                curr_row = _append_table_to_sheet(ws, curr_row, df_act, title=f"Action: {aname}")
+                curr_row += 1
+
+            _autofit_columns(ws)
+
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    wb_out.save(out_file)
+    print(f"\n[OK] Report globale aggregato salvato in: {out_file} (fogli: {wb_out.sheetnames})")
 
 
 def run_variation_evaluation():
     """
-    Generate summary Excel reports of EEG biomarker variations relative to baseline.
+    Generate per-subject multi-sheet Excel reports (report.xlsx and report_closest_group.xlsx)
+    and aggregated group-level report (global_report.xlsx).
     """
     print("================================================================================")
-    print("      RIEPILOGO VARIAZIONI EEG RISPETTO ALLA BASELINE (EXCEL)")
+    print("      GENERAZIONE REPORT PER SOGGETTO E GLOBALE (EXCEL)")
     print("================================================================================")
 
     results_root = _get_recordings_root()
@@ -2125,103 +2820,55 @@ def run_variation_evaluation():
         print("[WARNING] Nessun soggetto valido trovato.")
         return
 
-    # Load selected biomarkers from global.xlsx (closest and gruppo dei piu vicini)
     global_file = VALIDATION_DIR / "global.xlsx"
     if not global_file.is_file():
         print(f"[INFO] {global_file} non trovato. Esecuzione calcolo globale...")
         run_global_evaluation()
 
-    selected_metrics_set = set()
-    if global_file.is_file():
-        try:
-            df_closest = pd.read_excel(global_file, sheet_name="closest")
-            df_wilcoxon = pd.read_excel(global_file, sheet_name="wilcoxon")
+    if not global_file.is_file():
+        print(f"[ERROR] Impossibile trovare o generare {global_file}.")
+        return
 
-            b_stars = set(df_closest["b_star"].astype(str).str.strip().str.lower())
-            closest_competitors = set(
-                df_wilcoxon[df_wilcoxon["final_status"] == "gruppo dei più vicini"]["competitor"]
-                .astype(str).str.strip().str.lower()
-            )
-            selected_metrics_set = b_stars.union(closest_competitors)
-            print(f"[INFO] Metriche selezionate da global.xlsx: {sorted(selected_metrics_set)}")
-        except Exception as exc:
-            print(f"[WARNING] Errore lettura metriche da global.xlsx: {exc}")
+    try:
+        df_closest = pd.read_excel(global_file, sheet_name="closest")
+        df_wilcoxon = pd.read_excel(global_file, sheet_name="wilcoxon")
 
-    all_flat_rows = []
-    sel_flat_rows = []
-
-    def _task_sort_key(task_name):
-        match = re.match(r"^(\d+)", str(task_name))
-        return int(match.group(1)) if match else 10**9
+        closest_biomarkers = list(dict.fromkeys(df_closest["b_star"].astype(str).str.strip().tolist()))
+        closest_group_biomarkers = list(dict.fromkeys(
+            df_wilcoxon[df_wilcoxon["final_status"] == "gruppo dei più vicini"]["competitor"]
+            .astype(str).str.strip().tolist()
+        ))
+        print(f"[INFO] Biomarcatori vincenti (closest / B*): {closest_biomarkers}")
+        print(f"[INFO] Biomarcatori gruppo dei più vicini: {closest_group_biomarkers}")
+    except Exception as exc:
+        print(f"[ERROR] Errore lettura metriche da global.xlsx: {exc}")
+        return
 
     for subj in recordings:
-        analysis_res_dir = results_root / subj / "TASK_RECORD" / "ANALYSIS_RES"
-        if not analysis_res_dir.is_dir():
-            continue
+        rec_res_dir = results_root / subj
+        rec_rec_dir = _find_subject_records_dir(subj, results_root)
+        print(f"\n[INFO] Elaborazione soggetto: {subj}")
 
-        raw_tasks = [
-            d for d in os.listdir(analysis_res_dir)
-            if os.path.isdir(analysis_res_dir / d) and not d.startswith("0_baseline") and d != "baseline"
-        ]
-        sorted_tasks = sorted(raw_tasks, key=_task_sort_key)
+        # 1. Report vincenti B* (report.xlsx)
+        wb_closest = _build_subject_workbook(subj, rec_res_dir, rec_rec_dir, closest_biomarkers)
+        if wb_closest is not None:
+            out_file = rec_res_dir / "report.xlsx"
+            wb_closest.save(out_file)
+            print(f"  -> Salvato report closest: {out_file} (fogli: {wb_closest.sheetnames})")
 
-        for task in sorted_tasks:
-            task_dir = analysis_res_dir / task
-            metric_subdirs = sorted([
-                d for d in task_dir.iterdir()
-                if d.is_dir() and d.name not in ("bp", "ratio", "variations")
-            ])
+        # 2. Report competitori gruppo dei piu vicini (report_closest_group.xlsx)
+        wb_group = _build_subject_workbook(subj, rec_res_dir, rec_rec_dir, closest_group_biomarkers)
+        if wb_group is not None:
+            out_file_group = rec_res_dir / "report_closest_group.xlsx"
+            wb_group.save(out_file_group)
+            print(f"  -> Salvato report gruppo vicini: {out_file_group} (fogli: {wb_group.sheetnames})")
 
-            task_seen_biomarkers = set()
+    # 3. Report aggregato globale (global_report.xlsx) per i soli closest
+    global_report_file = results_root / "global_report.xlsx"
+    build_global_report(results_root, global_report_file)
 
-            for md in metric_subdirs:
-                csv_candidates = [
-                    f for f in md.glob("*.csv")
-                    if not f.stem.endswith("_norm") and "stats" not in f.stem
-                ]
-                if not csv_candidates:
-                    continue
-                csv_file = csv_candidates[0]
-                df_metric = pd.read_csv(csv_file)
+    print("\n[OK] Generazione report completata per tutti i soggetti e per il gruppo.")
 
-                if "start_timestamp_rel" not in df_metric.columns or df_metric["start_timestamp_rel"].dropna().empty:
-                    continue
-                t_series = df_metric["start_timestamp_rel"]
-
-                metric_cols = [
-                    c for c in df_metric.columns
-                    if c.startswith("band.") or c.startswith("ratio.")
-                ]
-
-                for col in metric_cols:
-                    if col in task_seen_biomarkers:
-                        continue
-                    task_seen_biomarkers.add(col)
-
-                    series = df_metric[col]
-                    series.name = col
-                    stats = summarize_variation_series(series, t_series)
-                    row_data = {"subject": subj, "task": task, **stats}
-                    all_flat_rows.append(row_data)
-                    if col.strip().lower() in selected_metrics_set:
-                        sel_flat_rows.append(row_data)
-
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_file = RESULTS_DIR / "eeg_variations.xlsx"
-
-    df_sel = pd.DataFrame(sel_flat_rows)
-    if not df_sel.empty:
-        df_sel = df_sel.sort_values(["subject", "task", "biomarker"])
-
-    df_all = pd.DataFrame(all_flat_rows)
-    if not df_all.empty:
-        df_all = df_all.sort_values(["subject", "task", "biomarker"])
-
-    with pd.ExcelWriter(out_file, engine="openpyxl") as writer:
-        df_sel.to_excel(writer, sheet_name="selected", index=False)
-        df_all.to_excel(writer, sheet_name="all", index=False)
-
-    print(f"\n[OK] Report variazioni EEG salvato in: {out_file} (fogli: 'selected', 'all')")
 
 
 # =============================================================================

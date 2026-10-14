@@ -177,4 +177,46 @@ def _dtw_similarity_legacy(x, y):
         sim = 1.0 / (1.0 + dist_per_sample)
         return dist_per_sample, float(sim)
     except Exception:
-        return np.nan, np.nan
+        return np.nan, np.nan
+
+
+def load_task_metrics_for_bound_legacy(task_dir, selected_metrics, bound, loader_cls=None):
+    """Legacy helper: loads and slices task metric data to a specific time bound."""
+    from pathlib import Path
+    b_start, b_end = bound
+    if loader_cls is not None:
+        loaded_frames = loader_cls._load_task_metric_frames(Path(task_dir))
+    else:
+        loaded_frames = []
+    metric_data = {}
+
+    for metric in selected_metrics:
+        if loader_cls is not None:
+            payload = loader_cls._metric_payload_from_frames(loaded_frames, metric)
+        else:
+            payload = None
+        if payload is not None:
+            sliced = slice_frame_to_single_bound_legacy(payload["df"], b_start, b_end)
+            if not sliced.empty:
+                metric_data[metric] = {
+                    "df": sliced,
+                    "columns": payload["columns"],
+                    "source": payload["source"],
+                }
+    return metric_data
+
+
+def slice_frame_to_single_bound_legacy(frame, start: float, end: float):
+    """Legacy helper: slices DataFrame rows within a given timestamp interval."""
+    import numpy as np
+    import pandas as pd
+    if frame.empty or "start_timestamp" not in frame.columns:
+        return frame
+
+    timestamps = pd.to_numeric(frame["start_timestamp"], errors="coerce")
+    mask = (timestamps >= start) & (timestamps <= end)
+
+    sliced = frame.loc[mask].copy()
+    if "epoch_idx" in sliced.columns:
+        sliced["epoch_idx"] = np.arange(len(sliced), dtype=int)
+    return sliced.reset_index(drop=True)

@@ -89,53 +89,34 @@ class DataLoader:
 
         for task_name in tasks:
             task_dir = os.path.join(task_record_root, task_name)
-            bounds = cls._task_marker_bounds(records_base, task_name)
+            metric_data = cls._load_task_metrics(
+                task_dir,
+                selected_metrics,
+                records_base=records_base,
+                results_session_dir=results_base,
+                task_name=task_name,
+            )
+            if not metric_data:
+                continue
 
-            if len(bounds) > 1:
-                # Separazione automatica dei trial multipli (es. NextMind Calibration, Vise Challenge)
-                df_test_res_full = cls._load_task_results(records_base, task_name)
-                for trial_idx, bound in enumerate(bounds, start=1):
-                    trial_task_key = f"{task_name}_trial_{trial_idx}"
-                    metric_data = cls._load_task_metrics_for_bound(
-                        task_dir,
-                        selected_metrics,
-                        bound,
-                        results_session_dir=results_base,
-                    )
-                    if not metric_data:
-                        continue
+            t_start = cls._task_start_timestamp(metric_data)
+            t_end = cls._task_end_timestamp(metric_data)
+            df_test_res = cls._load_task_results(records_base, task_name)
+            if df_test_res is not None and np.isfinite(t_start) and np.isfinite(t_end):
+                df_test_res = cls._slice_test_results_to_bound(df_test_res, (t_start, t_end))
 
-                    df_test_res_trial = cls._slice_test_results_to_bound(df_test_res_full, bound)
-                    display_name = f"{cls._task_label(task_name)} (Trial {trial_idx})"
+            trial_match = re.search(r"_(\d+)$", task_name)
+            trial_idx = int(trial_match.group(1)) if trial_match else None
 
-                    all_tasks_data[trial_task_key] = {
-                        "metrics": metric_data,
-                        "df_test_res": df_test_res_trial,
-                        "start_timestamp": bound[0],
-                        "display_name": display_name,
-                        "trial_index": trial_idx,
-                        "is_trial_split": True,
-                        "dirty_intervals": dirty_intervals,
-                    }
-            else:
-                metric_data = cls._load_task_metrics(
-                    task_dir,
-                    selected_metrics,
-                    records_base=records_base,
-                    results_session_dir=results_base,
-                    task_name=task_name,
-                )
-                if not metric_data:
-                    continue
-
-                all_tasks_data[task_name] = {
-                    "metrics": metric_data,
-                    "df_test_res": cls._load_task_results(records_base, task_name),
-                    "start_timestamp": cls._task_start_timestamp(metric_data),
-                    "display_name": cls._task_label(task_name),
-                    "is_trial_split": False,
-                    "dirty_intervals": dirty_intervals,
-                }
+            all_tasks_data[task_name] = {
+                "metrics": metric_data,
+                "df_test_res": df_test_res,
+                "start_timestamp": t_start,
+                "display_name": cls._task_label(task_name),
+                "trial_index": trial_idx,
+                "is_trial_split": trial_idx is not None,
+                "dirty_intervals": dirty_intervals,
+            }
 
         if not all_tasks_data:
             raise ValueError("No selected metric data found in TASK_RECORD.")
@@ -443,43 +424,6 @@ class DataLoader:
             if entry.is_dir()
         ]
 
-    @classmethod
-    def _load_task_metrics_for_bound(
-        cls,
-        task_dir: str,
-        selected_metrics: list[str],
-        bound: tuple[float, float],
-        results_session_dir: str | None = None,
-    ) -> dict:
-        b_start, b_end = bound
-        loaded_frames = cls._load_task_metric_frames(Path(task_dir))
-        metric_data = {}
-
-        for metric in selected_metrics:
-            payload = cls._metric_payload_from_frames(loaded_frames, metric)
-            if payload is not None:
-                sliced = cls._slice_frame_to_single_bound(payload["df"], b_start, b_end)
-                if not sliced.empty:
-                    metric_data[metric] = {
-                        "df": sliced,
-                        "columns": payload["columns"],
-                        "source": payload["source"],
-                    }
-        return metric_data
-
-    @staticmethod
-    def _slice_frame_to_single_bound(frame: pd.DataFrame, start: float, end: float) -> pd.DataFrame:
-        if frame.empty or "start_timestamp" not in frame.columns:
-            return frame
-
-        timestamps = pd.to_numeric(frame["start_timestamp"], errors="coerce")
-        mask = (timestamps >= start) & (timestamps <= end)
-
-        sliced = frame.loc[mask].copy()
-        if "epoch_idx" in sliced.columns:
-            sliced["epoch_idx"] = np.arange(len(sliced), dtype=int)
-        return sliced.reset_index(drop=True)
-
     @staticmethod
     def _slice_test_results_to_bound(df_test_res: pd.DataFrame | None, bound: tuple[float, float]) -> pd.DataFrame | None:
         if df_test_res is None or df_test_res.empty:
@@ -647,6 +591,7 @@ class DataLoader:
             return ""
         token = re.sub(r"[^a-z0-9]+", "_", str(task_name).strip().lower()).strip("_")
         token = re.sub(r"^\d+_", "", token)
+        token = re.sub(r"_\d+$", "", token)
         compact = token.replace("_", "")
         if "nextmind" in compact and "calibration" in compact:
             return "nextmind_calibration"
@@ -666,6 +611,20 @@ class DataLoader:
                 if values.notna().any():
                     starts.append(float(values.min()))
         return min(starts) if starts else np.inf
+
+    @staticmethod
+    def _task_end_timestamp(metric_data: dict) -> float:
+        ends = []
+        for payload in metric_data.values():
+            df = payload["df"]
+            if "start_timestamp" in df.columns:
+                values = pd.to_numeric(df["start_timestamp"], errors="coerce")
+                if "tmax" in df.columns and "tmin" in df.columns:
+                    durations = pd.to_numeric(df["tmax"], errors="coerce") - pd.to_numeric(df["tmin"], errors="coerce")
+                    ends.append(float((values + durations).max()))
+                elif values.notna().any():
+                    ends.append(float(values.max()))
+        return max(ends) if ends else np.inf
 
     @staticmethod
     def _is_baseline(task_name: str) -> bool:

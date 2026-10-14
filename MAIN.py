@@ -578,28 +578,35 @@ def main(raw_path_csv=None):
                     return "nextmind_vise"
                 return name
 
-            def build_step_names(infos):
-                """Build ordered mapping of canonical task names with numeric prefixes."""
-                step_names = {}
-                next_index = 0
-                for info in infos:
-                    label = info['label']
-                    is_baseline = "Baseline" in label
-                    canonical_name = canonical_segment_name(label, is_baseline)
-                    if canonical_name in step_names:
-                        continue
-                    step_names[canonical_name] = f"{next_index}_{canonical_name}"
+            from collections import Counter
+            canonical_names_all = [
+                canonical_segment_name(info['label'], "Baseline" in info['label'])
+                for info in infos_list
+            ]
+            canonical_counts = Counter(canonical_names_all)
+
+            canonical_base_indices = {}
+            next_index = 0
+            for cname in canonical_names_all:
+                if cname not in canonical_base_indices:
+                    canonical_base_indices[cname] = next_index
                     next_index += 1
-                return step_names
+
+            canonical_seen = Counter()
+            segment_names = []
+            for cname in canonical_names_all:
+                base_idx = canonical_base_indices[cname]
+                if canonical_counts[cname] > 1:
+                    canonical_seen[cname] += 1
+                    segment_names.append(f"{base_idx}_{cname}_{canonical_seen[cname]}")
+                else:
+                    segment_names.append(f"{base_idx}_{cname}")
 
             segment_outputs = {}
-            step_names = build_step_names(infos_list)
 
-            for info in infos_list:
+            for info, name_seg in zip(infos_list, segment_names):
                 label = info['label']
                 is_baseline = "Baseline" in label
-                canonical_name = canonical_segment_name(label, is_baseline)
-                name_seg = step_names[canonical_name]
 
                 seg_bp = split_epochs_list(task_full_bp, info)
                 seg_ratio = split_epochs_list(task_full_ratio, info)
@@ -609,21 +616,13 @@ def main(raw_path_csv=None):
                 for metric_key, epochs_list in task_full_metrics_processed.items():
                     seg_metrics[metric_key] = split_epochs_list(epochs_list, info)
 
-                bucket = segment_outputs.setdefault(
-                    name_seg,
-                    {
-                        'is_baseline': is_baseline,
-                        'bp': [],
-                        'ratio': [],
-                        'vars': [],
-                        'metrics': {},
-                    },
-                )
-                bucket['bp'].extend(seg_bp)
-                bucket['ratio'].extend(seg_ratio)
-                bucket['vars'].extend(seg_vars)
-                for metric_key, metric_epochs in seg_metrics.items():
-                    bucket['metrics'].setdefault(metric_key, []).extend(metric_epochs)
+                segment_outputs[name_seg] = {
+                    'is_baseline': is_baseline,
+                    'bp': seg_bp,
+                    'ratio': seg_ratio,
+                    'vars': seg_vars,
+                    'metrics': seg_metrics,
+                }
 
             for name_seg, bucket in segment_outputs.items():
                 reset_epoch_indices(bucket['bp'])

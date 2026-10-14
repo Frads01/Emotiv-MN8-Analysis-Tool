@@ -162,6 +162,7 @@ class ComparisonPlotter:
             return ''
         token = ''.join(ch if ch.isalnum() else '_' for ch in str(task_name).strip().lower()).strip('_')
         token = re.sub(r'^\d+_', '', token)
+        token = re.sub(r'_\d+$', '', token)
         compact = token.replace('_', '')
         if 'calibration' in compact or 'calibrazione' in compact:
             return 'nextmind_calibration'
@@ -359,6 +360,11 @@ class ComparisonPlotter:
             matches.append((idx, row, marker_norm))
 
         if matches:
+            trial_match = re.search(r'_(\d+)$', str(task_name))
+            if trial_match:
+                t_idx = int(trial_match.group(1)) - 1
+                if 0 <= t_idx < len(matches):
+                    matches = [matches[t_idx]]
             bounds = [_bounds_from_marker_row(*match) for match in matches]
             bounds = [bound for bound in bounds if bound is not None]
             return sorted(bounds) if bounds else None

@@ -819,6 +819,22 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
             except Exception:
                 valid_intervals = None
 
+    from collections import Counter
+    task_counts = Counter()
+    for entry in results:
+        task_idx = entry.get('task_index', 'na')
+        is_glob = False
+        try:
+            if int(task_idx) == 0:
+                is_glob = True
+        except (ValueError, TypeError):
+            pass
+        if not is_glob:
+            t_lbl_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
+            t_lbl = re.sub(r'[^A-Za-z0-9_-]+', '_', t_lbl_raw).strip('_') or 'task'
+            task_counts[(entry['dataset'], entry['model_name'], t_lbl)] += 1
+
+    task_occurrences = Counter()
     for entry in results:
         dataset = entry['dataset']
         model   = entry['model_name']
@@ -841,8 +857,12 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
 
         os.makedirs(out_dir, exist_ok=True)
 
-        os.makedirs(out_dir, exist_ok=True)
-        filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
+        key = (dataset, model, task_label)
+        if not is_global and task_counts[key] > 1:
+            task_occurrences[key] += 1
+            filename = f"inference_results_{dataset}_{model}_{task_label}{task_occurrences[key]}.csv"
+        else:
+            filename = f"inference_results_{dataset}_{model}_{task_label}.csv"
         out_path = os.path.join(out_dir, filename)
 
         preds = entry['preds']
