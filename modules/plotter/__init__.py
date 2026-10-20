@@ -17,6 +17,7 @@ from .base_plotter import BasePlotter
 from .metrics_plotter import MetricPlotter
 from .data_loader import DataLoader
 from .comparison_plotter import ComparisonPlotter
+from .summary_plotter import SummaryPlotter, SummaryPlotsApp, run_summary_plots
 from .utils import *
 
 parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))

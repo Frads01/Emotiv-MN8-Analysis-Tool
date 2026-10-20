@@ -191,21 +191,20 @@ class ComparisonPlotter:
             return None
 
         results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
-        baseline_ref_path = os.path.join(
-            results_base,
-            'FULL_RECORD',
-            'baseline_reference',
-            'baseline_reference_norm.csv'
-        )
+        candidates = [
+            os.path.join(results_base, 'baseline_reference', 'baseline_reference_norm.csv'),
+            os.path.join(results_base, 'FULL_RECORD_1', 'baseline_reference', 'baseline_reference_norm.csv'),
+            os.path.join(results_base, 'FULL_RECORD', 'baseline_reference', 'baseline_reference_norm.csv'),
+        ]
+        candidates.extend(glob.glob(os.path.join(results_base, 'FULL_RECORD_*', 'baseline_reference', 'baseline_reference_norm.csv')))
+        baseline_ref_path = next((p for p in candidates if os.path.isfile(p)), None)
 
-        if not os.path.isfile(baseline_ref_path):
-            print(f"[WARNING] Baseline reference not found: {baseline_ref_path}")
+        if not baseline_ref_path:
             return None
 
         try:
             df_ref = pd.read_csv(baseline_ref_path)
             if df_ref.empty:
-                print(f"[WARNING] Baseline reference is empty: {baseline_ref_path}")
                 return None
 
             row = df_ref.iloc[0].to_dict()
@@ -249,14 +248,19 @@ class ComparisonPlotter:
             self._task_result_cache[task_norm] = None
             return None
 
-        path = next(
-            (
-                os.path.join(records_base, filename)
-                for filename in self._task_result_candidates(task_norm)
-                if os.path.isfile(os.path.join(records_base, filename))
-            ),
-            None,
-        )
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(records_base)
+
+        path = None
+        for fld in folders:
+            for filename in self._task_result_candidates(task_norm):
+                cand_path = os.path.join(fld, filename)
+                if os.path.isfile(cand_path):
+                    path = cand_path
+                    break
+            if path:
+                break
+
         if path is None:
             if task_norm not in self._warned_missing_task_results:
                 print(f"[WARNING] Task results not found for: {task_norm}")
@@ -284,90 +288,78 @@ class ComparisonPlotter:
         return list(dict.fromkeys(candidates))
 
     def _get_task_marker_bounds(self, task_name: str | None):
-        """Ritorna tutti gli intervalli (timestamp_start, timestamp_end) del task dai marker."""
+        """Ritorna tutti gli intervalli (timestamp_start, timestamp_end) del task dai marker validati."""
         task_norm = self._normalize_task_name(task_name)
         if not task_norm or not self.base_dir:
             return None
 
         records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
-        marker_files = glob.glob(os.path.join(records_dir, '*_intervalMarker.csv'))
-        if not marker_files:
-            marker_files = glob.glob(os.path.join(records_dir, '**', '*_intervalMarker.csv'), recursive=True)
-        if not marker_files:
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(records_dir)
+
+        records_markers = []
+        for r_idx, fld in enumerate(folders):
+            m_files = glob.glob(os.path.join(fld, '*_intervalMarker.csv'))
+            if not m_files:
+                m_files = glob.glob(os.path.join(fld, '**', '*_intervalMarker.csv'), recursive=True)
+            if not m_files:
+                continue
+            try:
+                df_cur = pd.read_csv(m_files[0])
+                s_ts = float(df_cur.iloc[0]['timestamp']) if not df_cur.empty and 'timestamp' in df_cur.columns else None
+                cur_valid = []
+                for _, row in df_cur.iterrows():
+                    ok, _ = DataManager.is_marker_valid(row.to_dict(), session_start_ts=s_ts, record_dir=fld)
+                    if ok:
+                        cur_valid.append(row.to_dict())
+                records_markers.append((r_idx, fld, cur_valid))
+            except Exception:
+                pass
+
+        if not records_markers:
             return None
 
-        try:
-            df_marker = pd.read_csv(marker_files[0])
-        except Exception:
-            return None
+        bl_tuple, tasks = DataManager.filter_and_select_subject_markers(records_markers)
 
-        target_baseline = "baseline_closed"
-
-        def _bounds_from_marker_row(idx, row, marker_norm):
-            baseline_start_offset = 0.0
-            baseline_end_offset = 0.0
-            if (idx == 0 or idx == 1) and "baseline" in marker_norm:
-                baseline_start_offset = getattr(cst, "BASELINE_START_OFFSET", 0.0)
-                baseline_end_offset = getattr(cst, "BASELINE_END_OFFSET", 0.0)
-
-            timestamp = pd.to_numeric(row.get('timestamp'), errors='coerce')
-            duration = pd.to_numeric(row.get('duration'), errors='coerce')
-            if not np.isfinite(timestamp) or not np.isfinite(duration):
-                return None
-
-            start_ts = float(timestamp) + float(baseline_start_offset)
-            end_ts = start_ts + max(0.0, float(duration) - float(baseline_start_offset + baseline_end_offset))
+        def _bounds_from_dict(m, is_bl=False):
+            bl_start_offset = getattr(cst, 'BASELINE_START_OFFSET', 0.0) if is_bl else 0.0
+            bl_end_offset = getattr(cst, 'BASELINE_END_OFFSET', 0.0) if is_bl else 0.0
+            ts = float(m.get('timestamp', 0))
+            dur = float(m.get('duration', 0))
+            start_ts = ts + bl_start_offset
+            end_ts = start_ts + max(0.0, dur - (bl_start_offset + bl_end_offset))
             return start_ts, end_ts
 
-        marker_rows = []
-        for idx, row in df_marker.iterrows():
-            marker_type = str(row.get('type', '')).lower().replace('-', '_')
-            marker_norm = self._normalize_task_name(marker_type)
-            marker_rows.append((idx, row, marker_norm))
-
         if task_norm == 'baseline':
-            fallback_baseline = None
-            for idx, row, marker_norm in marker_rows:
-                if 'baseline' not in marker_norm:
-                    continue
-                if fallback_baseline is None:
-                    fallback_baseline = (idx, row, marker_norm)
-                if target_baseline in marker_norm:
-                    bounds = _bounds_from_marker_row(idx, row, marker_norm)
-                    return [bounds] if bounds is not None else None
+            return [_bounds_from_dict(bl_tuple[1], is_bl=True)]
 
-            if fallback_baseline is not None:
-                bounds = _bounds_from_marker_row(*fallback_baseline)
-                return [bounds] if bounds is not None else None
-            return None
+        trial_match = re.search(r'_(\d+)$', str(task_name))
+        t_idx = int(trial_match.group(1)) - 1 if trial_match else None
 
-        matches = []
-        for idx, row, marker_norm in marker_rows:
-            if task_norm == 'nextmind_calibration':
-                is_match = (marker_norm == 'nextmind_calibration' or 'calibration' in str(row.get('type', '')).lower() or 'calibrazione' in str(row.get('type', '')).lower())
-            elif task_norm in ('vise_challenge', 'vise'):
-                is_match = (marker_norm == 'vise_challenge' or 'vise' in str(row.get('type', '')).lower())
-            elif task_norm == 'nextmind':
-                is_match = ('nextmind' in marker_norm) or ('calibration' in marker_norm) or ('vise' in marker_norm)
-            elif task_norm.startswith('baseline'):
-                is_match = task_norm in marker_norm or target_baseline in marker_norm
-            else:
-                is_match = task_norm in marker_norm or marker_norm in task_norm
+        if 'calibration' in task_norm:
+            calib_tasks = [t for _, t in tasks if 'calibration' in str(t.get('type', '')).lower()]
+            if t_idx is not None:
+                if 0 <= t_idx < len(calib_tasks):
+                    return [_bounds_from_dict(calib_tasks[t_idx])]
+                return None
+            return [_bounds_from_dict(t) for t in calib_tasks] if calib_tasks else None
 
-            if not is_match:
-                continue
+        if 'vise' in task_norm:
+            vise_tasks = [t for _, t in tasks if 'vise' in str(t.get('type', '')).lower()]
+            if t_idx is not None:
+                if 0 <= t_idx < len(vise_tasks):
+                    return [_bounds_from_dict(vise_tasks[t_idx])]
+                return None
+            return [_bounds_from_dict(t) for t in vise_tasks] if vise_tasks else None
 
-            matches.append((idx, row, marker_norm))
+        if task_norm == 'nextmind':
+            nm_tasks = [t for _, t in tasks if any(k in str(t.get('type', '')).lower() for k in ('calibration', 'vise', 'nextmind'))]
+            return [_bounds_from_dict(t) for t in nm_tasks] if nm_tasks else None
 
-        if matches:
-            trial_match = re.search(r'_(\d+)$', str(task_name))
-            if trial_match:
-                t_idx = int(trial_match.group(1)) - 1
-                if 0 <= t_idx < len(matches):
-                    matches = [matches[t_idx]]
-            bounds = [_bounds_from_marker_row(*match) for match in matches]
-            bounds = [bound for bound in bounds if bound is not None]
-            return sorted(bounds) if bounds else None
+        for _, t in tasks:
+            t_type = self._normalize_task_name(str(t.get('type', '')))
+            if task_norm == t_type:
+                return [_bounds_from_dict(t)]
 
         return None
 
@@ -719,14 +711,20 @@ class ComparisonPlotter:
             if not metric_key:
                 continue
 
-            eeg_dfs[metric_key] = df
+            if metric_key in eeg_dfs:
+                eeg_dfs[metric_key] = pd.concat([eeg_dfs[metric_key], df], ignore_index=True)
+            else:
+                eeg_dfs[metric_key] = df
 
-            # Timestamp globale di riferimento
-            if t_global_start is None and 'start_timestamp_rel' in df.columns:
-                t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
+        for mk in list(eeg_dfs.keys()):
+            if not eeg_dfs[mk].empty and 'start_timestamp' in eeg_dfs[mk].columns:
+                eeg_dfs[mk] = eeg_dfs[mk].sort_values('start_timestamp').reset_index(drop=True)
+                if t_global_start is None and 'start_timestamp_rel' in eeg_dfs[mk].columns:
+                    t_global_start = (eeg_dfs[mk]['start_timestamp'] - eeg_dfs[mk]['start_timestamp_rel']).iloc[0]
 
-            cur_t0 = pd.to_numeric(df['start_timestamp'], errors='coerce').min()
-            cur_t1 = pd.to_numeric(df['start_timestamp'], errors='coerce').max()
+        for mk, df_m in eeg_dfs.items():
+            cur_t0 = pd.to_numeric(df_m['start_timestamp'], errors='coerce').min()
+            cur_t1 = pd.to_numeric(df_m['start_timestamp'], errors='coerce').max()
             if t_global_start is not None:
                 cur_t0 -= t_global_start
                 cur_t1 -= t_global_start

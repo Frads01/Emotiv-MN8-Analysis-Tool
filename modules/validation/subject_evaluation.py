@@ -1,0 +1,441 @@
+"""
+subject_evaluation.py
+=====================
+Single-subject statistical evaluation and consistency calculation across biomarker
+candidates and targets (Option 2). Generates RESULTS/validation/per_subject.xlsx.
+"""
+
+import os
+import sys
+import glob
+import re
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from scipy.stats import rankdata
+import openpyxl
+from openpyxl.styles import PatternFill, Font, Border, Side
+
+from .utils import (
+    BASE_DIR, RESULTS_DIR, VALIDATION_DIR, IGNORE_RECORDINGS,
+    BP_METRICS_RAW, RATIO_METRICS_RAW, TASKS, METRIC_EMOTIV_REF,
+    METRIC_NETWORK_REF, RATIO_METRIC_CFG, TASK_SHORT_LABELS,
+    EVALUATION_MODE, TARGET_CANDIDATES,
+    _get_recordings_root, _find, _find_analysis_res, _find_column, _align_metrics,
+    _merge_norm_dataframes, _calc_cosine, _calc_spearman,
+    _calc_euclidean, _calc_dtw, _autofit_columns
+)
+
+def _build_subject_legend_dataframe():
+    """
+    Generate explanation table for per_subject.xlsx legend sheet.
+    """
+    data = [
+        {"section": "summary_stats", "item": "metric pairs", "how to read": "For each metric (cosine, spearman, euclidean, dtw): inter-subject mean, sample std, rank of means (1 = best mean), and mean of intra-subject ranks."},
+        {"section": "per subject", "item": "pairs [METRIC, rank_METRIC]", "how to read": "For each subject, each metric is accompanied by its intra-target rank (1 = best for the subject). Primary metric is cosine (validation criterion)."},
+        {"section": "general", "item": "vertical lines", "how to read": "Each metric group is visually separated by a thicker vertical border."},
+        {"section": "general", "item": "caution", "how to read": "Exploratory analysis aimed at identifying temporal coherence between biomarkers and target constructs."},
+    ]
+    return pd.DataFrame(data)
+
+
+
+# =============================================================================
+# SINGLE-SUBJECT EVALUATION (OPTION 2)
+# =============================================================================
+
+def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
+    inf_dir = full_record_dir / "INFERENCE"
+    if not inf_dir.is_dir():
+        inf_dir = full_record_dir.parent / "INFERENCE"
+
+    cl_files = glob.glob(str(full_record_dir / "1_cognitive_load" / f"*{subj_id}*.csv"))
+    cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
+
+    att_files = glob.glob(str(full_record_dir / "2_attention" / f"*{subj_id}*.csv"))
+    att_file = next((f for f in att_files if "_norm" in f), None) or (att_files[0] if att_files else None)
+
+    str_files = glob.glob(str(full_record_dir / "3_stress" / f"*{subj_id}*.csv"))
+    str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
+
+    stew_files = glob.glob(str(inf_dir / f"*stew*{subj_id}*.csv")) if inf_dir.is_dir() else []
+    if not stew_files and inf_dir.is_dir():
+        stew_files = glob.glob(str(inf_dir / "*stew*.csv"))
+    stew_file = stew_files[0] if stew_files else None
+
+    msd_files = glob.glob(str(inf_dir / f"*msd*{subj_id}*.csv")) if inf_dir.is_dir() else []
+    if not msd_files and inf_dir.is_dir():
+        msd_files = glob.glob(str(inf_dir / "*msd*.csv"))
+    msd_file = msd_files[0] if msd_files else None
+
+    if not (cl_file and att_file and str_file and stew_file and msd_file):
+        return None
+
+    df_cl = pd.read_csv(cl_file)
+    df_att = pd.read_csv(att_file)
+    df_str = pd.read_csv(str_file)
+    df_merged = _merge_norm_dataframes([df_cl, df_att, df_str])
+
+    df_stew = pd.read_csv(stew_file)
+    df_aligned_stew = _align_metrics(df_cl, df_stew)
+    stew_pred = df_aligned_stew['PROB_CLASS_1']
+
+    df_msd = pd.read_csv(msd_file)
+    df_aligned_msd = _align_metrics(df_merged, df_msd)
+    msd_pred = df_aligned_msd['PROB_CLASS_1']
+
+    pm_stress_col = _find_column(df_merged, 'pm.stress.scaled')
+    pm_att_col = _find_column(df_merged, 'pm.attention.scaled')
+
+    pm_stress_series = df_merged[pm_stress_col] if pm_stress_col else pd.Series(dtype=float)
+    pm_att_series = df_merged[pm_att_col] if pm_att_col else pd.Series(dtype=float)
+
+    # 1. tsc.stew
+    cands_stew = ["band.theta.avg", "ratio.tli.avg"]
+    rows_stew = []
+    for cand in cands_stew:
+        col = _find_column(df_aligned_stew, cand)
+        cseries = df_aligned_stew[col] if col else pd.Series(dtype=float)
+        rows_stew.append({
+            "target": "tsc.stew", "candidate": cand,
+            "cosine": _calc_cosine(cseries, stew_pred),
+            "spearman_rho": _calc_spearman(cseries, stew_pred),
+            "euclidean_distance": _calc_euclidean(cseries, stew_pred),
+            "dtw_distance": _calc_dtw(cseries, stew_pred),
+        })
+
+    # 2. pm.stress.scaled
+    cands_stress = ["band.beta.avg", "band.betah.avg", "band.betal.avg", "ratio.bar.avg"]
+    rows_pm_str = []
+    for cand in cands_stress:
+        col = _find_column(df_merged, cand)
+        cseries = df_merged[col] if col else pd.Series(dtype=float)
+        rows_pm_str.append({
+            "target": "pm.stress.scaled", "candidate": cand,
+            "cosine": _calc_cosine(cseries, pm_stress_series),
+            "spearman_rho": _calc_spearman(cseries, pm_stress_series),
+            "euclidean_distance": _calc_euclidean(cseries, pm_stress_series),
+            "dtw_distance": _calc_dtw(cseries, pm_stress_series),
+        })
+
+    # 3. tsc.msd
+    rows_msd = []
+    for cand in cands_stress:
+        col = _find_column(df_aligned_msd, cand)
+        cseries = df_aligned_msd[col] if col else pd.Series(dtype=float)
+        rows_msd.append({
+            "target": "tsc.msd", "candidate": cand,
+            "cosine": _calc_cosine(cseries, msd_pred),
+            "spearman_rho": _calc_spearman(cseries, msd_pred),
+            "euclidean_distance": _calc_euclidean(cseries, msd_pred),
+            "dtw_distance": _calc_dtw(cseries, msd_pred),
+        })
+
+    # 4. stress_combined (derived target)
+    rows_comb = []
+    for i, cand in enumerate(cands_stress):
+        rows_comb.append({
+            "target": "stress_combined", "candidate": cand,
+            "cosine": (rows_pm_str[i]["cosine"] + rows_msd[i]["cosine"]) / 2.0,
+            "spearman_rho": (rows_pm_str[i]["spearman_rho"] + rows_msd[i]["spearman_rho"]) / 2.0,
+            "euclidean_distance": (rows_pm_str[i]["euclidean_distance"] + rows_msd[i]["euclidean_distance"]) / 2.0,
+            "dtw_distance": (rows_pm_str[i]["dtw_distance"] + rows_msd[i]["dtw_distance"]) / 2.0,
+        })
+
+    # 5. pm.attention.scaled
+    cands_att = ["band.beta.avg", "band.betah.avg", "band.betal.avg", "ratio.ei.avg", "ratio.btr.avg"]
+    rows_att = []
+    for cand in cands_att:
+        col = _find_column(df_merged, cand)
+        cseries = df_merged[col] if col else pd.Series(dtype=float)
+        rows_att.append({
+            "target": "pm.attention.scaled", "candidate": cand,
+            "cosine": _calc_cosine(cseries, pm_att_series),
+            "spearman_rho": _calc_spearman(cseries, pm_att_series),
+            "euclidean_distance": _calc_euclidean(cseries, pm_att_series),
+            "dtw_distance": _calc_dtw(cseries, pm_att_series),
+        })
+
+    all_target_groups = [rows_stew, rows_pm_str, rows_msd, rows_comb, rows_att]
+    sub_rows = []
+    for grp in all_target_groups:
+        cosines = [r["cosine"] for r in grp]
+        spearmans = [r["spearman_rho"] for r in grp]
+        euclideans = [r["euclidean_distance"] for r in grp]
+        dtws = [r["dtw_distance"] for r in grp]
+
+        r_cos = rankdata(-np.array(cosines), method='average')
+        r_spear = rankdata(-np.array(spearmans), method='average')
+        r_euc = rankdata(np.array(euclideans), method='average')
+        r_dtw = rankdata(np.array(dtws), method='average')
+
+        for i, r in enumerate(grp):
+            r["rank_cosine"] = float(r_cos[i])
+            r["rank_spearman_rho"] = float(r_spear[i])
+            r["rank_euclidean_distance"] = float(r_euc[i])
+            r["rank_dtw_distance"] = float(r_dtw[i])
+            sub_rows.append(r)
+
+    return sub_rows
+
+
+def run_subject_evaluation():
+    """
+    Execute single-subject statistical evaluation and generate per_subject.xlsx.
+    """
+    results_root = _get_recordings_root()
+    if not results_root.exists():
+        print(f"[ERROR] RESULTS directory not found at {results_root}")
+        return
+
+    recordings = sorted([
+        d for d in os.listdir(results_root)
+        if os.path.isdir(results_root / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS
+    ])
+
+    if not recordings:
+        print("[WARNING] No valid subject recordings found in RESULTS.")
+        return
+
+    print("================================================================================")
+    print("      PER-SUBJECT EVALUATION (COSINE, SPEARMAN, EUCLIDEAN, DTW)")
+    print("================================================================================")
+    print(f"Found {len(recordings)} subject recordings:")
+    for r in recordings:
+        print(f" - {r}")
+    print("--------------------------------------------------------------------------------\n")
+
+    eval_raw = str(EVALUATION_MODE).strip().lower()
+    if 'spear' in eval_raw:
+        eval_canonical = 'spearman_rho'
+    elif 'euc' in eval_raw:
+        eval_canonical = 'euclidean_distance'
+    elif 'dtw' in eval_raw:
+        eval_canonical = 'dtw_distance'
+    else:
+        eval_canonical = 'cosine'
+
+    all_metrics = ['cosine', 'spearman_rho', 'euclidean_distance', 'dtw_distance']
+    metrics_ordered = [eval_canonical] + [m for m in all_metrics if m != eval_canonical]
+
+    subject_tables = {}
+    subject_raw_rows = []
+
+    for rec in recordings:
+        rec_path = results_root / rec
+        numbered_parts = sorted([
+            d for d in os.listdir(rec_path)
+            if os.path.isdir(rec_path / d) and re.match(r"^FULL_RECORD_\d+$", d)
+        ], key=lambda x: int(re.search(r"\d+", x).group(0)))
+        part_dirs = []
+        if numbered_parts:
+            for p in numbered_parts:
+                idx = re.search(r"\d+", p).group(0)
+                part_dirs.append((f"part{idx}", rec_path / p, f"{rec.split('_')[0].lower()}_part{idx}"))
+        elif (rec_path / "FULL_RECORD").is_dir():
+            part_dirs.append(("single", rec_path / "FULL_RECORD", rec.split('_')[0].lower()))
+
+        if not part_dirs:
+            print(f"  [SKIP] {rec}: FULL_RECORD directory not found.")
+            continue
+
+        subj_id = rec.split('_')[0].lower()
+        part_results = []
+        ordered_subj_cols = ["target", "candidate"]
+        for m in metrics_ordered:
+            ordered_subj_cols.extend([m, f"rank_{m}"])
+
+        for part_label, p_dir, part_sheet_name in part_dirs:
+            p_rows = _evaluate_single_full_record_dir(p_dir, subj_id)
+            if p_rows is None:
+                print(f"  [SKIP] {rec} ({part_label}): missing required files.")
+                continue
+            part_results.append((part_label, p_rows, part_sheet_name))
+
+            if len(part_dirs) > 1:
+                subject_tables[part_sheet_name] = pd.DataFrame(p_rows)[ordered_subj_cols]
+                print(f"  Processed part: {part_sheet_name} (19 pairs)")
+
+        if not part_results:
+            continue
+
+        if len(part_results) == 1 and part_dirs[0][0] == "single":
+            p_rows = part_results[0][1]
+            subject_tables[subj_id] = pd.DataFrame(p_rows)[ordered_subj_cols]
+            for r in p_rows:
+                subject_raw_rows.append({"subject": subj_id, **r})
+            print(f"  Processed subject: {subj_id} (19 pairs)")
+        else:
+            first_rows = part_results[0][1]
+            consolidated_rows = []
+            for i in range(len(first_rows)):
+                t = first_rows[i]["target"]
+                c = first_rows[i]["candidate"]
+                mean_cos = np.mean([pr[1][i]["cosine"] for pr in part_results])
+                mean_spear = np.mean([pr[1][i]["spearman_rho"] for pr in part_results])
+                mean_euc = np.mean([pr[1][i]["euclidean_distance"] for pr in part_results])
+                mean_dtw = np.mean([pr[1][i]["dtw_distance"] for pr in part_results])
+
+                consolidated_rows.append({
+                    "target": t,
+                    "candidate": c,
+                    "cosine": float(mean_cos),
+                    "spearman_rho": float(mean_spear),
+                    "euclidean_distance": float(mean_euc),
+                    "dtw_distance": float(mean_dtw),
+                })
+
+            final_cons_rows = []
+            for tg in TARGET_CANDIDATES:
+                t_name = tg["target"]
+                grp = [r for r in consolidated_rows if r["target"] == t_name]
+                cosines = [r["cosine"] for r in grp]
+                spearmans = [r["spearman_rho"] for r in grp]
+                euclideans = [r["euclidean_distance"] for r in grp]
+                dtws = [r["dtw_distance"] for r in grp]
+
+                r_cos = rankdata(-np.array(cosines), method='average')
+                r_spear = rankdata(-np.array(spearmans), method='average')
+                r_euc = rankdata(np.array(euclideans), method='average')
+                r_dtw = rankdata(np.array(dtws), method='average')
+
+                for j, r in enumerate(grp):
+                    r["rank_cosine"] = float(r_cos[j])
+                    r["rank_spearman_rho"] = float(r_spear[j])
+                    r["rank_euclidean_distance"] = float(r_euc[j])
+                    r["rank_dtw_distance"] = float(r_dtw[j])
+                    final_cons_rows.append(r)
+                    subject_raw_rows.append({"subject": subj_id, **r})
+
+            subject_tables[subj_id] = pd.DataFrame(final_cons_rows)[ordered_subj_cols]
+            print(f"  Processed consolidated subject: {subj_id} (mean of {len(part_results)} parts, 19 pairs)")
+
+    if not subject_tables:
+        print("[WARNING] No data processed for subjects.")
+        return
+
+    # Build summary_stats across subjects
+    df_all_subs = pd.DataFrame(subject_raw_rows)
+    summary_rows = []
+
+    for tg in TARGET_CANDIDATES:
+        t_name = tg["target"]
+        cands = tg["candidates"]
+
+        t_stats = {}
+        for c in cands:
+            sub_m = df_all_subs[(df_all_subs["target"] == t_name) & (df_all_subs["candidate"] == c)]
+            t_stats[c] = {
+                "mean_cosine": float(sub_m["cosine"].mean()),
+                "std_cosine": float(sub_m["cosine"].std(ddof=1)) if len(sub_m) > 1 else 0.0,
+                "mean_rank_cosine": float(sub_m["rank_cosine"].mean()),
+
+                "mean_spearman_rho": float(sub_m["spearman_rho"].mean()),
+                "std_spearman_rho": float(sub_m["spearman_rho"].std(ddof=1)) if len(sub_m) > 1 else 0.0,
+                "mean_rank_spearman_rho": float(sub_m["rank_spearman_rho"].mean()),
+
+                "mean_euclidean_distance": float(sub_m["euclidean_distance"].mean()),
+                "std_euclidean_distance": float(sub_m["euclidean_distance"].std(ddof=1)) if len(sub_m) > 1 else 0.0,
+                "mean_rank_euclidean_distance": float(sub_m["rank_euclidean_distance"].mean()),
+
+                "mean_dtw_distance": float(sub_m["dtw_distance"].mean()),
+                "std_dtw_distance": float(sub_m["dtw_distance"].std(ddof=1)) if len(sub_m) > 1 else 0.0,
+                "mean_rank_dtw_distance": float(sub_m["rank_dtw_distance"].mean()),
+            }
+
+        r_mean_cos = rankdata(-np.array([t_stats[c]["mean_cosine"] for c in cands]), method='average')
+        r_mean_spear = rankdata(-np.array([t_stats[c]["mean_spearman_rho"] for c in cands]), method='average')
+        r_mean_euc = rankdata(np.array([t_stats[c]["mean_euclidean_distance"] for c in cands]), method='average')
+        r_mean_dtw = rankdata(np.array([t_stats[c]["mean_dtw_distance"] for c in cands]), method='average')
+
+        ranks_map = {
+            "cosine": r_mean_cos,
+            "spearman_rho": r_mean_spear,
+            "euclidean_distance": r_mean_euc,
+            "dtw_distance": r_mean_dtw,
+        }
+
+        for idx, c in enumerate(cands):
+            s = t_stats[c]
+            row_dict = {
+                "target": t_name,
+                "candidate": c,
+            }
+            for m in metrics_ordered:
+                row_dict[f"mean_{m}"] = s[f"mean_{m}"]
+                row_dict[f"std_{m}"] = s[f"std_{m}"]
+                row_dict[f"rank_{m}"] = float(ranks_map[m][idx])
+                row_dict[f"mean_rank_{m}"] = s[f"mean_rank_{m}"]
+            summary_rows.append(row_dict)
+
+    ordered_summary_cols = ["target", "candidate"]
+    for m in metrics_ordered:
+        ordered_summary_cols.extend([f"mean_{m}", f"std_{m}", f"rank_{m}", f"mean_rank_{m}"])
+
+    df_summary = pd.DataFrame(summary_rows)[ordered_summary_cols]
+    df_legend = _build_subject_legend_dataframe()
+
+    VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
+    out_xlsx = VALIDATION_DIR / "per_subject.xlsx"
+
+    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
+        df_summary.to_excel(writer, sheet_name="summary_stats", index=False)
+        for subj_id in sorted(subject_tables.keys()):
+            subject_tables[subj_id].to_excel(writer, sheet_name=subj_id[:31], index=False)
+        df_legend.to_excel(writer, sheet_name="legend", index=False)
+
+    # Styling in openpyxl: highlight evaluation metric columns and thicker group separator borders
+    try:
+        import openpyxl
+        from openpyxl.styles import PatternFill, Font, Border, Side
+        wb = openpyxl.load_workbook(out_xlsx)
+        fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+        font = Font(bold=True)
+        sep_side = Side(style="medium")
+
+        # summary_stats: highlight evaluation metric (col 3..6) and separators after candidate (col 2), metric 1 (col 6), metric 2 (col 10), metric 3 (col 14)
+        if "summary_stats" in wb.sheetnames:
+            ws_sum = wb["summary_stats"]
+            for col_idx in [3, 4, 5, 6]:
+                ws_sum.cell(row=1, column=col_idx).fill = fill
+                ws_sum.cell(row=1, column=col_idx).font = font
+            for col_idx in [2, 6, 10, 14]:
+                for r in range(1, ws_sum.max_row + 1):
+                    c = ws_sum.cell(row=r, column=col_idx)
+                    cur = c.border
+                    c.border = Border(
+                        left=cur.left if cur else Side(),
+                        right=sep_side,
+                        top=cur.top if cur else Side(),
+                        bottom=cur.bottom if cur else Side(),
+                    )
+
+        # subject sheets: highlight evaluation metric (col 3, 4) and separators after candidate (col 2), and each metric pair (col 4, 6, 8)
+        for sheet_name in wb.sheetnames:
+            if sheet_name in ("summary_stats", "legend"):
+                continue
+            ws = wb[sheet_name]
+            for col_idx in [3, 4]:
+                ws.cell(row=1, column=col_idx).fill = fill
+                ws.cell(row=1, column=col_idx).font = font
+            for col_idx in [2, 4, 6, 8]:
+                for r in range(1, ws.max_row + 1):
+                    c = ws.cell(row=r, column=col_idx)
+                    cur = c.border
+                    c.border = Border(
+                        left=cur.left if cur else Side(),
+                        right=sep_side,
+                        top=cur.top if cur else Side(),
+                        bottom=cur.bottom if cur else Side(),
+                    )
+        wb.save(out_xlsx)
+    except Exception as exc:
+        print(f"[WARNING] openpyxl styling error in per_subject.xlsx: {exc}")
+
+    print(f"\n[OK] File successfully generated: {out_xlsx}")
+
+
+# =============================================================================
+# GLOBAL EVALUATION (OPTION 3)
+# =============================================================================
+

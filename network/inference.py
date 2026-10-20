@@ -769,32 +769,36 @@ def ask_checkpoint_dir() -> str:
 
 # CSV Export and Main Pipeline
 
-def save_inference_csv(results, eeg_path, valid_intervals=None):
+def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subfolder="FULL_RECORD", custom_results_dir=None):
     """Export global and per-task prediction CSV files under RESULTS directory."""
     if not results:
         return
 
-    session_dir = os.path.dirname(eeg_path)
-    norm_path = os.path.normpath(session_dir)
-    drive, tail = os.path.splitdrive(norm_path)
-    has_root = tail.startswith(os.sep)
-    parts = [p for p in tail.split(os.sep) if p]
+    if custom_results_dir is not None:
+        base_results_dir = custom_results_dir
+    else:
+        session_dir = os.path.dirname(eeg_path)
+        norm_path = os.path.normpath(session_dir)
+        drive, tail = os.path.splitdrive(norm_path)
+        has_root = tail.startswith(os.sep)
+        parts = [p for p in tail.split(os.sep) if p]
 
-    base_results_dir = None
-    for i, part in enumerate(parts):
-        if part.lower() == 'records':
-            parts[i] = 'RESULTS'
-            mapped_tail = os.path.join(*parts) if parts else ''
-            if has_root:
-                mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
-            base_results_dir = f"{drive}{mapped_tail}" if drive else mapped_tail
-            break
+        base_results_dir = None
+        for i, part in enumerate(parts):
+            if part.lower() == 'records':
+                parts[i] = 'RESULTS'
+                mapped_tail = os.path.join(*parts) if parts else ''
+                if has_root:
+                    mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
+                base_results_dir = f"{drive}{mapped_tail}" if drive else mapped_tail
+                break
 
-    if base_results_dir is None:
-        record_name = os.path.basename(session_dir)
-        base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+        if base_results_dir is None:
+            record_name = os.path.basename(session_dir)
+            base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
 
     if valid_intervals is None:
+        session_dir = os.path.dirname(eeg_path)
         marker_candidates = glob.glob(os.path.join(session_dir, "*_intervalMarker.csv"))
         if marker_candidates and os.path.exists(marker_candidates[0]):
             try:
@@ -842,7 +846,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
             pass
 
         if is_global:
-            out_dir = os.path.join(base_results_dir, "FULL_RECORD", "INFERENCE")
+            out_dir = os.path.join(base_results_dir, full_record_subfolder, "INFERENCE")
         else:
             out_dir = os.path.join(base_results_dir, "TASK_RECORD", "INFERENCE")
 
@@ -969,83 +973,103 @@ def main(args=None, preloaded_models=None):
     print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW + MSD")
     print("=" * 70)
 
+    from modules.processing.data_loader import DataManager
+
     record_dir = args.record_dir if args.record_dir else ask_record_dir()
     if not record_dir:
         print("[ABORT] Nessuna cartella selezionata.")
-        return
+        return False
 
-    eeg_path = None
-    if os.path.isdir(record_dir):
-        for f in os.listdir(record_dir):
-            if f.startswith("Sub") and f.endswith(".csv") and not f.endswith("_intervalMarker.csv") and not f.endswith("NOHEAD.csv"):
-                eeg_path = os.path.join(record_dir, f)
-                break
+    subject_folders, subject_meta = DataManager.get_subject_recording_folders(record_dir)
+    primary_dir = subject_folders[0]
+    is_multi = len(subject_folders) > 1
 
-    if not eeg_path:
-        print("[ABORT] Nessun file EEG valido trovato nella cartella.")
-        return
+    print(f"\n[SESSION] Soggetto: {subject_meta['subject_id']} (Trovate {len(subject_folders)} cartelle):")
+    for fld in subject_folders:
+        print(f"  -> {fld}")
 
-    print(f"\n[FILE] {eeg_path}")
-    print("\n[STEP 1] Caricamento segnale …")
+    norm_path = os.path.normpath(primary_dir)
+    drive, tail = os.path.splitdrive(norm_path)
+    has_root = tail.startswith(os.sep)
+    parts = [p for p in tail.split(os.sep) if p]
+
+    base_results_dir = None
+    for i, part in enumerate(parts):
+        if part.lower() == 'records':
+            parts[i] = 'RESULTS'
+            mapped_tail = os.path.join(*parts) if parts else ''
+            if has_root:
+                mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
+            base_results_dir = f"{drive}{mapped_tail}" if drive else mapped_tail
+            break
+
+    if base_results_dir is None:
+        record_name = os.path.basename(primary_dir)
+        base_results_dir = os.path.join(os.getcwd(), "RESULTS", record_name)
+
+    if is_multi and os.path.isdir(os.path.join(base_results_dir, "FULL_RECORD")):
+        import shutil
+        shutil.rmtree(os.path.join(base_results_dir, "FULL_RECORD"))
+        print(f"  [CLEANUP] Rimossa cartella FULL_RECORD obsoleta per registrazione multi-part.")
+
+    records_info = []
+    records_markers = []
+    for r_idx, fld in enumerate(subject_folders):
+        eeg_candidates = [
+            os.path.join(fld, f) for f in sorted(os.listdir(fld))
+            if f.startswith("Sub") and f.endswith(".csv") and not f.endswith("_intervalMarker.csv") and not f.endswith("NOHEAD.csv")
+        ]
+        if not eeg_candidates:
+            print(f"[ABORT] Nessun file EEG valido trovato in: {fld}")
+            return False
+        cur_eeg = eeg_candidates[0]
+        cur_marker = find_interval_marker_file(cur_eeg)
+        if not cur_marker:
+            if not args.non_interactive:
+                root = _make_root()
+                messagebox.showerror(
+                    "Marker non trovato",
+                    f"Nessun file *_intervalMarker.csv trovato in {fld}.",
+                    parent=root)
+                root.destroy()
+            print(f"[ABORT] File _intervalMarker.csv non trovato in: {fld}")
+            return False
+
+        cur_markers = DataManager.load_markers(cur_marker)
+        s_ts = float(cur_markers[0]['timestamp']) - float(cur_markers[0]['latency']) if cur_markers else 0.0
+        cur_valid = []
+        for m in cur_markers:
+            ok, reason = DataManager.is_marker_valid(m, session_start_ts=s_ts, record_dir=fld)
+            if ok:
+                cur_valid.append(m)
+            else:
+                print(f"  [DISCARD] {os.path.basename(fld)} marker '{m.get('type')}': {reason}")
+
+        records_info.append({
+            'r_idx': r_idx,
+            'folder': fld,
+            'eeg_path': cur_eeg,
+            'marker_path': cur_marker,
+            'session_start_ts': s_ts,
+            'valid_markers': cur_valid
+        })
+        records_markers.append((r_idx, fld, cur_valid))
+
     try:
-        data, ch_names, device = load_signal(eeg_path)
-    except Exception as e:
-        traceback.print_exc(file=sys.__stdout__)
-        return
-    print(f"  [DEVICE] Rilevato: {device.upper()}")
-
-    marker_path = find_interval_marker_file(eeg_path)
-    if not marker_path:
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror(
-                "Marker non trovato",
-                "Nessun file *_intervalMarker.csv trovato nella cartella della registrazione.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] File _intervalMarker.csv non trovato.")
-        return
-
-    print(f"  [MARKER] {marker_path}")
-    rec_start_unix = _edf_start_unix(eeg_path)
-    if rec_start_unix is None:
-        rec_start_unix = _recording_start_unix_from_marker(marker_path)
-
-    try:
-        tasks = load_valid_intervals(marker_path, eeg_path, total_samples=data.shape[1], fs=FS_ORIGINAL)
-    except ValueError as exc:
+        sel_bl_tuple, sel_tasks_tuples = DataManager.filter_and_select_subject_markers(records_markers)
+    except Exception as exc:
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror("Marker non validi", str(exc), parent=root)
             root.destroy()
-        print(f"[ABORT] {exc}")
-        return
-
-    if not tasks:
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror(
-                "Dati insufficienti",
-                "Nessun task valido trovato nel file _intervalMarker.csv.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] Nessun task valido per l'inferenza.")
-        return
-
-    baseline_tasks = [t for t in tasks if "baseline" in str(t.get('task_label', '')).lower()]
-    if baseline_tasks:
-        closed_candidates = [t for t in baseline_tasks if "closed" in str(t.get('task_label', '')).lower()]
-        selected_baseline = closed_candidates[0] if closed_candidates else baseline_tasks[0]
-    else:
-        selected_baseline = None
-    non_baseline_tasks = [t for t in tasks if "baseline" not in str(t.get('task_label', '')).lower()]
-    valid_pool_tasks = ([selected_baseline] if selected_baseline is not None else []) + non_baseline_tasks
+        print(f"[ABORT] Errore nella selezione dei marker: {exc}")
+        return False
 
     print("\n[STEP 2] Selezione cartella checkpoint …")
     ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
     if not ckpt_dir:
         print("[ABORT] Nessuna cartella selezionata.")
-        return
+        return False
     print(f"  Cartella: {ckpt_dir}")
 
     ds, mod = deduce_params_from_path(ckpt_dir)
@@ -1063,32 +1087,6 @@ def main(args=None, preloaded_models=None):
 
     print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Finestra: {WINDOW_SEC}s")
 
-    print("\n[STEP 3] Preprocessing sull'intera registrazione …")
-    print("  [PRE] Applicazione Bandpass (4-45Hz) e Notch (50/60Hz) sull'intera registrazione …")
-    try:
-        data_pre = filter_signal(data)
-        data_pre = standardize_raw_data(data_pre)
-    except Exception as e:
-        traceback.print_exc(file=sys.__stdout__)
-        return
-
-    windows_global, mask_global = sliding_window(data_pre, pad_last=False)
-    if len(windows_global) > 0:
-        windows_global = windows_global[1:]
-        mask_global = mask_global[1:]
-
-    if len(windows_global) == 0:
-        if not args.non_interactive:
-            root = _make_root()
-            messagebox.showerror(
-                "Dati insufficienti",
-                "Nessuna finestra disponibile dopo il preprocessing della registrazione.",
-                parent=root)
-            root.destroy()
-        print("[ABORT] Nessuna finestra disponibile per l'inferenza.")
-        return
-
-    print("\n[STEP 4] Raccolta checkpoint …")
     pt_files, _ = collect_checkpoints(ckpt_dir)
     if not pt_files:
         if not args.non_interactive:
@@ -1098,62 +1096,19 @@ def main(args=None, preloaded_models=None):
                 f"Nessun file .pt trovato in:\n{ckpt_dir}",
                 parent=root)
             root.destroy()
-        return
+        return False
     print(f"  Trovati: {len(pt_files)} .pt")
-
-    pt_sel = pt_files
-
-    print(f"\n[STEP 5] Inferenza globale su {len(pt_sel)} reti …")
-    print(f"  Finestra: {WINDOW_SEC}s | Step: {STEP_SEC}s")
-    print(f"  Finestre globali da elaborare: {len(windows_global)}\n")
 
     from collections import defaultdict
     pt_groups = defaultdict(list)
-    for p in pt_sel:
+    for p in pt_files:
         pt_groups[(_dataset_from_path(p), _model_from_path(p))].append(p)
 
-    global_probs_groups = {}
-    last_metas = {}
-    preprocess_cache = {}  # cache per sottoinsiemi di canali già preprocessati (device Insight)
+    all_subject_tasks_sam40 = []
+    all_subject_tasks_stew  = []
+    all_subject_tasks_msd   = []
 
-    for (ds, mod), paths in pt_groups.items():
-        windows_ds, mask_ds = get_dataset_windows(
-            ds, device, data, ch_names, windows_global, mask_global, preprocess_cache)
-
-        if len(windows_ds) == 0:
-            print(f"  [WARN] Nessuna finestra disponibile per dataset {ds.upper()} — skip.")
-            continue
-
-        print(f"  ▶ {mod} ({ds.upper()}) - {len(paths)} checkpoint")
-        all_fold_probs = []
-        last_meta = {}
-        for fold_idx, ckpt_path in enumerate(paths):
-            try:
-                if preloaded_models and ckpt_path in preloaded_models:
-                    model, meta = preloaded_models[ckpt_path]
-                else:
-                    model, meta = load_pytorch_checkpoint(ckpt_path, device)
-
-                # Attivazione dell'estrazione di probabilità
-                probs = infer_pytorch(model, windows_ds, return_probs=True)
-                all_fold_probs.append(probs)
-                last_meta = meta
-            except Exception as exc:
-                print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
-                traceback.print_exc(file=sys.__stdout__)
-
-        if all_fold_probs:
-            avg_probs = np.mean(all_fold_probs, axis=0)
-            global_probs_groups[(ds, mod)] = avg_probs
-            last_metas[(ds, mod)] = last_meta
-
-    print(f"\n[STEP 6] Split e Clamping per ciascuno dei {len(tasks)} task …")
-
-    results_sam40 = []
-    results_stew  = []
-    results_msd   = []
-
-    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_info, starts_clipped, ends_clipped):
+    def build_entry(ensemble_meta, ds_name, ensemble_preds, task_probs, task_info, starts_clipped, ends_clipped, rec_start_unix):
         """Construct unified inference result record for export and reporting."""
         num_classes = ensemble_meta['num_classes']
         label_map = get_label_map(ds_name, num_classes)
@@ -1181,107 +1136,201 @@ def main(args=None, preloaded_models=None):
             'marker_duration': task_info.get('marker_duration', np.nan),
         }
 
-    for task_idx, task in enumerate(sorted(tasks, key=lambda t: t['start_sec'])):
-        task_start = task['start_sec']
-        task_end = task['end_sec']
-        task_duration = task_end - task_start
+    for rec_info in records_info:
+        r_idx = rec_info['r_idx']
+        fld = rec_info['folder']
+        eeg_path = rec_info['eeg_path']
+        marker_path = rec_info['marker_path']
+        subfolder = f"FULL_RECORD_{r_idx + 1}" if is_multi else "FULL_RECORD"
 
-        print(
-            f"\n[TASK {task['task_index']}] {task['task_label']} | "
-            f"{task_start:.2f}s -> {task_end:.2f}s (durata: {task_duration:.2f}s)"
-        )
+        print("\n" + "=" * 70)
+        print(f"  Elaborazione Registrazione {r_idx + 1}/{len(records_info)}: {os.path.basename(fld)} -> {subfolder}")
+        print("=" * 70)
 
-        selected_indices = []
-        starts_clipped = []
-        ends_clipped = []
+        try:
+            data, ch_names, device = load_signal(eeg_path)
+        except Exception as e:
+            traceback.print_exc(file=sys.__stdout__)
+            return False
 
-        for i in range(len(windows_global)):
-            w_start = (i + 1) * STEP_SEC
-            w_end = w_start + WINDOW_SEC
+        rec_start_unix = _edf_start_unix(eeg_path)
+        if rec_start_unix is None:
+            rec_start_unix = _recording_start_unix_from_marker(marker_path)
 
-            if w_end > task_start and w_start < task_end:
-                selected_indices.append(i)
-                local_start = max(w_start, task_start) - task_start
-                local_end = min(w_end, task_end) - task_start
-                starts_clipped.append(local_start)
-                ends_clipped.append(local_end)
+        try:
+            data_pre = filter_signal(data)
+            data_pre = standardize_raw_data(data_pre)
+        except Exception as e:
+            traceback.print_exc(file=sys.__stdout__)
+            return False
 
-        if not selected_indices:
-            print("  [WARN] Nessuna finestra si sovrappone a questo task. Skippato.")
+        windows_global, mask_global = sliding_window(data_pre, pad_last=False)
+        if len(windows_global) > 0:
+            windows_global = windows_global[1:]
+            mask_global = mask_global[1:]
+
+        if len(windows_global) == 0:
+            print(f"  [WARN] Nessuna finestra disponibile per {fld}. Skippato.")
             continue
 
-        print(f"  [INFO] Finestre associate (clippate): {len(selected_indices)}")
+        global_probs_groups = {}
+        last_metas = {}
+        preprocess_cache = {}
 
-        for (ds, mod), avg_probs in global_probs_groups.items():
-            # Linear interpolation of probabilities for overlapping windows
-            task_probs_list = []
-            for i in selected_indices:
+        for (cur_ds, cur_mod), paths in pt_groups.items():
+            windows_ds, mask_ds = get_dataset_windows(
+                cur_ds, device, data, ch_names, windows_global, mask_global, preprocess_cache)
+            if len(windows_ds) == 0:
+                continue
+
+            all_fold_probs = []
+            last_meta = {}
+            for fold_idx, ckpt_path in enumerate(paths):
+                try:
+                    if preloaded_models and ckpt_path in preloaded_models:
+                        model, meta = preloaded_models[ckpt_path]
+                    else:
+                        model, meta = load_pytorch_checkpoint(ckpt_path, device)
+                    probs = infer_pytorch(model, windows_ds, return_probs=True)
+                    all_fold_probs.append(probs)
+                    last_meta = meta
+                except Exception as exc:
+                    print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
+
+            if all_fold_probs:
+                avg_probs = np.mean(all_fold_probs, axis=0)
+                global_probs_groups[(cur_ds, cur_mod)] = avg_probs
+                last_metas[(cur_ds, cur_mod)] = last_meta
+
+        # Valid intervals in this recording for min-max scaling of PROB_CLASS_1_PROCESSED
+        valid_intervals_for_rec = []
+        if sel_bl_tuple[0] == r_idx:
+            bl_m = sel_bl_tuple[1]
+            valid_intervals_for_rec.append({
+                'task_label': bl_m.get('type', 'Baseline_Closed'),
+                'start_sec': float(bl_m['latency']),
+                'end_sec': float(bl_m['latency']) + float(bl_m['duration']),
+            })
+        for t_idx, m in sel_tasks_tuples:
+            if t_idx == r_idx:
+                valid_intervals_for_rec.append({
+                    'task_label': m.get('type', ''),
+                    'start_sec': float(m['latency']),
+                    'end_sec': float(m['latency']) + float(m['duration']),
+                })
+
+        # Build and save global full_record entry
+        subject_token = f"sub{subject_meta['subject_id']}"
+        full_task = {
+            'task_index': 0,
+            'task_label': subject_token,
+            'start_sec': cst.EPOCH_SEC,
+            'end_sec': (len(windows_global) * STEP_SEC) + cst.EPOCH_SEC,
+            'marker_timestamp': (rec_start_unix + cst.EPOCH_SEC) if (rec_start_unix is not None and np.isfinite(rec_start_unix)) else np.nan,
+            'marker_latency': cst.EPOCH_SEC,
+            'marker_duration': len(windows_global) * STEP_SEC,
+        }
+        full_starts = [i * STEP_SEC for i in range(len(windows_global))]
+        full_ends = [min((i * STEP_SEC) + WINDOW_SEC, full_task['marker_duration']) for i in range(len(windows_global))]
+
+        glob_sam40, glob_stew, glob_msd = [], [], []
+        for (cur_ds, cur_mod), avg_probs in global_probs_groups.items():
+            ensemble_preds = np.argmax(avg_probs, axis=1)
+            ensemble_meta = last_metas[(cur_ds, cur_mod)].copy()
+            entry = build_entry(ensemble_meta, cur_ds, ensemble_preds, avg_probs, full_task, full_starts, full_ends, rec_start_unix)
+            if cur_ds == 'sam40':
+                glob_sam40.append(entry)
+            elif cur_ds == 'stew':
+                glob_stew.append(entry)
+            elif cur_ds == 'msd':
+                glob_msd.append(entry)
+
+        save_inference_csv(glob_sam40, eeg_path, valid_intervals=valid_intervals_for_rec, full_record_subfolder=subfolder, custom_results_dir=base_results_dir)
+        save_inference_csv(glob_stew,  eeg_path, valid_intervals=valid_intervals_for_rec, full_record_subfolder=subfolder, custom_results_dir=base_results_dir)
+        save_inference_csv(glob_msd,   eeg_path, valid_intervals=valid_intervals_for_rec, full_record_subfolder=subfolder, custom_results_dir=base_results_dir)
+
+        # Clamping tasks belonging to this recording
+        tasks_in_rec = []
+        if sel_bl_tuple[0] == r_idx:
+            tasks_in_rec.append(sel_bl_tuple[1])
+        for t_idx, m in sel_tasks_tuples:
+            if t_idx == r_idx:
+                tasks_in_rec.append(m)
+
+        tasks_in_rec = sorted(tasks_in_rec, key=lambda m: float(m.get('latency', 0.0)))
+        total_sec = data.shape[1] / float(FS_ORIGINAL)
+
+        for m in tasks_in_rec:
+            task_start = max(0.0, float(m.get('latency', 0.0)))
+            task_dur = float(m.get('duration', 0.0))
+            task_end = min(total_sec, task_start + task_dur)
+            t_label = str(m.get('type', 'task')).strip()
+
+            selected_indices = []
+            starts_clipped = []
+            ends_clipped = []
+
+            for i in range(len(windows_global)):
                 w_start = (i + 1) * STEP_SEC
-                t_target = max(w_start, task_start)
-                
-                idx_a = int(np.floor(t_target / STEP_SEC)) - 1
-                idx_b = int(np.ceil(t_target / STEP_SEC)) - 1
-                
-                idx_a = min(max(0, idx_a), len(avg_probs) - 1)
-                idx_b = min(max(0, idx_b), len(avg_probs) - 1)
-                
-                if idx_a == idx_b:
-                    prob = avg_probs[idx_a]
-                else:
-                    t_a = (idx_a + 1) * STEP_SEC
-                    t_b = (idx_b + 1) * STEP_SEC
-                    weight_b = (t_target - t_a) / (t_b - t_a)
-                    weight_a = 1.0 - weight_b
-                    prob = weight_a * avg_probs[idx_a] + weight_b * avg_probs[idx_b]
-                task_probs_list.append(prob)
-            task_probs = np.array(task_probs_list)
-            ensemble_preds = np.argmax(task_probs, axis=1)
+                w_end = w_start + WINDOW_SEC
 
-            ensemble_meta = last_metas[(ds, mod)].copy()
-            print_result(ensemble_meta, ensemble_preds)
+                if w_end > task_start and w_start < task_end:
+                    selected_indices.append(i)
+                    local_start = max(w_start, task_start) - task_start
+                    local_end = min(w_end, task_end) - task_start
+                    starts_clipped.append(local_start)
+                    ends_clipped.append(local_end)
 
-            entry = build_entry(ensemble_meta, ds, ensemble_preds, task_probs, task, starts_clipped, ends_clipped)
-            if ds == 'sam40':
-                results_sam40.append(entry)
-            elif ds == 'stew':
-                results_stew.append(entry)
-            elif ds == 'msd':
-                results_msd.append(entry)
+            if not selected_indices:
+                print(f"  [WARN] Nessuna finestra si sovrappone al task {t_label}. Skippato.")
+                continue
 
-    # Genera ed aggiungi le inferenze per l'intera registrazione (full_record)
-    record_name = os.path.basename(os.path.normpath(record_dir))
-    subject_token = "full_record"
-    if record_name.startswith("Sub"):
-        subject_token = record_name.split('_')[0].lower()
+            for (cur_ds, cur_mod), avg_probs in global_probs_groups.items():
+                task_probs_list = []
+                for i in selected_indices:
+                    w_start = (i + 1) * STEP_SEC
+                    t_target = max(w_start, task_start)
+                    idx_a = int(np.floor(t_target / STEP_SEC)) - 1
+                    idx_b = int(np.ceil(t_target / STEP_SEC)) - 1
+                    idx_a = min(max(0, idx_a), len(avg_probs) - 1)
+                    idx_b = min(max(0, idx_b), len(avg_probs) - 1)
+                    if idx_a == idx_b:
+                        prob = avg_probs[idx_a]
+                    else:
+                        t_a = (idx_a + 1) * STEP_SEC
+                        t_b = (idx_b + 1) * STEP_SEC
+                        weight_b = (t_target - t_a) / (t_b - t_a)
+                        weight_a = 1.0 - weight_b
+                        prob = weight_a * avg_probs[idx_a] + weight_b * avg_probs[idx_b]
+                    task_probs_list.append(prob)
 
-    full_task = {
-        'task_index': 0,
-        'task_label': subject_token,
-        'start_sec': cst.EPOCH_SEC,
-        'end_sec': (len(windows_global) * STEP_SEC) + cst.EPOCH_SEC,
-        'marker_timestamp': (rec_start_unix + cst.EPOCH_SEC) if (rec_start_unix is not None and np.isfinite(rec_start_unix)) else np.nan,
-        'marker_latency': cst.EPOCH_SEC,
-        'marker_duration': len(windows_global) * STEP_SEC,
-    }
+                task_probs = np.array(task_probs_list)
+                ensemble_preds = np.argmax(task_probs, axis=1)
+                ensemble_meta = last_metas[(cur_ds, cur_mod)].copy()
 
-    full_starts = [i * STEP_SEC for i in range(len(windows_global))]
-    full_ends = [min((i * STEP_SEC) + WINDOW_SEC, full_task['marker_duration']) for i in range(len(windows_global))]
+                task_dict = {
+                    'task_index': len(all_subject_tasks_sam40) + 1,
+                    'task_label': t_label,
+                    'start_sec': task_start,
+                    'end_sec': task_end,
+                    'marker_timestamp': float(m.get('timestamp', np.nan)),
+                    'marker_latency': float(m.get('latency', np.nan)),
+                    'marker_duration': task_dur,
+                }
 
-    for (ds, mod), avg_probs in global_probs_groups.items():
-        ensemble_preds = np.argmax(avg_probs, axis=1)
-        ensemble_meta = last_metas[(ds, mod)].copy()
-        
-        entry = build_entry(ensemble_meta, ds, ensemble_preds, avg_probs, full_task, full_starts, full_ends)
-        if ds == 'sam40':
-            results_sam40.append(entry)
-        elif ds == 'stew':
-            results_stew.append(entry)
-        elif ds == 'msd':
-            results_msd.append(entry)
+                entry = build_entry(ensemble_meta, cur_ds, ensemble_preds, task_probs, task_dict, starts_clipped, ends_clipped, rec_start_unix)
+                if cur_ds == 'sam40':
+                    all_subject_tasks_sam40.append(entry)
+                elif cur_ds == 'stew':
+                    all_subject_tasks_stew.append(entry)
+                elif cur_ds == 'msd':
+                    all_subject_tasks_msd.append(entry)
 
-    print("\n" + "═" * 70)
-    print("  RIEPILOGO FINALE")
-    print("═" * 70)
+    # Save aggregated task results to TASK_RECORD/INFERENCE
+    primary_eeg = records_info[0]['eeg_path']
+    save_inference_csv(all_subject_tasks_sam40, primary_eeg, custom_results_dir=base_results_dir)
+    save_inference_csv(all_subject_tasks_stew,  primary_eeg, custom_results_dir=base_results_dir)
+    save_inference_csv(all_subject_tasks_msd,   primary_eeg, custom_results_dir=base_results_dir)
 
     def print_summary(results, dataset_name):
         """Print aggregate prediction summary and majority vote distribution across models."""
@@ -1307,16 +1356,15 @@ def main(args=None, preloaded_models=None):
             print(f"      ★ Combinazione ({len(task_rows)} modelli): "
                   f"[{ensemble_vote}] {ensemble_label.upper()}")
 
-    print_summary(results_sam40, 'sam40')
-    print_summary(results_stew,  'stew')
-    print_summary(results_msd,   'msd')
     print("\n" + "═" * 70)
+    print("  RIEPILOGO FINALE DEI TASK")
+    print("═" * 70)
+    print_summary(all_subject_tasks_sam40, 'sam40')
+    print_summary(all_subject_tasks_stew,  'stew')
+    print_summary(all_subject_tasks_msd,   'msd')
+    print("═" * 70)
 
-    print("\n[STEP 7] Salvataggio risultati …")
-    save_inference_csv(results_sam40, eeg_path, valid_intervals=valid_pool_tasks)
-    save_inference_csv(results_stew,  eeg_path, valid_intervals=valid_pool_tasks)
-    save_inference_csv(results_msd,   eeg_path, valid_intervals=valid_pool_tasks)
-    print("\n" + "═" * 70)
+    return True
 
 if __name__ == '__main__':
     try:

@@ -140,29 +140,32 @@ SEPARATE_RECORD_PIPELINES = True
 
 FULL_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
-    "STEP_SEC": 4.0,
+    "STEP_SEC": 0.5,
     "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
-    "SMOOTH_DATA": False,
-    "REJECT_VOLT_V": 300e-6,
+    "REJECT_VOLT_V": 250e-6,
+    "SMOOTH_DATA": True,
+    "SMOOTH_TYPE": "filter",
+    "FILTER_WINLEN_SEC": 10,
+    "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": True,
     "WINSORIZE": False,
 }
 
 TASK_RECORD_SETTINGS = {
     "EPOCH_SEC": 4.0,
-    "STEP_SEC": 1.0,
+    "STEP_SEC": 0.5,
     "DO_REJECT": False,
     "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 300e-6,
+    "REJECT_VOLT_V": 250e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
     "FILTER_WINLEN_SEC": 10,
     "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": False,
+    "WINSORIZE": True,
     "WINSOR_LOWER_Q": 0.00,
     "WINSOR_UPPER_Q": 0.90,
-    "WINSORIZE": True,
     "WINSOR_ON_BANDS": False,
 }
 

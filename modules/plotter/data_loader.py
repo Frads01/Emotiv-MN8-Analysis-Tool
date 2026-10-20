@@ -50,9 +50,28 @@ class DataLoader:
         if not entries:
             raise ValueError(f"Nessuna registrazione trovata in: {records_dir}")
 
+        from modules.processing.data_loader import DataManager
+        notes = DataManager.parse_notes()
+        rec_map = notes.get('rec_map', {})
+
+        filtered_entries = []
+        display_labels = []
+        for entry in entries:
+            m = re.search(r"Sub(\d+)", entry, re.IGNORECASE)
+            rec_id = m.group(1) if m else entry
+            rec_info = rec_map.get(str(rec_id))
+            if rec_info and not rec_info.get('is_primary', True):
+                continue
+            filtered_entries.append(entry)
+            if rec_info and rec_info.get('secondary_recs'):
+                sec_str = ";".join(rec_info['secondary_recs'])
+                display_labels.append(f"{entry} [include {sec_str}]")
+            else:
+                display_labels.append(entry)
+
         print("\n--- SELEZIONE REGISTRAZIONE ---")
-        for i, entry in enumerate(entries, start=1):
-            print(f"[{i}] {entry}")
+        for i, label in enumerate(display_labels, start=1):
+            print(f"[{i}] {label}")
         print("[0] Esci")
 
         while True:
@@ -62,10 +81,10 @@ class DataLoader:
                 sys.exit(0)
             if choice.isdigit():
                 idx = int(choice)
-                if 1 <= idx <= len(entries):
-                    selected = os.path.join(records_dir, entries[idx - 1])
+                if 1 <= idx <= len(filtered_entries):
+                    selected = os.path.join(records_dir, filtered_entries[idx - 1])
                     return selected
-            print(f"Scelta non valida. Inserisci un numero tra 1 e {len(entries)} (oppure 0 per uscire).")
+            print(f"Scelta non valida. Inserisci un numero tra 1 e {len(filtered_entries)} (oppure 0 per uscire).")
 
     @classmethod
     def load_all(cls, records_base: str | None = None):
@@ -156,26 +175,29 @@ class DataLoader:
         results_root = Path(results_session_dir).parent
         selection_file = cls._find_validation_selection_file(results_root)
         if selection_file is None:
-            raise ValueError(f"Validation metric selection not found in {results_root}. Expected GLOBAL_BEST.xlsx in validation/")
+            raise ValueError(f"Validation metric selection not found in {results_root}. Expected global.xlsx or GLOBAL_BEST.xlsx in validation/")
 
         if str(selection_file).lower().endswith(('.xlsx', '.xls')):
-            df = pd.read_excel(selection_file, sheet_name='FINAL')
+            xl = pd.ExcelFile(selection_file)
+            sheet = 'closest' if 'closest' in xl.sheet_names else ('FINAL' if 'FINAL' in xl.sheet_names else xl.sheet_names[0])
+            df = xl.parse(sheet)
         else:
             df = pd.read_csv(selection_file)
 
-        if "EEG_Metric" not in df.columns:
-            raise ValueError(f"Missing EEG_Metric column in {selection_file}")
+        metric_col = "EEG_Metric" if "EEG_Metric" in df.columns else ("b_star_rank" if "b_star_rank" in df.columns else None)
+        if not metric_col:
+            raise ValueError(f"Missing EEG_Metric or b_star_rank column in {selection_file}")
 
         df_positive = cls._filter_positive_spearman(df)
-        df_filtered = cls._filter_validation_best_rows(df_positive)
+        df_filtered = cls._filter_validation_best_rows(df_positive) if "b_star_rank" not in df.columns else df
         selected = []
         metric_labels = {}
         seen = set()
 
-        target_col = "Target" if "Target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None)
+        target_col = "Target" if "Target" in df_filtered.columns else ("target" if "target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None))
 
         for _, row in df_filtered.iterrows():
-            raw_metric = str(row["EEG_Metric"]).dropna() if hasattr(row["EEG_Metric"], "dropna") else str(row["EEG_Metric"])
+            raw_metric = str(row[metric_col]).dropna() if hasattr(row[metric_col], "dropna") else str(row[metric_col])
             metric = cls._plot_metric_from_validation_value(raw_metric)
             if metric is None:
                 continue
@@ -250,9 +272,11 @@ class DataLoader:
     @classmethod
     def _find_validation_selection_file(cls, results_root: Path) -> Path | None:
         candidates = [
+            results_root / "validation" / "global.xlsx",
             results_root / "validation" / "GLOBAL_BEST.xlsx",
             results_root / "VALIDATION" / "GLOBAL_BEST.xlsx",
             results_root / "GLOBAL_BEST.xlsx",
+            results_root / "global.xlsx",
             results_root / "validation" / "global_best.xlsx",
             results_root / "global_best.xlsx",
             results_root / "validation" / "coherence_global_best_metric_by_target.csv",
@@ -498,27 +522,31 @@ class DataLoader:
         if not records_base or not task_norm:
             return []
 
-        marker_files = sorted(Path(records_base).glob("*_intervalMarker.csv"))
-        if not marker_files:
-            return []
-
-        try:
-            markers = pd.read_csv(marker_files[0])
-        except Exception as exc:
-            print(f"Could not load marker file {marker_files[0]}: {exc}")
-            return []
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(records_base)
 
         bounds = []
-        for _, row in markers.iterrows():
-            marker_norm = cls._normalize_task_name(row.get("type"))
-            if marker_norm != task_norm:
+        for folder in folders:
+            marker_files = sorted(Path(folder).glob("*_intervalMarker.csv"))
+            if not marker_files:
                 continue
 
-            start = pd.to_numeric(row.get("timestamp"), errors="coerce")
-            duration = pd.to_numeric(row.get("duration"), errors="coerce")
-            if not np.isfinite(start) or not np.isfinite(duration):
+            try:
+                markers = pd.read_csv(marker_files[0])
+            except Exception as exc:
+                print(f"Could not load marker file {marker_files[0]}: {exc}")
                 continue
-            bounds.append((float(start), float(start + duration)))
+
+            for _, row in markers.iterrows():
+                marker_norm = cls._normalize_task_name(row.get("type"))
+                if marker_norm != task_norm:
+                    continue
+
+                start = pd.to_numeric(row.get("timestamp"), errors="coerce")
+                duration = pd.to_numeric(row.get("duration"), errors="coerce")
+                if not np.isfinite(start) or not np.isfinite(duration):
+                    continue
+                bounds.append((float(start), float(start + duration)))
         return bounds
 
     @staticmethod
@@ -555,25 +583,53 @@ class DataLoader:
 
         return columns
 
-    @staticmethod
-    def _load_task_results(records_base: str, task_name: str):
-        result_path = next(
-            (
-                os.path.join(records_base, filename)
-                for filename in DataLoader._task_result_candidates(task_name)
-                if os.path.isfile(os.path.join(records_base, filename))
-            ),
-            None,
-        )
-        if result_path is None:
+    @classmethod
+    def _load_task_results(cls, records_base: str, task_name: str):
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(records_base)
+        norm = cls._normalize_task_name(task_name)
+        candidates = cls._task_result_candidates(task_name)
+
+        if norm in {"stroop", "sart", "arithmetic"}:
+            for folder in reversed(folders):
+                for cand in candidates:
+                    p = os.path.join(folder, cand)
+                    if os.path.isfile(p):
+                        try:
+                            df = pd.read_csv(p)
+                            if not df.empty:
+                                print(f"Task results loaded: {p}")
+                                return df
+                        except Exception as exc:
+                            print(f"Could not load task results from {p}: {exc}")
             return None
+
+        dfs = []
+        for folder in folders:
+            for cand in candidates:
+                p = os.path.join(folder, cand)
+                if os.path.isfile(p):
+                    try:
+                        df = pd.read_csv(p)
+                        if norm in {"vise_challenge", "nextmind"}:
+                            if "completionStatus" in df.columns:
+                                has_abort = df["completionStatus"].astype(str).str.lower().str.contains("abort").any()
+                                if has_abort:
+                                    print(f"Skipping aborted results in {p}")
+                                    continue
+                        dfs.append(df)
+                        print(f"Task results loaded: {p}")
+                    except Exception as exc:
+                        print(f"Could not load task results from {p}: {exc}")
+
+        if not dfs:
+            return None
+        if len(dfs) == 1:
+            return dfs[0]
         try:
-            df = pd.read_csv(result_path)
-            print(f"Task results loaded: {os.path.basename(result_path)}")
-            return df
-        except Exception as exc:
-            print(f"Could not load task results for {task_name}: {exc}")
-            return None
+            return pd.concat(dfs, ignore_index=True)
+        except Exception:
+            return dfs[-1]
 
     @staticmethod
     def _task_result_candidates(task_name: str) -> list[str]:
@@ -639,8 +695,23 @@ class DataLoader:
     def _load_raw_dirty_intervals(cls, records_base: str | None) -> list[tuple[float, float]]:
         if not records_base or not os.path.exists(records_base):
             return []
+
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(records_base)
+
+        all_raw_intervals = []
+        for folder in folders:
+            folder_intervals = cls._load_dirty_intervals_from_folder(folder)
+            all_raw_intervals.extend(folder_intervals)
+
+        return cls._merge_intervals(all_raw_intervals, tolerance=1.0)
+
+    @classmethod
+    def _load_dirty_intervals_from_folder(cls, folder: str) -> list[tuple[float, float]]:
+        if not folder or not os.path.exists(folder):
+            return []
         
-        all_candidates = list(Path(records_base).glob("*.pm.bp.fe.csv")) + list(Path(records_base).glob("*_record.csv")) + list(Path(records_base).glob("*.csv")) + list(Path(records_base).glob("*.parquet"))
+        all_candidates = list(Path(folder).glob("*.pm.bp.fe.csv")) + list(Path(folder).glob("*_record.csv")) + list(Path(folder).glob("*.csv")) + list(Path(folder).glob("*.parquet"))
         
         raw_file = None
         for f in all_candidates:
@@ -693,9 +764,9 @@ class DataLoader:
                 else:
                     i += 1
 
-            return cls._merge_intervals(raw_intervals, tolerance=1.0)
+            return raw_intervals
         except Exception as exc:
-            print(f"Warning: could not compute raw dirty intervals: {exc}")
+            print(f"Warning: could not compute raw dirty intervals for {folder}: {exc}")
             return []
 
 

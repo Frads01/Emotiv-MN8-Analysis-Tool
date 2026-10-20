@@ -20,7 +20,8 @@ except ImportError:
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-MAX_WORKERS = min(4, os.cpu_count() or 1)
+MAX_WORKERS = 1 #min(4, os.cpu_count() or 1)
+
 
 
 def _list_records(records_dir):
@@ -28,14 +29,26 @@ def _list_records(records_dir):
     if not os.path.isdir(records_dir):
         return []
 
+    from modules.processing.data_loader import DataManager
+    notes = DataManager.parse_notes()
+    rec_map = notes.get('rec_map', {})
+
     # Filter for directories matching 'Sub' followed by subject ID
     valid_name = re.compile(r"^Sub\d+")
 
-    return sorted(
-        os.path.join(records_dir, d)
-        for d in os.listdir(records_dir)
-        if os.path.isdir(os.path.join(records_dir, d)) and valid_name.match(d)
-    )
+    records = []
+    for d in sorted(os.listdir(records_dir)):
+        p = os.path.join(records_dir, d)
+        if not (os.path.isdir(p) and valid_name.match(d)):
+            continue
+        m = re.search(r"Sub(\d+)", d, re.IGNORECASE)
+        rec_id = m.group(1) if m else d
+        rec_info = rec_map.get(str(rec_id))
+        if rec_info and not rec_info.get('is_primary', True):
+            continue
+        records.append(p)
+
+    return records
 
 
 def _find_first_pm_file(record_dir):

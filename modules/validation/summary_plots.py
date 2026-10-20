@@ -1,0 +1,10 @@
+"""
+summary_plots.py
+================
+Delegator module for Option 6: group-level summary plots and dashboard UI.
+Invokes the interactive multi-tab plotter from modules.plotter.summary_plotter.
+"""
+
+from modules.plotter.summary_plotter import run_summary_plots, SummaryPlotter, SummaryPlotsApp
+
+__all__ = ["run_summary_plots", "SummaryPlotter", "SummaryPlotsApp"]
