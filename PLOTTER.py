@@ -29,6 +29,7 @@ def main(y_range=None):
         selected_metrics=selected_metrics,
         metric_labels=metric_labels,
         records_base=records_base,
+        results_base=results_base,
     )
 
     recording_name = os.path.basename(records_base)
@@ -39,7 +40,8 @@ def main(y_range=None):
     top_frame = tk.Frame(root)
     top_frame.pack(fill="x", padx=10, pady=(10, 0))
 
-    plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", True))
+    plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
+    clip_baseline_var = tk.BooleanVar(value=getattr(cst, "CLIP_PLOTTED_DATA", False))
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=10)
@@ -79,11 +81,19 @@ def main(y_range=None):
 
     def rebuild_tabs():
         """Construct notebook hierarchy and render per-task matplotlib canvases."""
+        current_main_tab_idx = 0
+        try:
+            current_main_tab_idx = notebook.index(notebook.select())
+        except Exception:
+            pass
+
         for tab_id in notebook.tabs():
             notebook.forget(tab_id)
         all_metric_notebooks.clear()
 
         single_nextmind = plot_nextmind_single_var.get()
+        plotter.clip_plotted_data = clip_baseline_var.get()
+        cst.CLIP_PLOTTED_DATA = clip_baseline_var.get()
         grouped_tasks = {}
         nextmind_tuples = []
 
@@ -142,6 +152,35 @@ def main(y_range=None):
                     t_name, t_data, _ = trial_tuples[0]
                     plotter.plot_single_metric(t_name, t_data, metric, parent_frame=metric_tab)
 
+            # PM Metrics tab (Cognitive Stress & Attention)
+            pm_tab = tk.Frame(metric_notebook)
+            metric_notebook.add(pm_tab, text="PM METRICS")
+            if is_unified_nextmind:
+                plotter.plot_unified_nextmind_pm(group_name, trial_tuples, parent_frame=pm_tab)
+            elif is_multi_trial:
+                plotter.plot_multi_trial_pm(group_name, trial_tuples, parent_frame=pm_tab)
+            else:
+                t_name, t_data, _ = trial_tuples[0]
+                plotter.plot_single_pm(t_name, t_data, parent_frame=pm_tab)
+
+            # Inferences tab (MSD & STEW)
+            inf_tab = tk.Frame(metric_notebook)
+            metric_notebook.add(inf_tab, text="INFERENCES")
+            if is_unified_nextmind:
+                plotter.plot_unified_nextmind_inferences(group_name, trial_tuples, parent_frame=inf_tab)
+            elif is_multi_trial:
+                plotter.plot_multi_trial_inferences(group_name, trial_tuples, parent_frame=inf_tab)
+            else:
+                t_name, t_data, _ = trial_tuples[0]
+                plotter.plot_single_inferences(t_name, t_data, parent_frame=inf_tab)
+
+        try:
+            if len(notebook.tabs()) > current_main_tab_idx:
+                notebook.select(current_main_tab_idx)
+        except Exception:
+            pass
+        _sync_all_tabs()
+
     chk_nextmind = ttk.Checkbutton(
         top_frame,
         text="Compatta NextMind (Calibrazione + Vise) in unico plot",
@@ -149,6 +188,14 @@ def main(y_range=None):
         command=rebuild_tabs,
     )
     chk_nextmind.pack(side="left", padx=5, pady=2)
+
+    chk_clip = ttk.Checkbutton(
+        top_frame,
+        text="Baseline Clipping",
+        variable=clip_baseline_var,
+        command=rebuild_tabs,
+    )
+    chk_clip.pack(side="left", padx=15, pady=2)
 
     rebuild_tabs()
 

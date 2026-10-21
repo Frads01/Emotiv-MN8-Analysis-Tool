@@ -20,7 +20,7 @@ except ImportError:
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-MAX_WORKERS = 1 #min(4, os.cpu_count() or 1)
+MAX_WORKERS = min(3, os.cpu_count() or 1)
 
 
 

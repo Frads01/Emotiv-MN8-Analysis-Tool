@@ -9,7 +9,7 @@ Exposed operations:
 - Option 3: run_global_evaluation (from .global_evaluation)
 - Option 4: run_subject_evaluation + run_global_evaluation
 - Option 5: run_variation_evaluation (from .variation_evaluation)
-- Option 6: run_summary_plots (from .summary_plots)
+- Option 6: run_summary_plots / export_all_summary_plots (from .summary_plots)
 - Option 7: run_questionnaire_summary (from .questionnaire_summary)
 """
 
@@ -20,6 +20,7 @@ parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if parent_dir not in sys.path:
     sys.path.append(parent_dir)
 
+from .. import CONSTANTS as cst
 from .utils import (
     BASE_DIR,
     RESULTS_DIR,
@@ -64,12 +65,14 @@ from .variation_evaluation import (
     _build_subject_workbook,
     build_global_report
 )
-from .summary_plots import run_summary_plots
+from .summary_plots import run_summary_plots, export_all_summary_plots
 from .questionnaire_summary import run_questionnaire_summary
+from .nextmind_settings import run_nextmind_settings_summary
 
 # Backward-compatible aliases
 run_coherence_evaluation = run_subject_evaluation
 run_global_metric_ranking = run_global_evaluation
+run_nextmind_settings = run_nextmind_settings_summary
 
 __all__ = [
     "run_plot_curve_comparison",
@@ -77,7 +80,10 @@ __all__ = [
     "run_global_evaluation",
     "run_variation_evaluation",
     "run_summary_plots",
+    "export_all_summary_plots",
     "run_questionnaire_summary",
+    "run_nextmind_settings_summary",
+    "run_nextmind_settings",
     "run_coherence_evaluation",
     "run_global_metric_ranking",
     "_find_subject_records_dir",
@@ -94,4 +100,3 @@ __all__ = [
     "TARGET_CANDIDATES",
     "EVALUATION_MODE",
 ]
-

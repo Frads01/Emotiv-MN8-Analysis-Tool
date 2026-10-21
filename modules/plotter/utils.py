@@ -129,9 +129,10 @@ def _extend_step(x, y, dt=None):
         dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
-def clip_data_series(series_data):
-    """Clips percentage series at zero when CLIP_PLOTTED_DATA is enabled."""
-    is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
-    if getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage:
+def clip_data_series(series_data, clip_enabled=None):
+    """Clips series at zero when baseline clipping is enabled."""
+    if clip_enabled is None:
+        clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False)
+    if clip_enabled:
         return np.maximum(series_data, 0.0)
     return series_data

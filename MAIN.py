@@ -571,7 +571,7 @@ def main(raw_path_csv=None):
             records_task_epochs = []
             BL_BP_STATS_TASK = None
             BL_RATIO_STATS_TASK = None
-            PM_BL_STATS_TASK = pm_baseline_closed_stats
+            PM_BL_STATS_TASK = {k: dict(v) for k, v in pm_baseline_closed_stats.items()} if pm_baseline_closed_stats else {}
 
             for r_idx, rec_data in enumerate(records_data):
                 cur_cleaned_raw = rec_data['cleaned_raw']
@@ -602,8 +602,23 @@ def main(raw_path_csv=None):
                 )
 
                 rec_valid_infos = [info for info in all_infos if info.get('rec_idx', 0) == r_idx]
+                bl_after_proc = getattr(cst, "BL_MEDIAN_AFTER_PROCESSING", False)
 
-                if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
+                if bl_after_proc:
+                    task_full_bp = features.calculate_bp_only(task_full_epochs, task_full_info)
+                    if getattr(cst, "WINSORIZE", False):
+                        all_bp_task = features.global_winsorize_bands({"full": task_full_bp}, valid_infos=rec_valid_infos)
+                        task_full_bp = all_bp_task["full"]
+                    task_full_bp_stats, task_full_ratio, task_full_ratio_stats = features.calculate_ratios_and_stats(
+                        task_full_bp, task_full_info
+                    )
+                    if getattr(cst, "SMOOTH_DATA", False):
+                        task_full_bp, task_full_ratio = metrics.smooth_raw_features(
+                            bp_list=task_full_bp,
+                            ratio_list=task_full_ratio,
+                            valid_infos=rec_valid_infos
+                        )
+                elif getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
                     task_full_bp = features.calculate_bp_only(task_full_epochs, task_full_info)
                     all_bp_task = {"full": task_full_bp}
                     all_bp_task = features.global_winsorize_bands(all_bp_task, valid_infos=rec_valid_infos)
@@ -642,8 +657,12 @@ def main(raw_path_csv=None):
                 )
 
                 metric_obj = metrics.StdMetrics(BL_BP_STATS_TASK, BL_RATIO_STATS_TASK)
-                task_full_metrics = metric_obj.calculate_raw_metrics(task_full_vars)
-                metrics.attach_pm_to_metrics(task_full_metrics, cur_pm_df, PM_BL_STATS_TASK)
+                task_full_metrics = metric_obj.calculate_raw_metrics(task_full_vars, apply_smoothing=not bl_after_proc)
+                metrics.attach_pm_to_metrics(
+                    task_full_metrics, cur_pm_df, PM_BL_STATS_TASK,
+                    bl_info=bl_info if (bl_after_proc and r_idx == 0) else None,
+                    valid_infos=rec_valid_infos if bl_after_proc else None
+                )
 
                 all_task_metrics_full_source = {"full": task_full_metrics}
                 all_task_metrics_full_source, global_range = metrics.apply_global_processing_pipeline(
@@ -652,6 +671,8 @@ def main(raw_path_csv=None):
                     ratios_by_metric=ratios_by_metric,
                     baseline_metrics=None,
                     valid_infos=rec_valid_infos,
+                    skip_winsorize=bl_after_proc,
+                    skip_smoothing=bl_after_proc,
                 )
                 rec_epoch_data['vars'] = task_full_vars
                 rec_epoch_data['metrics_processed'] = all_task_metrics_full_source["full"]

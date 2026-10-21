@@ -131,6 +131,7 @@ class DataLoader:
                 "metrics": metric_data,
                 "df_test_res": df_test_res,
                 "start_timestamp": t_start,
+                "end_timestamp": t_end,
                 "display_name": cls._task_label(task_name),
                 "trial_index": trial_idx,
                 "is_trial_split": trial_idx is not None,
@@ -195,6 +196,12 @@ class DataLoader:
         seen = set()
 
         target_col = "Target" if "Target" in df_filtered.columns else ("target" if "target" in df_filtered.columns else ("pm/tsc" if "pm/tsc" in df_filtered.columns else None))
+
+        if target_col and target_col in df_filtered.columns:
+            targets_lower = df_filtered[target_col].astype(str).str.strip().str.lower()
+            if any("stress_combined" in t for t in targets_lower):
+                is_competing_stress = (targets_lower.str.contains("stress") | targets_lower.str.contains("msd")) & ~targets_lower.str.contains("stress_combined")
+                df_filtered = df_filtered.loc[~is_competing_stress]
 
         for _, row in df_filtered.iterrows():
             raw_metric = str(row[metric_col]).dropna() if hasattr(row[metric_col], "dropna") else str(row[metric_col])
@@ -416,7 +423,8 @@ class DataLoader:
                 filtered_rows.append(row)
 
         if stress_rows:
-            best_stress = cls._resolve_competing_target_rows(stress_rows)
+            combined_row = next((r for r in stress_rows if "stress_combined" in str(r.get(target_col, "")).lower()), None)
+            best_stress = combined_row if combined_row is not None else cls._resolve_competing_target_rows(stress_rows)
             filtered_rows.append(best_stress)
 
         if attention_rows:

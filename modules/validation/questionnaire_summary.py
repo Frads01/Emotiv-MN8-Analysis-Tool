@@ -309,9 +309,9 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     _autofit_forms_sheet(ws_nasa)
 
     # Plot 1: nasatlx_stacked.pdf
-    fig, ax = plt.subplots(figsize=(11, 7))
-    y_labels = [f"Sub {sr['Subject']}" for sr in subject_results] + ["Total"]
-    y_positions = np.arange(len(y_labels))
+    fig, ax = plt.subplots(figsize=(11, 7.5))
+    y_positions = list(range(n_subs)) + [n_subs + 0.6]
+    y_labels = [f"Sub {sr['Subject']}" for sr in subject_results] + [f"Overall (N={n_subs})"]
 
     subscale_colors = {
         'Mental Demand': '#377eb8',
@@ -322,33 +322,70 @@ def _process_nasatlx(forms_dir, wb, out_dir):
         'Frustration': '#a65628'
     }
 
-    matrix = np.zeros((len(y_labels), 6))
+    matrix_pct = np.zeros((len(y_labels), 6))
+    matrix_raw = np.zeros((len(y_labels), 6))
+
     for i, sr in enumerate(subject_results):
         for j, s in enumerate(subscales):
-            matrix[i, j] = sr["Tallies"][s]
+            matrix_raw[i, j] = sr["Tallies"][s]
+            matrix_pct[i, j] = (sr["Tallies"][s] / 15.0) * 100.0
+
+    total_tallies = [sum(sr["Tallies"][s] for sr in subject_results) for s in subscales]
+    grand_total = sum(total_tallies) if sum(total_tallies) > 0 else 1.0
+
     for j, s in enumerate(subscales):
-        matrix[-1, j] = sum(sr["Tallies"][s] for sr in subject_results)
+        matrix_raw[-1, j] = total_tallies[j]
+        matrix_pct[-1, j] = (total_tallies[j] / grand_total) * 100.0
 
     lefts = np.zeros(len(y_labels))
     for j, s in enumerate(subscales):
-        widths = matrix[:, j]
+        widths = matrix_pct[:, j]
+        raw_vals = matrix_raw[:, j]
         color = subscale_colors[s]
-        bars = ax.barh(y_positions, widths, left=lefts, color=color, label=s, height=0.6, edgecolor="white", linewidth=0.8)
-        for bar, w, cur_left in zip(bars, widths, lefts):
-            if w > 0:
-                text_x = cur_left + w / 2.0
-                text_y = bar.get_y() + bar.get_height() / 2.0
-                font_size = 9 if w < (15 * n_subs * 0.05) else 10
-                ax.text(text_x, text_y, f"{int(w)}", va="center", ha="center",
-                        color="white", fontweight="bold", fontsize=font_size)
+
+        # Individual subjects
+        bars_subj = ax.barh(y_positions[:-1], widths[:-1], left=lefts[:-1], color=color,
+                            label=s, height=0.55, edgecolor="white", linewidth=0.8)
+        for bar, w, raw, cur_l in zip(bars_subj, widths[:-1], raw_vals[:-1], lefts[:-1]):
+            if raw > 0:
+                ax.text(cur_l + w / 2.0, bar.get_y() + bar.get_height() / 2.0,
+                        f"{int(raw)}", va="center", ha="center", color="white",
+                        fontweight="bold", fontsize=9.5)
+
+        # Overall bar (highlighted with prominent height, dark border)
+        ax.barh([y_positions[-1]], [widths[-1]], left=[lefts[-1]], color=color,
+                height=0.82, edgecolor="#1c2833", linewidth=1.2)
+        w_ov = widths[-1]
+        raw_ov = raw_vals[-1]
+        if raw_ov > 0:
+            lbl = f"{int(raw_ov)}\n({w_ov:.1f}%)" if w_ov >= 7.0 else f"{int(raw_ov)}"
+            ax.text(lefts[-1] + w_ov / 2.0, y_positions[-1],
+                    lbl, va="center", ha="center", color="white",
+                    fontweight="bold", fontsize=9)
+
         lefts += widths
+
+    # Visual separator line between subjects and overall
+    if len(y_positions) > 1:
+        sep_y = (y_positions[-2] + y_positions[-1]) / 2.0
+        ax.axhline(sep_y, color="#7f8c8d", linestyle="--", linewidth=1.0, alpha=0.8)
 
     ax.set_yticks(y_positions)
     ax.set_yticklabels(y_labels, fontsize=10, fontweight="bold")
-    ax.set_xlabel("Tally Count (Pairwise Comparisons Won)", fontsize=11, fontweight="bold")
-    ax.set_title("NASA-TLX Subscale Pairwise Comparison Tallies", fontsize=12, fontweight="bold", pad=12)
+    ax.get_yticklabels()[-1].set_fontsize(11)
+    ax.get_yticklabels()[-1].set_color("#1a365d")
+
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Subscale Weight (%) [15 Comparisons = 100%]", fontsize=11, fontweight="bold")
+    ax.set_title("NASA-TLX Subscale Pairwise Comparison Weights & Tallies", fontsize=12, fontweight="bold", pad=12)
+
+    # Secondary top axis showing tally count for individual subjects
+    ax_top = ax.secondary_xaxis('top', functions=(lambda x: x * 15.0 / 100.0, lambda x: x * 100.0 / 15.0))
+    ax_top.set_xlabel("Individual Subject Tally Count (out of 15)", fontsize=10, fontweight="bold")
+    ax_top.set_xticks(range(0, 16, 3))
+
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, frameon=True, fontsize=10)
-    ax.grid(axis="x", linestyle="--", alpha=0.5)
+    ax.grid(axis="x", linestyle=":", alpha=0.6)
     ax.invert_yaxis()
 
     fig.tight_layout()

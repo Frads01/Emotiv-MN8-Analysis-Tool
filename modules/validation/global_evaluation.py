@@ -106,7 +106,8 @@ def run_global_evaluation():
     print("================================================================================")
 
     xls = pd.ExcelFile(per_subj_xlsx)
-    subject_sheets = [s for s in xls.sheet_names if s not in ("summary_stats", "legend")]
+    df_summary = pd.read_excel(xls, sheet_name="summary_stats")
+    subject_sheets = [s for s in xls.sheet_names if s not in ('summary_stats', 'legend') and '_part' not in s]
     n_subjects = len(subject_sheets)
 
     all_data = []
@@ -132,20 +133,30 @@ def run_global_evaluation():
         is_derived = tg_info["derived"]
         k = len(candidates)
 
-        df_target = df_all[df_all["target"] == target_name]
+        df_target_sum = df_summary[df_summary["target"] == target_name]
+        df_target_all = df_all[df_all["target"] == target_name]
 
-        # Aggregate descriptives per candidate
+        # Aggregate descriptives directly sourced from summary_stats in per_subject.xlsx
         cand_stats = []
         for cand in candidates:
-            sub_c = df_target[df_target["candidate"] == cand]
+            sum_match = df_target_sum[df_target_sum["candidate"] == cand]
+            if sum_match.empty:
+                continue
+            sum_row = sum_match.iloc[0]
+
+            m_val = float(sum_row[f"mean_{eval_m}"])
+            g_rank_val = float(sum_row[f"mean_rank_{eval_m}"])
+            r_val = float(sum_row[f"rank_{eval_m}"])
+
+            sub_c = df_target_all[df_target_all["candidate"] == cand].sort_values("subject")
             cos_vals = sub_c["cosine"].to_numpy(dtype=float)
             rank_vals = sub_c["rank_cosine"].to_numpy(dtype=float)
 
             cand_stats.append({
                 "candidate": cand,
-                "mean_cosine": float(np.mean(cos_vals)),
-                "median_cosine": float(np.median(cos_vals)),
-                "global_mean_rank": float(np.mean(rank_vals)),
+                "mean_cosine": m_val,
+                "global_mean_rank": g_rank_val,
+                "rank_metric": r_val,
                 "cos_array": cos_vals,
                 "rank_array": rank_vals,
             })
@@ -176,12 +187,12 @@ def run_global_evaluation():
             friedman_rows.append({
                 "target": target_name,
                 "candidate": c["candidate"],
-                "global_mean_rank": c["global_mean_rank"],
+                "global_mean_rank": round(c["global_mean_rank"], 2),
                 "is_b_star_rank": bool(c["candidate"] == b_star["candidate"]),
-                "q": q_stat,
-                "df": df_f,
-                "p_friedman": p_friedman,
-                "kendall_w": kendall_w,
+                "q": round(q_stat, 2),
+                "df": int(df_f),
+                "p_friedman": round(p_friedman, 2),
+                "kendall_w": round(kendall_w, 2),
             })
 
         # Wilcoxon tests: B* vs competitors
@@ -226,17 +237,17 @@ def run_global_evaluation():
                 "target": target_name,
                 "b_star": b_star["candidate"],
                 "competitor": comp["candidate"],
-                "n": n_subjects,
-                "mean_b_star": b_star["mean_cosine"],
-                "mean_competitor": comp["mean_cosine"],
-                "median_d": med_d,
-                "n_b_star_better": n_better,
-                "n_zeri": n_zeri,
-                "w": w_stat,
-                "p_raw": p_raw,
-                "rank_biserial_r": r_rb,
-                "g1": g1,
-                "p_sign": p_sign,
+                "n": int(n_subjects),
+                "mean_b_star": round(b_star["mean_cosine"], 2),
+                "mean_competitor": round(comp["mean_cosine"], 2),
+                "median_d": round(med_d, 2),
+                "n_b_star_better": int(n_better),
+                "n_zeri": int(n_zeri),
+                "w": round(w_stat, 2),
+                "p_raw": round(p_raw, 2),
+                "rank_biserial_r": round(r_rb, 2),
+                "g1": round(g1, 2),
+                "p_sign": round(p_sign, 2),
             })
 
         # Holm adjustment
@@ -247,7 +258,7 @@ def run_global_evaluation():
 
         for idx, rec in enumerate(target_wilcoxon_records):
             p_h = p_holm_list[idx]
-            rec["p_holm"] = p_h
+            rec["p_holm"] = round(p_h, 2)
 
             if rec["competitor"] == second["candidate"]:
                 p_holm_vs_second = p_h
@@ -291,21 +302,21 @@ def run_global_evaluation():
         closest_rows.append({
             "target": target_name,
             "b_star_rank": b_star["candidate"],
-            mean_metric_col: b_star["mean_cosine"],
-            "global_mean_rank": b_star["global_mean_rank"],
+            mean_metric_col: round(b_star["mean_cosine"], 2),
+            "global_mean_rank": round(b_star["global_mean_rank"], 2),
             "b_star_mean": best_by_mean_cosine,
             "rank_vs_mean_diverge": rank_vs_mean_diverge,
             "second": second["candidate"],
-            delta_metric_col: delta_vs_second,
-            "n_b_star_better_vs_second": n_better_vs_second,
+            delta_metric_col: round(delta_vs_second, 2),
+            "n_b_star_better_vs_second": int(n_better_vs_second),
         })
 
         closest_summary_rows.append({
             "target": target_name,
             "b_star_rank": b_star["candidate"],
             "second": second["candidate"],
-            "p_holm_vs_second": p_holm_vs_second,
-            "n_in_closest_group": n_in_closest_group,
+            "p_holm_vs_second": round(p_holm_vs_second, 2),
+            "n_in_closest_group": int(n_in_closest_group),
             "b_star_status": b_star_status,
         })
 
@@ -321,53 +332,89 @@ def run_global_evaluation():
         df_friedman.to_excel(writer, sheet_name="friedman", index=False)
         df_legend.to_excel(writer, sheet_name="legend", index=False)
 
-    # Styling in openpyxl: vertical separator borders in sheet closest and wilcoxon
+    # Styling in openpyxl: 2 decimals, uniform thin black borders, target separators, and autofit
     try:
         import openpyxl
-        from openpyxl.styles import Border, Side, Font, PatternFill
+        from openpyxl.styles import Border, Side, Font, PatternFill, Alignment
         wb = openpyxl.load_workbook(out_xlsx)
-        sep_side = Side(style="medium")
+        sep_side = Side(style="thin", color="000000")
 
-        # 1. Closest sheet: separator after rank_vs_mean_diverge (col 6)
+        def _apply_border(cell, top=None, bottom=None, left=None, right=None):
+            cur = cell.border
+            cell.border = Border(
+                top=top if top is not None else (cur.top if cur else None),
+                bottom=bottom if bottom is not None else (cur.bottom if cur else None),
+                left=left if left is not None else (cur.left if cur else None),
+                right=right if right is not None else (cur.right if cur else None),
+            )
+
+        # 1. Sheet closest
         if "closest" in wb.sheetnames:
             ws_cl = wb["closest"]
             for r in range(1, ws_cl.max_row + 1):
-                cell = ws_cl.cell(row=r, column=6)
-                cur = cell.border
-                cell.border = Border(
-                    left=cur.left if cur else Side(),
-                    right=sep_side,
-                    top=cur.top if cur else Side(),
-                    bottom=cur.bottom if cur else Side(),
-                )
+                for c in range(1, ws_cl.max_column + 1):
+                    cell = ws_cl.cell(row=r, column=c)
+                    val = cell.value
+                    if r == 1:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                    else:
+                        if isinstance(val, float):
+                            cell.value = round(val, 2)
+                            cell.number_format = "0.00"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, (int, np.integer)) and not isinstance(val, bool):
+                            cell.number_format = "0"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, bool):
+                            cell.alignment = Alignment(horizontal="center", vertical="center")
+                        else:
+                            cell.alignment = Alignment(horizontal="left", vertical="center")
 
-        # 2. Wilcoxon sheet: vertical borders on main table + sub-table below
+            for col_idx in range(1, ws_cl.max_column + 1):
+                _apply_border(ws_cl.cell(row=1, column=col_idx), bottom=sep_side)
+                _apply_border(ws_cl.cell(row=ws_cl.max_row, column=col_idx), bottom=sep_side)
+            for r in range(1, ws_cl.max_row + 1):
+                _apply_border(ws_cl.cell(row=r, column=6), right=sep_side)
+            _autofit_columns(ws_cl, min_width=14, padding=3)
+
+        # 2. Sheet wilcoxon
         if "wilcoxon" in wb.sheetnames:
             ws_w = wb["wilcoxon"]
             main_rows_count = len(wilcoxon_rows) + 1  # 1 header + data rows
 
-            # Border at left of median_d (col 6 right border) and border after empty column <> (col 14 right border)
             for r in range(1, main_rows_count + 1):
-                # col 6 (mean_competitor)
-                c6 = ws_w.cell(row=r, column=6)
-                cur6 = c6.border
-                c6.border = Border(
-                    left=cur6.left if cur6 else Side(),
-                    right=sep_side,
-                    top=cur6.top if cur6 else Side(),
-                    bottom=cur6.bottom if cur6 else Side(),
-                )
-                # col 14 (empty column <>)
-                c14 = ws_w.cell(row=r, column=14)
-                cur14 = c14.border
-                c14.border = Border(
-                    left=cur14.left if cur14 else Side(),
-                    right=sep_side,
-                    top=cur14.top if cur14 else Side(),
-                    bottom=cur14.bottom if cur14 else Side(),
-                )
+                for c in range(1, ws_w.max_column + 1):
+                    cell = ws_w.cell(row=r, column=c)
+                    val = cell.value
+                    if r == 1:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                    else:
+                        if isinstance(val, float):
+                            cell.value = round(val, 2)
+                            cell.number_format = "0.00"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, (int, np.integer)) and not isinstance(val, bool):
+                            cell.number_format = "0"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        else:
+                            cell.alignment = Alignment(horizontal="left", vertical="center")
 
-            # Sub-table under main table, separated by 1 blank row
+            for col_idx in range(1, ws_w.max_column + 1):
+                _apply_border(ws_w.cell(row=1, column=col_idx), bottom=sep_side)
+
+            # Target group horizontal separators
+            for r in range(2, main_rows_count + 1):
+                cur_target = ws_w.cell(row=r, column=1).value
+                next_target = ws_w.cell(row=r + 1, column=1).value if r < main_rows_count else None
+                if cur_target != next_target:
+                    for col_idx in range(1, ws_w.max_column + 1):
+                        _apply_border(ws_w.cell(row=r, column=col_idx), bottom=sep_side)
+
+            for r in range(1, main_rows_count + 1):
+                _apply_border(ws_w.cell(row=r, column=6), right=sep_side)
+                _apply_border(ws_w.cell(row=r, column=14), right=sep_side)
+
+            # Sub-table under main table
             start_row = main_rows_count + 2
             sub_headers = ["target", "b_star_rank", "second", "p_holm_vs_second", "n_in_closest_group", "b_star_status"]
             hdr_font = Font(bold=True)
@@ -377,10 +424,72 @@ def run_global_evaluation():
                 cell = ws_w.cell(row=start_row, column=c_idx, value=h)
                 cell.font = hdr_font
                 cell.fill = hdr_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                _apply_border(cell, bottom=sep_side)
 
             for r_offset, r_data in enumerate(closest_summary_rows, start=1):
+                sub_r = start_row + r_offset
                 for c_idx, h in enumerate(sub_headers, start=1):
-                    ws_w.cell(row=start_row + r_offset, column=c_idx, value=r_data[h])
+                    val = r_data[h]
+                    cell = ws_w.cell(row=sub_r, column=c_idx, value=val)
+                    if isinstance(val, float):
+                        cell.value = round(val, 2)
+                        cell.number_format = "0.00"
+                        cell.alignment = Alignment(horizontal="right", vertical="center")
+                    elif isinstance(val, (int, np.integer)) and not isinstance(val, bool):
+                        cell.number_format = "0"
+                        cell.alignment = Alignment(horizontal="right", vertical="center")
+                    else:
+                        cell.alignment = Alignment(horizontal="left", vertical="center")
+                if r_offset == len(closest_summary_rows):
+                    for c_idx in range(1, len(sub_headers) + 1):
+                        _apply_border(ws_w.cell(row=sub_r, column=c_idx), bottom=sep_side)
+
+            _autofit_columns(ws_w, min_width=14, padding=3)
+
+        # 3. Sheet friedman
+        if "friedman" in wb.sheetnames:
+            ws_f = wb["friedman"]
+            for r in range(1, ws_f.max_row + 1):
+                for c in range(1, ws_f.max_column + 1):
+                    cell = ws_f.cell(row=r, column=c)
+                    val = cell.value
+                    if r == 1:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                    else:
+                        if isinstance(val, float):
+                            cell.value = round(val, 2)
+                            cell.number_format = "0.00"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, (int, np.integer)) and not isinstance(val, bool):
+                            cell.number_format = "0"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, bool):
+                            cell.alignment = Alignment(horizontal="center", vertical="center")
+                        else:
+                            cell.alignment = Alignment(horizontal="left", vertical="center")
+
+            for col_idx in range(1, ws_f.max_column + 1):
+                _apply_border(ws_f.cell(row=1, column=col_idx), bottom=sep_side)
+
+            for r in range(2, ws_f.max_row + 1):
+                cur_target = ws_f.cell(row=r, column=1).value
+                next_target = ws_f.cell(row=r + 1, column=1).value if r < ws_f.max_row else None
+                if cur_target != next_target:
+                    for col_idx in range(1, ws_f.max_column + 1):
+                        _apply_border(ws_f.cell(row=r, column=col_idx), bottom=sep_side)
+
+            for r in range(1, ws_f.max_row + 1):
+                _apply_border(ws_f.cell(row=r, column=4), right=sep_side)
+
+            _autofit_columns(ws_f, min_width=14, padding=3)
+
+        # 4. Sheet legend
+        if "legend" in wb.sheetnames:
+            ws_leg = wb["legend"]
+            for col_idx in range(1, ws_leg.max_column + 1):
+                _apply_border(ws_leg.cell(row=1, column=col_idx), bottom=sep_side)
+            _autofit_columns(ws_leg, min_width=14, padding=3)
 
         wb.save(out_xlsx)
     except Exception as exc:

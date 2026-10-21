@@ -370,20 +370,24 @@ def _find_column(df, name):
     return None
 
 
-def _autofit_columns(ws):
+def _autofit_columns(ws, min_width=14, padding=3):
     """
     Adjust worksheet column dimensions according to maximum text length.
+    Ensures numbers, formatted floats, and headers are fully visible.
     """
     for col in ws.columns:
         col_letter = get_column_letter(col[0].column)
-        if col_letter == "D":
-            continue
         max_len = 0
         for cell in col:
-            val_str = str(cell.value or "")
-            if len(val_str) > max_len:
-                max_len = len(val_str)
-        ws.column_dimensions[col_letter].width = max(max_len + 3, 16)
+            val = cell.value
+            if val is not None:
+                if isinstance(val, float):
+                    val_str = f"{val:.2f}"
+                else:
+                    val_str = str(val)
+                for line in val_str.split("\n"):
+                    max_len = max(max_len, len(line))
+        ws.column_dimensions[col_letter].width = max(max_len + padding, min_width)
 
 
 def _autofit_forms_sheet(ws):

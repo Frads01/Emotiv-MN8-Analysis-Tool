@@ -1,28 +1,19 @@
 """
 VALIDATION.py
 =============
-Statistical analysis, EEG signal validation, and cross-modal comparison module
-supporting Emotiv Performance Metrics and neural network models (TSception).
+Entrypoint orchestrator for the statistical validation and comparison pipeline.
+Dispatches operations to modular subpackages in modules/validation/.
 
-Lightweight CLI and interactive entrypoint orchestrating modular operations
-implemented in `modules.validation`:
-1 -- Show comparison curves (curve_comparison.py)
-2 -- Per-subject evaluation (subject_evaluation.py)
-3 -- Global evaluation (global_evaluation.py)
-4 -- Run per-subject and global evaluation (2+3)
-5 -- Summary of changes/trends (variation_evaluation.py)
-6 -- Print summary plots (summary_plots.py)
-7 -- Print questionnaire data (questionnaire_summary.py)
-
-Generated outputs (RESULTS/):
-- RESULTS/validation/per_subject.xlsx: Per-subject metrics and initial summary_stats sheet (Option 2).
-- RESULTS/validation/global.xlsx: Closest candidates, Wilcoxon tests, Friedman analysis, and legend (Option 3).
-- RESULTS/{sub}/report.xlsx: Per-subject task report for closest biomarkers (Option 5).
-- RESULTS/{sub}/report_closest_group.xlsx: Per-subject task report for closest group competitors (Option 5).
-- RESULTS/global_report.xlsx: Aggregated group-level report across all subjects for closest biomarkers (Option 5).
-- RESULTS/plots_summary/: Exported summary bar plots PDF (Option 6).
-- RESULTS/forms/forms_summary.xlsx: Consolidated pre/post questionnaires workbook (Option 7).
-- RESULTS/forms/*.pdf: Vector PDF plots for demographics, NASA-TLX, SUS, and GEQ (Option 7).
+Operations:
+  1 -- Show comparison curves (interactive UI)
+  2 -- Per-subject evaluation (cosine, Spearman, Euclidean, DTW)
+  3 -- Global evaluation (closest B*, Wilcoxon + Holm, Friedman)
+  4 -- Run per-subject and global evaluation (2+3)
+  5 -- Summary of changes/trends (EEG variations.xlsx and variation_summary.xlsx)
+  6 -- Print summary plots (multi-tab dashboard & vector PDF export)
+  7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
+  8 -- Print NextMind settings (parameter selection summary & frequency distribution)
+  0 -- Exit
 """
 
 import os
@@ -30,8 +21,7 @@ import sys
 import argparse
 from pathlib import Path
 
-# Limit thread pools to prevent memory/thread exhaustion
-os.environ["OMP_NUM_THREADS"] = "1"
+# Threading optimizations for NumPy / BLAS / MKL
 os.environ["MKL_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["NUMEXPR_NUM_THREADS"] = "1"
@@ -48,7 +38,9 @@ from modules.validation import (
     run_global_evaluation,
     run_variation_evaluation,
     run_summary_plots,
+    export_all_summary_plots,
     run_questionnaire_summary,
+    run_nextmind_settings_summary,
     run_coherence_evaluation,
     run_global_metric_ranking,
     _find_subject_records_dir,
@@ -74,19 +66,26 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7"],
+        choices=["1", "2", "3", "4", "5", "6", "7", "8"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
 
+    mode_alias = {
+        "1": "1",
+        "2": "2",
+        "3": "3",
+        "4": "4",
+        "5": "5",
+        "6": "6",
+        "7": "7",
+        "8": "8",
+    }
+
     print("=" * 60)
     print("  STATISTICAL ANALYSIS AND VALIDATION")
     print("=" * 60)
-
-    mode_alias = {
-        "exit": "0"
-    }
 
     while True:
         if not args.non_interactive:
@@ -100,6 +99,7 @@ def main():
             print("  5 -- Summary of changes/trends")
             print("  6 -- Print summary plots")
             print("  7 -- Print questionnaire data")
+            print("  8 -- Print NextMind settings")
             print(" ---")
             print("  0 -- Exit\n")
 
@@ -116,7 +116,7 @@ def main():
             print("Exiting...")
             break
 
-        if scelta not in ('1', '2', '3', '4', '5', '6', '7'):
+        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8'):
             print("Invalid choice.")
             continue
 
@@ -127,9 +127,12 @@ def main():
             base_dir = args.base_dir
             if not base_dir:
                 sessions = []
-                for p_dir in [os.path.join(os.getcwd(), 'RESULTS'), os.path.join(os.getcwd(), 'RECORDS')]:
-                    if os.path.isdir(p_dir):
-                        for d in sorted(os.listdir(p_dir)):
+                for parent_folder in ['RECORDS', 'RESULTS']:
+                    p_dir = os.path.join(os.getcwd(), parent_folder)
+                    if not os.path.isdir(p_dir):
+                        continue
+                    for d in sorted(os.listdir(p_dir)):
+                        if d.startswith('Sub') and d not in IGNORE_RECORDINGS:
                             full_d = os.path.join(p_dir, d)
                             if os.path.isdir(full_d) and not d.startswith('.') and not d.startswith('__') and d.lower() != 'validation':
                                 if d not in [s[0] for s in sessions]:
@@ -173,10 +176,7 @@ def main():
                 print("Selection canceled, returning to menu.")
                 continue
 
-            if args.non_interactive:
-                print("  [SKIP] Option 1 not supported in --non-interactive")
-            else:
-                run_plot_curve_comparison(base_dir)
+            run_plot_curve_comparison(base_dir)
 
         elif scelta == '2':
             run_subject_evaluation()
@@ -189,11 +189,13 @@ def main():
             run_variation_evaluation()
         elif scelta == '6':
             if args.non_interactive:
-                print("  [SKIP] Option 6 not supported in --non-interactive")
+                export_all_summary_plots()
             else:
                 run_summary_plots()
         elif scelta == '7':
             run_questionnaire_summary()
+        elif scelta == '8':
+            run_nextmind_settings_summary()
 
         if args.non_interactive:
             break

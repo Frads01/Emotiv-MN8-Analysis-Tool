@@ -132,12 +132,10 @@ def extract_pm_baseline_stats(pm_df_valid, baseline_info):
     empty_stats = {'mean': np.nan, 'std': np.nan, 'median': np.nan, 'iqr': np.nan, 'min_val': np.nan,
                    'max_val': np.nan}
 
-    # Mapping nome_interno → nome_colonna CSV per MN8 / Insight
+    # Mapping nome_interno → nome_colonna CSV per MN8
     pm_col_map = {}
     if 'PM.CognitiveStress.Raw' in pm_df_valid.columns:
         pm_col_map['stress'] = 'PM.CognitiveStress.Raw'
-    elif 'PM.Stress.Raw' in pm_df_valid.columns:
-        pm_col_map['stress'] = 'PM.Stress.Raw'
     if 'PM.Attention.Raw' in pm_df_valid.columns:
         pm_col_map['attention'] = 'PM.Attention.Raw'
 
@@ -161,12 +159,13 @@ def extract_pm_baseline_stats(pm_df_valid, baseline_info):
     return out
 
 
-def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
+def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats, bl_info=None, valid_infos=None):
     from ..features import Variations
+    from ..features.utils import is_epoch_in_valid_infos
 
     pm_timestamp = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
 
-    # Definizione sorgenti PM per MN8 / Insight (PM.CognitiveStress o PM.Stress, e PM.Attention)
+    # Definizione sorgenti PM per MN8 (PM.CognitiveStress e PM.Attention)
     def _get_pm_col(name, field):
         col = f'PM.{name}.{field}'
         if col in pm_df_valid.columns:
@@ -174,13 +173,9 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         return None
 
     pm_sources = {}
-    # Stress: alimentato da PM.CognitiveStress (con fallback PM.Stress per Insight)
+    # Stress: alimentato da PM.CognitiveStress (MN8)
     stress_raw = _get_pm_col('CognitiveStress', 'Raw')
-    if stress_raw is None:
-        stress_raw = _get_pm_col('Stress', 'Raw')
     stress_scaled = _get_pm_col('CognitiveStress', 'Scaled')
-    if stress_scaled is None:
-        stress_scaled = _get_pm_col('Stress', 'Scaled')
     if stress_raw is not None and stress_scaled is not None:
         pm_sources['stress'] = {'raw': stress_raw, 'scaled': stress_scaled}
 
@@ -196,6 +191,8 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         'att':     [pm for pm in ['attention'] if pm in pm_sources],
     }
 
+    bl_after_proc = getattr(cst, "BL_MEDIAN_AFTER_PROCESSING", False)
+
     for metric_key, pm_names in metric_to_pm.items():
         metric_data = metric_pack.get(metric_key)
         if not metric_data:
@@ -206,6 +203,46 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats):
         for pm_name in pm_names:
             raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['raw'], dst_timestamps)
             scaled_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name]['scaled'], dst_timestamps)
+
+            if bl_after_proc and getattr(cst, "SMOOTH_DATA", False):
+                from .std_metrics import StdMetrics
+                half_win = getattr(cst, "FILTER_WINLEN_EPOCH", 10) // 2
+                if valid_infos:
+                    raw_series_smoothed = pd.Series(raw_interp).copy()
+                    for info in valid_infos:
+                        seg_indices = [i for i, e in enumerate(metric_data) if is_epoch_in_valid_infos(e, [info])]
+                        if not seg_indices:
+                            continue
+                        i_start = seg_indices[0]
+                        i_end = seg_indices[-1]
+                        pad_start = max(0, i_start - half_win)
+                        pad_end = min(len(raw_interp), i_end + 1 + half_win)
+                        ctx_vals = raw_interp[pad_start:pad_end]
+                        if any(np.isfinite(ctx_vals)):
+                            s_series = StdMetrics._smooth_data(pd.Series(ctx_vals))
+                            offset = i_start - pad_start
+                            for k, idx in enumerate(seg_indices):
+                                val_s = s_series.iloc[offset + k]
+                                raw_series_smoothed.iloc[idx] = float(val_s) if pd.notna(val_s) else np.nan
+                    raw_interp = raw_series_smoothed.to_numpy()
+                else:
+                    if any(np.isfinite(raw_interp)):
+                        raw_interp = StdMetrics._smooth_data(pd.Series(raw_interp)).to_numpy()
+
+                if bl_info is not None:
+                    bl_indices = [i for i, e in enumerate(metric_data) if is_epoch_in_valid_infos(e, [bl_info])]
+                    if bl_indices:
+                        bl_vals = raw_interp[bl_indices]
+                        bl_vals = bl_vals[np.isfinite(bl_vals)]
+                        if bl_vals.size > 0:
+                            if pm_name not in pm_baseline_stats:
+                                pm_baseline_stats[pm_name] = {}
+                            pm_baseline_stats[pm_name]['mean'] = float(np.mean(bl_vals))
+                            pm_baseline_stats[pm_name]['std'] = float(np.std(bl_vals))
+                            pm_baseline_stats[pm_name]['median'] = float(np.median(bl_vals))
+                            pm_baseline_stats[pm_name]['iqr'] = float(np.percentile(bl_vals, 75) - np.percentile(bl_vals, 25))
+                            pm_baseline_stats[pm_name]['min_val'] = float(np.min(bl_vals))
+                            pm_baseline_stats[pm_name]['max_val'] = float(np.max(bl_vals))
 
             bl_center_key = cst.BASELINE_CENTER_STAT
             bl_scale_key = cst.BASELINE_SCALE_STAT
@@ -490,6 +527,77 @@ def global_winsorization(
     return all_task_metrics
 
 
+def smooth_raw_features(bp_list=None, ratio_list=None, valid_infos=None):
+    """
+    Applica lo smoothing temporale sui segmenti validi per bandpower e ratio grezzi.
+    Preserva gli estremi dei confini del task tramite padding contestuale dai campioni continui adiacenti.
+    """
+    if not getattr(cst, "SMOOTH_DATA", True):
+        return bp_list, ratio_list
+
+    from .std_metrics import StdMetrics
+    half_win = getattr(cst, "FILTER_WINLEN_EPOCH", 10) // 2
+
+    def _smooth_series(epoch_list, extract_fn, assign_fn):
+        if valid_infos:
+            for info in valid_infos:
+                seg_indices = [i for i, e in enumerate(epoch_list) if is_epoch_in_valid_infos(e, [info])]
+                if not seg_indices:
+                    continue
+                i_start, i_end = seg_indices[0], seg_indices[-1]
+                pad_start = max(0, i_start - half_win)
+                pad_end = min(len(epoch_list), i_end + 1 + half_win)
+                ctx_vals = [extract_fn(epoch_list[i]) for i in range(pad_start, pad_end)]
+                if any(v is not None and not np.isnan(v) for v in ctx_vals):
+                    s_series = StdMetrics._smooth_data(pd.Series(ctx_vals))
+                    offset = i_start - pad_start
+                    for k, idx in enumerate(seg_indices):
+                        val_s = s_series.iloc[offset + k]
+                        assign_fn(epoch_list[idx], float(val_s) if pd.notna(val_s) else np.nan)
+        else:
+            vals = [extract_fn(e) for e in epoch_list]
+            if any(v is not None and not np.isnan(v) for v in vals):
+                s_series = StdMetrics._smooth_data(pd.Series(vals))
+                for i in range(len(epoch_list)):
+                    val_s = s_series.iloc[i]
+                    assign_fn(epoch_list[i], float(val_s) if pd.notna(val_s) else np.nan)
+
+    # 1. Bandpower
+    if bp_list:
+        chans = [ch for ch in bp_list[0]['bandpower'].keys() if ch != 'avg']
+        if chans:
+            bands = list(bp_list[0]['bandpower'][chans[0]].keys())
+            for ch in chans:
+                for band in bands:
+                    _smooth_series(
+                        bp_list,
+                        lambda e, c=ch, b=band: e['bandpower'].get(c, {}).get(b, np.nan),
+                        lambda e, v, c=ch, b=band: e['bandpower'][c].update({b: v})
+                    )
+            # Ricalcola cluster avg per MN8 (T7, T8)
+            for epoch in bp_list:
+                bp_all = epoch.get('bandpower', {})
+                if 'T7' in bp_all and 'T8' in bp_all:
+                    for band in bands:
+                        if band in bp_all['T7'] and band in bp_all['T8']:
+                            v7, v8 = bp_all['T7'][band], bp_all['T8'][band]
+                            if v7 is not None and not np.isnan(v7) and v8 is not None and not np.isnan(v8):
+                                bp_all.setdefault('avg', {})[band] = round((v7 + v8) / 2.0, 6)
+
+    # 2. Ratio
+    if ratio_list:
+        ratios_keys = list(ratio_list[0]['ratios'].keys())
+        for r in ratios_keys:
+            for ch in ratio_list[0]['ratios'][r].keys():
+                _smooth_series(
+                    ratio_list,
+                    lambda e, r_key=r, c=ch: e['ratios'].get(r_key, {}).get(c, np.nan),
+                    lambda e, v, r_key=r, c=ch: e['ratios'][r_key].update({c: v})
+                )
+
+    return bp_list, ratio_list
+
+
 def global_smoothing(
         all_task_metrics: dict,
         bands_by_metric: dict,
@@ -568,6 +676,8 @@ def apply_global_processing_pipeline(
         ratios_by_metric: dict,
         baseline_metrics: dict | None = None,
         valid_infos: list | None = None,
+        skip_winsorize: bool = False,
+        skip_smoothing: bool = False,
 ):
     """
     Executes global processing pipeline:
@@ -577,7 +687,7 @@ def apply_global_processing_pipeline(
     """
 
     # 1. Winsorization
-    if getattr(cst, "WINSORIZE", False):
+    if getattr(cst, "WINSORIZE", False) and not skip_winsorize:
         all_task_metrics = global_winsorization(
             all_task_metrics=all_task_metrics,
             bands_by_metric=bands_by_metric,
@@ -586,12 +696,13 @@ def apply_global_processing_pipeline(
         )
 
     # 2. Smoothing
-    all_task_metrics = global_smoothing(
-        all_task_metrics=all_task_metrics,
-        bands_by_metric=bands_by_metric,
-        ratios_by_metric=ratios_by_metric,
-        valid_infos=valid_infos,
-    )
+    if getattr(cst, "SMOOTH_DATA", False) and not skip_smoothing:
+        all_task_metrics = global_smoothing(
+            all_task_metrics=all_task_metrics,
+            bands_by_metric=bands_by_metric,
+            ratios_by_metric=ratios_by_metric,
+            valid_infos=valid_infos,
+        )
 
     # 3. Normalization
     all_task_metrics, global_ranges = global_normalization(

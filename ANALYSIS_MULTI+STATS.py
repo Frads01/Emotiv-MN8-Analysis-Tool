@@ -1,10 +1,12 @@
 """Automated multi-subject batch analysis and statistical validation pipeline.
 
-Executes four sequential phases:
+Executes sequential phases:
 1. Batch processing via ANALYSIS_MULTI.
 2. Subject-level coherence evaluation (VALIDATION Option 2).
 3. Global statistical ranking across subjects (VALIDATION Option 3).
 4. EEG variations summary export to Excel (VALIDATION Option 5).
+5. Group-level summary bar plots exported to PDF in RESULTS/plots (VALIDATION Option 6).
+6. Questionnaire data processing and report generation (VALIDATION Option 7).
 """
 
 import sys
@@ -106,21 +108,29 @@ def main():
     phase_reports = []
 
     # Phase 1: Batch processing (ANALYSIS_MULTI)
-    p1 = _run_phase("PHASE 1/4: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main)
+    p1 = _run_phase("PHASE 1/6: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main)
     phase_reports.append(p1)
 
     # Phase 2: Subject-level evaluation (VALIDATION Option 2)
     import VALIDATION
-    p2 = _run_phase("PHASE 2/4: PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", VALIDATION.run_subject_evaluation)
+    p2 = _run_phase("PHASE 2/6: PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", VALIDATION.run_subject_evaluation)
     phase_reports.append(p2)
 
     # Phase 3: Global statistical ranking across subjects (VALIDATION Option 3)
-    p3 = _run_phase("PHASE 3/4: GLOBAL STATISTICAL AGGREGATION (VALIDATION OPTION 3)", VALIDATION.run_global_evaluation)
+    p3 = _run_phase("PHASE 3/6: GLOBAL STATISTICAL AGGREGATION (VALIDATION OPTION 3)", VALIDATION.run_global_evaluation)
     phase_reports.append(p3)
 
     # Phase 4: EEG variations summary export to Excel (VALIDATION Option 5)
-    p4 = _run_phase("PHASE 4/4: EEG VARIATIONS SUMMARY EXCEL (VALIDATION OPTION 5)", VALIDATION.run_variation_evaluation)
+    p4 = _run_phase("PHASE 4/6: EEG VARIATIONS SUMMARY EXCEL (VALIDATION OPTION 5)", VALIDATION.run_variation_evaluation)
     phase_reports.append(p4)
+
+    # Phase 5: Group-level summary bar plots PDF export (VALIDATION Option 6)
+    p5 = _run_phase("PHASE 5/6: GROUP SUMMARY PLOTS PDF (VALIDATION OPTION 6)", VALIDATION.export_all_summary_plots)
+    phase_reports.append(p5)
+
+    # Phase 6: Questionnaire data summary (VALIDATION Option 7)
+    p6 = _run_phase("PHASE 6/6: QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", VALIDATION.run_questionnaire_summary)
+    phase_reports.append(p6)
 
     total_elapsed = time.perf_counter() - total_start
 
@@ -140,4 +150,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

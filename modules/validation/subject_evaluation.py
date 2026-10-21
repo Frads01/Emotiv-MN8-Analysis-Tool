@@ -355,6 +355,7 @@ def run_subject_evaluation():
             "dtw_distance": r_mean_dtw,
         }
 
+        target_summary_rows = []
         for idx, c in enumerate(cands):
             s = t_stats[c]
             row_dict = {
@@ -362,11 +363,15 @@ def run_subject_evaluation():
                 "candidate": c,
             }
             for m in metrics_ordered:
-                row_dict[f"mean_{m}"] = s[f"mean_{m}"]
-                row_dict[f"std_{m}"] = s[f"std_{m}"]
-                row_dict[f"rank_{m}"] = float(ranks_map[m][idx])
-                row_dict[f"mean_rank_{m}"] = s[f"mean_rank_{m}"]
-            summary_rows.append(row_dict)
+                row_dict[f"mean_{m}"] = round(s[f"mean_{m}"], 2)
+                row_dict[f"std_{m}"] = round(s[f"std_{m}"], 2)
+                row_dict[f"rank_{m}"] = round(float(ranks_map[m][idx]), 2)
+                row_dict[f"mean_rank_{m}"] = round(s[f"mean_rank_{m}"], 2)
+            target_summary_rows.append(row_dict)
+
+        # Sort candidate rows within this target group by rank_{EVALUATION_MODE} ascending
+        target_summary_rows.sort(key=lambda r: (r[f"rank_{eval_canonical}"], r[f"mean_rank_{eval_canonical}"]))
+        summary_rows.extend(target_summary_rows)
 
     ordered_summary_cols = ["target", "candidate"]
     for m in metrics_ordered:
@@ -374,6 +379,22 @@ def run_subject_evaluation():
 
     df_summary = pd.DataFrame(summary_rows)[ordered_summary_cols]
     df_legend = _build_subject_legend_dataframe()
+
+    # Sort each subject table rows by rank_{EVALUATION_MODE} ascending per target group
+    sorted_subject_tables = {}
+    for subj_id, s_df in subject_tables.items():
+        sorted_dfs = []
+        for tg in TARGET_CANDIDATES:
+            t_name = tg["target"]
+            t_df = s_df[s_df["target"] == t_name].copy()
+            if not t_df.empty:
+                t_df = t_df.sort_values(by=[f"rank_{eval_canonical}"])
+                sorted_dfs.append(t_df)
+        if sorted_dfs:
+            sorted_subject_tables[subj_id] = pd.concat(sorted_dfs, ignore_index=True)
+        else:
+            sorted_subject_tables[subj_id] = s_df
+    subject_tables = sorted_subject_tables
 
     VALIDATION_DIR.mkdir(parents=True, exist_ok=True)
     out_xlsx = VALIDATION_DIR / "per_subject.xlsx"
@@ -384,50 +405,81 @@ def run_subject_evaluation():
             subject_tables[subj_id].to_excel(writer, sheet_name=subj_id[:31], index=False)
         df_legend.to_excel(writer, sheet_name="legend", index=False)
 
-    # Styling in openpyxl: highlight evaluation metric columns and thicker group separator borders
+    # Styling in openpyxl: 2-decimal formatting, uniform borders, target separators, and autofit
     try:
         import openpyxl
-        from openpyxl.styles import PatternFill, Font, Border, Side
+        from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
         wb = openpyxl.load_workbook(out_xlsx)
         fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
         font = Font(bold=True)
-        sep_side = Side(style="medium")
+        sep_side = Side(style="thin", color="000000")
 
-        # summary_stats: highlight evaluation metric (col 3..6) and separators after candidate (col 2), metric 1 (col 6), metric 2 (col 10), metric 3 (col 14)
-        if "summary_stats" in wb.sheetnames:
-            ws_sum = wb["summary_stats"]
-            for col_idx in [3, 4, 5, 6]:
-                ws_sum.cell(row=1, column=col_idx).fill = fill
-                ws_sum.cell(row=1, column=col_idx).font = font
-            for col_idx in [2, 6, 10, 14]:
-                for r in range(1, ws_sum.max_row + 1):
-                    c = ws_sum.cell(row=r, column=col_idx)
-                    cur = c.border
-                    c.border = Border(
-                        left=cur.left if cur else Side(),
-                        right=sep_side,
-                        top=cur.top if cur else Side(),
-                        bottom=cur.bottom if cur else Side(),
-                    )
+        def _apply_border(cell, top=None, bottom=None, left=None, right=None):
+            cur = cell.border
+            cell.border = Border(
+                top=top if top is not None else (cur.top if cur else None),
+                bottom=bottom if bottom is not None else (cur.bottom if cur else None),
+                left=left if left is not None else (cur.left if cur else None),
+                right=right if right is not None else (cur.right if cur else None),
+            )
 
-        # subject sheets: highlight evaluation metric (col 3, 4) and separators after candidate (col 2), and each metric pair (col 4, 6, 8)
         for sheet_name in wb.sheetnames:
-            if sheet_name in ("summary_stats", "legend"):
-                continue
             ws = wb[sheet_name]
-            for col_idx in [3, 4]:
-                ws.cell(row=1, column=col_idx).fill = fill
-                ws.cell(row=1, column=col_idx).font = font
-            for col_idx in [2, 4, 6, 8]:
-                for r in range(1, ws.max_row + 1):
-                    c = ws.cell(row=r, column=col_idx)
-                    cur = c.border
-                    c.border = Border(
-                        left=cur.left if cur else Side(),
-                        right=sep_side,
-                        top=cur.top if cur else Side(),
-                        bottom=cur.bottom if cur else Side(),
-                    )
+            if sheet_name == "legend":
+                for col_idx in range(1, ws.max_column + 1):
+                    _apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
+                _autofit_columns(ws, min_width=14, padding=3)
+                continue
+
+            # 1. Format cells to 2 decimals and align
+            for r in range(1, ws.max_row + 1):
+                for c in range(1, ws.max_column + 1):
+                    cell = ws.cell(row=r, column=c)
+                    val = cell.value
+                    if r == 1:
+                        cell.alignment = Alignment(horizontal="center", vertical="center")
+                    else:
+                        if isinstance(val, float):
+                            cell.value = round(val, 2)
+                            cell.number_format = "0.00"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        elif isinstance(val, (int, np.integer)) and not isinstance(val, bool):
+                            cell.number_format = "0"
+                            cell.alignment = Alignment(horizontal="right", vertical="center")
+                        else:
+                            cell.alignment = Alignment(horizontal="left", vertical="center")
+
+            # 2. Header row bottom border
+            for col_idx in range(1, ws.max_column + 1):
+                _apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
+
+            # 3. Horizontal separators between target groups and table bottom
+            for r in range(2, ws.max_row + 1):
+                cur_target = ws.cell(row=r, column=1).value
+                next_target = ws.cell(row=r + 1, column=1).value if r < ws.max_row else None
+                if cur_target != next_target:
+                    for col_idx in range(1, ws.max_column + 1):
+                        _apply_border(ws.cell(row=r, column=col_idx), bottom=sep_side)
+
+            # 4. Vertical separator borders and header highlights
+            if sheet_name == "summary_stats":
+                for col_idx in [3, 4, 5, 6]:
+                    ws.cell(row=1, column=col_idx).fill = fill
+                    ws.cell(row=1, column=col_idx).font = font
+                for col_idx in [2, 6, 10, 14, 18]:
+                    for r in range(1, ws.max_row + 1):
+                        _apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
+            else:
+                for col_idx in [3, 4]:
+                    ws.cell(row=1, column=col_idx).fill = fill
+                    ws.cell(row=1, column=col_idx).font = font
+                for col_idx in [2, 4, 6, 8, 10]:
+                    for r in range(1, ws.max_row + 1):
+                        _apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
+
+            # 5. Autofit columns
+            _autofit_columns(ws, min_width=14, padding=3)
+
         wb.save(out_xlsx)
     except Exception as exc:
         print(f"[WARNING] openpyxl styling error in per_subject.xlsx: {exc}")

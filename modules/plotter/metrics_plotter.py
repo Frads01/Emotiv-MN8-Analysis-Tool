@@ -46,12 +46,21 @@ class MetricPlotter:
         "#7570B3",  # indaco
     )
 
-    def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None):
+    def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None):
         self.save_dir = save_dir
         self.all_tasks_data = all_tasks_data
         self.selected_metrics = selected_metrics
         self.metric_labels = metric_labels or {}
         self.records_base = records_base
+        if results_base is not None:
+            self.results_base = results_base
+        elif records_base:
+            from .data_loader import DataLoader
+            self.results_base = DataLoader._resolve_results_session_dir(records_base)
+        else:
+            self.results_base = None
+        self._pm_df_cache = None
+        self.clip_plotted_data = getattr(cst, "CLIP_PLOTTED_DATA", False) if clip_plotted_data is None else bool(clip_plotted_data)
         self.metric_colors = {
             metric: self.PALETTE[i % len(self.PALETTE)]
             for i, metric in enumerate(selected_metrics)
@@ -275,6 +284,452 @@ class MetricPlotter:
                 ax.axvspan(start, end, color="#F1C40F", alpha=0.15, zorder=0, label=label)
                 has_vise_label = True
 
+    def _get_pm_data(self):
+        if self._pm_df_cache is not None:
+            return self._pm_df_cache
+        if not self.records_base:
+            return None
+        from modules.processing.data_loader import DataManager
+        folders, _ = DataManager.get_subject_recording_folders(self.records_base)
+        for folder in folders:
+            candidates = sorted(list(Path(folder).glob("*.pm.bp.csv")) + list(Path(folder).glob("*pm.bp*.csv")))
+            for cand in candidates:
+                if cand.is_file():
+                    try:
+                        df = pd.read_csv(cand, skiprows=1)
+                        if "Timestamp" in df.columns:
+                            self._pm_df_cache = df
+                            return df
+                    except Exception as exc:
+                        print(f"Could not load PM data from {cand}: {exc}")
+        return None
+
+    def _slice_pm_for_task(self, task_data: dict):
+        pm_df = self._get_pm_data()
+        if pm_df is None or pm_df.empty:
+            return None, None, None
+
+        p = next(iter(task_data.get("metrics", {}).values()), None)
+        if p is None or "df" not in p:
+            return None, None, None
+
+        df_metric = p["df"]
+        _, t_global_start = self._time_axis(df_metric)
+
+        if "start_timestamp" in df_metric.columns:
+            ts_vals = pd.to_numeric(df_metric["start_timestamp"], errors="coerce")
+            t_min = float(ts_vals.min())
+            if "tmax" in df_metric.columns and "tmin" in df_metric.columns:
+                dur = pd.to_numeric(df_metric["tmax"], errors="coerce") - pd.to_numeric(df_metric["tmin"], errors="coerce")
+                t_max = float((ts_vals + dur).max())
+            else:
+                t_max = float(ts_vals.max()) + 4.0
+        else:
+            return None, None, None
+
+        mask = (pm_df["Timestamp"] >= t_min) & (pm_df["Timestamp"] <= t_max)
+        sub = pm_df.loc[mask]
+        if sub.empty:
+            return None, None, t_global_start
+
+        sub_st = sub[["Timestamp", "PM.CognitiveStress.Scaled"]].dropna()
+        x_st = (sub_st["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_st["Timestamp"].to_numpy(dtype=float) - t_min)
+        y_st = sub_st["PM.CognitiveStress.Scaled"].to_numpy(dtype=float)
+
+        sub_at = sub[["Timestamp", "PM.Attention.Scaled"]].dropna()
+        x_at = (sub_at["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_at["Timestamp"].to_numpy(dtype=float) - t_min)
+        y_at = sub_at["PM.Attention.Scaled"].to_numpy(dtype=float)
+
+        return (x_st, y_st), (x_at, y_at), t_global_start
+
+    @staticmethod
+    def _match_inference_file(task_name: str, ds: str, inf_dir: str | Path) -> Path | None:
+        if not inf_dir or not os.path.isdir(inf_dir):
+            return None
+        candidates = list(Path(inf_dir).glob(f"*inference_results_{ds}_*.csv"))
+        clean = re.sub(r"^\d+_", "", str(task_name)).lower()
+        trial_m = re.search(r"(\d+)$", clean)
+        trial_num = trial_m.group(1) if trial_m else None
+
+        for c in candidates:
+            c_clean = c.stem.lower()
+            if "baseline" in clean and "baseline" in c_clean:
+                return c
+            if "stroop" in clean and "stroop" in c_clean:
+                return c
+            if "arithmetic" in clean and "arithmetic" in c_clean:
+                return c
+            if "sart" in clean and "sart" in c_clean:
+                return c
+            if "calibration" in clean and "calibration" in c_clean:
+                if trial_num and trial_num in c_clean:
+                    return c
+                elif not trial_num:
+                    return c
+            if ("vise" in clean or "challenge" in clean) and ("vise" in c_clean or "challenge" in c_clean):
+                if trial_num and trial_num in c_clean:
+                    return c
+                elif not trial_num:
+                    return c
+        return None
+
+    def _load_inference_series_for_task(self, task_name: str, task_data: dict, ds: str):
+        if not self.results_base:
+            return None, None, None
+        inf_dir = os.path.join(self.results_base, "TASK_RECORD", "INFERENCE")
+        f_inf = self._match_inference_file(task_name, ds, inf_dir)
+        if not f_inf or not os.path.isfile(f_inf):
+            return None, None, None
+
+        try:
+            df = pd.read_csv(f_inf)
+        except Exception:
+            return None, None, None
+
+        p = next(iter(task_data.get("metrics", {}).values()), None)
+        t_global_start = None
+        if p and "df" in p:
+            _, t_global_start = self._time_axis(p["df"])
+
+        pred_col = "PROB_CLASS_1" if "PROB_CLASS_1" in df.columns else ("PROB_CLASS_1_PROCESSED" if "PROB_CLASS_1_PROCESSED" in df.columns else None)
+        if not pred_col:
+            return None, None, None
+
+        if "timestamp" in df.columns and t_global_start is not None:
+            x = pd.to_numeric(df["timestamp"], errors="coerce").to_numpy(dtype=float) - t_global_start
+        elif "timestamp_rel" in df.columns:
+            x = pd.to_numeric(df["timestamp_rel"], errors="coerce").to_numpy(dtype=float)
+        else:
+            x = np.arange(len(df), dtype=float)
+
+        y = pd.to_numeric(df[pred_col], errors="coerce")
+        valid = np.isfinite(x) & y.notna()
+        if not valid.any():
+            return None, None, t_global_start
+
+        x = x[valid]
+        y = y[valid]
+
+        from modules.metrics.std_metrics import StdMetrics
+        win = min(5, len(y))
+        if win % 2 == 0:
+            win = max(1, win - 1)
+        y_smooth = StdMetrics._smooth_data(y, window_size=win, smooth_mode="median").to_numpy(dtype=float)
+        y_smooth = np.clip(y_smooth, 0.0, 1.0)
+
+        return x, y_smooth, t_global_start
+
+    def plot_single_pm(self, task_name, task_data, parent_frame=None):
+        fig, ax = plt.subplots(figsize=(16, 5))
+        stress_data, att_data, t_global_start = self._slice_pm_for_task(task_data)
+
+        has_data = False
+        if stress_data is not None and len(stress_data[0]):
+            x_st, y_st = stress_data
+            self._plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if att_data is not None and len(att_data[0]):
+            x_at, y_at = att_data
+            self._plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if not has_data:
+            self._empty_axis(ax, "PM METRICS: Nessun dato")
+        else:
+            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            ax.set_ylim(0.0, 1.0)
+            ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+            ax.set_ylabel("Scaled [0, 1]")
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            task_formatted = self._task_label(task_name, task_data).upper()
+            ax.set_title(f"{task_formatted} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
+
+        fig.tight_layout()
+        filename = f"{self._safe_name(task_name)}_pm_metrics.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_multi_trial_pm(self, group_name, trial_tuples, parent_frame=None):
+        n_trials = len(trial_tuples)
+        if n_trials <= 3:
+            nrows = 1
+            ncols = max(n_trials, 1)
+            figsize = (max(5.5 * ncols, 12), 6.5)
+        else:
+            import math
+            nrows = 2
+            ncols = math.ceil(n_trials / 2)
+            figsize = (max(5.0 * ncols, 12), 9.0)
+
+        fig, axes = plt.subplots(nrows, ncols, figsize=figsize, sharey=True, squeeze=False)
+        axes_flat = axes.ravel()
+        legend_handles = []
+        legend_labels = []
+
+        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+            ax = axes_flat[idx]
+            sub_label = f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}"
+            stress_data, att_data, t_global_start = self._slice_pm_for_task(t_data)
+
+            has_data = False
+            if stress_data is not None and len(stress_data[0]):
+                x_st, y_st = stress_data
+                self._plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+                has_data = True
+
+            if att_data is not None and len(att_data[0]):
+                x_at, y_at = att_data
+                self._plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+                has_data = True
+
+            if not has_data:
+                self._empty_axis(ax, "PM METRICS")
+            else:
+                self._plot_test_results(ax, t_data.get("df_test_res"), t_global_start)
+                ax.set_ylim(0.0, 1.0)
+                ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+                if idx % ncols == 0:
+                    ax.set_ylabel("Scaled [0, 1]")
+                self._format_axis(ax, show_x_label=True)
+                ax.set_title(sub_label, loc="center", fontsize=11, fontweight="bold")
+
+                if not legend_handles:
+                    h, l = ax.get_legend_handles_labels()
+                    if h:
+                        legend_handles = h
+                        legend_labels = l
+
+            leg = ax.get_legend()
+            if leg is not None:
+                leg.remove()
+
+        for extra_ax in axes_flat[n_trials:]:
+            extra_ax.set_visible(False)
+
+        fig.suptitle(f"{group_name} - PM METRICS", fontsize=14, fontweight="bold", color="#3B82C4", y=0.98)
+        if legend_handles:
+            fig.legend(
+                legend_handles,
+                legend_labels,
+                loc="upper right",
+                bbox_to_anchor=(0.99, 0.99),
+                ncol=min(len(legend_handles), 4),
+                fontsize="small",
+                frameon=True,
+            )
+
+        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        filename = f"{self._safe_name(group_name)}_pm_metrics.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_unified_nextmind_pm(self, group_name, trial_tuples, parent_frame=None, records_base=None):
+        fig, ax = plt.subplots(figsize=(16, 5))
+        all_x_st, all_y_st = [], []
+        all_x_at, all_y_at = [], []
+        t_global_start = None
+
+        for _, t_data, _ in trial_tuples:
+            st_data, at_data, t_gs = self._slice_pm_for_task(t_data)
+            if t_global_start is None and t_gs is not None:
+                t_global_start = t_gs
+            if st_data is not None and len(st_data[0]):
+                all_x_st.append(st_data[0])
+                all_y_st.append(st_data[1])
+            if at_data is not None and len(at_data[0]):
+                all_x_at.append(at_data[0])
+                all_y_at.append(at_data[1])
+
+        has_data = False
+        if all_x_st:
+            x_st = np.concatenate(all_x_st)
+            y_st = np.concatenate(all_y_st)
+            idx_sort = np.argsort(x_st)
+            self._plot_smooth_line(ax, x_st[idx_sort], y_st[idx_sort], color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if all_x_at:
+            x_at = np.concatenate(all_x_at)
+            y_at = np.concatenate(all_y_at)
+            idx_sort = np.argsort(x_at)
+            self._plot_smooth_line(ax, x_at[idx_sort], y_at[idx_sort], color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if not has_data:
+            self._empty_axis(ax, "PM METRICS: Nessun dato")
+        else:
+            rec_base = records_base or self.records_base
+            self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
+            ax.set_ylim(0.0, 1.0)
+            ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+            ax.set_ylabel("Scaled [0, 1]")
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
+
+        fig.tight_layout()
+        filename = f"{self._safe_name(group_name)}_pm_metrics_unified.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_single_inferences(self, task_name, task_data, parent_frame=None):
+        fig, ax = plt.subplots(figsize=(16, 5))
+        x_msd, y_msd, t_gs_m = self._load_inference_series_for_task(task_name, task_data, "msd")
+        x_stew, y_stew, t_gs_s = self._load_inference_series_for_task(task_name, task_data, "stew")
+        t_global_start = t_gs_m if t_gs_m is not None else t_gs_s
+
+        has_data = False
+        if x_msd is not None and len(x_msd):
+            self._plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if x_stew is not None and len(x_stew):
+            self._plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if not has_data:
+            self._empty_axis(ax, "INFERENCES: Nessun dato")
+        else:
+            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            ax.set_ylim(0.0, 1.0)
+            ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+            ax.set_ylabel("Probability [0, 1]")
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            task_formatted = self._task_label(task_name, task_data).upper()
+            ax.set_title(f"{task_formatted} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
+
+        fig.tight_layout()
+        filename = f"{self._safe_name(task_name)}_inferences.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_multi_trial_inferences(self, group_name, trial_tuples, parent_frame=None):
+        n_trials = len(trial_tuples)
+        if n_trials <= 3:
+            nrows = 1
+            ncols = max(n_trials, 1)
+            figsize = (max(5.5 * ncols, 12), 6.5)
+        else:
+            import math
+            nrows = 2
+            ncols = math.ceil(n_trials / 2)
+            figsize = (max(5.0 * ncols, 12), 9.0)
+
+        fig, axes = plt.subplots(nrows, ncols, figsize=figsize, sharey=True, squeeze=False)
+        axes_flat = axes.ravel()
+        legend_handles = []
+        legend_labels = []
+
+        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+            ax = axes_flat[idx]
+            sub_label = f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}"
+            x_msd, y_msd, t_gs_m = self._load_inference_series_for_task(t_name, t_data, "msd")
+            x_stew, y_stew, t_gs_s = self._load_inference_series_for_task(t_name, t_data, "stew")
+            t_global_start = t_gs_m if t_gs_m is not None else t_gs_s
+
+            has_data = False
+            if x_msd is not None and len(x_msd):
+                self._plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+                has_data = True
+
+            if x_stew is not None and len(x_stew):
+                self._plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+                has_data = True
+
+            if not has_data:
+                self._empty_axis(ax, "INFERENCES")
+            else:
+                self._plot_test_results(ax, t_data.get("df_test_res"), t_global_start)
+                ax.set_ylim(0.0, 1.0)
+                ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+                if idx % ncols == 0:
+                    ax.set_ylabel("Probability [0, 1]")
+                self._format_axis(ax, show_x_label=True)
+                ax.set_title(sub_label, loc="center", fontsize=11, fontweight="bold")
+
+                if not legend_handles:
+                    h, l = ax.get_legend_handles_labels()
+                    if h:
+                        legend_handles = h
+                        legend_labels = l
+
+            leg = ax.get_legend()
+            if leg is not None:
+                leg.remove()
+
+        for extra_ax in axes_flat[n_trials:]:
+            extra_ax.set_visible(False)
+
+        fig.suptitle(f"{group_name} - INFERENCES (MSD & STEW)", fontsize=14, fontweight="bold", color="#3B82C4", y=0.98)
+        if legend_handles:
+            fig.legend(
+                legend_handles,
+                legend_labels,
+                loc="upper right",
+                bbox_to_anchor=(0.99, 0.99),
+                ncol=min(len(legend_handles), 4),
+                fontsize="small",
+                frameon=True,
+            )
+
+        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        filename = f"{self._safe_name(group_name)}_inferences.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
+    def plot_unified_nextmind_inferences(self, group_name, trial_tuples, parent_frame=None, records_base=None):
+        fig, ax = plt.subplots(figsize=(16, 5))
+        all_x_msd, all_y_msd = [], []
+        all_x_stew, all_y_stew = [], []
+        t_global_start = None
+
+        for t_name, t_data, _ in trial_tuples:
+            x_m, y_m, t_gs_m = self._load_inference_series_for_task(t_name, t_data, "msd")
+            x_s, y_s, t_gs_s = self._load_inference_series_for_task(t_name, t_data, "stew")
+            if t_global_start is None:
+                t_global_start = t_gs_m if t_gs_m is not None else t_gs_s
+            if x_m is not None and len(x_m):
+                all_x_msd.append(x_m)
+                all_y_msd.append(y_m)
+            if x_s is not None and len(x_s):
+                all_x_stew.append(x_s)
+                all_y_stew.append(y_s)
+
+        has_data = False
+        if all_x_msd:
+            x_msd = np.concatenate(all_x_msd)
+            y_msd = np.concatenate(all_y_msd)
+            idx_sort = np.argsort(x_msd)
+            self._plot_smooth_line(ax, x_msd[idx_sort], y_msd[idx_sort], color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if all_x_stew:
+            x_stew = np.concatenate(all_x_stew)
+            y_stew = np.concatenate(all_y_stew)
+            idx_sort = np.argsort(x_stew)
+            self._plot_smooth_line(ax, x_stew[idx_sort], y_stew[idx_sort], color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            has_data = True
+
+        if not has_data:
+            self._empty_axis(ax, "INFERENCES: Nessun dato")
+        else:
+            rec_base = records_base or self.records_base
+            self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
+            ax.set_ylim(0.0, 1.0)
+            ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+            ax.set_ylabel("Probability [0, 1]")
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
+
+        fig.tight_layout()
+        filename = f"{self._safe_name(group_name)}_inferences_unified.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        self._display_figure(fig, parent_frame)
+
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
         mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
@@ -284,6 +739,7 @@ class MetricPlotter:
         components_to_plot = secondaries + [primary]
 
         thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
 
         all_y_vals = []
         for component in components_to_plot:
@@ -291,10 +747,6 @@ class MetricPlotter:
             if column is None:
                 continue
             y = pd.to_numeric(payload["df"][column], errors="coerce").to_numpy(dtype=float)
-            y = clip_data_series(y)
-
-            is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
-            clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage
 
             if mode == "threshold" and thresholds is not None:
                 y = self._semantic_scale(y, thresholds)
@@ -303,6 +755,12 @@ class MetricPlotter:
                     y = np.maximum(y - bl_val, 0.0)
             elif mode == "discrete" and thresholds is not None:
                 y = self._discrete_scale(y, thresholds)
+                if clip_enabled:
+                    bl_val = float(self._discrete_scale(np.array([0.0]), thresholds)[0])
+                    y = np.maximum(y - bl_val, 0.0)
+            else:
+                if clip_enabled:
+                    y = np.maximum(y, 0.0)
 
             all_y_vals.extend(y[np.isfinite(y)])
 
@@ -350,12 +808,15 @@ class MetricPlotter:
                         self._plot_smooth_line(ax, x_arr, y, **kwargs)
 
         # Baseline e assi
-        is_percentage = not getattr(cst, "USE_LOG_FOR_VARIATION", False) and not getattr(cst, "USE_STD_FOR_VARIATION", False)
-        clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False) and is_percentage
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
 
         if mode in {"threshold", "discrete"} and thresholds is not None:
-            bl_val = float(self._semantic_scale(np.array([0.0]), thresholds)[0])
-            if clip_enabled and mode == "threshold":
+            bl_val = float(
+                self._discrete_scale(np.array([0.0]), thresholds)[0]
+                if mode == "discrete"
+                else self._semantic_scale(np.array([0.0]), thresholds)[0]
+            )
+            if clip_enabled:
                 ax.axhline(
                     0.0,
                     color="gray",
@@ -365,22 +826,6 @@ class MetricPlotter:
                     zorder=1,
                     label="Baseline (0)",
                 )
-                max_h = max(1.0 - bl_val, 0.1)
-                ax.set_ylim(-0.02, max_h + 0.02)
-                raw_ticks = [0.0, 0.333, 0.667, 1.0]
-                labels_map = ["Low", "Normal", "Moderate", "High"]
-                shifted_ticks = []
-                shifted_labels = []
-                for t, l in zip(raw_ticks, labels_map):
-                    st = t - bl_val
-                    if st >= -1e-4:
-                        shifted_ticks.append(max(st, 0.0))
-                        shifted_labels.append(l if st > 1e-4 else "Baseline (0)")
-                if not any(abs(t - 0.0) < 1e-4 for t in shifted_ticks):
-                    shifted_ticks.insert(0, 0.0)
-                    shifted_labels.insert(0, "Baseline (0)")
-                ax.set_yticks(shifted_ticks)
-                ax.set_yticklabels(shifted_labels)
             else:
                 ax.axhline(
                     bl_val,
@@ -391,9 +836,9 @@ class MetricPlotter:
                     zorder=1,
                     label="Baseline (0)",
                 )
-                ax.set_ylim(-0.02, 1.02)
-                ax.set_yticks([0.0, 0.333, 0.667, 1.0])
-                ax.set_yticklabels(["Low", "Normal", "Moderate", "High"])
+            ax.set_ylim(-0.02, 1.02)
+            ax.set_yticks([0.0, 0.333, 0.667, 1.0])
+            ax.set_yticklabels(["Low", "Normal", "Moderate", "High"])
             if mode != "threshold":
                 ax.set_ylabel("Level (Semantic)")
             else:
@@ -422,6 +867,8 @@ class MetricPlotter:
                 y_max = float(all_y_arr.max())
                 if not clip_enabled:
                     y_min = min(y_min, 0.0)
+                else:
+                    y_min = 0.0
                 y_max = max(y_max, 0.0)
                 span = max(y_max - y_min, 0.1)
                 padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)

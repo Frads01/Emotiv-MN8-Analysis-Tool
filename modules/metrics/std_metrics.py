@@ -14,9 +14,11 @@ class StdMetrics:
         self.baseline_bandpower_stats = bl_bp_stats
         self.baseline_ratio_stats = bl_ratio_stats
 
-    def calculate_raw_metrics(self, task_vars):
+    def calculate_raw_metrics(self, task_vars, apply_smoothing=True):
         """Computes raw (optionally smoothed) variations for all configured cognitive metrics."""
         results = {}
+
+        bl_after_proc = getattr(cst, "BL_MEDIAN_AFTER_PROCESSING", False)
 
         for metric_key, config in cst.METRICS_CONFIG.items():
             bands_involved = config['bands']
@@ -26,8 +28,9 @@ class StdMetrics:
             # 1) Extract raw variations
             self.extract_variations(metric_data, bands_involved, ratios_involved, task_vars)
 
-            # 2) Smooth if enabled
-            self.smooth_variations(metric_data, bands_involved, ratios_involved)
+            # 2) Smooth if enabled and not already smoothed upstream
+            if apply_smoothing and not bl_after_proc:
+                self.smooth_variations(metric_data, bands_involved, ratios_involved)
 
             # 3) Package output
             raw_list = []

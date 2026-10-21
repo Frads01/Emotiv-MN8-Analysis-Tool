@@ -357,7 +357,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
             if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
                 continue
             bp_all_data = epoch.get('bandpower', {})
-            real_chans = [ch for ch in bp_all_data.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
+            real_chans = [ch for ch in bp_all_data.keys() if ch != 'avg']
             for ch in real_chans:
                 ch_data = bp_all_data.get(ch, {})
                 for band, val in ch_data.items():
@@ -372,7 +372,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
     for task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
             bp_all_data = epoch.get('bandpower', {})
-            real_chans = [ch for ch in bp_all_data.keys() if ch not in ('avg', 'avg_af', 'avg_all')]
+            real_chans = [ch for ch in bp_all_data.keys() if ch != 'avg']
             for ch in real_chans:
                 ch_data = bp_all_data.get(ch, {})
                 for band, val in ch_data.items():
@@ -380,27 +380,13 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
                     if lim is not None and _valid(val):
                         ch_data[band] = float(np.clip(val, lim[0], lim[1]))
             
-            # Ricalcola cluster
+            # Ricalcola cluster avg per MN8 (T7, T8)
             if 'T7' in bp_all_data and 'T8' in bp_all_data:
                 for band in list(bp_all_data['T7'].keys()):
                     if band in bp_all_data['T8']:
                         v7, v8 = bp_all_data['T7'][band], bp_all_data['T8'][band]
                         if _valid(v7) and _valid(v8):
                             bp_all_data.setdefault('avg', {})[band] = round((v7 + v8) / 2.0, 6)
-
-            if 'AF3' in bp_all_data and 'AF4' in bp_all_data:
-                for band in list(bp_all_data['AF3'].keys()):
-                    if band in bp_all_data['AF4']:
-                        vf3, vf4 = bp_all_data['AF3'][band], bp_all_data['AF4'][band]
-                        if _valid(vf3) and _valid(vf4):
-                            bp_all_data.setdefault('avg_af', {})[band] = round((vf3 + vf4) / 2.0, 6)
-
-            if len(real_chans) > 2:
-                sample_band_keys = list(bp_all_data[real_chans[0]].keys())
-                for band in sample_band_keys:
-                    vals = [bp_all_data[ch].get(band) for ch in real_chans if _valid(bp_all_data[ch].get(band))]
-                    if vals:
-                        bp_all_data.setdefault('avg_all', {})[band] = round(float(np.mean(vals)), 6)
 
     return all_bp
 
@@ -474,3 +460,4 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                 task_variations_stats['ratio'][ch][r] = _get_stats(vals)
 
     return task_variations, task_variations_stats
+

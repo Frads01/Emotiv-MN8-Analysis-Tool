@@ -56,14 +56,11 @@ class DataManager:
     def load_emotiv_context(pm_csv_path):
         """
         Loads valid Emotiv PM track while preserving row order.
-        Maps PM.CognitiveStress or PM.Stress (for Insight) and PM.Attention.
+        Maps PM.CognitiveStress and PM.Attention for MN8.
         """
         pm_df = pd.read_csv(pm_csv_path, skiprows=1)
 
         stress_source = 'PM.CognitiveStress'
-        if 'PM.CognitiveStress.Raw' not in pm_df.columns:
-            if 'PM.Stress.Raw' in pm_df.columns:
-                stress_source = 'PM.Stress'
 
         required_cols = [
             'EEG.Counter',

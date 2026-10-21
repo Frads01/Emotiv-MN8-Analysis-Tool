@@ -2,14 +2,15 @@
 variation_evaluation.py
 ========================
 Summary of changes and trend evaluation across tasks, calibration, and assembly
-conditions (Option 5). Generates per-subject report.xlsx, report_closest_group.xlsx,
-and aggregated global_report.xlsx.
+conditions (Option 5). Generates per-subject variations.xlsx and aggregated
+group-level variation_summary.xlsx.
 """
 
 import os
 import sys
 import glob
 import re
+import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -238,10 +239,11 @@ def _calc_pooled_stats(subj_stats_list):
     return float(grand_mean), pooled_std
 
 
-def _append_table_to_sheet(ws, start_row, df_data, title=None):
+def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric=None):
     """
     Append formatted 3-column table (Metric | Mean | Std) to an openpyxl worksheet, returning next starting row.
-    Column D stores N (hidden from view).
+    Column D stores N (hidden from view). Applies 2 decimal places to numeric values and draws
+    a horizontal separator before sep_before_metric if specified.
     """
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -256,6 +258,7 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None):
         top=Side(style="thin", color="D9D9D9"),
         bottom=Side(style="thin", color="D9D9D9"),
     )
+    sep_side = Side(style="thin", color="000000")
 
     if title:
         ws.cell(row=row, column=1, value=title).font = font_title
@@ -276,42 +279,71 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None):
     row += 1
 
     if df_data is not None and not df_data.empty:
+        prev_row = None
         for _, r in df_data.iterrows():
             metric_name = str(r["Metric"])
+
+            is_sep_row = False
+            if sep_before_metric and prev_row is not None:
+                matches_sep = (metric_name == sep_before_metric) if isinstance(sep_before_metric, str) else (metric_name in sep_before_metric)
+                if matches_sep:
+                    is_sep_row = True
+                    for col_idx in [1, 2, 3]:
+                        c_prev = ws.cell(row=prev_row, column=col_idx)
+                        cur_b = c_prev.border
+                        c_prev.border = Border(
+                            left=cur_b.left if cur_b else Side(style="thin", color="D9D9D9"),
+                            right=cur_b.right if cur_b else Side(style="thin", color="D9D9D9"),
+                            top=cur_b.top if cur_b else Side(style="thin", color="D9D9D9"),
+                            bottom=sep_side,
+                        )
+
+            cell_top = sep_side if is_sep_row else Side(style="thin", color="D9D9D9")
+            border_current = Border(
+                left=Side(style="thin", color="D9D9D9"),
+                right=Side(style="thin", color="D9D9D9"),
+                top=cell_top,
+                bottom=Side(style="thin", color="D9D9D9"),
+            )
+
             c1 = ws.cell(row=row, column=1, value=metric_name)
             c1.font = font_regular
-            c1.border = border_thin
+            c1.border = border_current
 
             m_val = r["Mean"]
             c2 = ws.cell(row=row, column=2)
             c2.font = font_regular
-            c2.border = border_thin
+            c2.border = border_current
             c2.alignment = Alignment(horizontal="right")
-            if pd.isna(m_val):
+            if pd.isna(m_val) or (isinstance(m_val, str) and str(m_val).strip() == "N/A"):
                 c2.value = "N/A"
-            elif isinstance(m_val, (int, np.integer)) or (isinstance(m_val, float) and m_val.is_integer() and (metric_name.endswith("_count") or metric_name.endswith("_sum"))):
+            elif isinstance(m_val, (int, np.integer)):
+                c2.value = int(m_val)
+                c2.number_format = "0"
+            elif isinstance(m_val, float) and m_val.is_integer() and (metric_name.endswith("_count") or metric_name.endswith("_sum") or metric_name.endswith("_responses") or metric_name.endswith("_selections")):
                 c2.value = int(m_val)
                 c2.number_format = "0"
             else:
-                c2.value = float(m_val)
-                c2.number_format = "0.0000"
+                c2.value = round(float(m_val), 2)
+                c2.number_format = "0.00"
 
             s_val = r["Std"]
             c3 = ws.cell(row=row, column=3)
             c3.font = font_regular
-            c3.border = border_thin
+            c3.border = border_current
             c3.alignment = Alignment(horizontal="right")
-            if pd.isna(s_val):
+            if pd.isna(s_val) or (isinstance(s_val, str) and str(s_val).strip() == "N/A"):
                 c3.value = "N/A"
             else:
-                c3.value = float(s_val)
-                c3.number_format = "0.0000"
+                c3.value = round(float(s_val), 2)
+                c3.number_format = "0.00"
 
             n_val = r.get("N", np.nan)
             c4 = ws.cell(row=row, column=4)
             if pd.notna(n_val):
                 c4.value = int(n_val)
 
+            prev_row = row
             row += 1
 
     ws.column_dimensions["D"].hidden = True
@@ -329,9 +361,14 @@ def _autofit_columns(ws):
             continue
         max_len = 0
         for cell in col:
-            val_str = str(cell.value or "")
-            if len(val_str) > max_len:
-                max_len = len(val_str)
+            val = cell.value
+            if val is not None:
+                if isinstance(val, float):
+                    val_str = f"{val:.2f}"
+                else:
+                    val_str = str(val)
+                for line in val_str.split("\n"):
+                    max_len = max(max_len, len(line))
         ws.column_dimensions[col_letter].width = max(max_len + 3, 16)
 
 
@@ -382,7 +419,9 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
         _append_table_to_sheet(ws, 1, df_summary)
         _autofit_columns(ws)
 
-    # 2. Standard cognitive tasks: sart, stroop, arithmetic
+    # 2. Standard cognitive tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
+    ws_cog = wb.create_sheet(title="cognitive_task")
+    curr_row_cog = 1
     for task_name in ["sart", "stroop", "arithmetic"]:
         t_dir = next((d for d in all_task_dirs if task_name in d.name.lower()), None)
         if not t_dir:
@@ -422,14 +461,20 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
 
         extra_rows = pd.DataFrame([
             {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
-            {"Metric": "correct_responses_count", "Mean": corr_cnt, "Std": np.nan, "N": 1},
-            {"Metric": "error_responses_count", "Mean": err_cnt, "Std": np.nan, "N": 1},
-            {"Metric": "timeout_responses_count", "Mean": to_cnt, "Std": np.nan, "N": 1},
+            {"Metric": "correct_responses", "Mean": corr_cnt, "Std": np.nan, "N": 1},
+            {"Metric": "error_responses", "Mean": err_cnt, "Std": np.nan, "N": 1},
+            {"Metric": "timeout_responses", "Mean": to_cnt, "Std": np.nan, "N": 1},
         ])
         df_task = pd.concat([df_summary, extra_rows], ignore_index=True)
-        ws = wb.create_sheet(title=task_name)
-        _append_table_to_sheet(ws, 1, df_task)
-        _autofit_columns(ws)
+        task_label = "Arithmetic" if task_name.lower() == "arithmetic" else TASK_SHORT_LABELS.get(task_name, task_name.title())
+        curr_row_cog = _append_table_to_sheet(
+            ws_cog, curr_row_cog, df_task,
+            title=f"Task: {task_label}",
+            sep_before_metric="reactionTime"
+        )
+        curr_row_cog += 1  # 1 empty row between task tables
+
+    _autofit_columns(ws_cog)
 
     # 3. Nextmind Calibration
     cal_blocks = []
@@ -480,7 +525,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
             df_cal = pd.concat([df_summary_glob, extra_rows], ignore_index=True)
 
             ws = wb.create_sheet(title=sheet_title)
-            _append_table_to_sheet(ws, 1, df_cal)
+            _append_table_to_sheet(ws, 1, df_cal, sep_before_metric="diff_onset_maxconf_sec")
             _autofit_columns(ws)
 
     # 4. Nextmind Vise Challenge
@@ -575,9 +620,9 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 cond_trig_m, cond_trig_s, cond_trig_n = np.nan, np.nan, 0
 
             extra_cond_rows = pd.DataFrame([
-                {"Metric": "correct_selections_sum", "Mean": total_corr, "Std": np.nan, "N": 1},
+                {"Metric": "correct_selections", "Mean": total_corr, "Std": np.nan, "N": 1},
                 {"Metric": "correct_selections_per_action", "Mean": corr_mean, "Std": corr_std, "N": len(corr_counts)},
-                {"Metric": "wrong_selections_sum", "Mean": total_wrong, "Std": np.nan, "N": 1},
+                {"Metric": "wrong_selections", "Mean": total_wrong, "Std": np.nan, "N": 1},
                 {"Metric": "wrong_selections_per_action", "Mean": wrong_mean, "Std": wrong_std, "N": len(wrong_counts)},
                 {"Metric": "action_duration", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
                 {"Metric": "correct_selection_interval", "Mean": cond_trig_m, "Std": cond_trig_s, "N": cond_trig_n},
@@ -586,20 +631,28 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
 
             ws = wb.create_sheet(title=sheet_title)
             curr_row = 1
-            curr_row = _append_table_to_sheet(ws, curr_row, df_cond_glob, title="Global")
+            curr_row = _append_table_to_sheet(
+                ws, curr_row, df_cond_glob,
+                title="Global",
+                sep_before_metric=["correct_selections", "action_duration"]
+            )
             curr_row += 2  # 2 empty rows between Global and Action tables
 
             for act in actions_info:
                 act_rows = [
-                    {"Metric": "correct_selections_sum", "Mean": act["corr_cnt"], "Std": np.nan, "N": 1},
-                    {"Metric": "wrong_selections_sum", "Mean": act["wrong_cnt"], "Std": np.nan, "N": 1},
+                    {"Metric": "correct_selections", "Mean": act["corr_cnt"], "Std": np.nan, "N": 1},
+                    {"Metric": "wrong_selections", "Mean": act["wrong_cnt"], "Std": np.nan, "N": 1},
                     {"Metric": "correct_selection_interval", "Mean": act["trig_m"], "Std": act["trig_s"], "N": act["trig_n"]},
                 ]
                 for lbl, val in act["discrete_intervals"]:
                     act_rows.append({"Metric": lbl, "Mean": val, "Std": np.nan, "N": 1})
 
                 df_act_full = pd.concat([act["df_eeg"], pd.DataFrame(act_rows)], ignore_index=True)
-                curr_row = _append_table_to_sheet(ws, curr_row, df_act_full, title=f"Action: {act['action_name']}")
+                curr_row = _append_table_to_sheet(
+                    ws, curr_row, df_act_full,
+                    title=f"Action: {act['action_name']}",
+                    sep_before_metric=["correct_selections", "correct_selection_interval"]
+                )
                 curr_row += 1  # 1 empty row between Action tables
 
             _autofit_columns(ws)
@@ -609,7 +662,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
 
 def build_global_report(results_root, out_file):
     """
-    Generate aggregated group-level Excel report across all subjects (RESULTS/global_report.xlsx)
+    Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
     using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
     Single 'calibration' sheet aggregates only the last calibration session per subject.
     """
@@ -622,7 +675,11 @@ def build_global_report(results_root, out_file):
 
     parsed_subjects = []
     for subj_dir in recordings:
-        rep_path = subj_dir / "report.xlsx"
+        rep_path = subj_dir / "variations.xlsx"
+        if not rep_path.is_file():
+            rep_path = subj_dir / "variation_summary.xlsx"
+        if not rep_path.is_file():
+            rep_path = subj_dir / "report.xlsx"
         if not rep_path.is_file():
             continue
         wb = openpyxl.load_workbook(rep_path, data_only=True)
@@ -633,12 +690,76 @@ def build_global_report(results_root, out_file):
             if not rows:
                 continue
 
-            if sname in ["baseline", "sart", "stroop", "arithmetic"]:
+            if sname == "baseline":
                 table_rows = []
                 for r in rows:
                     if not r[0] or str(r[0]).strip() in ["Metric", "N"]:
                         continue
                     mkey = str(r[0]).strip()
+                    mval = pd.to_numeric(r[1], errors="coerce") if len(r) > 1 and r[1] is not None else np.nan
+                    sval = pd.to_numeric(r[2], errors="coerce") if len(r) > 2 and r[2] is not None else np.nan
+                    nval = pd.to_numeric(r[3], errors="coerce") if len(r) > 3 and r[3] is not None else 1
+                    table_rows.append({
+                        "Metric": mkey,
+                        "Mean": float(mval) if pd.notna(mval) else np.nan,
+                        "Std": float(sval) if pd.notna(sval) else np.nan,
+                        "N": int(nval) if pd.notna(nval) else 1,
+                    })
+                subj_data["sheets"]["baseline"] = {"table": table_rows}
+
+            elif sname == "cognitive_task":
+                current_task = None
+                task_rows = []
+                for r in rows:
+                    if not r[0]:
+                        if current_task and task_rows:
+                            subj_data["sheets"].setdefault(current_task, {})["table"] = task_rows
+                            task_rows = []
+                        continue
+                    k = str(r[0]).strip()
+                    if k in ["correct_selections_sum", "wrong_selections_sum"]:
+                        k = k.replace("_sum", "")
+                    if k.startswith("Task:"):
+                        if current_task and task_rows:
+                            subj_data["sheets"].setdefault(current_task, {})["table"] = task_rows
+                            task_rows = []
+                        raw_task = k.replace("Task:", "").strip().lower()
+                        if "sart" in raw_task:
+                            current_task = "sart"
+                        elif "stroop" in raw_task:
+                            current_task = "stroop"
+                        elif "arith" in raw_task:
+                            current_task = "arithmetic"
+                        else:
+                            current_task = raw_task
+                        continue
+                    if k in ["Metric", "N"]:
+                        continue
+
+                    clean_k = k
+                    if clean_k in ["correct_responses_count", "error_responses_count", "timeout_responses_count"]:
+                        clean_k = clean_k.replace("_count", "")
+
+                    mval = pd.to_numeric(r[1], errors="coerce") if len(r) > 1 and r[1] is not None else np.nan
+                    sval = pd.to_numeric(r[2], errors="coerce") if len(r) > 2 and r[2] is not None else np.nan
+                    nval = pd.to_numeric(r[3], errors="coerce") if len(r) > 3 and r[3] is not None else 1
+                    task_rows.append({
+                        "Metric": clean_k,
+                        "Mean": float(mval) if pd.notna(mval) else np.nan,
+                        "Std": float(sval) if pd.notna(sval) else np.nan,
+                        "N": int(nval) if pd.notna(nval) else 1,
+                    })
+                if current_task and task_rows:
+                    subj_data["sheets"].setdefault(current_task, {})["table"] = task_rows
+
+            elif sname in ["sart", "stroop", "arithmetic"]:
+                table_rows = []
+                for r in rows:
+                    if not r[0] or str(r[0]).strip() in ["Metric", "N"]:
+                        continue
+                    mkey = str(r[0]).strip()
+                    if mkey in ["correct_responses_count", "error_responses_count", "timeout_responses_count"]:
+                        mkey = mkey.replace("_count", "")
                     mval = pd.to_numeric(r[1], errors="coerce") if len(r) > 1 and r[1] is not None else np.nan
                     sval = pd.to_numeric(r[2], errors="coerce") if len(r) > 2 and r[2] is not None else np.nan
                     nval = pd.to_numeric(r[3], errors="coerce") if len(r) > 3 and r[3] is not None else 1
@@ -682,6 +803,8 @@ def build_global_report(results_root, out_file):
                             action_rows = []
                         continue
                     k = str(r[0]).strip()
+                    if k in ["correct_selections_sum", "wrong_selections_sum"]:
+                        k = k.replace("_sum", "")
                     if k == "Global":
                         in_global = True
                         continue
@@ -719,7 +842,7 @@ def build_global_report(results_root, out_file):
         parsed_subjects.append(subj_data)
 
     if not parsed_subjects:
-        print("[WARNING] No report.xlsx found to generate global_report.xlsx.")
+        print("[WARNING] No variations.xlsx or variation_summary.xlsx found to generate group variation summary.")
         return
 
     wb_out = openpyxl.Workbook()
@@ -751,12 +874,13 @@ def build_global_report(results_root, out_file):
         _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg))
         _autofit_columns(ws)
 
-    # 2. Cognitive Tasks: sart, stroop, arithmetic
+    # 2. Cognitive Tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
+    ws_cog = wb_out.create_sheet(title="cognitive_task")
+    curr_row_cog = 1
     for task_name in ["sart", "stroop", "arithmetic"]:
         has_task = any(task_name in sd["sheets"] for sd in parsed_subjects)
         if not has_task:
             continue
-        ws = wb_out.create_sheet(title=task_name)
         metrics_order = []
         for sd in parsed_subjects:
             if task_name in sd["sheets"]:
@@ -776,8 +900,15 @@ def build_global_report(results_root, out_file):
             m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
             rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
-        _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg))
-        _autofit_columns(ws)
+        task_title = "Arithmetic" if task_name.lower() == "arithmetic" else TASK_SHORT_LABELS.get(task_name, task_name.title())
+        curr_row_cog = _append_table_to_sheet(
+            ws_cog, curr_row_cog, pd.DataFrame(rows_agg),
+            title=f"Task: {task_title}",
+            sep_before_metric="reactionTime"
+        )
+        curr_row_cog += 1
+
+    _autofit_columns(ws_cog)
 
     # 3. Calibration (Single sheet 'calibration' aggregating ONLY the last calibration per subject)
     cal_data_by_sub = {}
@@ -809,7 +940,7 @@ def build_global_report(results_root, out_file):
             m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
             rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
-        _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg))
+        _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg), sep_before_metric="diff_onset_maxconf_sec")
         _autofit_columns(ws)
 
     # 4. ViseChallenge conditions
@@ -847,7 +978,11 @@ def build_global_report(results_root, out_file):
             rows_agg_glob.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
         curr_row = 1
-        curr_row = _append_table_to_sheet(ws, curr_row, pd.DataFrame(rows_agg_glob), title="Global")
+        curr_row = _append_table_to_sheet(
+            ws, curr_row, pd.DataFrame(rows_agg_glob),
+            title="Global",
+            sep_before_metric=["correct_selections", "action_duration"]
+        )
         curr_row += 2  # 2 empty rows between Global and Action tables
 
         # Action Tables
@@ -878,7 +1013,11 @@ def build_global_report(results_root, out_file):
                 m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
                 rows_agg_act.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
-            curr_row = _append_table_to_sheet(ws, curr_row, pd.DataFrame(rows_agg_act), title=f"Action: {aname}")
+            curr_row = _append_table_to_sheet(
+                ws, curr_row, pd.DataFrame(rows_agg_act),
+                title=f"Action: {aname}",
+                sep_before_metric=["correct_selections", "correct_selection_interval"]
+            )
             curr_row += 1  # 1 empty row between Action tables
 
         _autofit_columns(ws)
@@ -890,8 +1029,8 @@ def build_global_report(results_root, out_file):
 
 def run_variation_evaluation():
     """
-    Generate per-subject multi-sheet Excel reports (report.xlsx and report_closest_group.xlsx)
-    and aggregated group-level report (global_report.xlsx) aligned with CL (tsc.stew),
+    Generate per-subject multi-sheet Excel reports (variation_summary.xlsx)
+    and aggregated group-level report (variation_summary.xlsx) aligned with CL (tsc.stew),
     CS (stress_combined), and AT (pm.attention.scaled).
     """
     print("================================================================================")
@@ -951,22 +1090,15 @@ def run_variation_evaluation():
         rec_rec_dir = _find_subject_records_dir(subj, results_root)
         print(f"\n[INFO] Processing subject: {subj}")
 
-        # 1. Report vincenti B* (report.xlsx)
+        # 1. Subject variation summary report (variations.xlsx)
         wb_closest = _build_subject_workbook(subj, rec_res_dir, rec_rec_dir, closest_biomarkers)
         if wb_closest is not None:
-            out_file = rec_res_dir / "report.xlsx"
+            out_file = rec_res_dir / "variations.xlsx"
             wb_closest.save(out_file)
-            print(f"  -> Saved closest report: {out_file} (sheets: {wb_closest.sheetnames})")
+            print(f"  -> Saved subject variations report: {out_file} (sheets: {wb_closest.sheetnames})")
 
-        # 2. Report competitori gruppo dei piu vicini (report_closest_group.xlsx)
-        wb_group = _build_subject_workbook(subj, rec_res_dir, rec_rec_dir, closest_group_biomarkers)
-        if wb_group is not None:
-            out_file_group = rec_res_dir / "report_closest_group.xlsx"
-            wb_group.save(out_file_group)
-            print(f"  -> Saved closest group report: {out_file_group} (sheets: {wb_group.sheetnames})")
-
-    # 3. Report aggregato globale (global_report.xlsx) per i soli closest
-    global_report_file = results_root / "global_report.xlsx"
+    # 2. Aggregated global variation summary report (variation_summary.xlsx)
+    global_report_file = results_root / "variation_summary.xlsx"
     build_global_report(results_root, global_report_file)
 
     print("\n[OK] Report generation completed for all subjects and group.")

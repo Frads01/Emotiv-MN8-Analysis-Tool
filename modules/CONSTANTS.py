@@ -21,7 +21,7 @@ CHANS_ENUM = CHANS_ENUM_MN8
 # EPOCHING PARAMETERS
 # =============================================================================
 
-USE_EMOTIV_BANDS = False
+USE_EMOTIV_BANDS = True
 EMOTIV_PROCESSING = False
 EMOTIV_BANDS_SFREQ_HZ = 8.0
 
@@ -42,8 +42,9 @@ EQ_REJECT_THRESH = 50.0
 # BASELINE PARAMETERS
 # =============================================================================
 
-BASELINE_START_OFFSET = 30
-BASELINE_END_OFFSET = 30
+# RANGE: [0s, 180s]
+BASELINE_START_OFFSET = 5
+BASELINE_END_OFFSET = 5
 BASELINE_TYPE = "closed"
 
 
@@ -146,10 +147,11 @@ FULL_RECORD_SETTINGS = {
     "REJECT_VOLT_V": 250e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
-    "FILTER_WINLEN_SEC": 10,
+    "FILTER_WINLEN_SEC": 5,
     "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": True,
     "WINSORIZE": False,
+    "BL_MEDIAN_AFTER_PROCESSING": False,
 }
 
 TASK_RECORD_SETTINGS = {
@@ -160,13 +162,14 @@ TASK_RECORD_SETTINGS = {
     "REJECT_VOLT_V": 250e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
-    "FILTER_WINLEN_SEC": 10,
+    "FILTER_WINLEN_SEC": 5,
     "FILTER_TYPE": "median",
     "USE_LOG_FOR_VARIATION": False,
-    "WINSORIZE": True,
+    "WINSORIZE": False,
     "WINSOR_LOWER_Q": 0.00,
     "WINSOR_UPPER_Q": 0.90,
     "WINSOR_ON_BANDS": False,
+    "BL_MEDIAN_AFTER_PROCESSING": False,
 }
 
 USE_BAND_AVG = False
@@ -181,6 +184,8 @@ USE_LOG_FOR_VARIATION = True
 
 BASELINE_CENTER_STAT = 'median'
 BASELINE_SCALE_STAT = 'iqr'
+
+BL_MEDIAN_AFTER_PROCESSING = True
 
 NORM_TYPE = "minmax"
 NORM_RANGE = None
@@ -296,7 +301,7 @@ RATIO_METRIC_CFG = {
     'bar': {'file_glob': '3_*stress*_norm.csv',         'column': 'ratio.bar.avg', 'label': 'BAR (Stress)',           'color': '#55A868'},
 }
 
-PLOT_NEXTMIND_AS_SINGLE_PLOT = True
+PLOT_NEXTMIND_AS_SINGLE_PLOT = False
 
 TASK_SHORT_LABELS = {
     'baseline':        'BL Closed',

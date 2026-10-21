@@ -23,6 +23,7 @@ import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 
 from modules.plotter.comparison_plotter import ComparisonPlotter
+from .. import CONSTANTS as cst
 from .utils import (
     BASE_DIR, RESULTS_DIR, ALL_TASKS_ORDERED,
     _resolve_results_root_dir, _find_subject_records_dir, _select_folder
