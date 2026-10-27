@@ -363,6 +363,26 @@ class SummaryPlotter:
                     }
             summary_data["visechallenge"][cond] = cond_dict
 
+        # 4. Initial vs Final Drift
+        if "initial_vs_final" in wb.sheetnames:
+            sec_drift = SummaryPlotter._parse_sheet_sections(wb["initial_vs_final"])
+            summary_data["initial_vs_final"] = {}
+            for sec_name, df_sec in sec_drift.items():
+                t_key = None
+                s_lower = sec_name.lower()
+                if "calib" in s_lower:
+                    t_key = "calibration"
+                elif "1" in s_lower:
+                    t_key = "visechallenge_1"
+                elif "2" in s_lower:
+                    t_key = "visechallenge_2"
+                if t_key:
+                    summary_data["initial_vs_final"][t_key] = {
+                        "cl": SummaryPlotter._extract_metric_ms(df_sec, cl_bm),
+                        "cs": SummaryPlotter._extract_metric_ms(df_sec, cs_bm),
+                        "at": SummaryPlotter._extract_metric_ms(df_sec, at_bm),
+                    }
+
         return summary_data
 
     @staticmethod
@@ -572,7 +592,7 @@ class SummaryPlotter:
             def_xl = ""
             def_yl = "Time (s)"
 
-        else:
+        elif view_idx == 2:
             s_m, s_s = SummaryPlotter._get_mean_std(c_data.get("succ"))
 
             bars = ax.bar([0], [s_m], yerr=[s_s], capsize=5, width=0.35, color="#2980b9", edgecolor="#1b4f72", alpha=0.9)
@@ -588,6 +608,52 @@ class SummaryPlotter:
             def_title = r"NextMind Calibration - Successful Trials ($\mu \pm \sigma$)"
             def_xl = ""
             def_yl = "Count"
+
+        elif view_idx == 3:
+            d_dict = data.get("initial_vs_final", {}).get("calibration", {})
+            cl_m, cl_s = SummaryPlotter._get_mean_std(d_dict.get("cl"))
+            cs_m, cs_s = SummaryPlotter._get_mean_std(d_dict.get("cs"))
+            at_m, at_s = SummaryPlotter._get_mean_std(d_dict.get("at"))
+
+            cats = [
+                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
+                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
+                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
+            ]
+            vals = [cl_m, cs_m, at_m]
+            stds = [cl_s, cs_s, at_s]
+            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
+
+            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
+
+            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
+            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
+            y_range = max(1.0, y_max - y_min)
+            text_pad = y_range * 0.04
+
+            for rect, val, sval in zip(bars, vals, stds):
+                if val >= 0:
+                    y_pos = val + sval + text_pad
+                    va = 'bottom'
+                else:
+                    y_pos = val - sval - text_pad
+                    va = 'top'
+                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
+
+            pad_axis = max(y_range * 0.22, 1.0)
+            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
+            ax.set_xticks([0, 1, 2])
+            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
+            ax.set_xlim(-0.6, 2.6)
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+
+            def_title = r"NextMind Calibration - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
+            def_xl = ""
+            def_yl = "Difference of Means (Δ%)"
+
+        else:
+            ax.text(0.5, 0.5, "View not supported", ha='center', va='center')
+            return "NextMind Calibration", "", ""
 
         ax.set_title(def_title, fontsize=11, fontweight="bold", pad=12)
         ax.set_xlabel(def_xl, fontsize=10, fontweight="bold")
@@ -816,7 +882,7 @@ class SummaryPlotter:
             def_xl = ""
             def_yl = "Variation (%)"
 
-        else:
+        elif view_idx == 5:
             act_names = list(c_dict["actions"].keys())
             if not act_names:
                 ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
@@ -845,6 +911,135 @@ class SummaryPlotter:
             def_title = rf"{task_title} - Selection Interval per Action ($\mu \pm \sigma$)"
             def_xl = ""
             def_yl = "Time (s)"
+
+        elif view_idx == 6:
+            actions = c_dict.get("actions", {})
+            if not actions:
+                ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
+                return f"{task_title} - Assembly Phases Cognitive Differences", "", "Value"
+
+            def _find_act(kw):
+                for a in actions:
+                    if kw.lower() in a.lower():
+                        return a
+                return None
+
+            a_exp = _find_act("explode")
+            a_asl = _find_act("left")
+            a_asc = _find_act("center")
+            a_asr = _find_act("right")
+
+            transitions = [
+                (a_exp, a_asl, "AssembleL - Explode"),
+                (a_asl, a_asc, "AssembleC - AssembleL"),
+                (a_asc, a_asr, "AssembleR - AssembleC"),
+            ]
+
+            valid_trans = []
+            cl_diffs, cs_diffs, at_diffs = [], [], []
+            cl_stds, cs_stds, at_stds = [], [], []
+
+            for a1, a2, lbl in transitions:
+                if a1 and a2 and a1 in actions and a2 in actions:
+                    valid_trans.append(lbl)
+                    for bm_k, m_list, s_list in [("cl", cl_diffs, cl_stds), ("cs", cs_diffs, cs_stds), ("at", at_diffs, at_stds)]:
+                        m1, s1 = SummaryPlotter._get_mean_std(actions[a1].get(bm_k))
+                        m2, s2 = SummaryPlotter._get_mean_std(actions[a2].get(bm_k))
+                        diff_m = m2 - m1
+                        diff_s = float(np.sqrt(s1**2 + s2**2)) if (not np.isnan(s1) and not np.isnan(s2)) else 0.0
+                        m_list.append(diff_m)
+                        s_list.append(diff_s)
+
+            if not valid_trans:
+                ax.text(0.5, 0.5, "Incomplete assembly actions for phase differences", ha='center', va='center')
+                return f"{task_title} - Assembly Phases Cognitive Differences", "", "Value"
+
+            x = np.arange(len(valid_trans))
+            w = 0.25
+
+            lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
+            lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
+            lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
+
+            b1 = ax.bar(x - w, cl_diffs, yerr=cl_stds, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_diffs, yerr=cs_stds, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_diffs, yerr=at_stds, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            all_vals = cl_diffs + cs_diffs + at_diffs
+            all_stds = cl_stds + cs_stds + at_stds
+            y_min = min(0, np.nanmin(np.array(all_vals) - np.array(all_stds))) if all_vals else -10
+            y_max = max(0, np.nanmax(np.array(all_vals) + np.array(all_stds))) if all_vals else 10
+            y_range = max(1.0, y_max - y_min)
+            text_pad = y_range * 0.04
+
+            for b_list, m_list, s_list in [(b1, cl_diffs, cl_stds), (b2, cs_diffs, cs_stds), (b3, at_diffs, at_stds)]:
+                for rect, val, sval in zip(b_list, m_list, s_list):
+                    if val >= 0:
+                        y_pos = val + sval + text_pad
+                        va = 'bottom'
+                    else:
+                        y_pos = val - sval - text_pad
+                        va = 'top'
+                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=8, fontweight='bold')
+
+            pad_top = max(y_range * 0.45, 2.0)
+            pad_bottom = max(y_range * 0.15, 1.0)
+            ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
+            ax.set_xticks(x)
+            ax.set_xticklabels(valid_trans, fontsize=9, fontweight='bold')
+            ax.set_xlim(-0.6, len(valid_trans) - 0.4)
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+            def_title = rf"{task_title} - Assembly Phase Cognitive Differences ($\Delta\mu \pm \sigma$)"
+            def_xl = ""
+            def_yl = "Difference of Means (Δ%)"
+
+        elif view_idx == 7:
+            d_dict = data.get("initial_vs_final", {}).get(cond_key, {})
+            cl_m, cl_s = SummaryPlotter._get_mean_std(d_dict.get("cl"))
+            cs_m, cs_s = SummaryPlotter._get_mean_std(d_dict.get("cs"))
+            at_m, at_s = SummaryPlotter._get_mean_std(d_dict.get("at"))
+
+            cats = [
+                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
+                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
+                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
+            ]
+            vals = [cl_m, cs_m, at_m]
+            stds = [cl_s, cs_s, at_s]
+            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
+
+            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
+
+            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
+            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
+            y_range = max(1.0, y_max - y_min)
+            text_pad = y_range * 0.04
+
+            for rect, val, sval in zip(bars, vals, stds):
+                if val >= 0:
+                    y_pos = val + sval + text_pad
+                    va = 'bottom'
+                else:
+                    y_pos = val - sval - text_pad
+                    va = 'top'
+                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
+
+            pad_axis = max(y_range * 0.22, 1.0)
+            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
+            ax.set_xticks([0, 1, 2])
+            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
+            ax.set_xlim(-0.6, 2.6)
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+
+            def_title = rf"{task_title} - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
+            def_xl = ""
+            def_yl = "Difference of Means (Δ%)"
+
+        else:
+            ax.text(0.5, 0.5, "View not supported", ha='center', va='center')
+            return f"{task_title}", "", ""
 
         ax.set_title(def_title, fontsize=11, fontweight="bold", pad=12)
         ax.set_xlabel(def_xl, fontsize=10, fontweight="bold")
@@ -968,6 +1163,16 @@ class SummaryPlotter:
         saved_files.append(out_p)
         print(f"  -> Saved {out_p.name}")
 
+        # 2.3 Initial vs Final Drift
+        fig_cal_drift = Figure(figsize=(7.5, 4.8), dpi=150)
+        ax_cal_drift = fig_cal_drift.add_subplot(1, 1, 1)
+        SummaryPlotter.render_calib_plot(ax_cal_drift, data, 3)
+        _safe_tight_layout(fig_cal_drift)
+        out_p = output_dir / "2_calibration_initial_vs_final_drift.pdf"
+        fig_cal_drift.savefig(out_p, format="pdf", bbox_inches="tight")
+        saved_files.append(out_p)
+        print(f"  -> Saved {out_p.name}")
+
         # 3. Vise Task conditions (Prefix: 3_visetask_x_)
         vise_conds = list(data["visechallenge"].keys())
         for c_key in vise_conds:
@@ -1011,6 +1216,26 @@ class SummaryPlotter:
             _safe_tight_layout(fig_a_int)
             out_p = output_dir / f"{prefix}action_selection_interval.pdf"
             fig_a_int.savefig(out_p, format="pdf", bbox_inches="tight")
+            saved_files.append(out_p)
+            print(f"  -> Saved {out_p.name}")
+
+            # 3.5 Assembly Phases Cognitive Differences
+            fig_a_diff = Figure(figsize=(9.5, 4.8), dpi=150)
+            ax_a_diff = fig_a_diff.add_subplot(1, 1, 1)
+            SummaryPlotter.render_vise_plot(ax_a_diff, data, c_key, 6)
+            _safe_tight_layout(fig_a_diff)
+            out_p = output_dir / f"{prefix}assembly_phases_cognitive_differences.pdf"
+            fig_a_diff.savefig(out_p, format="pdf", bbox_inches="tight")
+            saved_files.append(out_p)
+            print(f"  -> Saved {out_p.name}")
+
+            # 3.6 Initial vs Final Drift
+            fig_v_drift = Figure(figsize=(7.5, 4.8), dpi=150)
+            ax_v_drift = fig_v_drift.add_subplot(1, 1, 1)
+            SummaryPlotter.render_vise_plot(ax_v_drift, data, c_key, 7)
+            _safe_tight_layout(fig_v_drift)
+            out_p = output_dir / f"{prefix}initial_vs_final_drift.pdf"
+            fig_v_drift.savefig(out_p, format="pdf", bbox_inches="tight")
             saved_files.append(out_p)
             print(f"  -> Saved {out_p.name}")
 
@@ -1164,7 +1389,8 @@ class SummaryPlotsApp:
             values=[
                 "Cognitive Variations % (CL, CS, AT)",
                 "Mean Time to maxConfidence == 1 (s)",
-                "Trials with maxConfidence == 1 Count"
+                "Trials with maxConfidence == 1 Count",
+                "Initial vs Final Drift: Cognitive Delta (Δ%)",
             ]
         )
         self.combo_calib_view.current(0)
@@ -1254,7 +1480,9 @@ class SummaryPlotsApp:
                 "Global: Mean Action Duration (s)",
                 "Global: Mean Interval between 2 Correct Selections (s)",
                 "Per Action: Cognitive Variations %",
-                "Per Action: Mean Interval between 2 Correct Selections (s)"
+                "Per Action: Mean Interval between 2 Correct Selections (s)",
+                "Assembly Phases: Cognitive Differences (Δ%)",
+                "Initial vs Final Drift: Cognitive Delta (Δ%)",
             ]
         )
         self.combo_vise_view.current(0)

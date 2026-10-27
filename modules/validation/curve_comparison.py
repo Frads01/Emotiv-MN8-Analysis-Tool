@@ -29,7 +29,29 @@ from .utils import (
     _resolve_results_root_dir, _find_subject_records_dir, _select_folder
 )
 
-def _collect_task_plot_payloads(base_dir):
+def _get_active_files_for_scale(eeg_files, show_norm=True):
+    """
+    Returns files corresponding to the requested scale (norm or raw).
+    If show_norm is True, converts raw files to _norm.csv if available.
+    If show_norm is False, converts _norm.csv files to raw .csv if available.
+    """
+    result = []
+    for f in eeg_files:
+        if show_norm:
+            if not f.lower().endswith('_norm.csv'):
+                cand = re.sub(r'\.csv$', '_norm.csv', f, flags=re.IGNORECASE)
+                result.append(cand if os.path.isfile(cand) else f)
+            else:
+                result.append(f)
+        else:
+            if f.lower().endswith('_norm.csv'):
+                cand = re.sub(r'_norm\.csv$', '.csv', f, flags=re.IGNORECASE)
+                result.append(cand if os.path.isfile(cand) else f)
+            else:
+                result.append(f)
+    return result
+
+def _collect_task_plot_payloads(base_dir, show_norm=True):
     """
     Collect and prepare plotting data payloads across all ordered tasks.
     """
@@ -90,10 +112,25 @@ def _collect_task_plot_payloads(base_dir):
 
     parent = 'FULL_RECORD'
     pattern = os.path.join(results_session, parent, '**', '*_norm.csv')
-    norm_files = [p for p in glob.glob(pattern, recursive=True) if not p.lower().endswith('_norm_global.csv')]
+    norm_files = [p for p in glob.glob(pattern, recursive=True) if not p.lower().endswith('_norm_global.csv') and _curve_metric_from_filename(p) is not None]
     if not norm_files:
         pattern_multi = os.path.join(results_session, 'FULL_RECORD_*', '**', '*_norm.csv')
-        norm_files = [p for p in glob.glob(pattern_multi, recursive=True) if not p.lower().endswith('_norm_global.csv')]
+        norm_files = [p for p in glob.glob(pattern_multi, recursive=True) if not p.lower().endswith('_norm_global.csv') and _curve_metric_from_filename(p) is not None]
+
+    if not norm_files:
+        pattern_raw = os.path.join(results_session, parent, '**', '*.csv')
+        raw_candidates = [
+            p for p in glob.glob(pattern_raw, recursive=True)
+            if not any(p.lower().endswith(s) for s in ['_norm.csv', '_norm_global.csv', '_stats.csv', '_intervalmarker.csv', '_results.csv', '_result.csv', '_info.csv', '_settings.csv'])
+        ]
+        norm_files = [p for p in raw_candidates if _curve_metric_from_filename(p) is not None]
+        if not norm_files:
+            pattern_raw_multi = os.path.join(results_session, 'FULL_RECORD_*', '**', '*.csv')
+            raw_candidates_multi = [
+                p for p in glob.glob(pattern_raw_multi, recursive=True)
+                if not any(p.lower().endswith(s) for s in ['_norm.csv', '_norm_global.csv', '_stats.csv', '_intervalmarker.csv', '_results.csv', '_result.csv', '_info.csv', '_settings.csv'])
+            ]
+            norm_files = [p for p in raw_candidates_multi if _curve_metric_from_filename(p) is not None]
 
     task_payloads = []
     tasks_ordered = ALL_TASKS_ORDERED
@@ -101,8 +138,9 @@ def _collect_task_plot_payloads(base_dir):
     for task in tasks_ordered:
         if not norm_files:
             continue
-        network_paths = {}
-        for ds in ('sam40', 'stew', 'msd'):
+        initial_files = _get_active_files_for_scale(norm_files, show_norm=show_norm)
+        network_paths = {'stew': 'preprocessed', 'msd': 'preprocessed'}
+        for ds in ('sam40',):
             task_inf_dir = os.path.join(results_session, 'TASK_RECORD', 'INFERENCE')
             found_task_inf = None
             if os.path.isdir(task_inf_dir):
@@ -122,7 +160,7 @@ def _collect_task_plot_payloads(base_dir):
                 if candidates:
                     network_paths[ds] = max(candidates, key=os.path.getmtime)
 
-        task_payloads.append((task, norm_files, network_paths or None))
+        task_payloads.append((task, initial_files, network_paths or None))
 
     has_nextmind = any(t == 'nextmind' for t, _, _ in task_payloads)
     if has_nextmind:
@@ -182,10 +220,12 @@ class InteractiveCurveComparisonApp:
     """
     Interactive Tkinter application for multi-modal EEG, Emotiv, and TSception curve inspection.
     """
-    def __init__(self, base_dir, plotter, task_payloads):
+    def __init__(self, base_dir, plotter, task_payloads, show_norm=True):
         self.base_dir = base_dir
         self.plotter = plotter
         self.task_payloads = task_payloads
+        self.default_show_norm = show_norm
+        self.show_norm_vars = {}
         
         order_pref = ['stroop', 'sart', 'arithmetic', 'baseline', 'nextmind', 'nextmind_calibration', 'vise_challenge']
         def _sort_key(t):
@@ -230,6 +270,7 @@ class InteractiveCurveComparisonApp:
         self.ssa_labels = {}
         self.ssa_sliders = {}
         self.cb_bg_widgets = {}
+        self.show_norm_var = tk.BooleanVar(value=show_norm)
         self.show_stats_var = tk.BooleanVar(value=False)
         self.show_baseline_var = tk.BooleanVar(value=False)
         self.split_nextmind_var = tk.BooleanVar(value=not getattr(cst, 'PLOT_NEXTMIND_AS_SINGLE_PLOT', True))
@@ -256,7 +297,18 @@ class InteractiveCurveComparisonApp:
         for task in self.tasks_ordered:
             eeg_files, network_paths = task_map.get(task, ([], None))
             task_info = {'bands': {}, 'ratios': {}, 'pm_fields': {}, 'network': {}}
+            
+            # Inspect both norm and raw counterparts so all series are discoverable
+            inspect_files = list(eeg_files)
             for fpath in eeg_files:
+                raw_cand = re.sub(r'_norm\.csv$', '.csv', fpath, flags=re.IGNORECASE)
+                if raw_cand != fpath and os.path.isfile(raw_cand) and raw_cand not in inspect_files:
+                    inspect_files.append(raw_cand)
+                norm_cand = re.sub(r'\.csv$', '_norm.csv', fpath, flags=re.IGNORECASE)
+                if norm_cand != fpath and os.path.isfile(norm_cand) and norm_cand not in inspect_files:
+                    inspect_files.append(norm_cand)
+
+            for fpath in inspect_files:
                 mk = _curve_metric_from_filename(fpath)
                 if not mk: continue
                 try:
@@ -267,14 +319,18 @@ class InteractiveCurveComparisonApp:
                             task_info['bands'][col] = mk
                         elif col_str.startswith('ratio.'):
                             task_info['ratios'][col] = mk
-                        elif col_str.startswith('pm.') and (col_str.endswith('.scaled') or col_str.endswith('.raw_norm')):
+                        elif col_str.startswith('pm.') and (col_str.endswith('.scaled') or col_str.endswith('.smoothed') or col_str.endswith('.raw')):
                             task_info['pm_fields'][col] = mk
+                        elif col_str.startswith('tsc.') and (col_str.endswith('.scaled') or col_str.endswith('.smoothed') or col_str.endswith('.raw')):
+                            task_info['network'][col] = mk
                 except Exception: pass
             
             if network_paths:
                 if network_paths.get('sam40'): task_info['network']['sam40'] = 'bar'
-                if network_paths.get('stew'):  task_info['network']['stew'] = 'tli'
-                if network_paths.get('msd'):   task_info['network']['msd'] = 'bar'
+                if not any(k in task_info['network'] for k in ('tsc.stew.scaled', 'tsc.stew.smoothed', 'tsc.stew.raw')) and network_paths.get('stew'):
+                    task_info['network']['stew'] = 'tli'
+                if not any(k in task_info['network'] for k in ('tsc.msd.scaled', 'tsc.msd.smoothed', 'tsc.msd.raw')) and network_paths.get('msd'):
+                    task_info['network']['msd'] = 'bar'
             
             self.discovery[task] = task_info
 
@@ -343,12 +399,20 @@ class InteractiveCurveComparisonApp:
         lf_pm = tk.LabelFrame(left_panel, text="EMOTIV PM", padx=5, pady=5)
         lf_pm.pack(fill='x', pady=2)
         for col, mk in sorted(discovery['pm_fields'].items()):
-            self._add_checkbox(task, lf_pm, col, col, 'pm_fields', mk, indent=False)
+            label = col
+            self._add_checkbox(task, lf_pm, label, col, 'pm_fields', mk, indent=False)
             
         lf_inf = tk.LabelFrame(left_panel, text="INFERENCE", padx=5, pady=5)
         lf_inf.pack(fill='x', pady=2)
         for net_key, mk in sorted(discovery['network'].items()):
-            label = f"SAM40 (Stress)" if net_key == 'sam40' else f"MSD (Stress)" if net_key == 'msd' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
+            if net_key.startswith('tsc.'):
+                parts = net_key.split('.')
+                ds_name = parts[1].upper()
+                kind = parts[2].capitalize()
+                metric_desc = "(Load)" if parts[1] == 'stew' else "(Stress)"
+                label = f"{ds_name} {kind} {metric_desc}"
+            else:
+                label = f"SAM40 (Stress)" if net_key == 'sam40' else f"MSD (Stress)" if net_key == 'msd' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
             self._add_checkbox(task, lf_inf, label, net_key, 'network', mk, indent=False)
             
         lf_eq = tk.LabelFrame(left_panel, text="EEG QUALITY", padx=5, pady=5)
@@ -383,11 +447,17 @@ class InteractiveCurveComparisonApp:
         combo.pack(side='left', padx=5)
         combo.bind("<<ComboboxSelected>>", lambda event, t=task: self._on_trend_method_changed(t))
 
+        show_norm_var = tk.BooleanVar(value=self.default_show_norm)
+        self.show_norm_vars[task] = show_norm_var
+        cb_norm = tk.Checkbutton(ctrl_frame, text="Mostra NORM", variable=show_norm_var, font=("Arial", 9, "bold"),
+                                 command=lambda t=task: self._on_show_norm_changed(t))
+        cb_norm.pack(side='left', padx=(10, 5))
+
         show_bg_var = tk.BooleanVar(value=False)
         self.show_original_bg_vars[task] = show_bg_var
         cb_bg = tk.Checkbutton(ctrl_frame, text="Mostra originale in background", variable=show_bg_var, font=("Arial", 9),
                                command=lambda t=task: self._on_show_original_bg_changed(t))
-        cb_bg.pack(side='left', padx=(15, 5))
+        cb_bg.pack(side='left', padx=(10, 5))
         self.cb_bg_widgets[task] = cb_bg
 
         show_bl_var = tk.BooleanVar(value=True)
@@ -567,10 +637,11 @@ class InteractiveCurveComparisonApp:
         ax.set_title(f"{task.upper()}")
         ax.grid(True, alpha=0.2, axis='x')
 
-    def _apply_common_y_skeleton(self, ax):
+    def _apply_common_y_skeleton(self, ax, show_norm=True):
         import numpy as np
-        ax.set_ylim(-0.1, 1.1)
-        ax.set_yticks(np.linspace(0.0, 1.0, 6))
+        if show_norm:
+            ax.set_ylim(-0.1, 1.1)
+            ax.set_yticks(np.linspace(0.0, 1.0, 6))
         ax.set_ylabel("")
 
     def _set_empty_ax(self, task):
@@ -581,7 +652,8 @@ class InteractiveCurveComparisonApp:
                 twin.remove()
                 
         self._apply_common_x_skeleton(task, ax)
-        self._apply_common_y_skeleton(ax)
+        show_norm = self.show_norm_vars[task].get() if hasattr(self, 'show_norm_vars') and task in self.show_norm_vars else True
+        self._apply_common_y_skeleton(ax, show_norm=show_norm)
         
         t0, t1 = self._get_task_x_limits(task)
         mid_x = (t0 + t1) / 2
@@ -606,22 +678,6 @@ class InteractiveCurveComparisonApp:
             for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
                 if ot != task and ocat == category and ovid == value_id:
                     ovar.set(new_val)
-
-            # Global mutual exclusion
-            if new_val:
-                if category == 'network':
-                    for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
-                        if ocat == category and ovid != value_id:
-                            ovar.set(False)
-                elif category in ('band', 'ratio', 'pm_fields'):
-                    parts = str(value_id).split('.')
-                    if len(parts) >= 2:
-                        base_name = parts[1]
-                        for (ot, ocat, ovid), (ovar, _) in self.vars_map.items():
-                            if ocat == category and ovid != value_id:
-                                oparts = str(ovid).split('.')
-                                if len(oparts) >= 2 and oparts[1] != base_name:
-                                    ovar.set(False)
 
             self._ignore_updates = False
 
@@ -693,6 +749,22 @@ class InteractiveCurveComparisonApp:
                 self.prob_class_1_vars[t].set(new_val)
         self._schedule_update(task)
 
+    def _on_show_norm_changed(self, task):
+        new_val = self.show_norm_vars[task].get()
+        if hasattr(self, 'show_norm_var'):
+            self.show_norm_var.set(new_val)
+        for t in self.tasks_ordered:
+            if t in self.show_norm_vars:
+                self.show_norm_vars[t].set(new_val)
+            self._schedule_update(t)
+
+    def _on_global_show_norm_changed(self):
+        new_val = self.show_norm_var.get()
+        for t in self.tasks_ordered:
+            if t in self.show_norm_vars:
+                self.show_norm_vars[t].set(new_val)
+            self._schedule_update(t)
+
     def _set_metrics_text(self, task, text):
         widget = self.metrics_label_map[task]
         widget.config(state="normal")
@@ -754,8 +826,11 @@ class InteractiveCurveComparisonApp:
             return
 
         task_data_info = next((p for p in self.task_payloads if p[0] == task), None)
+        active_files = []
         if task_data_info:
             _, eeg_files, network_paths = task_data_info
+            show_norm_val = self.show_norm_vars[task].get() if task in self.show_norm_vars else True
+            active_files = _get_active_files_for_scale(eeg_files, show_norm=show_norm_val)
             try:
                 trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
                 show_bg = self.show_original_bg_vars[task].get() if task in self.show_original_bg_vars else False
@@ -764,7 +839,7 @@ class InteractiveCurveComparisonApp:
                 trend_pm_val = self.trend_pm_vars[task].get() if task in self.trend_pm_vars else False
                 prob_class_1_val = self.prob_class_1_vars[task].get() if task in self.prob_class_1_vars else False
                 self.cursors_map[task] = self.plotter.plot_curve_comparison(
-                    eeg_norm_global_files=eeg_files,
+                    eeg_norm_global_files=active_files,
                     network_path=network_paths,
                     selected_series=selection,
                     embedded_ax=ax,
@@ -775,17 +850,20 @@ class InteractiveCurveComparisonApp:
                     show_baseline=show_bl,
                     trend_pm=trend_pm_val,
                     prob_class_1=prob_class_1_val,
-                    task_name=task
+                    task_name=task,
+                    show_norm=show_norm_val
                 )
             except Exception as e:
                 print(f"[UI] Error in plot: {e}")
                 
         canvas.draw()
-        self._update_metrics(task, selection, task_data_info)
+        self._update_metrics(task, selection, (task_data_info[0], active_files, task_data_info[2]) if task_data_info else None)
 
     def _update_metrics(self, task, selection, task_data_info):
         if not task_data_info: return
         _, eeg_files, network_paths = task_data_info
+        show_norm_val = self.show_norm_vars[task].get() if task in self.show_norm_vars else True
+        eeg_files = _get_active_files_for_scale(eeg_files, show_norm=show_norm_val)
         
         trend_meth = self.trend_vars[task].get() if task in self.trend_vars else "Originale"
         trend_pm_val = self.trend_pm_vars[task].get() if task in self.trend_pm_vars else False
@@ -844,21 +922,29 @@ class InteractiveCurveComparisonApp:
                             sub_df = pd.DataFrame(new_cols)
                         series_data.append({'name': f"EEG {col}", 'data': sub_df})
                 for col in sel.get('pm_fields', []):
-                    if col in df.columns:
-                        cols = [col, 'start_timestamp']
+                    actual_col = col
+                    if actual_col not in df.columns:
+                        if not show_norm_val and (col.endswith('.scaled') or col.endswith('.smoothed')):
+                            alt = col.rsplit('.', 1)[0] + '.raw'
+                            if alt in df.columns: actual_col = alt
+                        elif show_norm_val and col.endswith('.raw'):
+                            alt = col.rsplit('.', 1)[0] + '.scaled'
+                            if alt in df.columns: actual_col = alt
+                    if actual_col in df.columns:
+                        cols = [actual_col, 'start_timestamp']
                         if 'start_timestamp_rel' in df.columns:
                             cols.append('start_timestamp_rel')
                         sub_df = df[cols].dropna()
-                        is_scaled = col.endswith('.scaled')
+                        is_scaled = actual_col.endswith('.scaled')
                         if not sub_df.empty and trend_meth != "Originale" and (trend_pm_val or not is_scaled):
                             x_vals = pd.to_numeric(sub_df['start_timestamp']).to_numpy()
-                            y_vals = pd.to_numeric(sub_df[col]).to_numpy()
+                            y_vals = pd.to_numeric(sub_df[actual_col]).to_numpy()
                             y_trend = self.plotter._apply_trend(x_vals, y_vals, trend_meth)
-                            new_cols = {col: y_trend, 'start_timestamp': sub_df['start_timestamp']}
+                            new_cols = {actual_col: y_trend, 'start_timestamp': sub_df['start_timestamp']}
                             if 'start_timestamp_rel' in sub_df.columns:
                                 new_cols['start_timestamp_rel'] = sub_df['start_timestamp_rel']
                             sub_df = pd.DataFrame(new_cols)
-                        series_data.append({'name': f"PM {col}", 'data': sub_df})
+                        series_data.append({'name': f"PM {actual_col}", 'data': sub_df})
 
             # EEG Quality
             selected_eq = selection.get('eeg_quality', [])
@@ -905,16 +991,37 @@ class InteractiveCurveComparisonApp:
                     if net_sel and ds in network_paths:
                         if isinstance(net_sel, list) and ds not in net_sel:
                             continue
-                        df_net = pd.read_csv(network_paths[ds])
+                        df_net = None
+                        if ds in ('stew', 'msd') and mk_ref in eeg_dfs and isinstance(eeg_dfs[mk_ref], pd.DataFrame):
+                            df_src = eeg_dfs[mk_ref]
+                            col_tsc = next((c for c in [f"tsc.{ds}.scaled", f"tsc.{ds}.smoothed", f"tsc.{ds}.raw"] if c in df_src.columns), None)
+                            if col_tsc:
+                                ts_col = 'start_timestamp' if 'start_timestamp' in df_src.columns else ('Timestamp' if 'Timestamp' in df_src.columns else None)
+                                if ts_col:
+                                    vals_tsc = pd.to_numeric(df_src[col_tsc], errors='coerce')
+                                    ts_vals = pd.to_numeric(df_src[ts_col], errors='coerce')
+                                    preds = (vals_tsc >= 0.5).astype(int)
+                                    labels = preds.map({1: 'HighMWL' if ds == 'stew' else 'Stress', 0: 'LowMWL' if ds == 'stew' else 'Relax'})
+                                    df_net = pd.DataFrame({
+                                        'timestamp': ts_vals,
+                                        'PROB_CLASS_1': vals_tsc,
+                                        'PREDICTION': preds,
+                                        'LABEL': labels,
+                                    })
+                        if df_net is None:
+                            if network_paths.get(ds) != 'preprocessed' and os.path.isfile(str(network_paths.get(ds))):
+                                df_net = pd.read_csv(network_paths[ds])
+                            else:
+                                continue
                         df_net = self._filter_by_task_bounds(df_net, 'timestamp', task_bounds)
-                        target_col_name = 'PROB_CLASS_1' if (prob_class_1_val and 'PROB_CLASS_1' in df_net.columns) else ('PROB_CLASS_1_PROCESSED' if (prob_class_1_val and 'PROB_CLASS_1_PROCESSED' in df_net.columns) else 'PREDICTION')
+                        target_col_name = 'PROB_CLASS_1' if (prob_class_1_val and 'PROB_CLASS_1' in df_net.columns) else 'PREDICTION'
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1_val:
                             pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1_val and (pred_col.upper() in ('PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED'))
+                            use_prob = prob_class_1_val and (pred_col.upper() == 'PROB_CLASS_1')
                             
                             if not use_prob:
                                 if label_col:
@@ -1079,6 +1186,10 @@ class InteractiveCurveComparisonApp:
         stats_frame = tk.LabelFrame(settings_tab, text="Curves & Metrics Visualization", padx=10, pady=10)
         stats_frame.pack(fill='x', padx=10, pady=5)
         
+        cb_norm = tk.Checkbutton(stats_frame, text="Mostra NORM (attivo: file _norm.csv, disattivo: file raw)", 
+                                 variable=self.show_norm_var, font=("Arial", 9, "bold"), command=self._on_global_show_norm_changed)
+        cb_norm.pack(anchor='w')
+
         cb_stats = tk.Checkbutton(stats_frame, text="Show comparison statistics (Spearman, Pearson, DTW, RMSE)", 
                                   variable=self.show_stats_var, command=self._on_show_stats_changed)
         cb_stats.pack(anchor='w')
@@ -1212,7 +1323,7 @@ class InteractiveCurveComparisonApp:
             pass
 
 
-def run_plot_curve_comparison(base_dir=None):
+def run_plot_curve_comparison(base_dir=None, show_norm=True):
     """
     Launch interactive curve comparison UI for a selected session.
     """
@@ -1243,15 +1354,15 @@ def run_plot_curve_comparison(base_dir=None):
 
     results_session = _resolve_results_root_dir(norm_b)
     target_dir = results_session or norm_b
-    plotter = ComparisonPlotter(base_dir=target_dir, reset_dir=True)
-    results_session, task_payloads = _collect_task_plot_payloads(target_dir)
+    plotter = ComparisonPlotter(base_dir=target_dir, reset_dir=True, show_norm=show_norm)
+    results_session, task_payloads = _collect_task_plot_payloads(target_dir, show_norm=show_norm)
 
     if not task_payloads:
         print(f"[plotter] No valid tasks found for plotting in {target_dir}.")
         return
 
     print(f"\n[plotter] Opening graphical interface for: {os.path.basename(target_dir)} ...")
-    app = InteractiveCurveComparisonApp(target_dir, plotter, task_payloads)
+    app = InteractiveCurveComparisonApp(target_dir, plotter, task_payloads, show_norm=show_norm)
     app.root.mainloop()
 
 

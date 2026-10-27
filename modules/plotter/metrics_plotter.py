@@ -46,7 +46,7 @@ class MetricPlotter:
         "#7570B3",  # indaco
     )
 
-    def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None):
+    def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None, show_scaled=False):
         self.save_dir = save_dir
         self.all_tasks_data = all_tasks_data
         self.selected_metrics = selected_metrics
@@ -61,11 +61,13 @@ class MetricPlotter:
             self.results_base = None
         self._pm_df_cache = None
         self.clip_plotted_data = getattr(cst, "CLIP_PLOTTED_DATA", False) if clip_plotted_data is None else bool(clip_plotted_data)
+        self.show_scaled = bool(show_scaled)
         self.metric_colors = {
             metric: self.PALETTE[i % len(self.PALETTE)]
             for i, metric in enumerate(selected_metrics)
         }
         self._threshold_cache = {}
+        self._continuous_range_cache = {}
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_task(self, task_name, task_data, parent_frame=None):
@@ -305,42 +307,121 @@ class MetricPlotter:
         return None
 
     def _slice_pm_for_task(self, task_data: dict):
+        ref_df = None
+        for p in task_data.get("metrics", {}).values():
+            if isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame):
+                ref_df = p["df"]
+                break
+
+        t_global_start = None
+        if ref_df is not None:
+            _, t_global_start = self._time_axis(ref_df)
+
+        suffix = "scaled" if getattr(self, "show_scaled", False) else "smoothed"
+        col_stress = f"pm.stress.{suffix}"
+        col_att = f"pm.attention.{suffix}"
+
+        stress_res = None
+        att_res = None
+
+        # 1. Cerca col_stress e col_att direttamente nei metric dataframes del task
+        for p in task_data.get("metrics", {}).values():
+            if not (isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame)):
+                continue
+            df_cur = p["df"]
+            if "start_timestamp" not in df_cur.columns:
+                continue
+            ts_vals = pd.to_numeric(df_cur["start_timestamp"], errors="coerce")
+            t_min = float(ts_vals.dropna().min()) if ts_vals.notna().any() else 0.0
+            x_time = (ts_vals.to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_vals.to_numpy(dtype=float) - t_min)
+
+            if stress_res is None and col_stress in df_cur.columns:
+                y_st = pd.to_numeric(df_cur[col_stress], errors="coerce").to_numpy(dtype=float)
+                mask_st = np.isfinite(x_time) & np.isfinite(y_st)
+                if mask_st.any():
+                    stress_res = (x_time[mask_st], y_st[mask_st])
+
+            if att_res is None and col_att in df_cur.columns:
+                y_at = pd.to_numeric(df_cur[col_att], errors="coerce").to_numpy(dtype=float)
+                mask_at = np.isfinite(x_time) & np.isfinite(y_at)
+                if mask_at.any():
+                    att_res = (x_time[mask_at], y_at[mask_at])
+
+        # 2. Se mancanti, cerca nella cartella del task (3_stress e 2_attention)
+        task_dir = task_data.get("task_dir")
+        if not task_dir:
+            first_p = next(iter(task_data.get("metrics", {}).values()), None)
+            if isinstance(first_p, dict) and "source" in first_p:
+                task_dir = Path(first_p["source"]).parent.parent
+
+        if task_dir and Path(task_dir).is_dir():
+            task_path = Path(task_dir)
+            if stress_res is None:
+                str_files = [f for f in (task_path / "3_stress").glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem.lower()]
+                if str_files:
+                    try:
+                        df_st = pd.read_csv(str_files[0])
+                        if col_stress in df_st.columns and "start_timestamp" in df_st.columns:
+                            ts_vals = pd.to_numeric(df_st["start_timestamp"], errors="coerce")
+                            t_min = float(ts_vals.dropna().min()) if ts_vals.notna().any() else 0.0
+                            x_time = (ts_vals.to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_vals.to_numpy(dtype=float) - t_min)
+                            y_st = pd.to_numeric(df_st[col_stress], errors="coerce").to_numpy(dtype=float)
+                            mask = np.isfinite(x_time) & np.isfinite(y_st)
+                            if mask.any():
+                                stress_res = (x_time[mask], y_st[mask])
+                    except Exception:
+                        pass
+
+            if att_res is None:
+                att_files = [f for f in (task_path / "2_attention").glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem.lower()]
+                if att_files:
+                    try:
+                        df_at = pd.read_csv(att_files[0])
+                        if col_att in df_at.columns and "start_timestamp" in df_at.columns:
+                            ts_vals = pd.to_numeric(df_at["start_timestamp"], errors="coerce")
+                            t_min = float(ts_vals.dropna().min()) if ts_vals.notna().any() else 0.0
+                            x_time = (ts_vals.to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_vals.to_numpy(dtype=float) - t_min)
+                            y_at = pd.to_numeric(df_at[col_att], errors="coerce").to_numpy(dtype=float)
+                            mask = np.isfinite(x_time) & np.isfinite(y_at)
+                            if mask.any():
+                                att_res = (x_time[mask], y_at[mask])
+                    except Exception:
+                        pass
+
+        if stress_res is not None or att_res is not None:
+            return stress_res, att_res, t_global_start
+
+        # 3. Fallback su file PM grezzo
         pm_df = self._get_pm_data()
-        if pm_df is None or pm_df.empty:
-            return None, None, None
+        if pm_df is None or pm_df.empty or ref_df is None or "start_timestamp" not in ref_df.columns:
+            return None, None, t_global_start
 
-        p = next(iter(task_data.get("metrics", {}).values()), None)
-        if p is None or "df" not in p:
-            return None, None, None
-
-        df_metric = p["df"]
-        _, t_global_start = self._time_axis(df_metric)
-
-        if "start_timestamp" in df_metric.columns:
-            ts_vals = pd.to_numeric(df_metric["start_timestamp"], errors="coerce")
-            t_min = float(ts_vals.min())
-            if "tmax" in df_metric.columns and "tmin" in df_metric.columns:
-                dur = pd.to_numeric(df_metric["tmax"], errors="coerce") - pd.to_numeric(df_metric["tmin"], errors="coerce")
-                t_max = float((ts_vals + dur).max())
-            else:
-                t_max = float(ts_vals.max()) + 4.0
+        ts_vals = pd.to_numeric(ref_df["start_timestamp"], errors="coerce")
+        t_min = float(ts_vals.min())
+        if "tmax" in ref_df.columns and "tmin" in ref_df.columns:
+            dur = pd.to_numeric(ref_df["tmax"], errors="coerce") - pd.to_numeric(ref_df["tmin"], errors="coerce")
+            t_max = float((ts_vals + dur).max())
         else:
-            return None, None, None
+            t_max = float(ts_vals.max()) + 4.0
 
         mask = (pm_df["Timestamp"] >= t_min) & (pm_df["Timestamp"] <= t_max)
         sub = pm_df.loc[mask]
         if sub.empty:
             return None, None, t_global_start
 
-        sub_st = sub[["Timestamp", "PM.CognitiveStress.Scaled"]].dropna()
-        x_st = (sub_st["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_st["Timestamp"].to_numpy(dtype=float) - t_min)
-        y_st = sub_st["PM.CognitiveStress.Scaled"].to_numpy(dtype=float)
+        if "PM.CognitiveStress.Scaled" in sub.columns:
+            sub_st = sub[["Timestamp", "PM.CognitiveStress.Scaled"]].dropna()
+            x_st = (sub_st["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_st["Timestamp"].to_numpy(dtype=float) - t_min)
+            y_st = sub_st["PM.CognitiveStress.Scaled"].to_numpy(dtype=float)
+            stress_res = (x_st, y_st)
 
-        sub_at = sub[["Timestamp", "PM.Attention.Scaled"]].dropna()
-        x_at = (sub_at["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_at["Timestamp"].to_numpy(dtype=float) - t_min)
-        y_at = sub_at["PM.Attention.Scaled"].to_numpy(dtype=float)
+        if "PM.Attention.Scaled" in sub.columns:
+            sub_at = sub[["Timestamp", "PM.Attention.Scaled"]].dropna()
+            x_at = (sub_at["Timestamp"].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (sub_at["Timestamp"].to_numpy(dtype=float) - t_min)
+            y_at = sub_at["PM.Attention.Scaled"].to_numpy(dtype=float)
+            att_res = (x_at, y_at)
 
-        return (x_st, y_st), (x_at, y_at), t_global_start
+        return stress_res, att_res, t_global_start
 
     @staticmethod
     def _match_inference_file(task_name: str, ds: str, inf_dir: str | Path) -> Path | None:
@@ -374,50 +455,86 @@ class MetricPlotter:
         return None
 
     def _load_inference_series_for_task(self, task_name: str, task_data: dict, ds: str):
-        if not self.results_base:
-            return None, None, None
-        inf_dir = os.path.join(self.results_base, "TASK_RECORD", "INFERENCE")
-        f_inf = self._match_inference_file(task_name, ds, inf_dir)
-        if not f_inf or not os.path.isfile(f_inf):
-            return None, None, None
+        suffix = "scaled" if getattr(self, "show_scaled", False) else "smoothed"
+        target_col = f"tsc.{ds}.{suffix}"
+        subfolder = "1_cognitive_load" if ds == "stew" else "3_stress"
 
-        try:
-            df = pd.read_csv(f_inf)
-        except Exception:
-            return None, None, None
+        ref_df = None
+        for p in task_data.get("metrics", {}).values():
+            if isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame):
+                ref_df = p["df"]
+                break
 
-        p = next(iter(task_data.get("metrics", {}).values()), None)
         t_global_start = None
-        if p and "df" in p:
-            _, t_global_start = self._time_axis(p["df"])
+        if ref_df is not None:
+            _, t_global_start = self._time_axis(ref_df)
 
-        pred_col = "PROB_CLASS_1" if "PROB_CLASS_1" in df.columns else ("PROB_CLASS_1_PROCESSED" if "PROB_CLASS_1_PROCESSED" in df.columns else None)
-        if not pred_col:
-            return None, None, None
+        # 1. Cerca direttamente nei metric dataframes del task
+        for p in task_data.get("metrics", {}).values():
+            if not (isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame)):
+                continue
+            df_task = p["df"]
+            if target_col in df_task.columns and "start_timestamp" in df_task.columns:
+                ts_task = pd.to_numeric(df_task["start_timestamp"], errors="coerce")
+                if ts_task.notna().any():
+                    t_min = float(ts_task.dropna().min())
+                    x_time = (ts_task.to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_task.to_numpy(dtype=float) - t_min)
+                    y_series = pd.to_numeric(df_task[target_col], errors="coerce").to_numpy(dtype=float)
+                    valid = np.isfinite(x_time) & np.isfinite(y_series)
+                    if valid.any():
+                        return x_time[valid], y_series[valid], t_global_start
 
-        if "timestamp" in df.columns and t_global_start is not None:
-            x = pd.to_numeric(df["timestamp"], errors="coerce").to_numpy(dtype=float) - t_global_start
-        elif "timestamp_rel" in df.columns:
-            x = pd.to_numeric(df["timestamp_rel"], errors="coerce").to_numpy(dtype=float)
-        else:
-            x = np.arange(len(df), dtype=float)
+        # 2. Cerca nella cartella del task (subfolder corrispondente: 1_cognitive_load o 3_stress)
+        task_dir = task_data.get("task_dir")
+        if not task_dir:
+            first_p = next(iter(task_data.get("metrics", {}).values()), None)
+            if isinstance(first_p, dict) and "source" in first_p:
+                task_dir = Path(first_p["source"]).parent.parent
 
-        y = pd.to_numeric(df[pred_col], errors="coerce")
-        valid = np.isfinite(x) & y.notna()
-        if not valid.any():
-            return None, None, t_global_start
+        if task_dir and Path(task_dir).is_dir():
+            task_path = Path(task_dir)
+            inf_files = [f for f in (task_path / subfolder).glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem.lower()]
+            if inf_files:
+                try:
+                    df_inf = pd.read_csv(inf_files[0])
+                    if target_col in df_inf.columns and "start_timestamp" in df_inf.columns:
+                        ts_task = pd.to_numeric(df_inf["start_timestamp"], errors="coerce")
+                        if ts_task.notna().any():
+                            t_min = float(ts_task.dropna().min())
+                            x_time = (ts_task.to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_task.to_numpy(dtype=float) - t_min)
+                            y_series = pd.to_numeric(df_inf[target_col], errors="coerce").to_numpy(dtype=float)
+                            valid = np.isfinite(x_time) & np.isfinite(y_series)
+                            if valid.any():
+                                return x_time[valid], y_series[valid], t_global_start
+                except Exception:
+                    pass
 
-        x = x[valid]
-        y = y[valid]
+        # 3. Controllo se presente nei file _norm.csv di FULL_RECORD
+        df_norm = None
+        if self.results_base:
+            norm_candidates = sorted(list(Path(self.results_base).glob(f"FULL_RECORD*/{subfolder}/*_norm.csv")))
+            if norm_candidates:
+                try:
+                    df_norm = pd.read_csv(norm_candidates[0])
+                except Exception:
+                    df_norm = None
 
-        from modules.metrics.std_metrics import StdMetrics
-        win = min(5, len(y))
-        if win % 2 == 0:
-            win = max(1, win - 1)
-        y_smooth = StdMetrics._smooth_data(y, window_size=win, smooth_mode="median").to_numpy(dtype=float)
-        y_smooth = np.clip(y_smooth, 0.0, 1.0)
+        if df_norm is not None and target_col in df_norm.columns and ref_df is not None and "start_timestamp" in ref_df.columns:
+            ts_ref = pd.to_numeric(ref_df["start_timestamp"], errors="coerce")
+            t_min = float(ts_ref.min())
+            t_max = float(ts_ref.max())
 
-        return x, y_smooth, t_global_start
+            ts_norm = pd.to_numeric(df_norm["start_timestamp"], errors="coerce")
+            mask = (ts_norm >= t_min - 1e-4) & (ts_norm <= t_max + 1e-4)
+            sub_norm = df_norm.loc[mask].copy()
+            if not sub_norm.empty:
+                x_time = (ts_norm[mask].to_numpy(dtype=float) - t_global_start) if t_global_start is not None else (ts_norm[mask].to_numpy(dtype=float) - t_min)
+                y_series = pd.to_numeric(sub_norm[target_col], errors="coerce").to_numpy(dtype=float)
+                valid = np.isfinite(x_time) & np.isfinite(y_series)
+                if valid.any():
+                    return x_time[valid], y_series[valid], t_global_start
+
+        return None, None, t_global_start
 
     def plot_single_pm(self, task_name, task_data, parent_frame=None):
         fig, ax = plt.subplots(figsize=(16, 5))
@@ -440,7 +557,7 @@ class MetricPlotter:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             ax.set_ylim(0.0, 1.0)
             ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-            ax.set_ylabel("Scaled [0, 1]")
+            ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
@@ -491,7 +608,7 @@ class MetricPlotter:
                 ax.set_ylim(0.0, 1.0)
                 ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
                 if idx % ncols == 0:
-                    ax.set_ylabel("Scaled [0, 1]")
+                    ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
                 self._format_axis(ax, show_x_label=True)
                 ax.set_title(sub_label, loc="center", fontsize=11, fontweight="bold")
 
@@ -564,7 +681,7 @@ class MetricPlotter:
             self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
             ax.set_ylim(0.0, 1.0)
             ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-            ax.set_ylabel("Scaled [0, 1]")
+            ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
@@ -595,7 +712,7 @@ class MetricPlotter:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             ax.set_ylim(0.0, 1.0)
             ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-            ax.set_ylabel("Probability [0, 1]")
+            ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
@@ -646,7 +763,7 @@ class MetricPlotter:
                 ax.set_ylim(0.0, 1.0)
                 ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
                 if idx % ncols == 0:
-                    ax.set_ylabel("Probability [0, 1]")
+                    ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
                 self._format_axis(ax, show_x_label=True)
                 ax.set_title(sub_label, loc="center", fontsize=11, fontweight="bold")
 
@@ -720,7 +837,7 @@ class MetricPlotter:
             self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
             ax.set_ylim(0.0, 1.0)
             ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-            ax.set_ylabel("Probability [0, 1]")
+            ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
@@ -861,18 +978,57 @@ class MetricPlotter:
                 unit_str = "%"
             ax.set_ylabel(f"Variation ({unit_str})")
 
-            if all_y_vals:
+            rng = self._metric_continuous_range(metric)
+            if rng is not None:
+                y_min, y_max = rng
+            elif all_y_vals:
                 all_y_arr = np.asarray(all_y_vals, dtype=float)
                 y_min = float(all_y_arr.min())
                 y_max = float(all_y_arr.max())
-                if not clip_enabled:
-                    y_min = min(y_min, 0.0)
-                else:
-                    y_min = 0.0
+            else:
+                y_min, y_max = 0.0, 1.0
+
+            if clip_enabled:
+                y_min = 0.0
                 y_max = max(y_max, 0.0)
-                span = max(y_max - y_min, 0.1)
-                padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)
-                ax.set_ylim(y_min - padding, y_max + padding)
+
+            span = max(y_max - y_min, 0.1)
+            padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)
+            ax.set_ylim(y_min - padding, y_max + padding)
+
+    def _metric_continuous_range(self, metric):
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
+        cache_key = (metric, clip_enabled)
+        if hasattr(self, "_continuous_range_cache") and cache_key in self._continuous_range_cache:
+            return self._continuous_range_cache[cache_key]
+
+        values = []
+        for task_name, task_data in self.all_tasks_data.items():
+            payload = task_data.get("metrics", {}).get(metric)
+            if payload is None:
+                continue
+            component = "avg" if "avg" in payload.get("columns", {}) else next(iter(payload.get("columns", {})), None)
+            if not component:
+                continue
+            series = self._component_values(payload, component)
+            if series.size:
+                if clip_enabled:
+                    series = np.maximum(series, 0.0)
+                values.extend(series[np.isfinite(series)].tolist())
+
+        if not values:
+            if not hasattr(self, "_continuous_range_cache"):
+                self._continuous_range_cache = {}
+            self._continuous_range_cache[cache_key] = None
+            return None
+
+        arr = np.asarray(values, dtype=float)
+        y_min = float(arr.min())
+        y_max = float(arr.max())
+        if not hasattr(self, "_continuous_range_cache"):
+            self._continuous_range_cache = {}
+        self._continuous_range_cache[cache_key] = (y_min, y_max)
+        return y_min, y_max
 
     def _metric_thresholds(self, metric):
         if metric in self._threshold_cache:

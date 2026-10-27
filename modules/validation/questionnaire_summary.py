@@ -186,6 +186,121 @@ def _process_demographics(forms_dir, wb, out_dir):
     plt.close(fig)
     print(f"[OK] Saved {pdf_path}")
 
+    # Dedicated output directories for individual plots inside plots/pdf
+    plots_pdf_dir = out_dir.parent / "plots" / "pdf"
+    plots_pdf_dir.mkdir(parents=True, exist_ok=True)
+    root_plots_pdf_dir = BASE_DIR / "plots" / "pdf"
+    root_plots_pdf_dir.mkdir(parents=True, exist_ok=True)
+
+    # 3 Demographic Questions configuration (Italian translation and coherent colors)
+    color_si = "#27ae60"  # Coherent Green
+    color_no = "#c0392b"  # Coherent Red
+    bar_colors = [color_si, color_no]
+
+    questions_ita = [
+        {
+            "col": q_cols[0],
+            "title": "Sai cos'è una Brain-Computer Interface (BCI)?",
+            "file_tag": "1_conoscenza_bci",
+            "alt_tag": "demographics_q1_conoscenza_bci"
+        },
+        {
+            "col": q_cols[1],
+            "title": "Hai mai utilizzato una Brain-Computer Interface (BCI)?",
+            "file_tag": "2_utilizzo_bci",
+            "alt_tag": "demographics_q2_utilizzo_bci"
+        },
+        {
+            "col": q_cols[2],
+            "title": "Presenti difetti visivi che richiedono\no potrebbero richiedere l'uso di occhiali?",
+            "file_tag": "3_difetti_visivi",
+            "alt_tag": "demographics_q3_difetti_visivi"
+        }
+    ]
+
+    # 1. Generate 1 individual plot per question, saved inside plots/pdf/
+    for q in questions_ita:
+        counts = df_demo[q["col"]].astype(str).str.strip().str.lower().value_counts()
+        v_yes = int(counts.get("yes", 0))
+        v_no = int(counts.get("no", 0))
+        vals = [v_yes, v_no]
+        opts = ["Sì", "No"]
+        x_pos = np.arange(len(opts))
+
+        fig_single, ax_s = plt.subplots(figsize=(5.0, 3.8))
+        bars = ax_s.bar(x_pos, vals, color=bar_colors, width=0.40, edgecolor="#1c2833", linewidth=1.0, zorder=3)
+        ax_s.set_xticks(x_pos)
+        ax_s.set_xticklabels(opts, fontsize=11, fontweight="bold")
+        max_y = max(vals) if vals else n_participants
+        ax_s.set_ylim(0, max_y + 2.2)
+        ax_s.yaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=6))
+        ax_s.set_ylabel("Numero di partecipanti", fontsize=10.5, fontweight="bold")
+        ax_s.set_title(q["title"], fontsize=10.0, fontweight="bold", pad=12)
+        ax_s.grid(axis="y", linestyle="--", alpha=0.5, zorder=0)
+
+        for b, val in zip(bars, vals):
+            pct = (val / n_participants) * 100.0 if n_participants > 0 else 0.0
+            ax_s.text(b.get_x() + b.get_width() / 2, val + 0.35,
+                      f"{val} ({pct:.1f}%)", ha="center", va="bottom",
+                      fontsize=9.5, fontweight="bold", color="#1c2833")
+
+        ax_s.spines["top"].set_visible(False)
+        ax_s.spines["right"].set_visible(False)
+        fig_single.tight_layout()
+
+        # Save to both RESULTS/plots/pdf and root plots/pdf (and out_dir)
+        for dest_dir in [plots_pdf_dir, root_plots_pdf_dir, out_dir]:
+            fig_single.savefig(dest_dir / f"{q['file_tag']}.pdf", format="pdf", bbox_inches="tight")
+            fig_single.savefig(dest_dir / f"{q['alt_tag']}.pdf", format="pdf", bbox_inches="tight")
+        plt.close(fig_single)
+        print(f"[OK] Saved individual plot: {plots_pdf_dir / (q['file_tag'] + '.pdf')}")
+
+    # 2. Also generate the updated 3-in-1 Italian summary plot with coherent colors
+    fig_ita, axes_ita = plt.subplots(1, 3, figsize=(9.2, 3.2), sharey=True)
+    all_vals = []
+    for q in questions_ita:
+        counts = df_demo[q["col"]].astype(str).str.strip().str.lower().value_counts()
+        all_vals.append([int(counts.get("yes", 0)), int(counts.get("no", 0))])
+
+    max_v = max(max(v) for v in all_vals) if all_vals else n_participants
+    y_top = max_v + 2.5
+
+    for idx, (ax, q, (v_yes, v_no)) in enumerate(zip(axes_ita, questions_ita, all_vals)):
+        opts_ita = ["Sì", "No"]
+        vals = [v_yes, v_no]
+        x_pos = np.arange(len(opts_ita))
+
+        bars = ax.bar(x_pos, vals, color=bar_colors, width=0.42, edgecolor="#1c2833", linewidth=0.8, zorder=3)
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(opts_ita, fontsize=9.5, fontweight="bold")
+        ax.set_ylim(0, y_top)
+        ax.yaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=6))
+        wrapped_t = textwrap.fill(q["title"].replace("\n", " "), width=26)
+        ax.set_title(wrapped_t, fontsize=8.4, fontweight="bold", pad=8)
+        ax.grid(axis="y", linestyle="--", alpha=0.45, zorder=0)
+
+        for b, val in zip(bars, vals):
+            pct = (val / n_participants) * 100.0 if n_participants > 0 else 0.0
+            ax.text(b.get_x() + b.get_width() / 2, val + 0.35,
+                    f"{val}\n({pct:.1f}%)", ha="center", va="bottom",
+                    fontsize=8.0, fontweight="bold", color="#1c2833")
+
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+        if idx == 0:
+            ax.set_ylabel("Numero di partecipanti", fontsize=9.5, fontweight="bold")
+
+    fig_ita.tight_layout()
+    pdf_ita_path = out_dir / "demographics_bci_vision_summary.pdf"
+    fig_ita.savefig(pdf_ita_path, format="pdf", bbox_inches="tight")
+    fig_ita.savefig(out_dir / "demographics_bci_vision_ita.pdf", format="pdf", bbox_inches="tight")
+    fig_ita.savefig(plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
+    fig_ita.savefig(root_plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
+    plt.close(fig_ita)
+    print(f"[OK] Saved {pdf_ita_path}")
+
+
 
 def _process_nasatlx(forms_dir, wb, out_dir):
     """

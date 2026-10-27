@@ -170,9 +170,9 @@ def _format_numeric_value(value):
     if pd.isna(value):
         return value
     v = float(value)
-    if v != 0.0 and abs(v) < 1e-4:
-        return f"{v:.6e}"
-    return f"{v:.6f}" if not float(v).is_integer() else f"{v}"
+    if v != 0.0 and abs(v) < 1e-3:
+        return f"{v:.3e}"
+    return f"{v:.3f}" if not float(v).is_integer() else f"{v}"
 
 
 def _resolve_results_root_dir(base_dir):
@@ -230,7 +230,7 @@ def _align_metrics(df_metrics, df_inference):
 
     df_inf_sorted = df_inference.sort_values('timestamp_rel')
     durations = (df_inf_sorted['end'] - df_inf_sorted['start']) if ('start' in df_inf_sorted.columns and 'end' in df_inf_sorted.columns) else 4.0
-    target_col = 'PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else ('PROB_CLASS_1_PROCESSED' if 'PROB_CLASS_1_PROCESSED' in df_inference.columns else 'PREDICTION')
+    target_col = 'PROB_CLASS_1' if 'PROB_CLASS_1' in df_inference.columns else 'PREDICTION'
 
     aligned_values = []
     for _, row in df_metrics.iterrows():
@@ -289,6 +289,8 @@ def _clean_numeric_pair(x, y):
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
+    if x.size == 0 or y.size == 0 or x.shape != y.shape:
+        return np.array([], dtype=float), np.array([], dtype=float)
     mask = np.isfinite(x) & np.isfinite(y)
     return x[mask], y[mask]
 

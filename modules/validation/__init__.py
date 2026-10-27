@@ -68,11 +68,13 @@ from .variation_evaluation import (
 from .summary_plots import run_summary_plots, export_all_summary_plots
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import run_nextmind_settings_summary
+from .subject_extremes import run_subject_extremes_summary
 
 # Backward-compatible aliases
 run_coherence_evaluation = run_subject_evaluation
 run_global_metric_ranking = run_global_evaluation
 run_nextmind_settings = run_nextmind_settings_summary
+run_subject_extremes = run_subject_extremes_summary
 
 __all__ = [
     "run_plot_curve_comparison",
@@ -84,6 +86,8 @@ __all__ = [
     "run_questionnaire_summary",
     "run_nextmind_settings_summary",
     "run_nextmind_settings",
+    "run_subject_extremes_summary",
+    "run_subject_extremes",
     "run_coherence_evaluation",
     "run_global_metric_ranking",
     "_find_subject_records_dir",

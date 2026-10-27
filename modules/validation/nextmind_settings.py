@@ -4,7 +4,7 @@ nextmind_settings.py
 NextMind device and challenge settings summarizer (Option 8).
 Parses nextmind_settings.csv from each subject in RECORDS/, groups settings per subject
 (collapsing identical session settings into a single entry), computes frequency distributions
-across parameters, and exports the summary to RESULTS/nextmind_settings.csv and
+across parameters, and exports the summary to RESULTS/nextmind_settings.xlsx and
 RESULTS/variation_summary.xlsx (worksheet 'nextmind_settings').
 """
 
@@ -122,9 +122,9 @@ def save_nextmind_settings_csv(out_csv_path: Path, df_subjects: pd.DataFrame, df
     out_csv_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_csv_path, "w", encoding="utf-8", newline="") as f:
         f.write("# NEXTMIND SUBJECT SETTINGS\n")
-        df_subjects.to_csv(f, index=False)
+        df_subjects.to_csv(f, index=False, float_format='%.3f')
         f.write("\n# NEXTMIND PARAMETER FREQUENCIES\n")
-        df_frequencies.to_csv(f, index=False)
+        df_frequencies.to_csv(f, index=False, float_format='%.3f')
     print(f"  [CSV] Saved NextMind settings to: {out_csv_path}")
 
 
@@ -256,18 +256,14 @@ def run_nextmind_settings_summary(records_dir: Path = None, results_dir: Path = 
 
     print(f"Successfully processed {len(df_subjects)} subject setting records.")
 
-    # 1. Save RESULTS/nextmind_settings.csv
-    out_csv = results_dir / "nextmind_settings.csv"
-    save_nextmind_settings_csv(out_csv, df_subjects, df_frequencies)
+    # 1. Save standalone RESULTS/nextmind_settings.xlsx
+    standalone_xlsx = results_dir / "nextmind_settings.xlsx"
+    save_nextmind_settings_to_excel(standalone_xlsx, df_subjects, df_frequencies, sheet_name="nextmind_settings")
 
     # 2. Save/Update worksheet in RESULTS/variation_summary.xlsx if present
     var_summary_xlsx = results_dir / "variation_summary.xlsx"
     if var_summary_xlsx.is_file():
         save_nextmind_settings_to_excel(var_summary_xlsx, df_subjects, df_frequencies, sheet_name="nextmind_settings")
-
-    # 3. Save standalone RESULTS/nextmind_settings.xlsx
-    standalone_xlsx = results_dir / "nextmind_settings.xlsx"
-    save_nextmind_settings_to_excel(standalone_xlsx, df_subjects, df_frequencies, sheet_name="nextmind_settings")
 
     # Display clean table in terminal
     print("\n--- PARAMETER FREQUENCY SUMMARY ---")

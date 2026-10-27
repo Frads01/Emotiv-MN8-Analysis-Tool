@@ -136,6 +136,7 @@ class DataLoader:
                 "trial_index": trial_idx,
                 "is_trial_split": trial_idx is not None,
                 "dirty_intervals": dirty_intervals,
+                "task_dir": task_dir,
             }
 
         if not all_tasks_data:
@@ -242,7 +243,7 @@ class DataLoader:
             return "ENGAGEMENT"
         if not tn:
             return "METRIC"
-        return tn.replace("pm.", "").replace(".raw", "").replace(".raw_norm", "").upper()
+        return tn.replace("pm.", "").replace("tsc.", "").replace(".raw", "").replace(".smoothed", "").replace(".scaled", "").upper()
 
     @classmethod
     def _filter_positive_spearman(cls, df: pd.DataFrame, eps: float = 1e-6) -> pd.DataFrame:

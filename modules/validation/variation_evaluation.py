@@ -1022,6 +1022,107 @@ def build_global_report(results_root, out_file):
 
         _autofit_columns(ws)
 
+    # 5. Initial vs Final Drift (First 15% vs Last 15%)
+    # Computed on already calculated variations for last calibration and vise challenges
+    global_file = results_root / "validation" / "global.xlsx"
+    cl_bm, cs_bm, at_bm = "ratio.tli.avg", "band.betah.avg", "ratio.ei.avg"
+    if global_file.is_file():
+        try:
+            df_closest = pd.read_excel(global_file, sheet_name="closest")
+            b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
+            cl_row = df_closest[df_closest["target"] == "tsc.stew"]
+            cs_row = df_closest[df_closest["target"] == "stress_combined"]
+            at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
+            if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
+            if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
+            if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
+        except Exception:
+            pass
+
+    target_bms = [cl_bm, cs_bm, at_bm]
+    target_tasks = [
+        ("calibration", "Task: NextMind Calibration (Last)"),
+        ("visechallenge_1", "Task: Vise Task 1"),
+        ("visechallenge_2", "Task: Vise Task 2"),
+    ]
+
+    drift_records = {t[0]: {b: {"deltas": [], "inits": [], "finals": []} for b in target_bms} for t in target_tasks}
+
+    for subj_dir in recordings:
+        an_res = subj_dir / "TASK_RECORD" / "ANALYSIS_RES"
+        if not an_res.is_dir():
+            continue
+        cals = sorted(list(an_res.glob("*calibration*")))
+        v1 = list(an_res.glob("*vise_1"))
+        v2 = list(an_res.glob("*vise_2"))
+        subj_task_dirs = {
+            "calibration": cals[-1] if cals else None,
+            "visechallenge_1": v1[0] if v1 else None,
+            "visechallenge_2": v2[0] if v2 else None,
+        }
+        for t_k, t_folder in subj_task_dirs.items():
+            if not t_folder or not t_folder.is_dir():
+                continue
+            f_vars = list((t_folder / "variations").glob("*_variations.csv"))
+            if not f_vars:
+                continue
+            try:
+                df_v = pd.read_csv(f_vars[0])
+                n_epochs = len(df_v)
+                if n_epochs < 2:
+                    continue
+                k = max(1, int(round(n_epochs * 0.15)))
+                for bm in target_bms:
+                    col = next((c for c in df_v.columns if c.lower() == bm.lower()), None)
+                    if not col:
+                        continue
+                    v_init = pd.to_numeric(df_v[col].iloc[:k], errors="coerce").dropna().to_numpy()
+                    v_final = pd.to_numeric(df_v[col].iloc[-k:], errors="coerce").dropna().to_numpy()
+                    if len(v_init) and len(v_final):
+                        m_i = float(np.mean(v_init))
+                        m_f = float(np.mean(v_final))
+                        d_val = m_f - m_i
+                        drift_records[t_k][bm]["deltas"].append(d_val)
+                        drift_records[t_k][bm]["inits"].append(m_i)
+                        drift_records[t_k][bm]["finals"].append(m_f)
+            except Exception as e:
+                print(f"[WARNING] Could not process drift for {subj_dir.name} ({t_k}): {e}")
+
+    ws_drift = wb_out.create_sheet(title="initial_vs_final")
+    curr_row_drift = 1
+
+    for t_k, t_title in target_tasks:
+        task_rows = []
+        for bm in target_bms:
+            d_list = drift_records[t_k][bm]["deltas"]
+            i_list = drift_records[t_k][bm]["inits"]
+            f_list = drift_records[t_k][bm]["finals"]
+            if d_list:
+                m_delta = float(np.mean(d_list))
+                s_delta = float(np.std(d_list, ddof=1)) if len(d_list) > 1 else 0.0
+                m_init = float(np.mean(i_list))
+                m_final = float(np.mean(f_list))
+                n_val = len(d_list)
+            else:
+                m_delta, s_delta, m_init, m_final, n_val = np.nan, np.nan, np.nan, np.nan, 0
+
+            task_rows.append({
+                "Metric": bm,
+                "Mean": m_delta,
+                "Std": s_delta,
+                "N": n_val,
+                "Mean_Initial": m_init,
+                "Mean_Final": m_final,
+            })
+
+        curr_row_drift = _append_table_to_sheet(
+            ws_drift, curr_row_drift, pd.DataFrame(task_rows),
+            title=t_title
+        )
+        curr_row_drift += 1
+
+    _autofit_columns(ws_drift)
+
     out_file.parent.mkdir(parents=True, exist_ok=True)
     wb_out.save(out_file)
     print(f"\n[OK] Aggregated global report saved to: {out_file} (sheets: {wb_out.sheetnames})")
@@ -1066,8 +1167,8 @@ def run_variation_evaluation():
 
         b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
         cl_b_star = str(cl_row[b_col].iloc[0]).strip() if not cl_row.empty else "ratio.tli.avg"
-        cs_b_star = str(cs_row[b_col].iloc[0]).strip() if not cs_row.empty else "band.beta.avg"
-        at_b_star = str(at_row[b_col].iloc[0]).strip() if not at_row.empty else "ratio.btr.avg"
+        cs_b_star = str(cs_row[b_col].iloc[0]).strip() if not cs_row.empty else "band.betah.avg"
+        at_b_star = str(at_row[b_col].iloc[0]).strip() if not at_row.empty else "ratio.ei.avg"
 
         closest_biomarkers = list(dict.fromkeys([cl_b_star, cs_b_star, at_b_star]))
 

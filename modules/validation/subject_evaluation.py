@@ -45,10 +45,6 @@ def _build_subject_legend_dataframe():
 # =============================================================================
 
 def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
-    inf_dir = full_record_dir / "INFERENCE"
-    if not inf_dir.is_dir():
-        inf_dir = full_record_dir.parent / "INFERENCE"
-
     cl_files = glob.glob(str(full_record_dir / "1_cognitive_load" / f"*{subj_id}*.csv"))
     cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
 
@@ -58,44 +54,53 @@ def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
     str_files = glob.glob(str(full_record_dir / "3_stress" / f"*{subj_id}*.csv"))
     str_file = next((f for f in str_files if "_norm" in f), None) or (str_files[0] if str_files else None)
 
-    stew_files = glob.glob(str(inf_dir / f"*stew*{subj_id}*.csv")) if inf_dir.is_dir() else []
-    if not stew_files and inf_dir.is_dir():
-        stew_files = glob.glob(str(inf_dir / "*stew*.csv"))
-    stew_file = stew_files[0] if stew_files else None
-
-    msd_files = glob.glob(str(inf_dir / f"*msd*{subj_id}*.csv")) if inf_dir.is_dir() else []
-    if not msd_files and inf_dir.is_dir():
-        msd_files = glob.glob(str(inf_dir / "*msd*.csv"))
-    msd_file = msd_files[0] if msd_files else None
-
-    if not (cl_file and att_file and str_file and stew_file and msd_file):
+    if not (cl_file and att_file and str_file):
         return None
 
     df_cl = pd.read_csv(cl_file)
     df_att = pd.read_csv(att_file)
     df_str = pd.read_csv(str_file)
-    df_merged = _merge_norm_dataframes([df_cl, df_att, df_str])
+    frames_to_merge = [df_cl, df_att, df_str]
 
-    df_stew = pd.read_csv(stew_file)
-    df_aligned_stew = _align_metrics(df_cl, df_stew)
-    stew_pred = df_aligned_stew['PROB_CLASS_1']
+    var_files = glob.glob(str(full_record_dir / "variations" / f"*{subj_id}*.csv"))
+    if not var_files:
+        var_files = glob.glob(str(full_record_dir / "variations" / "*variations*.csv"))
+    var_file = next((f for f in var_files if "stats" not in Path(f).name.lower()), None)
+    if var_file:
+        frames_to_merge.append(pd.read_csv(var_file))
 
-    df_msd = pd.read_csv(msd_file)
-    df_aligned_msd = _align_metrics(df_merged, df_msd)
-    msd_pred = df_aligned_msd['PROB_CLASS_1']
+    df_merged = _merge_norm_dataframes(frames_to_merge)
+
+    stew_col = _find_column(df_cl, 'tsc.stew.scaled')
+    if not stew_col:
+        raise ValueError(f"Colonna 'tsc.stew.scaled' non trovata in _evaluate_single_full_record_dir ({cl_file}).")
+
+    msd_col = _find_column(df_merged, 'tsc.msd.scaled')
+    if not msd_col:
+        raise ValueError(f"Colonna 'tsc.msd.scaled' non trovata in _evaluate_single_full_record_dir ({str_file}).")
 
     pm_stress_col = _find_column(df_merged, 'pm.stress.scaled')
-    pm_att_col = _find_column(df_merged, 'pm.attention.scaled')
+    if not pm_stress_col:
+        raise ValueError(f"Colonna 'pm.stress.scaled' non trovata in _evaluate_single_full_record_dir ({str_file}).")
 
-    pm_stress_series = df_merged[pm_stress_col] if pm_stress_col else pd.Series(dtype=float)
-    pm_att_series = df_merged[pm_att_col] if pm_att_col else pd.Series(dtype=float)
+    pm_att_col = _find_column(df_merged, 'pm.attention.scaled')
+    if not pm_att_col:
+        raise ValueError(f"Colonna 'pm.attention.scaled' non trovata in _evaluate_single_full_record_dir ({att_file}).")
+
+    stew_pred = pd.to_numeric(df_cl[stew_col], errors='coerce')
+    msd_pred = pd.to_numeric(df_merged[msd_col], errors='coerce')
+    df_aligned_stew = df_cl
+    df_aligned_msd = df_merged
+
+    pm_stress_series = df_merged[pm_stress_col]
+    pm_att_series = df_merged[pm_att_col]
 
     # 1. tsc.stew
     cands_stew = ["band.theta.avg", "ratio.tli.avg"]
     rows_stew = []
     for cand in cands_stew:
         col = _find_column(df_aligned_stew, cand)
-        cseries = df_aligned_stew[col] if col else pd.Series(dtype=float)
+        cseries = df_aligned_stew[col] if col else pd.Series(np.nan, index=df_aligned_stew.index)
         rows_stew.append({
             "target": "tsc.stew", "candidate": cand,
             "cosine": _calc_cosine(cseries, stew_pred),
@@ -109,7 +114,7 @@ def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
     rows_pm_str = []
     for cand in cands_stress:
         col = _find_column(df_merged, cand)
-        cseries = df_merged[col] if col else pd.Series(dtype=float)
+        cseries = df_merged[col] if col else pd.Series(np.nan, index=df_merged.index)
         rows_pm_str.append({
             "target": "pm.stress.scaled", "candidate": cand,
             "cosine": _calc_cosine(cseries, pm_stress_series),
@@ -122,7 +127,7 @@ def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
     rows_msd = []
     for cand in cands_stress:
         col = _find_column(df_aligned_msd, cand)
-        cseries = df_aligned_msd[col] if col else pd.Series(dtype=float)
+        cseries = df_aligned_msd[col] if col else pd.Series(np.nan, index=df_aligned_msd.index)
         rows_msd.append({
             "target": "tsc.msd", "candidate": cand,
             "cosine": _calc_cosine(cseries, msd_pred),
@@ -147,7 +152,7 @@ def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
     rows_att = []
     for cand in cands_att:
         col = _find_column(df_merged, cand)
-        cseries = df_merged[col] if col else pd.Series(dtype=float)
+        cseries = df_merged[col] if col else pd.Series(np.nan, index=df_merged.index)
         rows_att.append({
             "target": "pm.attention.scaled", "candidate": cand,
             "cosine": _calc_cosine(cseries, pm_att_series),

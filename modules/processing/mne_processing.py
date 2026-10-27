@@ -16,19 +16,20 @@ class MNEProcessing:
     """MNE-based signal conditioning, filtering, and epoching utilities."""
 
     @staticmethod
-    def epoch_data(r, raw_path_csv=None, info=None):
+    def epoch_data(r, raw_path_csv=None, info=None, do_reject=None):
         """Segments raw continuous EEG into fixed-duration overlapping epochs."""
         event_len = cst.EPOCH_SEC
         event_overlap = cst.OVERLAP_SEC
 
         events = mne.make_fixed_length_events(r, duration=event_len, overlap=event_overlap)
 
+        should_reject = do_reject if do_reject is not None else cst.DO_REJECT
         epochs = mne.Epochs(
             r, tmin=0, tmax=event_len,
             events=events,
             baseline=None,
             preload=True,
-            reject=dict(eeg=cst.REJECT_VOLT_V) if cst.DO_REJECT else None,
+            reject=dict(eeg=cst.REJECT_VOLT_V) if should_reject else None,
             verbose=True,
         )
 

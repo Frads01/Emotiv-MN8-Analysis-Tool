@@ -14,9 +14,10 @@ class ComparisonPlotter:
         "aborted": "red",
     }
 
-    def __init__(self, save_dir=None, analysis_corr_dir=None, base_dir=None, reset_dir=False):
+    def __init__(self, save_dir=None, analysis_corr_dir=None, base_dir=None, reset_dir=False, show_norm=True):
         self.analysis_corr_dir = analysis_corr_dir
         self.base_dir = base_dir
+        self.show_norm = show_norm
         self._last_curve_fig = None
         self._last_window_geometry = None
         self._task_result_cache = {}
@@ -322,13 +323,9 @@ class ComparisonPlotter:
         bl_tuple, tasks = DataManager.filter_and_select_subject_markers(records_markers)
 
         def _bounds_from_dict(m, is_bl=False):
-            bl_start_offset = getattr(cst, 'BASELINE_START_OFFSET', 0.0) if is_bl else 0.0
-            bl_end_offset = getattr(cst, 'BASELINE_END_OFFSET', 0.0) if is_bl else 0.0
             ts = float(m.get('timestamp', 0))
             dur = float(m.get('duration', 0))
-            start_ts = ts + bl_start_offset
-            end_ts = start_ts + max(0.0, dur - (bl_start_offset + bl_end_offset))
-            return start_ts, end_ts
+            return ts, ts + max(0.0, dur)
 
         if task_norm == 'baseline':
             return [_bounds_from_dict(bl_tuple[1], is_bl=True)]
@@ -665,7 +662,7 @@ class ComparisonPlotter:
                 return y
         return y
 
-    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False, task_name=None):
+    def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False, task_name=None, show_norm=None):
         """
         Renders unified comparison plot of selected EEG curves, Emotiv PM, and neural predictions.
         Synchronizes series using absolute UNIX timestamps and formats X axis as MM:SS.
@@ -673,6 +670,22 @@ class ComparisonPlotter:
         import pandas as pd
         import matplotlib.pyplot as plt
         import numpy as np
+
+        if show_norm is None:
+            show_norm = getattr(self, 'show_norm', True)
+
+        # Resolve files according to show_norm
+        resolved_files = []
+        for fp in eeg_norm_global_files:
+            if not show_norm and fp.lower().endswith('_norm.csv'):
+                raw_cand = re.sub(r'_norm\.csv$', '.csv', fp, flags=re.IGNORECASE)
+                resolved_files.append(raw_cand if os.path.isfile(raw_cand) else fp)
+            elif show_norm and not fp.lower().endswith('_norm.csv'):
+                norm_cand = re.sub(r'\.csv$', '_norm.csv', fp, flags=re.IGNORECASE)
+                resolved_files.append(norm_cand if os.path.isfile(norm_cand) else fp)
+            else:
+                resolved_files.append(fp)
+        eeg_norm_global_files = resolved_files
 
         eeg_dfs = {}
         t0, t1 = None, None
@@ -737,21 +750,40 @@ class ComparisonPlotter:
             print("[plotter] Nessun dato EEG valido trovato per il plot.")
             return
 
-        # Caricamento Rete (net_df)
+        # Caricamento Rete (net_df) - Priorità alle serie tsc preprocessate nei frame EEG
         net_frames = {}
+        for ds_key, m_key, lbl_hi, lbl_lo in (('stew', 'tli', 'HighMWL', 'LowMWL'), ('msd', 'bar', 'Stress', 'Relax')):
+            df_m = eeg_dfs.get(m_key)
+            if df_m is not None and isinstance(df_m, pd.DataFrame):
+                col_tsc = next((c for c in [f"tsc.{ds_key}.scaled", f"tsc.{ds_key}.smoothed"] if c in df_m.columns), None)
+                if col_tsc:
+                    ts_col = 'start_timestamp' if 'start_timestamp' in df_m.columns else ('Timestamp' if 'Timestamp' in df_m.columns else None)
+                    if ts_col:
+                        vals = pd.to_numeric(df_m[col_tsc], errors='coerce')
+                        ts_vals = pd.to_numeric(df_m[ts_col], errors='coerce')
+                        preds = (vals >= 0.5).astype(int)
+                        labels = preds.map({1: lbl_hi, 0: lbl_lo})
+                        net_frames[ds_key] = pd.DataFrame({
+                            'timestamp': ts_vals,
+                            'PROB_CLASS_1': vals,
+                            'PREDICTION': preds,
+                            'LABEL': labels,
+                        })
+
         if isinstance(network_path, dict):
             for ds_key in ('sam40', 'stew', 'msd'):
-                ds_path = network_path.get(ds_key)
-                if ds_path and os.path.isfile(ds_path):
-                    try:
-                        net_frames[ds_key] = pd.read_csv(ds_path)
-                    except Exception as e:
-                        print(f"[plotter] Errore lettura rete {os.path.basename(ds_path)}: {e}")
+                if ds_key not in net_frames:
+                    ds_path = network_path.get(ds_key)
+                    if ds_path and os.path.isfile(ds_path):
+                        try:
+                            net_frames[ds_key] = pd.read_csv(ds_path)
+                        except Exception as e:
+                            print(f"[plotter] Errore lettura rete {os.path.basename(ds_path)}: {e}")
 
         selection_default = {
             'tli': {'network': True, 'bands': [], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
-            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.scaled', 'pm.stress.raw_norm']},
-            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.scaled', 'pm.attention.raw_norm']},
+            'bar': {'network': True, 'bands': [], 'ratios': ['ratio.bar.avg'], 'pm_fields': ['pm.stress.scaled', 'pm.stress.smoothed']},
+            'ei': {'network': False, 'bands': [], 'ratios': ['ratio.ei.avg'], 'pm_fields': ['pm.attention.scaled', 'pm.attention.smoothed']},
         }
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
@@ -821,7 +853,8 @@ class ComparisonPlotter:
                             parts = col.split('.')
                             bl_val = None
                             if len(parts) >= 3:
-                                bl_key = f"ratio.{cat}.{parts[1]}.{parts[2]}.baseline_norm"
+                                bl_suffix_key = "baseline_norm" if show_norm else "baseline"
+                                bl_key = f"ratio.{cat}.{parts[1]}.{parts[2]}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
@@ -853,7 +886,8 @@ class ComparisonPlotter:
                             parts = col.split('.')
                             bl_val = None
                             if len(parts) >= 3:
-                                bl_key = f"bp.{cat}.{parts[1]}.{parts[2]}.baseline_norm"
+                                bl_suffix_key = "baseline_norm" if show_norm else "baseline"
+                                bl_key = f"bp.{cat}.{parts[1]}.{parts[2]}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
@@ -877,30 +911,41 @@ class ComparisonPlotter:
                 if t_global_start is not None:
                     pm_x = pm_x - t_global_start
                 for col in selected_pm_fields:
-                    if col not in df_m.columns: continue
-                    pm_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
+                    actual_col = col
+                    if actual_col not in df_m.columns:
+                        if not show_norm and (col.endswith('.scaled') or col.endswith('.smoothed')):
+                            alt = col.rsplit('.', 1)[0] + '.raw'
+                            if alt in df_m.columns:
+                                actual_col = alt
+                        elif show_norm and col.endswith('.raw'):
+                            alt = col.rsplit('.', 1)[0] + '.scaled'
+                            if alt in df_m.columns:
+                                actual_col = alt
+                    if actual_col not in df_m.columns: continue
+                    pm_y = pd.to_numeric(df_m[actual_col], errors='coerce').to_numpy()
                     mask = np.isfinite(pm_x) & np.isfinite(pm_y)
                     if mask.any():
                         if ax_secondary is None: ax_secondary = ax.twinx()
                         ax_secondary_mode = 'pm'
 
                         bl_val = None
-                        if 'scaled' not in col:
-                            pm_key = 'attention' if 'attention' in col else ('stress' if 'stress' in col else None)
+                        if 'scaled' not in actual_col:
+                            pm_key = 'attention' if 'attention' in actual_col else ('stress' if 'stress' in actual_col else None)
                             if pm_key:
-                                bl_key = f"pm.{pm_key}.baseline_norm"
+                                bl_suffix_key = "baseline_norm" if show_norm else "baseline"
+                                bl_key = f"pm.{pm_key}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
                         bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
                         x_vals = pm_x[mask]
                         y_vals = pm_y[mask]
                         applied_trend = False
-                        if trend_method and (trend_pm or not col.endswith('.scaled')):
+                        if trend_method and (trend_pm or not actual_col.endswith('.scaled')):
                             y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
                             applied_trend = True
-                        pm_color = 'darkgreen' if col.endswith('.scaled') else 'purple'
+                        pm_color = 'darkgreen' if actual_col.endswith('.scaled') else 'purple'
                         line, = ax_secondary.plot(x_vals, y_vals, linestyle='--', alpha=0.7, 
-                                         linewidth=1.0, label=f'PM {col}{bl_suffix}', color=pm_color)
+                                         linewidth=1.0, label=f'PM {actual_col}{bl_suffix}', color=pm_color)
                         if show_original_bg and applied_trend and trend_method != "Originale":
                             ax_secondary.plot(x_vals, pm_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
 
@@ -910,7 +955,41 @@ class ComparisonPlotter:
                         lines_for_tooltips.append(line)
                         all_x.append(x_vals); plotted += 1
 
-            # Neural Network Prediction
+            # Direct TSC Neural Inference curves from norm CSVs (.smoothed, .scaled) or raw CSVs (.raw)
+            if plot_network and m_key in eeg_dfs:
+                df_m = eeg_dfs[m_key]
+                tsc_cols = [col for col in (plot_network if isinstance(plot_network, list) else []) if isinstance(col, str) and col.startswith('tsc.')]
+                if tsc_cols and 'start_timestamp' in df_m.columns:
+                    tsc_x = pd.to_numeric(df_m['start_timestamp'], errors='coerce').to_numpy(copy=True)
+                    if t_global_start is not None:
+                        tsc_x = tsc_x - t_global_start
+                    for col in tsc_cols:
+                        actual_col = col
+                        if actual_col not in df_m.columns:
+                            if not show_norm and (col.endswith('.scaled') or col.endswith('.smoothed')):
+                                alt = col.rsplit('.', 1)[0] + '.raw'
+                                if alt in df_m.columns:
+                                    actual_col = alt
+                            elif show_norm and col.endswith('.raw'):
+                                alt = col.rsplit('.', 1)[0] + '.scaled'
+                                if alt in df_m.columns:
+                                    actual_col = alt
+                        if actual_col not in df_m.columns:
+                            continue
+                        tsc_y = pd.to_numeric(df_m[actual_col], errors='coerce').to_numpy()
+                        mask = np.isfinite(tsc_x) & np.isfinite(tsc_y)
+                        if mask.any():
+                            x_vals = tsc_x[mask]
+                            y_vals = tsc_y[mask]
+                            col_clean = actual_col.lower()
+                            color = '#1f77b4' if 'stew' in col_clean else '#ff7f0e'
+                            ls = '-' if col_clean.endswith('.scaled') else ('--' if col_clean.endswith('.smoothed') else ':')
+                            line, = ax.plot(x_vals, y_vals, linestyle=ls, linewidth=1.5, alpha=0.85, label=f'TSC {actual_col}', color=color)
+                            lines_for_tooltips.append(line)
+                            all_x.append(x_vals)
+                            plotted += 1
+
+            # Neural Network Prediction (SAM40 / fallback)
             if plot_network:
                 ds_keys = ['sam40', 'msd'] if m_key == 'bar' else ['stew'] if m_key == 'tli' else []
                 if isinstance(plot_network, list):
@@ -921,13 +1000,11 @@ class ComparisonPlotter:
                         target_col_name = 'PROB_CLASS_1' if prob_class_1 else 'PREDICTION'
                         pred_col = next((c for c in df_net.columns if c.upper() == target_col_name.upper()), None)
                         if not pred_col and prob_class_1:
-                            pred_col = next((c for c in df_net.columns if c.upper() == 'PROB_CLASS_1_PROCESSED'), None)
-                        if not pred_col and prob_class_1:
                             pred_col = next((c for c in df_net.columns if c.upper() == 'PREDICTION'), None)
                         
                         label_col = next((c for c in df_net.columns if c.upper() == 'LABEL'), None)
                         if pred_col and 'timestamp' in df_net.columns:
-                            use_prob = prob_class_1 and (pred_col.upper() in ('PROB_CLASS_1', 'PROB_CLASS_1_PROCESSED'))
+                            use_prob = prob_class_1 and (pred_col.upper() == 'PROB_CLASS_1')
                             
                             if not use_prob:
                                 if ds_key == 'stew':
@@ -1053,16 +1130,24 @@ class ComparisonPlotter:
         cursor = add_plot_tooltips(lines_for_tooltips, t_global_start=0)
 
         # Configurazione assi
-        if last_discrete_thr:
-            it = sorted(last_discrete_thr.items(), key=lambda x: x[1])
-            ticks = np.linspace(0.0, 1.0, len(it))
-            ax.set_yticks(ticks)
-            ax.set_yticklabels([f'{k.capitalize()} {self._metric_display_name(last_m_key)}' for k, _ in it], fontsize=8)
+        if show_norm:
+            if last_discrete_thr:
+                it = sorted(last_discrete_thr.items(), key=lambda x: x[1])
+                ticks = np.linspace(0.0, 1.0, len(it))
+                ax.set_yticks(ticks)
+                ax.set_yticklabels([f'{k.capitalize()} {self._metric_display_name(last_m_key)}' for k, _ in it], fontsize=8)
+            else:
+                ax.set_yticks(np.linspace(0.0, 1.0, 6))
+            ax.set_ylim(-0.1, 1.1)
         else:
-            ax.set_yticks(np.linspace(0.0, 1.0, 6))
+            ax.relim()
+            ax.autoscale_view(scalex=False, scaley=True)
+            y_min, y_max = ax.get_ylim()
+            if y_min != y_max:
+                pad = (y_max - y_min) * 0.05
+                ax.set_ylim(y_min - pad, y_max + pad)
             
         ax.set_ylabel("")
-        ax.set_ylim(-0.1, 1.1)
 
         if ax_secondary is not None:
             ax_secondary.set_ylabel("")

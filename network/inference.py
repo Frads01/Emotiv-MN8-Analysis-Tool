@@ -106,41 +106,6 @@ def configure_output():
     builtins.print = _filtered_print
 
 
-def _processed_prob_class_1(values: np.ndarray, timestamps_sec: np.ndarray | None = None, valid_intervals: list | None = None) -> np.ndarray:
-    """Normalize class 1 probability to [0, 1] using min-max scaling across valid segment pool."""
-    arr = pd.to_numeric(pd.Series(values), errors="coerce").to_numpy(dtype=np.float64)
-    valid_mask = np.isfinite(arr)
-    out = np.full(arr.shape, np.nan, dtype=np.float64)
-    if not np.any(valid_mask):
-        return out
-
-    if valid_intervals is not None and timestamps_sec is not None:
-        ts = np.asarray(timestamps_sec, dtype=np.float64)
-        in_pool = np.zeros(len(arr), dtype=bool)
-        for interval in valid_intervals:
-            s_start = float(interval.get('start_sec', interval.get('tmin', 0.0)))
-            s_end = float(interval.get('end_sec', interval.get('tmax', 0.0)))
-            w_start = ts
-            w_end = ts + WINDOW_SEC
-            in_pool |= (w_end > s_start + 1e-5) & (w_start < s_end - 1e-5)
-
-        pool_mask = valid_mask & in_pool
-        if np.any(pool_mask):
-            vmin = float(np.nanmin(arr[pool_mask]))
-            vmax = float(np.nanmax(arr[pool_mask]))
-        else:
-            vmin = float(np.nanmin(arr[valid_mask]))
-            vmax = float(np.nanmax(arr[valid_mask]))
-    else:
-        vmin = float(np.nanmin(arr[valid_mask]))
-        vmax = float(np.nanmax(arr[valid_mask]))
-
-    if abs(vmax - vmin) < 1e-12:
-        out[valid_mask] = 0.5
-    else:
-        out[valid_mask] = np.clip((arr[valid_mask] - vmin) / (vmax - vmin), 0.0, 1.0)
-    return out
-
 # Models
 
 from network.networks import TSception
@@ -908,19 +873,15 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
         for c in range(num_classes):
             df[f'PROB_CLASS_{c}'] = probs[:, c]
 
-        if is_global and num_classes > 1:
-            df['PROB_CLASS_1_PROCESSED'] = _processed_prob_class_1(
-                df['PROB_CLASS_1'],
-                timestamps_sec=df['timestamp_rel'].to_numpy(dtype=np.float64),
-                valid_intervals=valid_intervals,
-            )
 
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
             df_out[col] = df_out[col].map(
-                lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.5f}"
+                lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.3f}"
             )
-        df_out.to_csv(out_path, index=False)
+        float_cols = df_out.select_dtypes(include=['float', 'float32', 'float64']).columns
+        df_out[float_cols] = df_out[float_cols].round(3)
+        df_out.to_csv(out_path, index=False, float_format='%.3f')
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
 
@@ -965,6 +926,10 @@ def main(args=None, preloaded_models=None):
         args, unknown = parser.parse_known_args()
 
     configure_output()
+
+    global STEP_SEC, STEP_SAMPLES
+    STEP_SEC = float(getattr(cst, "STEP_SEC", 0.5))
+    STEP_SAMPLES = int(STEP_SEC * FS_ORIGINAL)
 
     if args.window != 4.0:
         update_constants(args.window)
@@ -1165,9 +1130,6 @@ def main(args=None, preloaded_models=None):
             return False
 
         windows_global, mask_global = sliding_window(data_pre, pad_last=False)
-        if len(windows_global) > 0:
-            windows_global = windows_global[1:]
-            mask_global = mask_global[1:]
 
         if len(windows_global) == 0:
             print(f"  [WARN] Nessuna finestra disponibile per {fld}. Skippato.")
@@ -1221,14 +1183,15 @@ def main(args=None, preloaded_models=None):
 
         # Build and save global full_record entry
         subject_token = f"sub{subject_meta['subject_id']}"
+        total_duration = ((len(windows_global) - 1) * STEP_SEC) + WINDOW_SEC if len(windows_global) > 0 else 0.0
         full_task = {
             'task_index': 0,
             'task_label': subject_token,
-            'start_sec': cst.EPOCH_SEC,
-            'end_sec': (len(windows_global) * STEP_SEC) + cst.EPOCH_SEC,
-            'marker_timestamp': (rec_start_unix + cst.EPOCH_SEC) if (rec_start_unix is not None and np.isfinite(rec_start_unix)) else np.nan,
-            'marker_latency': cst.EPOCH_SEC,
-            'marker_duration': len(windows_global) * STEP_SEC,
+            'start_sec': 0.0,
+            'end_sec': total_duration,
+            'marker_timestamp': rec_start_unix if (rec_start_unix is not None and np.isfinite(rec_start_unix)) else np.nan,
+            'marker_latency': 0.0,
+            'marker_duration': total_duration,
         }
         full_starts = [i * STEP_SEC for i in range(len(windows_global))]
         full_ends = [min((i * STEP_SEC) + WINDOW_SEC, full_task['marker_duration']) for i in range(len(windows_global))]
@@ -1271,7 +1234,7 @@ def main(args=None, preloaded_models=None):
             ends_clipped = []
 
             for i in range(len(windows_global)):
-                w_start = (i + 1) * STEP_SEC
+                w_start = i * STEP_SEC
                 w_end = w_start + WINDOW_SEC
 
                 if w_end > task_start and w_start < task_end:
@@ -1288,18 +1251,18 @@ def main(args=None, preloaded_models=None):
             for (cur_ds, cur_mod), avg_probs in global_probs_groups.items():
                 task_probs_list = []
                 for i in selected_indices:
-                    w_start = (i + 1) * STEP_SEC
+                    w_start = i * STEP_SEC
                     t_target = max(w_start, task_start)
-                    idx_a = int(np.floor(t_target / STEP_SEC)) - 1
-                    idx_b = int(np.ceil(t_target / STEP_SEC)) - 1
+                    idx_a = int(np.floor(t_target / STEP_SEC))
+                    idx_b = int(np.ceil(t_target / STEP_SEC))
                     idx_a = min(max(0, idx_a), len(avg_probs) - 1)
                     idx_b = min(max(0, idx_b), len(avg_probs) - 1)
                     if idx_a == idx_b:
                         prob = avg_probs[idx_a]
                     else:
-                        t_a = (idx_a + 1) * STEP_SEC
-                        t_b = (idx_b + 1) * STEP_SEC
-                        weight_b = (t_target - t_a) / (t_b - t_a)
+                        t_a = idx_a * STEP_SEC
+                        t_b = idx_b * STEP_SEC
+                        weight_b = (t_target - t_a) / (t_b - t_a) if (t_b > t_a) else 0.0
                         weight_a = 1.0 - weight_b
                         prob = weight_a * avg_probs[idx_a] + weight_b * avg_probs[idx_b]
                     task_probs_list.append(prob)
@@ -1331,6 +1294,12 @@ def main(args=None, preloaded_models=None):
     save_inference_csv(all_subject_tasks_sam40, primary_eeg, custom_results_dir=base_results_dir)
     save_inference_csv(all_subject_tasks_stew,  primary_eeg, custom_results_dir=base_results_dir)
     save_inference_csv(all_subject_tasks_msd,   primary_eeg, custom_results_dir=base_results_dir)
+
+    try:
+        from modules.metrics.utils import attach_inferences_to_results
+        attach_inferences_to_results(base_results_dir)
+    except Exception as e:
+        print(f"Warning: Failed to attach inferences to metric results: {e}")
 
     def print_summary(results, dataset_name):
         """Print aggregate prediction summary and majority vote distribution across models."""

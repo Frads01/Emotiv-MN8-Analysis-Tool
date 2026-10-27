@@ -13,6 +13,7 @@ Operations:
   6 -- Print summary plots (multi-tab dashboard & vector PDF export)
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
+  9 -- Summary of extreme/outlier subjects (assembly time, errors, calibration maxConfidence, cognitive peaks)
   0 -- Exit
 """
 
@@ -41,6 +42,7 @@ from modules.validation import (
     export_all_summary_plots,
     run_questionnaire_summary,
     run_nextmind_settings_summary,
+    run_subject_extremes_summary,
     run_coherence_evaluation,
     run_global_metric_ranking,
     _find_subject_records_dir,
@@ -66,10 +68,18 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8"],
+        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument("--non-interactive", action="store_true")
+    parser.add_argument(
+        "--show-norm", dest="show_norm", action="store_true", default=None,
+        help="Display normalized curves (_norm.csv files)",
+    )
+    parser.add_argument(
+        "--raw", dest="show_norm", action="store_false",
+        help="Display raw curves (not _norm.csv files)",
+    )
     args = parser.parse_args()
 
     mode_alias = {
@@ -81,6 +91,7 @@ def main():
         "6": "6",
         "7": "7",
         "8": "8",
+        "9": "9",
     }
 
     print("=" * 60)
@@ -100,6 +111,7 @@ def main():
             print("  6 -- Print summary plots")
             print("  7 -- Print questionnaire data")
             print("  8 -- Print NextMind settings")
+            print("  9 -- Summary of extreme/outlier subjects")
             print(" ---")
             print("  0 -- Exit\n")
 
@@ -116,7 +128,7 @@ def main():
             print("Exiting...")
             break
 
-        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8'):
+        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8', '9'):
             print("Invalid choice.")
             continue
 
@@ -176,7 +188,8 @@ def main():
                 print("Selection canceled, returning to menu.")
                 continue
 
-            run_plot_curve_comparison(base_dir)
+            show_norm = True if args.show_norm is None else args.show_norm
+            run_plot_curve_comparison(base_dir, show_norm=show_norm)
 
         elif scelta == '2':
             run_subject_evaluation()
@@ -196,6 +209,8 @@ def main():
             run_questionnaire_summary()
         elif scelta == '8':
             run_nextmind_settings_summary()
+        elif scelta == '9':
+            run_subject_extremes_summary()
 
         if args.non_interactive:
             break

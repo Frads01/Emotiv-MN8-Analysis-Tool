@@ -394,7 +394,8 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
 def calculate_task_variations_from_baseline(baseline_bp_stats,
                                             baseline_ratio_stats,
                                             task_bp,
-                                            task_ratio):
+                                            task_ratio,
+                                            get_log_variation=None):
     task_variations = []
 
     bl_center_key = cst.BASELINE_CENTER_STAT
@@ -419,6 +420,7 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                     baseline_m=baseline_bp_stats[ch][band][bl_center_key],
                     current_value=epoch_bp['bandpower'][ch][band],
                     baseline_s=baseline_bp_stats[ch][band][bl_scale_key],
+                    get_log_variation=get_log_variation,
                 )
 
         for ch in chans_ratio:
@@ -433,6 +435,7 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                     baseline_m=baseline_ratio_stats[ch][r][bl_center_key],
                     current_value=epoch_ratio['ratios'][r][ch],
                     baseline_s=baseline_ratio_stats[ch][r][bl_scale_key],
+                    get_log_variation=get_log_variation,
                 )
 
         task_variations.append(epoch_var)

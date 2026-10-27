@@ -111,11 +111,7 @@ class DataManager:
             marker_value = marker.get('marker_value', '')
             marker_id = marker.get('marker_id', '')
 
-            if (idx == 0 or idx == 1) and "Baseline" in marker_type:
-                baseline_start_offset = cst.BASELINE_START_OFFSET
-                baseline_end_offset = cst.BASELINE_END_OFFSET
-            else:
-                baseline_start_offset = baseline_end_offset = 0
+            baseline_start_offset = baseline_end_offset = 0
 
             tmin = float(marker['latency']) + baseline_start_offset
             duration = float(marker['duration']) - (baseline_start_offset + baseline_end_offset)

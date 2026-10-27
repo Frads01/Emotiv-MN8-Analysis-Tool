@@ -42,6 +42,7 @@ def main(y_range=None):
 
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "CLIP_PLOTTED_DATA", False))
+    show_scaled_var = tk.BooleanVar(value=False)
 
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=10)
@@ -93,6 +94,7 @@ def main(y_range=None):
 
         single_nextmind = plot_nextmind_single_var.get()
         plotter.clip_plotted_data = clip_baseline_var.get()
+        plotter.show_scaled = show_scaled_var.get()
         cst.CLIP_PLOTTED_DATA = clip_baseline_var.get()
         grouped_tasks = {}
         nextmind_tuples = []
@@ -196,6 +198,14 @@ def main(y_range=None):
         command=rebuild_tabs,
     )
     chk_clip.pack(side="left", padx=15, pady=2)
+
+    chk_scaled = ttk.Checkbutton(
+        top_frame,
+        text="Mostra PM/TSC Scaled",
+        variable=show_scaled_var,
+        command=rebuild_tabs,
+    )
+    chk_scaled.pack(side="left", padx=15, pady=2)
 
     rebuild_tabs()
 

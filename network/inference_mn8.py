@@ -924,9 +924,11 @@ def save_inference_csv(results, eeg_path, valid_intervals=None):
         df_out = df.copy()
         for col in ['timestamp', 'timestamp_rel', 'start', 'end']:
             df_out[col] = df_out[col].map(
-                lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.5f}"
+                lambda x: '' if (x is None or not np.isfinite(x)) else f"{float(x):.3f}"
             )
-        df_out.to_csv(out_path, index=False)
+        float_cols = df_out.select_dtypes(include=['float', 'float32', 'float64']).columns
+        df_out[float_cols] = df_out[float_cols].round(3)
+        df_out.to_csv(out_path, index=False, float_format='%.3f')
         print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
 
 

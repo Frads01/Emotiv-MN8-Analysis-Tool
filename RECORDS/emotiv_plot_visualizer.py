@@ -228,6 +228,77 @@ def detect_config(df: pd.DataFrame) -> dict:
     }
 
 
+def compute_series_y_limits(df_full: pd.DataFrame, heads: list, mode: str, plot_type: str):
+    """
+    Computes common Y-axis limits across the full recording for the specified series/heads.
+    Modes:
+      - 'global_std3': Mean ± 3 Standard Deviations across the full recording.
+      - 'global_std2': Mean ± 2 Standard Deviations across the full recording.
+      - 'global_minmax': Global Min and Max across the full recording.
+      - 'local': None (allows Plotly to autoscale locally per interval).
+    """
+    if mode == 'local':
+        return None
+
+    if plot_type in ['pms', 'inf']:
+        return [0.0, 1.0]
+    if plot_type == 'eq':
+        return [0.0, 4.0]
+
+    valid_heads = [c for c in heads if c in df_full.columns]
+    if not valid_heads:
+        return None
+
+    if mode in ['global_std3', 'global_std2', 'global_std']:
+        k = 2.0 if mode == 'global_std2' else 3.0
+        mins_std = []
+        maxs_std = []
+        for col in valid_heads:
+            s = pd.to_numeric(df_full[col], errors='coerce').dropna()
+            if not s.empty:
+                m = float(s.mean())
+                sd = float(s.std())
+                if np.isfinite(m) and np.isfinite(sd):
+                    mins_std.append(m - k * sd)
+                    maxs_std.append(m + k * sd)
+        if not mins_std:
+            return None
+        y_min = float(min(mins_std))
+        y_max = float(max(maxs_std))
+    elif mode == 'global_minmax':
+        mins = []
+        maxs = []
+        for col in valid_heads:
+            s = pd.to_numeric(df_full[col], errors='coerce').dropna()
+            if not s.empty:
+                mn = float(s.min())
+                mx = float(s.max())
+                if np.isfinite(mn) and np.isfinite(mx):
+                    mins.append(mn)
+                    maxs.append(mx)
+        if not mins:
+            return None
+        y_min = float(min(mins))
+        y_max = float(max(maxs))
+    else:
+        return None
+
+    if plot_type == 'bp':
+        y_min = max(0.0, y_min)
+
+    if y_max <= y_min:
+        y_max = y_min + 1.0
+
+    span = y_max - y_min
+    pad = 0.05 * span
+    y_min -= pad
+    y_max += pad
+    if plot_type == 'bp':
+        y_min = max(0.0, y_min)
+
+    return [round(y_min, 3), round(y_max, 3)]
+
+
 # ── App Init ─────────────────────────────────────────────────────────────────
 
 app = dash.Dash(__name__)
@@ -304,6 +375,23 @@ app.layout = html.Div([
                         style={'width': '120px'}
                     ),
                 ], id='channel-selector-wrap', style={'display': 'none'}),
+                # Dropdown Scala Asse Y (Limiti Comuni)
+                html.Div([
+                    html.Label('Y-Scale:', style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '4px',
+                                                  'fontSize': '0.85em'}),
+                    dcc.Dropdown(
+                        id='y-scale-selector',
+                        options=[
+                            {'label': 'Common (Mean ± 3 STD)', 'value': 'global_std3'},
+                            {'label': 'Common (Mean ± 2 STD)', 'value': 'global_std2'},
+                            {'label': 'Common (Global Min/Max)', 'value': 'global_minmax'},
+                            {'label': 'Local (Interval Auto)', 'value': 'local'},
+                        ],
+                        value='global_std3',
+                        clearable=False,
+                        style={'width': '220px'}
+                    ),
+                ]),
                 # Checkbox Task Events Overlay
                 html.Div([
                     dcc.Checklist(
@@ -536,11 +624,12 @@ def update_channel_selector(selected_plot, cfg):
     Input('interval-selector', 'value'),
     Input('plot-selector', 'value'),
     Input('channel-selector', 'value'),
+    Input('y-scale-selector', 'value'),
     Input('toggle-task-events', 'value'),
     Input('store-record', 'data'),
     Input('store-config', 'data'),
 )
-def update_graph(selected_interval, selected_plot, selected_channel, toggle_events, record_data, cfg):
+def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mode, toggle_events, record_data, cfg):
     if not record_data or not cfg or not selected_plot or not selected_interval:
         return {'data': []}
 
@@ -622,10 +711,9 @@ def update_graph(selected_interval, selected_plot, selected_channel, toggle_even
 
     # Impostazione mirata della scala dell'asse Y
     extra_args = {}
-    if selected_plot in ['pms', 'inf']:
-        extra_args['range_y'] = [0, 1]
-    elif selected_plot == 'eq':
-        extra_args['range_y'] = [0, 4]
+    y_limits = compute_series_y_limits(df_full, heads, y_scale_mode or 'global_std3', selected_plot)
+    if y_limits is not None:
+        extra_args['range_y'] = y_limits
 
     tf = '%H:%M:%S' if plot_df['time_sec'].max() >= 3600 else '%M:%S'
 
@@ -833,10 +921,8 @@ def update_graph(selected_interval, selected_plot, selected_channel, toggle_even
         except Exception as e:
             print(f"--> Error splitting dirty dotted lines in visualizer: {e}")
 
-    uirev = f"{selected_plot}_{selected_channel}" if selected_plot == 'bp' else str(selected_plot)
-
-
-
+    scale_key = str(y_scale_mode or 'global_std3')
+    uirev = f"{selected_plot}_{selected_channel}_{scale_key}" if selected_plot == 'bp' else f"{selected_plot}_{scale_key}"
 
     fig.update_layout(
         uirevision=uirev,
@@ -848,6 +934,11 @@ def update_graph(selected_interval, selected_plot, selected_channel, toggle_even
             itemclick="toggle", itemdoubleclick="toggleothers"
         )
     )
+
+    if y_limits is not None:
+        fig.update_yaxes(range=y_limits)
+    else:
+        fig.update_yaxes(autorange=True)
 
     return fig
 
