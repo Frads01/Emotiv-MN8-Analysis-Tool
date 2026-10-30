@@ -145,8 +145,14 @@ class SummaryPlotter:
         row = sub.iloc[0]
         m = row["Mean"] if "Mean" in row else 0.0
         s = row["Std"] if "Std" in row else 0.0
-        m_val = float(m) if pd.notna(m) else 0.0
-        s_val = float(s) if pd.notna(s) else 0.0
+        try:
+            m_val = float(m) if pd.notna(m) else 0.0
+        except (ValueError, TypeError):
+            m_val = 0.0
+        try:
+            s_val = float(s) if pd.notna(s) else 0.0
+        except (ValueError, TypeError):
+            s_val = 0.0
         return m_val, s_val
 
     @staticmethod
@@ -1580,6 +1586,816 @@ class SummaryPlotsApp:
                     self.lbl_vise_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
             except Exception as e:
                 print(f"[ERROR] Unable to save PDF: {e}")
+
+
+class SubjectVariationsTab:
+    """
+    Renders per-subject summary plots for cognitive variations, drift, range,
+    behavioral metrics, and cohort deviation across tasks in PLOTTER.py.
+    """
+
+    def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None):
+        self.parent = parent_frame
+        self.results_base = Path(results_base)
+        self.records_base = Path(records_base) if records_base else None
+        self.selected_metrics = selected_metrics or []
+        self.metric_labels = metric_labels or {}
+        self.results_root = self.results_base.parent
+
+        self.data = self._load_data()
+
+        self.notebook = ttk.Notebook(self.parent)
+        self.notebook.pack(fill="both", expand=True, padx=5, pady=5)
+
+        self.tab_cog = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_cog, text="COGNITIVE TASKS")
+
+        self.tab_calib = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_calib, text="CALIBRATION")
+
+        self.tab_vise = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_vise, text="VISE TASK")
+
+        self.tab_dev = ttk.Frame(self.notebook)
+        self.notebook.add(self.tab_dev, text="SCOSTAMENTO DALLA MEDIA")
+
+        self._canvases = {}
+        self._current_views = {}
+
+        self._init_cog_tab()
+        self._init_calib_tab()
+        self._init_vise_tab()
+        self._init_dev_tab()
+
+        self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._render_current_active_tab())
+        self.parent.bind("<Visibility>", lambda e: self._render_current_active_tab())
+        self.parent.after(150, self._render_current_active_tab)
+
+    def _load_data(self):
+        """
+        Load subject variations from variations.xlsx and task time-series CSVs,
+        and group-level summary data from variation_summary.xlsx.
+        """
+        group_data = SummaryPlotter.load_summary_data(self.results_root)
+        cl_bm = group_data.get("biomarkers", {}).get("CL", "ratio.tli.avg") if group_data else "ratio.tli.avg"
+        cs_bm = group_data.get("biomarkers", {}).get("CS", "band.betah.avg") if group_data else "band.betah.avg"
+        at_bm = group_data.get("biomarkers", {}).get("AT", "ratio.ei.avg") if group_data else "ratio.ei.avg"
+        bm_dict = {"CL": cl_bm, "CS": cs_bm, "AT": at_bm}
+
+        var_file = self.results_base / "variations.xlsx"
+        if not var_file.is_file():
+            for alt_name in ["variation_summary.xlsx", "report.xlsx"]:
+                alt_p = self.results_base / alt_name
+                if alt_p.is_file():
+                    var_file = alt_p
+                    break
+
+        wb = openpyxl.load_workbook(var_file, data_only=True) if var_file.is_file() else None
+
+        ar_dir = self.results_base / "TASK_RECORD" / "ANALYSIS_RES"
+        csv_metrics = {}
+        if ar_dir.is_dir():
+            for fld in ar_dir.iterdir():
+                if not fld.is_dir():
+                    continue
+                csvs = list((fld / "variations").glob("*_variations.csv"))
+                if not csvs:
+                    continue
+                try:
+                    df_v = pd.read_csv(csvs[0])
+                    n_epochs = len(df_v)
+                    if n_epochs < 1:
+                        continue
+                    k = max(1, int(round(n_epochs * 0.15)))
+                    t_dict = {}
+                    for bm_k, bm_code in bm_dict.items():
+                        col = next((c for c in df_v.columns if c.lower() == bm_code.lower()), None)
+                        if col:
+                            vals = pd.to_numeric(df_v[col], errors="coerce").dropna().to_numpy()
+                            if len(vals) > 0:
+                                v_i = vals[:k]
+                                v_f = vals[-k:]
+                                drift = float(np.mean(v_f) - np.mean(v_i))
+                                rng = float(np.max(vals) - np.min(vals))
+                                t_dict[bm_k] = {"drift": drift, "range": rng}
+                            else:
+                                t_dict[bm_k] = {"drift": 0.0, "range": 0.0}
+                        else:
+                            t_dict[bm_k] = {"drift": 0.0, "range": 0.0}
+                    csv_metrics[fld.name.lower()] = t_dict
+                except Exception:
+                    pass
+
+        def _get_csv_metric(patterns):
+            if isinstance(patterns, str):
+                patterns = [patterns]
+            for fld_name, m_dict in csv_metrics.items():
+                if all(p.lower() in fld_name for p in patterns):
+                    return m_dict
+            return {"CL": {"drift": 0.0, "range": 0.0}, "CS": {"drift": 0.0, "range": 0.0}, "AT": {"drift": 0.0, "range": 0.0}}
+
+        res = {
+            "biomarkers": bm_dict,
+            "cognitive_tasks": {},
+            "calibrations": {},
+            "visechallenges": {},
+            "group_data": group_data,
+            "last_calibration_key": None,
+        }
+
+        if wb and "cognitive_task" in wb.sheetnames:
+            sec_cog = SummaryPlotter._parse_sheet_sections(wb["cognitive_task"])
+            task_key_map = {
+                "sart": ["Task: SART", "Task: sart", "SART"],
+                "stroop": ["Task: Stroop", "Task: stroop", "Stroop"],
+                "arithmetic": ["Task: Arithmetic", "Task: arithmetic", "Arithmetic", "Task: Arithm", "Arithm"]
+            }
+            for t_can, possible_keys in task_key_map.items():
+                df_task = None
+                for k in possible_keys:
+                    if k in sec_cog:
+                        df_task = sec_cog[k]
+                        break
+                if df_task is None:
+                    for k in sec_cog.keys():
+                        if t_can in k.lower():
+                            df_task = sec_cog[k]
+                            break
+                if df_task is not None:
+                    m_csv = _get_csv_metric(t_can)
+                    res["cognitive_tasks"][t_can] = {
+                        "cl": SummaryPlotter._extract_metric_ms(df_task, cl_bm),
+                        "cs": SummaryPlotter._extract_metric_ms(df_task, cs_bm),
+                        "at": SummaryPlotter._extract_metric_ms(df_task, at_bm),
+                        "drift": {k: m_csv[k]["drift"] for k in ["CL", "CS", "AT"]},
+                        "range": {k: m_csv[k]["range"] for k in ["CL", "CS", "AT"]},
+                        "rt": SummaryPlotter._extract_metric_ms(df_task, "reactionTime"),
+                        "corr": SummaryPlotter._extract_metric_ms(df_task, ["correct_responses", "correct_responses_count"]),
+                        "err": SummaryPlotter._extract_metric_ms(df_task, ["error_responses", "error_responses_count"]),
+                        "timeout": SummaryPlotter._extract_metric_ms(df_task, ["timeout_responses", "timeout_responses_count"]),
+                    }
+
+        if wb:
+            cal_sheets = sorted([s for s in wb.sheetnames if s.startswith("calibration_")])
+            if cal_sheets:
+                res["last_calibration_key"] = cal_sheets[-1]
+            for sname in cal_sheets:
+                m = re.search(r"calibration_(\d+)", sname)
+                c_idx = m.group(1) if m else "1"
+                sec_c = SummaryPlotter._parse_sheet_sections(wb[sname])
+                df_c = sec_c.get("_default_")
+                m_csv = _get_csv_metric(["calibration", f"_{c_idx}"])
+                res["calibrations"][sname] = {
+                    "index": int(c_idx),
+                    "label": f"Calibrazione {c_idx}",
+                    "cl": SummaryPlotter._extract_metric_ms(df_c, cl_bm),
+                    "cs": SummaryPlotter._extract_metric_ms(df_c, cs_bm),
+                    "at": SummaryPlotter._extract_metric_ms(df_c, at_bm),
+                    "drift": {k: m_csv[k]["drift"] for k in ["CL", "CS", "AT"]},
+                    "range": {k: m_csv[k]["range"] for k in ["CL", "CS", "AT"]},
+                    "time": SummaryPlotter._extract_metric_ms(df_c, "diff_onset_maxconf_sec"),
+                    "succ": SummaryPlotter._extract_metric_ms(df_c, "maxConfidence_success_count"),
+                }
+
+        if wb:
+            vise_sheets = sorted([s for s in wb.sheetnames if s.startswith("visechallenge_")])
+            for sname in vise_sheets:
+                m = re.search(r"visechallenge_(\d+)", sname)
+                v_idx = m.group(1) if m else "1"
+                sec_v = SummaryPlotter._parse_sheet_sections(wb[sname])
+                df_glob = sec_v.get("Global")
+                m_csv = _get_csv_metric(["vise", f"_{v_idx}"])
+                res["visechallenges"][sname] = {
+                    "index": int(v_idx),
+                    "label": f"Vise Task {v_idx}",
+                    "cl": SummaryPlotter._extract_metric_ms(df_glob, cl_bm),
+                    "cs": SummaryPlotter._extract_metric_ms(df_glob, cs_bm),
+                    "at": SummaryPlotter._extract_metric_ms(df_glob, at_bm),
+                    "drift": {k: m_csv[k]["drift"] for k in ["CL", "CS", "AT"]},
+                    "range": {k: m_csv[k]["range"] for k in ["CL", "CS", "AT"]},
+                    "dur": SummaryPlotter._extract_metric_ms(df_glob, "action_duration"),
+                    "int": SummaryPlotter._extract_metric_ms(df_glob, "correct_selection_interval"),
+                    "corr": SummaryPlotter._extract_metric_ms(df_glob, ["correct_selections", "correct_selections_sum"]),
+                    "wrong": SummaryPlotter._extract_metric_ms(df_glob, ["wrong_selections", "wrong_selections_sum"]),
+                }
+
+        return res
+
+    def _init_cog_tab(self):
+        ctrl_frame = ttk.Frame(self.tab_cog)
+        ctrl_frame.pack(fill='x', padx=10, pady=6)
+
+        ttk.Label(ctrl_frame, text="Vista:", font=("Arial", 10, "bold")).pack(side='left', padx=(0, 6))
+        self.combo_cog_view = ttk.Combobox(
+            ctrl_frame, state="readonly", width=48, font=("Arial", 10),
+            values=[
+                "Variazione Media % (CL, CS, AT)",
+                "Differenza Inizio-Fine % (Δ%)",
+                "Differenza Min-Max % (Max - Min)",
+                "Tempi di Risposta Medi (s)",
+                "Accuratezza Risposte (Corrette, Errori, Timeout)",
+            ]
+        )
+        self.combo_cog_view.current(0)
+        self.combo_cog_view.pack(side='left', padx=6)
+        self.combo_cog_view.bind("<<ComboboxSelected>>", lambda e: self._render_cog_plot())
+
+        plot_frame = ttk.Frame(self.tab_cog)
+        plot_frame.pack(fill='both', expand=True, padx=10, pady=4)
+
+        fig = Figure(figsize=(10, 5), dpi=100)
+        ax = fig.add_subplot(1, 1, 1)
+        canvas = FigureCanvasTkAgg(fig, master=plot_frame)
+        toolbar = NavigationToolbar2Tk(canvas, plot_frame)
+        toolbar.update()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+
+        self._canvases["cog"] = (fig, ax, canvas, toolbar)
+
+    def _init_calib_tab(self):
+        ctrl_frame = ttk.Frame(self.tab_calib)
+        ctrl_frame.pack(fill='x', padx=10, pady=6)
+
+        ttk.Label(ctrl_frame, text="Vista:", font=("Arial", 10, "bold")).pack(side='left', padx=(0, 6))
+        self.combo_calib_view = ttk.Combobox(
+            ctrl_frame, state="readonly", width=48, font=("Arial", 10),
+            values=[
+                "Variazione Media % (CL, CS, AT)",
+                "Differenza Inizio-Fine % (Δ%)",
+                "Differenza Min-Max % (Max - Min)",
+                "Tempo a maxConfidence == 1 (s)",
+                "Trial con maxConfidence == 1 (Conteggio)",
+            ]
+        )
+        self.combo_calib_view.current(0)
+        self.combo_calib_view.pack(side='left', padx=6)
+        self.combo_calib_view.bind("<<ComboboxSelected>>", lambda e: self._render_calib_plot())
+
+        plot_frame = ttk.Frame(self.tab_calib)
+        plot_frame.pack(fill='both', expand=True, padx=10, pady=4)
+
+        fig = Figure(figsize=(10, 5), dpi=100)
+        ax = fig.add_subplot(1, 1, 1)
+        canvas = FigureCanvasTkAgg(fig, master=plot_frame)
+        toolbar = NavigationToolbar2Tk(canvas, plot_frame)
+        toolbar.update()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+
+        self._canvases["calib"] = (fig, ax, canvas, toolbar)
+
+    def _init_vise_tab(self):
+        ctrl_frame = ttk.Frame(self.tab_vise)
+        ctrl_frame.pack(fill='x', padx=10, pady=6)
+
+        ttk.Label(ctrl_frame, text="Vista:", font=("Arial", 10, "bold")).pack(side='left', padx=(0, 6))
+        self.combo_vise_view = ttk.Combobox(
+            ctrl_frame, state="readonly", width=48, font=("Arial", 10),
+            values=[
+                "Variazione Media % (CL, CS, AT)",
+                "Differenza Inizio-Fine % (Δ%)",
+                "Differenza Min-Max % (Max - Min)",
+                "Durata Media Azione (s)",
+                "Intervallo Selezione Corretta (s)",
+                "Selezioni Corrette ed Errori (Conteggio)",
+            ]
+        )
+        self.combo_vise_view.current(0)
+        self.combo_vise_view.pack(side='left', padx=6)
+        self.combo_vise_view.bind("<<ComboboxSelected>>", lambda e: self._render_vise_plot())
+
+        plot_frame = ttk.Frame(self.tab_vise)
+        plot_frame.pack(fill='both', expand=True, padx=10, pady=4)
+
+        fig = Figure(figsize=(10, 5), dpi=100)
+        ax = fig.add_subplot(1, 1, 1)
+        canvas = FigureCanvasTkAgg(fig, master=plot_frame)
+        toolbar = NavigationToolbar2Tk(canvas, plot_frame)
+        toolbar.update()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+
+        self._canvases["vise"] = (fig, ax, canvas, toolbar)
+
+    def _init_dev_tab(self):
+        ctrl_frame = ttk.Frame(self.tab_dev)
+        ctrl_frame.pack(fill='x', padx=10, pady=6)
+
+        ttk.Label(
+            ctrl_frame,
+            text="Scostamento rispetto alla media di gruppo (RESULTS/variation_summary.xlsx):",
+            font=("Arial", 10, "bold")
+        ).pack(side='left', padx=6)
+
+        plot_frame = ttk.Frame(self.tab_dev)
+        plot_frame.pack(fill='both', expand=True, padx=10, pady=4)
+
+        fig = Figure(figsize=(10, 5), dpi=100)
+        ax = fig.add_subplot(1, 1, 1)
+        canvas = FigureCanvasTkAgg(fig, master=plot_frame)
+        toolbar = NavigationToolbar2Tk(canvas, plot_frame)
+        toolbar.update()
+        canvas.get_tk_widget().pack(fill='both', expand=True)
+
+        self._canvases["dev"] = (fig, ax, canvas, toolbar)
+
+    def _render_current_active_tab(self):
+        try:
+            curr_idx = self.notebook.index(self.notebook.select())
+        except Exception:
+            curr_idx = 0
+
+        if curr_idx == 0:
+            self._render_cog_plot()
+        elif curr_idx == 1:
+            self._render_calib_plot()
+        elif curr_idx == 2:
+            self._render_vise_plot()
+        elif curr_idx == 3:
+            self._render_dev_plot()
+
+    def _render_cog_plot(self):
+        v_idx = self.combo_cog_view.current()
+        if self._current_views.get("cog") == v_idx:
+            return
+        fig, ax, canvas, _ = self._canvases["cog"]
+        self._draw_cognitive_tasks(ax, v_idx)
+        fig.tight_layout()
+        canvas.draw()
+        self._current_views["cog"] = v_idx
+
+    def _render_calib_plot(self):
+        v_idx = self.combo_calib_view.current()
+        if self._current_views.get("calib") == v_idx:
+            return
+        fig, ax, canvas, _ = self._canvases["calib"]
+        self._draw_calibration(ax, v_idx)
+        fig.tight_layout()
+        canvas.draw()
+        self._current_views["calib"] = v_idx
+
+    def _render_vise_plot(self):
+        v_idx = self.combo_vise_view.current()
+        if self._current_views.get("vise") == v_idx:
+            return
+        fig, ax, canvas, _ = self._canvases["vise"]
+        self._draw_vise(ax, v_idx)
+        fig.tight_layout()
+        canvas.draw()
+        self._current_views["vise"] = v_idx
+
+    def _render_dev_plot(self):
+        if self._current_views.get("dev") == 0:
+            return
+        fig, ax, canvas, _ = self._canvases["dev"]
+        self._draw_dev(ax)
+        fig.tight_layout()
+        canvas.draw()
+        self._current_views["dev"] = 0
+
+    @staticmethod
+    def _format_bars_with_err(ax, b_lists, unit="%", fmt=None):
+        all_vals = []
+        all_stds = []
+        for b_list, m_list, s_list in b_lists:
+            all_vals.extend([m for m in m_list if pd.notna(m)])
+            all_stds.extend([s for s in s_list if pd.notna(s)])
+        if not all_vals:
+            return
+        y_min = min(0.0, float(np.nanmin(np.array(all_vals) - np.array(all_stds))))
+        y_max = max(0.0, float(np.nanmax(np.array(all_vals) + np.array(all_stds))))
+        y_range = max(1.0, y_max - y_min)
+        text_pad = y_range * 0.04
+        for b_list, m_list, s_list in b_lists:
+            for rect, val, sval in zip(b_list, m_list, s_list):
+                if pd.isna(val):
+                    continue
+                sval_clean = 0.0 if pd.isna(sval) else float(sval)
+                val = float(val)
+                if val >= 0:
+                    y_pos = val + sval_clean + text_pad
+                    va = 'bottom'
+                else:
+                    y_pos = val - sval_clean - text_pad
+                    va = 'top'
+                label = fmt.format(val=val, sval=sval_clean) if fmt else f"{val:+.2f} ± {sval_clean:.2f}{unit}"
+                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, label, ha='center', va=va, fontsize=8, fontweight='bold')
+        pad_top = max(y_range * 0.40, 2.0)
+        pad_bottom = max(y_range * 0.15, 1.0)
+        ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
+
+    @staticmethod
+    def _format_bars_single(ax, b_lists, fmt="{val:+.2f}%", is_positive_only=False):
+        all_vals = []
+        for b_list, v_list in b_lists:
+            all_vals.extend([v for v in v_list if pd.notna(v)])
+        if not all_vals:
+            return
+        if is_positive_only:
+            y_max = max(1.0, float(np.nanmax(all_vals)))
+            text_pad = y_max * 0.03
+            for b_list, v_list in b_lists:
+                for rect, val in zip(b_list, v_list):
+                    if pd.isna(val):
+                        continue
+                    val = float(val)
+                    ax.text(rect.get_x() + rect.get_width() / 2, val + text_pad, fmt.format(val=val), ha='center', va='bottom', fontsize=8, fontweight='bold')
+            ax.set_ylim(0, y_max * 1.35)
+        else:
+            y_min = min(0.0, float(np.nanmin(all_vals)))
+            y_max = max(0.0, float(np.nanmax(all_vals)))
+            y_range = max(1.0, y_max - y_min)
+            text_pad = y_range * 0.04
+            for b_list, v_list in b_lists:
+                for rect, val in zip(b_list, v_list):
+                    if pd.isna(val):
+                        continue
+                    val = float(val)
+                    if val >= 0:
+                        y_pos = val + text_pad
+                        va = 'bottom'
+                    else:
+                        y_pos = val - text_pad
+                        va = 'top'
+                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, fmt.format(val=val), ha='center', va=va, fontsize=8, fontweight='bold')
+            pad_top = max(y_range * 0.40, 2.0)
+            pad_bottom = max(y_range * 0.15, 1.0)
+            ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
+
+    def _draw_cognitive_tasks(self, ax, view_idx):
+        ax.clear()
+        t_data = self.data["cognitive_tasks"]
+        valid_tasks = [t for t in ["sart", "stroop", "arithmetic"] if t in t_data]
+        if not valid_tasks:
+            ax.text(0.5, 0.5, "Dati task cognitivi non disponibili per questo soggetto", ha='center', va='center')
+            return
+        task_labels = [t.title() if t != "sart" else "SART" for t in valid_tasks]
+        cl_bm = self.data["biomarkers"]["CL"]
+        cs_bm = self.data["biomarkers"]["CS"]
+        at_bm = self.data["biomarkers"]["AT"]
+        lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
+        lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
+        lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
+
+        x = np.arange(len(valid_tasks))
+        w = 0.25
+
+        if view_idx == 0:  # Variazione Media %
+            cl_ms = [t_data[t]["cl"] for t in valid_tasks]
+            cs_ms = [t_data[t]["cs"] for t in valid_tasks]
+            at_ms = [t_data[t]["at"] for t in valid_tasks]
+            cl_m, cl_s = [m for m, s in cl_ms], [s for m, s in cl_ms]
+            cs_m, cs_s = [m for m, s in cs_ms], [s for m, s in cs_ms]
+            at_m, at_s = [m for m, s in at_ms], [s for m, s in at_ms]
+
+            b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            ax.set_title(r"Task Cognitivi - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 1:  # Differenza Inizio-Fine %
+            cl_vals = [t_data[t]["drift"]["CL"] for t in valid_tasks]
+            cs_vals = [t_data[t]["drift"]["CS"] for t in valid_tasks]
+            at_vals = [t_data[t]["drift"]["AT"] for t in valid_tasks]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:+.2f}%")
+            ax.set_title("Task Cognitivi - Differenza Inizio vs Fine (Ultimi 15% - Primi 15%)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Differenza Inizio-Fine (Δ%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 2:  # Differenza Min-Max %
+            cl_vals = [t_data[t]["range"]["CL"] for t in valid_tasks]
+            cs_vals = [t_data[t]["range"]["CS"] for t in valid_tasks]
+            at_vals = [t_data[t]["range"]["AT"] for t in valid_tasks]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:.2f}%", is_positive_only=True)
+            ax.set_title("Task Cognitivi - Differenza Min vs Max (Escursione Max - Min)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 3:  # Tempi di Risposta Medi (s)
+            rt_ms = [t_data[t]["rt"] for t in valid_tasks]
+            rt_m, rt_s = [m for m, s in rt_ms], [s for m, s in rt_ms]
+            b = ax.bar(x, rt_m, yerr=rt_s, width=0.35, capsize=4, color="#34495e", edgecolor="#1c2833", alpha=0.9)
+            self._format_bars_with_err(ax, [(b, rt_m, rt_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            ax.set_title(r"Task Cognitivi - Tempi di Risposta Medi ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
+
+        elif view_idx == 4:  # Accuratezza Risposte
+            c_vals = [t_data[t]["corr"][0] for t in valid_tasks]
+            e_vals = [t_data[t]["err"][0] for t in valid_tasks]
+            to_vals = [t_data[t]["timeout"][0] for t in valid_tasks]
+
+            b1 = ax.bar(x - w, c_vals, width=w, label="Corrette", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+            b2 = ax.bar(x, e_vals, width=w, label="Errori", color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, to_vals, width=w, label="Timeout", color="#e67e22", edgecolor="#a04000", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, c_vals), (b2, e_vals), (b3, to_vals)], fmt="{val:.0f}", is_positive_only=True)
+            ax.set_title("Task Cognitivi - Accuratezza Risposte", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Conteggio", fontsize=10, fontweight="bold")
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
+        ax.grid(axis='y', linestyle=':', alpha=0.6)
+        ax.set_axisbelow(True)
+
+    def _draw_calibration(self, ax, view_idx):
+        ax.clear()
+        cal_data = self.data["calibrations"]
+        valid_cals = sorted(list(cal_data.keys()))
+        if not valid_cals:
+            ax.text(0.5, 0.5, "Dati calibrazione non disponibili per questo soggetto", ha='center', va='center')
+            return
+        cal_labels = [cal_data[k]["label"] for k in valid_cals]
+        cl_bm = self.data["biomarkers"]["CL"]
+        cs_bm = self.data["biomarkers"]["CS"]
+        at_bm = self.data["biomarkers"]["AT"]
+        lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
+        lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
+        lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
+
+        x = np.arange(len(valid_cals))
+        w = 0.25
+
+        if view_idx == 0:  # Variazione Media %
+            cl_ms = [cal_data[k]["cl"] for k in valid_cals]
+            cs_ms = [cal_data[k]["cs"] for k in valid_cals]
+            at_ms = [cal_data[k]["at"] for k in valid_cals]
+            cl_m, cl_s = [m for m, s in cl_ms], [s for m, s in cl_ms]
+            cs_m, cs_s = [m for m, s in cs_ms], [s for m, s in cs_ms]
+            at_m, at_s = [m for m, s in at_ms], [s for m, s in at_ms]
+
+            b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            ax.set_title(r"NextMind Calibrazione - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 1:  # Differenza Inizio-Fine %
+            cl_vals = [cal_data[k]["drift"]["CL"] for k in valid_cals]
+            cs_vals = [cal_data[k]["drift"]["CS"] for k in valid_cals]
+            at_vals = [cal_data[k]["drift"]["AT"] for k in valid_cals]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:+.2f}%")
+            ax.set_title("NextMind Calibrazione - Differenza Inizio vs Fine (Ultimi 15% - Primi 15%)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Differenza Inizio-Fine (Δ%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 2:  # Differenza Min-Max %
+            cl_vals = [cal_data[k]["range"]["CL"] for k in valid_cals]
+            cs_vals = [cal_data[k]["range"]["CS"] for k in valid_cals]
+            at_vals = [cal_data[k]["range"]["AT"] for k in valid_cals]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:.2f}%", is_positive_only=True)
+            ax.set_title("NextMind Calibrazione - Differenza Min vs Max (Escursione Max - Min)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 3:  # Tempo a maxConfidence == 1 (s)
+            t_ms = [cal_data[k]["time"] for k in valid_cals]
+            t_m, t_s = [m for m, s in t_ms], [s for m, s in t_ms]
+            b = ax.bar(x, t_m, yerr=t_s, width=0.35, capsize=4, color="#8e44ad", edgecolor="#512e5f", alpha=0.9)
+            self._format_bars_with_err(ax, [(b, t_m, t_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            ax.set_title(r"NextMind Calibrazione - Tempo a maxConfidence == 1 ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
+
+        elif view_idx == 4:  # Trial con maxConfidence == 1 (Conteggio)
+            succ_vals = [cal_data[k]["succ"][0] for k in valid_cals]
+            b = ax.bar(x, succ_vals, width=0.35, color="#2980b9", edgecolor="#1b4f72", alpha=0.9)
+            self._format_bars_single(ax, [(b, succ_vals)], fmt="{val:.0f}", is_positive_only=True)
+            ax.set_title("NextMind Calibrazione - Trial con maxConfidence == 1", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Conteggio", fontsize=10, fontweight="bold")
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(cal_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(valid_cals) - 0.4)
+        ax.grid(axis='y', linestyle=':', alpha=0.6)
+        ax.set_axisbelow(True)
+
+    def _draw_vise(self, ax, view_idx):
+        ax.clear()
+        vise_data = self.data["visechallenges"]
+        valid_vises = sorted(list(vise_data.keys()))
+        if not valid_vises:
+            ax.text(0.5, 0.5, "Dati Vise Task non disponibili per questo soggetto", ha='center', va='center')
+            return
+        vise_labels = [vise_data[k]["label"] for k in valid_vises]
+        cl_bm = self.data["biomarkers"]["CL"]
+        cs_bm = self.data["biomarkers"]["CS"]
+        at_bm = self.data["biomarkers"]["AT"]
+        lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
+        lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
+        lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
+
+        x = np.arange(len(valid_vises))
+        w = 0.25
+
+        if view_idx == 0:  # Variazione Media %
+            cl_ms = [vise_data[k]["cl"] for k in valid_vises]
+            cs_ms = [vise_data[k]["cs"] for k in valid_vises]
+            at_ms = [vise_data[k]["at"] for k in valid_vises]
+            cl_m, cl_s = [m for m, s in cl_ms], [s for m, s in cl_ms]
+            cs_m, cs_s = [m for m, s in cs_ms], [s for m, s in cs_ms]
+            at_m, at_s = [m for m, s in at_ms], [s for m, s in at_ms]
+
+            b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            ax.set_title(r"Vise Challenge - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 1:  # Differenza Inizio-Fine %
+            cl_vals = [vise_data[k]["drift"]["CL"] for k in valid_vises]
+            cs_vals = [vise_data[k]["drift"]["CS"] for k in valid_vises]
+            at_vals = [vise_data[k]["drift"]["AT"] for k in valid_vises]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:+.2f}%")
+            ax.set_title("Vise Challenge - Differenza Inizio vs Fine (Ultimi 15% - Primi 15%)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Differenza Inizio-Fine (Δ%)", fontsize=10, fontweight="bold")
+            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 2:  # Differenza Min-Max %
+            cl_vals = [vise_data[k]["range"]["CL"] for k in valid_vises]
+            cs_vals = [vise_data[k]["range"]["CS"] for k in valid_vises]
+            at_vals = [vise_data[k]["range"]["AT"] for k in valid_vises]
+
+            b1 = ax.bar(x - w, cl_vals, width=w, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+            b2 = ax.bar(x, cs_vals, width=w, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            b3 = ax.bar(x + w, at_vals, width=w, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, cl_vals), (b2, cs_vals), (b3, at_vals)], fmt="{val:.2f}%", is_positive_only=True)
+            ax.set_title("Vise Challenge - Differenza Min vs Max (Escursione Max - Min)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        elif view_idx == 3:  # Durata Media Azione (s)
+            dur_ms = [vise_data[k]["dur"] for k in valid_vises]
+            dur_m, dur_s = [m for m, s in dur_ms], [s for m, s in dur_ms]
+            b = ax.bar(x, dur_m, yerr=dur_s, width=0.35, capsize=4, color="#16a085", edgecolor="#0e6655", alpha=0.9)
+            self._format_bars_with_err(ax, [(b, dur_m, dur_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            ax.set_title(r"Vise Challenge - Durata Media Singola Azione ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
+
+        elif view_idx == 4:  # Intervallo Selezione Corretta (s)
+            int_ms = [vise_data[k]["int"] for k in valid_vises]
+            int_m, int_s = [m for m, s in int_ms], [s for m, s in int_ms]
+            b = ax.bar(x, int_m, yerr=int_s, width=0.35, capsize=4, color="#d35400", edgecolor="#873600", alpha=0.9)
+            self._format_bars_with_err(ax, [(b, int_m, int_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            ax.set_title(r"Vise Challenge - Intervallo tra Selezioni Corrette ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
+
+        elif view_idx == 5:  # Selezioni Corrette ed Errori (Conteggio)
+            c_vals = [vise_data[k]["corr"][0] for k in valid_vises]
+            w_vals = [vise_data[k]["wrong"][0] for k in valid_vises]
+
+            b1 = ax.bar(x - 0.17, c_vals, width=0.34, label="Corrette", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+            b2 = ax.bar(x + 0.17, w_vals, width=0.34, label="Errori", color="#c0392b", edgecolor="#78281f", alpha=0.9)
+
+            self._format_bars_single(ax, [(b1, c_vals), (b2, w_vals)], fmt="{val:.0f}", is_positive_only=True)
+            ax.set_title("Vise Challenge - Selezioni Corrette ed Errori Totali", fontsize=11, fontweight="bold", pad=12)
+            ax.set_ylabel("Conteggio", fontsize=10, fontweight="bold")
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(vise_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(valid_vises) - 0.4)
+        ax.grid(axis='y', linestyle=':', alpha=0.6)
+        ax.set_axisbelow(True)
+
+    def _draw_dev(self, ax):
+        ax.clear()
+        group_data = self.data["group_data"]
+        if not group_data:
+            ax.text(0.5, 0.5, "Dati riassuntivi di coorte (variation_summary.xlsx) non disponibili", ha='center', va='center')
+            return
+
+        cl_bm = self.data["biomarkers"]["CL"]
+        cs_bm = self.data["biomarkers"]["CS"]
+        at_bm = self.data["biomarkers"]["AT"]
+        lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
+        lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
+        lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
+
+        task_keys = []
+        task_labels = []
+        cl_deltas = []
+        cs_deltas = []
+        at_deltas = []
+
+        cog_sub = self.data["cognitive_tasks"]
+        cog_grp = group_data.get("cognitive_tasks", {})
+        for t in ["sart", "stroop", "arithmetic"]:
+            if t in cog_sub and t in cog_grp:
+                s_cl = cog_sub[t]["cl"][0]
+                s_cs = cog_sub[t]["cs"][0]
+                s_at = cog_sub[t]["at"][0]
+
+                g_cl = SummaryPlotter._get_mean_std(cog_grp[t]["cl"])[0]
+                g_cs = SummaryPlotter._get_mean_std(cog_grp[t]["cs"])[0]
+                g_at = SummaryPlotter._get_mean_std(cog_grp[t]["at"])[0]
+
+                task_keys.append(t)
+                task_labels.append(t.title() if t != "sart" else "SART")
+                cl_deltas.append(s_cl - g_cl)
+                cs_deltas.append(s_cs - g_cs)
+                at_deltas.append(s_at - g_at)
+
+        last_cal_k = self.data.get("last_calibration_key")
+        if last_cal_k and last_cal_k in self.data["calibrations"] and "calibration" in group_data:
+            c_info = self.data["calibrations"][last_cal_k]
+            s_cl = c_info["cl"][0]
+            s_cs = c_info["cs"][0]
+            s_at = c_info["at"][0]
+
+            g_cl = SummaryPlotter._get_mean_std(group_data["calibration"]["cl"])[0]
+            g_cs = SummaryPlotter._get_mean_std(group_data["calibration"]["cs"])[0]
+            g_at = SummaryPlotter._get_mean_std(group_data["calibration"]["at"])[0]
+
+            task_keys.append(last_cal_k)
+            c_idx = c_info.get("index", "")
+            task_labels.append(f"Calibrazione ({c_idx})")
+            cl_deltas.append(s_cl - g_cl)
+            cs_deltas.append(s_cs - g_cs)
+            at_deltas.append(s_at - g_at)
+
+        vise_sub = self.data["visechallenges"]
+        vise_grp = group_data.get("visechallenge", {})
+        for v in ["visechallenge_1", "visechallenge_2"]:
+            if v in vise_sub and v in vise_grp:
+                s_cl = vise_sub[v]["cl"][0]
+                s_cs = vise_sub[v]["cs"][0]
+                s_at = vise_sub[v]["at"][0]
+
+                g_cl = SummaryPlotter._get_mean_std(vise_grp[v]["global"]["cl"])[0]
+                g_cs = SummaryPlotter._get_mean_std(vise_grp[v]["global"]["cs"])[0]
+                g_at = SummaryPlotter._get_mean_std(vise_grp[v]["global"]["at"])[0]
+
+                task_keys.append(v)
+                v_idx = vise_sub[v].get("index", "")
+                task_labels.append(f"Vise Task {v_idx}")
+                cl_deltas.append(s_cl - g_cl)
+                cs_deltas.append(s_cs - g_cs)
+                at_deltas.append(s_at - g_at)
+
+        if not task_keys:
+            ax.text(0.5, 0.5, "Nessun task disponibile per il calcolo dello scostamento", ha='center', va='center')
+            return
+
+        x = np.arange(len(task_keys))
+        w = 0.25
+
+        b1 = ax.bar(x - w, cl_deltas, width=w, label=f"{lbl_cl} (Δ%)", color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+        b2 = ax.bar(x, cs_deltas, width=w, label=f"{lbl_cs} (Δ%)", color="#c0392b", edgecolor="#78281f", alpha=0.9)
+        b3 = ax.bar(x + w, at_deltas, width=w, label=f"{lbl_at} (Δ%)", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+        self._format_bars_single(ax, [(b1, cl_deltas), (b2, cs_deltas), (b3, at_deltas)], fmt="{val:+.2f}%")
+        ax.set_title("Scostamento del Soggetto dalla Media Globale di Task (Δ%)", fontsize=11, fontweight="bold", pad=12)
+        ax.set_ylabel("Differenza dalla Media Globale (Δ%)", fontsize=10, fontweight="bold")
+        ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+        ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(task_keys) - 0.4)
+        ax.grid(axis='y', linestyle=':', alpha=0.6)
+        ax.set_axisbelow(True)
+
 
 
 def export_all_summary_plots(output_dir=None, results_root=None):

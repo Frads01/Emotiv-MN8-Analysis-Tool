@@ -185,114 +185,158 @@ def run_validation_with_details(record_dir, verbose=False):
     return True, "validation skipped (commented)"
 
 
-def save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why):
-    """Export analysis configuration and session parameters to text file."""
+def _to_json_compatible(val):
+    """Recursively convert objects to JSON-serializable types."""
+    import numpy as np
+    if isinstance(val, (int, float, str, bool)) or val is None:
+        return val
+    if isinstance(val, np.ndarray):
+        return val.tolist()
+    if isinstance(val, np.generic):
+        return val.item()
+    if isinstance(val, (list, tuple, set)):
+        return [_to_json_compatible(x) for x in val]
+    if isinstance(val, dict):
+        return {str(k): _to_json_compatible(v) for k, v in val.items()}
+    return str(val)
+
+
+def _get_current_constants():
+    """Extract normalized dictionary of uppercase constants from modules.CONSTANTS."""
+    import modules.CONSTANTS as cst
+    constants = {}
+    for attr in dir(cst):
+        if attr.isupper() and not attr.startswith('__'):
+            val = getattr(cst, attr)
+            if callable(val) or type(val).__name__ == 'module':
+                continue
+            constants[attr] = _to_json_compatible(val)
+    return constants
+
+
+def _get_checkpoint_manifest(checkpoint_dir):
+    """Extract metadata (size, mtime) of model checkpoints for caching check."""
+    if not checkpoint_dir or not os.path.isdir(checkpoint_dir):
+        return {}
+    manifest = {}
+    pt_files = sorted(glob.glob(os.path.join(checkpoint_dir, '**', '*.pt'), recursive=True))
+    for fp in pt_files:
+        rel = os.path.relpath(fp, checkpoint_dir)
+        manifest[rel] = {
+            "size": os.path.getsize(fp),
+            "mtime": os.path.getmtime(fp),
+        }
+    return manifest
+
+
+def save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why):
+    """Export analysis configuration and session parameters to JSON file."""
     try:
-        import modules.CONSTANTS as cst
         from datetime import datetime
+        import json
 
         save_dir = os.path.join(RESULTS_DIR, rec_name)
         os.makedirs(save_dir, exist_ok=True)
-        settings_file = os.path.join(save_dir, "analysis_settings.txt")
+        settings_file = os.path.join(save_dir, "analysis_settings.json")
 
-        lines = []
-        lines.append("=" * 80)
-        lines.append(" RIEPILOGO SETTINGS E INFORMAZIONI DI ANALISI ".center(80, "="))
-        lines.append("=" * 80)
+        legacy_txt = os.path.join(save_dir, "analysis_settings.txt")
+        if os.path.isfile(legacy_txt):
+            try:
+                os.remove(legacy_txt)
+            except OSError:
+                pass
 
-        # Execution and inference metadata
-        lines.append(f"\n{'INFORMAZIONI DI INFERENZA E SESSIONE':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Soggetto/Registrazione: {rec_name}")
-        lines.append(f"  Percorso EEG:           {eeg_file}")
-        lines.append(f"  Cartella Checkpoint:    {checkpoint_dir}")
-        lines.append(f"  Data Generazione:       {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-        lines.append(f"  Stato Elaborazione:     {status} ({detail})")
-        if why:
-            lines.append(f"  Dettagli Errore:        {why}")
-
-        # Acquisition parameters
-        lines.append(f"\n{'ACQUISIZIONE E CAMPIONAMENTO':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Frequenza campionamento: {cst.SAMPLING_FREQ_HZ} Hz")
-        lines.append(f"  Canali EEG: {list(cst.CHANS_ENUM.keys())}")
-
-        # Epoching parameters
-        lines.append(f"\n{'EPOCHING':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Durata epoca: {cst.EPOCH_SEC} s ({cst.EPOCH_SAMPLES} campioni)")
-        lines.append(f"  Step epoca: {cst.STEP_SEC} s ({cst.STEP_SAMPLES} campioni)")
-        lines.append(f"  Overlap: {cst.OVERLAP_SEC} s ({cst.OVERLAP_SAMPLES} campioni)")
-        lines.append(f"  Soglia reiezione: {cst.REJECT_VOLT_V * 1e6:.1f} µV")
-
-        # Baseline configuration
-        lines.append(f"\n{'BASELINE':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Tipo baseline: {cst.BASELINE_TYPE.upper()}")
-        lines.append(f"  Offset inizio: {cst.BASELINE_START_OFFSET} s")
-        lines.append(f"  Offset fine: {cst.BASELINE_END_OFFSET} s")
-
-        # Frequency bands
-        lines.append(f"\n{'BANDE DI FREQUENZA':^80}")
-        lines.append("-" * 80)
-        for band, (low, high) in cst.BANDS.items():
-            lines.append(f"  {band:10s}: {low:5.1f} - {high:5.1f} Hz")
-        lines.append(f"  Range totale: {cst.FREQ_RANGE[0]} - {cst.FREQ_RANGE[1]} Hz")
-
-        # Band ratios
-        lines.append(f"\n{'RATIOS':^80}")
-        lines.append("-" * 80)
-        for ratio_name, bands in cst.RATIOS.items():
-            lines.append(f"  {ratio_name.upper():5s}: {' / '.join(bands)}")
-
-        # Filtering parameters
-        lines.append(f"\n{'FILTRAGGIO':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Passa-alto: {cst.HIGHPASS_FREQ_HZ} Hz")
-        lines.append(f"  Passa-basso: {cst.LOWPASS_FREQ_HZ} Hz")
-        lines.append(f"  Notch: {', '.join(map(str, cst.NOTCH_FREQ_HZ))} Hz")
-
-        # Preprocessing configuration
-        lines.append(f"\n{'PREPROCESSING':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
-        lines.append(f"  Robust scaling (IQR baseline): SÌ")
-        lines.append(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
-        if cst.SMOOTH_DATA:
-            lines.append(f"    → Metodo: {cst.FILTER_TYPE}")
-            lines.append(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
-
-        # Calculation methods
-        lines.append(f"\n{'METODI DI CALCOLO':^80}")
-        lines.append("-" * 80)
-        lines.append(f"  Potenza relativa (vs assoluta): {'SÌ' if cst.GET_RELATIVE_POWER else 'NO'}")
-        lines.append(f"  Ratios da media bande: {'SÌ' if cst.USE_BAND_AVG else 'NO'}")
-        lines.append(f"  Variazione con STD (vs %): {'SÌ' if cst.USE_STD_FOR_VARIATION else 'NO'}")
-        lines.append(f"  Variazione con LOG : {'SÌ' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
-        try:
-            import torch
-            cuda_available = torch.cuda.is_available()
-        except ImportError:
-            cuda_available = False
-        lines.append(f"  Uso GPU (se disponibile): {'SÌ' if cuda_available else 'NO'}")
-
-        # Cognitive metrics
-        lines.append(f"\n{'METRICHE COGNITIVE':^80}")
-        lines.append("-" * 80)
-        for metric, config in cst.METRICS_CONFIG.items():
-            lines.append(f"  {config['label']}:")
-            lines.append(f"    Bande: {', '.join(config['bands'])}")
-            lines.append(f"    Ratios: {', '.join(config['ratios'])}")
-
-        lines.append("\n" + "="*80 + "\n")
+        data = {
+            "session": {
+                "record_name": rec_name,
+                "record_dir": os.path.abspath(record_dir) if record_dir else None,
+                "eeg_file": os.path.abspath(eeg_file) if eeg_file else None,
+                "checkpoint_dir": os.path.abspath(checkpoint_dir) if checkpoint_dir else None,
+                "status": status,
+                "detail": detail,
+                "error": why,
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            },
+            "constants": _get_current_constants(),
+            "checkpoints": _get_checkpoint_manifest(checkpoint_dir),
+        }
 
         with open(settings_file, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+            json.dump(data, f, indent=2)
     except Exception as e:
-        print(f"\t[WARN] Impossibile salvare settings_summary: {e}")
+        print(f"\t[WARN] Impossibile salvare analysis_settings.json: {e}")
 
 
-def main():
+save_settings_to_txt = save_settings_to_json
+
+
+def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_manifest):
+    """Verify if subject outputs exist and match current CONSTANTS and checkpoint weights."""
+    import json
+    from datetime import datetime
+
+    save_dir = os.path.join(RESULTS_DIR, rec_name)
+    settings_json = os.path.join(save_dir, "analysis_settings.json")
+    settings_txt = os.path.join(save_dir, "analysis_settings.txt")
+
+    # Check key output artifacts
+    if not os.path.isdir(save_dir):
+        return False
+    task_rec = os.path.join(save_dir, "TASK_RECORD")
+    if not os.path.isdir(task_rec):
+        return False
+    if not os.path.isdir(os.path.join(task_rec, "ANALYSIS_RES")):
+        return False
+    if not os.path.isdir(os.path.join(task_rec, "INFERENCE")):
+        return False
+    if not any(d.startswith("FULL_RECORD") and os.path.isdir(os.path.join(save_dir, d)) for d in os.listdir(save_dir)):
+        return False
+
+    # Migrate legacy txt if json is missing but outputs are intact
+    if not os.path.isfile(settings_json) and os.path.isfile(settings_txt):
+        try:
+            data = {
+                "session": {
+                    "record_name": rec_name,
+                    "record_dir": None,
+                    "eeg_file": None,
+                    "checkpoint_dir": os.path.abspath(checkpoint_dir) if checkpoint_dir else None,
+                    "status": "OK",
+                    "detail": "migrated_from_legacy_txt",
+                    "error": "",
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                },
+                "constants": current_constants,
+                "checkpoints": current_manifest,
+            }
+            with open(settings_json, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            try:
+                os.remove(settings_txt)
+            except OSError:
+                pass
+            return True
+        except Exception:
+            return False
+
+    if not os.path.isfile(settings_json):
+        return False
+
+    try:
+        with open(settings_json, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("session", {}).get("status") != "OK":
+            return False
+        if saved.get("constants") != current_constants:
+            return False
+        if current_manifest and saved.get("checkpoints") != current_manifest:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def main(force=False, checkpoint_dir=None):
     """Execute batch processing pipeline across all subject recordings."""
     print("\n" + "=" * 70)
     print("ALL_IN_ONE - AUTOMATIC BATCH")
@@ -305,14 +349,18 @@ def main():
     print(f"Dispositivo di calcolo (se disponibile): {device_name}")
     print("=" * 70)
 
-    _clean_results_dir(RESULTS_DIR)
+    if force:
+        _clean_results_dir(RESULTS_DIR)
+    else:
+        os.makedirs(RESULTS_DIR, exist_ok=True)
 
     records = _list_records(RECORDS_DIR)
     if not records:
         print(f"[ABORT] Nessuna cartella trovata in: {RECORDS_DIR}")
         return
 
-    checkpoint_dir = _ask_checkpoint_dir()
+    if not checkpoint_dir:
+        checkpoint_dir = _ask_checkpoint_dir()
     if not checkpoint_dir:
         print("[ABORT] Nessuna cartella checkpoint selezionata.")
         return
@@ -322,6 +370,35 @@ def main():
 
     print(f"Cartelle RECORDS trovate: {len(records)}")
     print(f"Checkpoint dir: {checkpoint_dir}")
+
+    current_constants = _get_current_constants()
+    current_manifest = _get_checkpoint_manifest(checkpoint_dir)
+
+    cached_map = {}
+    if not force:
+        for r in records:
+            r_name = os.path.basename(r)
+            cached_map[r_name] = _is_record_up_to_date(r_name, checkpoint_dir, current_constants, current_manifest)
+    else:
+        for r in records:
+            cached_map[os.path.basename(r)] = False
+
+    cached_count = sum(1 for v in cached_map.values() if v)
+    if cached_count > 0:
+        print(f"[CACHE] {cached_count}/{len(records)} registrazioni gia' aggiornate rispetto a CONSTANTS e checkpoint.")
+
+    if cached_count == len(records):
+        print("[CACHE] Tutte le registrazioni sono gia' elaborate e coerenti. Nessun ricalcolo necessario.")
+        report = [(os.path.basename(r), "OK", "cached", "") for r in records]
+        print("\n" + "=" * 70)
+        print("REPORT FINALE")
+        print("=" * 70)
+        for rec_name, status, detail, why in report:
+            print(f"- {rec_name}: {status} ({detail})")
+        print("-" * 70)
+        print(f"Totale: {len(report)} | OK: {len(report)} | PARTIAL: 0 | FAIL: 0 | SKIP: 0")
+        return
+
     print(f"[PRELOAD] Precaricamento modelli PyTorch in memoria...")
     preloaded_models = preload_checkpoints(checkpoint_dir)
     print(f"[PRELOAD] {len(preloaded_models)} checkpoint caricati con successo.")
@@ -329,6 +406,13 @@ def main():
     def _process_record(idx, total, record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
         """Worker task executing preprocessing, inference, and validation for a single recording."""
         rec_name = os.path.basename(record_dir)
+        if cached_map.get(rec_name, False):
+            return idx, rec_name, "OK", "cached", ""
+
+        sub_res = os.path.join(RESULTS_DIR, rec_name)
+        if os.path.isdir(sub_res):
+            shutil.rmtree(sub_res)
+
         rec_pbar = tqdm(total=4, desc=f"[{idx}/{total}] {rec_name}", leave=False) if HAS_TQDM else None
 
         # Phase 1: Verify EEG file
@@ -407,21 +491,6 @@ def main():
     if pbar:
         pbar.close()
 
-    # print("\n" + "=" * 70)
-    # print("ESECUZIONE AGGREGAZIONE GLOBALE (Mode 4)")
-    # print("=" * 70)
-    # ok_g, det_g = _run_with_details([
-    #     sys.executable, 
-    #     "VALIDATION.py", 
-    #     "--mode", "4", 
-    #     "--base-dir", RECORDS_DIR,
-    #     "--non-interactive"
-    # ])
-    # if not ok_g:
-    #     print(f"[FAIL] Aggregazione globale fallita: {det_g}")
-    # else:
-    #     print("[OK] Aggregazione globale completata con successo.")
-
     print("\n" + "=" * 70)
     print("REPORT FINALE")
     print("=" * 70)
@@ -439,4 +508,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description="Multi-subject batch analysis.")
+    parser.add_argument("--force", action="store_true", help="Force recomputation of all records.")
+    parser.add_argument("--checkpoint-dir", type=str, default=None, help="Directory containing model checkpoints.")
+    args = parser.parse_args()
+    main(force=args.force, checkpoint_dir=args.checkpoint_dir)

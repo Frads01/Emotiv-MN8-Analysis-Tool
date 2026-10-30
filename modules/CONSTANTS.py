@@ -235,12 +235,12 @@ FULL_RECORD_SETTINGS = {
     "STEP_SEC": STEP_SEC,
     "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 300e-6,
+    "REJECT_VOLT_V": 200e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
     "FILTER_WINLEN_SEC": 5,
     "FILTER_TYPE": "median",
-    "USE_LOG_FOR_VARIATION": False,
+    "USE_LOG_FOR_VARIATION": True,
     "WINSORIZE": False,
     "BL_MEDIAN_AFTER_PROCESSING": False,
 }
@@ -252,7 +252,7 @@ TASK_RECORD_SETTINGS = {
     "STEP_SEC": STEP_SEC,
     "DO_REJECT": True,
     "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 300e-6,
+    "REJECT_VOLT_V": 200e-6,
     "SMOOTH_DATA": True,
     "SMOOTH_TYPE": "filter",
     "FILTER_WINLEN_SEC": 5,
@@ -343,7 +343,7 @@ MAD_SOURCE = "baseline"
 # Valori: "threshold" | "continue" | "discrete"
 #   - "threshold": asse riscalato semanticamente per zone (Low, Normal, Medium, High)
 #   - "continue": asse continuo standard con valori continui raw/normalizzati
-#   - "discrete": asse mappato su livelli discreti interi (0, 1, 2, 3)
+#   - "discrete": asse mappato su livelli discreti interi
 Y_PLOT_RANGE = "continue"
 
 # Taglia i valori dei grafici inferiori a 0 (o al valore di baseline).

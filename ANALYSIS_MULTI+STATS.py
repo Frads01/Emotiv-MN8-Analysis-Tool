@@ -97,7 +97,7 @@ def _run_phase(phase_name, phase_func, *args, **kwargs):
     }
 
 
-def main():
+def main(force=False):
     """Execute end-to-end multi-subject analysis and validation phases."""
     total_start = time.perf_counter()
     print("\n" + "#" * 80)
@@ -108,7 +108,7 @@ def main():
     phase_reports = []
 
     # Phase 1: Batch processing (ANALYSIS_MULTI)
-    p1 = _run_phase("PHASE 1/6: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main)
+    p1 = _run_phase("PHASE 1/6: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main, force=force)
     phase_reports.append(p1)
 
     # Phase 2: Subject-level evaluation (VALIDATION Option 2)
@@ -149,4 +149,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description="Multi-subject analysis and statistical pipeline.")
+    parser.add_argument("--force", action="store_true", help="Force recomputation of all subject records.")
+    args = parser.parse_args()
+    main(force=args.force)

@@ -225,18 +225,24 @@ class ComparisonPlotter:
 
     def load_analysis_settings(self) -> str:
         """
-        Carica il file analysis_settings.txt salvato nella directory RESULTS del soggetto.
+        Carica i settings di analisi salvati nella directory RESULTS del soggetto.
+        Supporta analysis_settings.json (prioritario) e analysis_settings.txt (legacy).
         """
         if not self.base_dir:
             return ""
         try:
             results_base = self._resolve_results_session_dir(self.base_dir) or self.base_dir
+            settings_json = os.path.join(results_base, "analysis_settings.json")
+            if os.path.isfile(settings_json):
+                import json
+                with open(settings_json, "r", encoding="utf-8") as f:
+                    return json.dumps(json.load(f), indent=2)
             settings_path = os.path.join(results_base, "analysis_settings.txt")
             if os.path.isfile(settings_path):
                 with open(settings_path, "r", encoding="utf-8") as f:
                     return f.read().strip()
         except Exception as e:
-            print(f"[ComparisonPlotter] Impossibile caricare analysis_settings.txt: {e}")
+            print(f"[ComparisonPlotter] Impossibile caricare analysis_settings: {e}")
         return ""
 
     def _load_task_results(self, task_name: str):

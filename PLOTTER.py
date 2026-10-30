@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import modules.CONSTANTS as cst
-from modules.plotter import DataLoader, MetricPlotter
+from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
 
 
 def main(y_range=None):
@@ -175,6 +175,20 @@ def main(y_range=None):
             else:
                 t_name, t_data, _ = trial_tuples[0]
                 plotter.plot_single_inferences(t_name, t_data, parent_frame=inf_tab)
+
+        # Subject variations summary tab
+        try:
+            var_main_tab = tk.Frame(notebook)
+            notebook.add(var_main_tab, text="RIASSUNTO VARIAZIONI")
+            SubjectVariationsTab(
+                parent_frame=var_main_tab,
+                results_base=results_base,
+                records_base=records_base,
+                selected_metrics=selected_metrics,
+                metric_labels=metric_labels,
+            )
+        except Exception as e:
+            print(f"[WARNING] Could not initialize RIASSUNTO VARIAZIONI tab: {e}")
 
         try:
             if len(notebook.tabs()) > current_main_tab_idx:
