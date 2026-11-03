@@ -14,6 +14,7 @@ Operations:
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
   9 -- Summary of extreme/outlier subjects (assembly time, errors, calibration maxConfidence, cognitive peaks)
+ 10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
   0 -- Exit
 """
 
@@ -43,6 +44,8 @@ from modules.validation import (
     run_questionnaire_summary,
     run_nextmind_settings_summary,
     run_subject_extremes_summary,
+    run_single_subject_summary,
+    list_available_subjects,
     run_coherence_evaluation,
     run_global_metric_ranking,
     _find_subject_records_dir,
@@ -68,9 +71,17 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
     )
     parser.add_argument("--base-dir", default=None)
+    parser.add_argument(
+        "--subject", default=None,
+        help="Subject for option 10: 'Sub146', '146', the full recording folder name, or a path",
+    )
+    parser.add_argument(
+        "--no-plots", dest="single_plots", action="store_false", default=True,
+        help="Option 10: skip the per-subject plot PDFs",
+    )
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument(
         "--show-norm", dest="show_norm", action="store_true", default=None,
@@ -92,6 +103,7 @@ def main():
         "7": "7",
         "8": "8",
         "9": "9",
+        "10": "10",
     }
 
     print("=" * 60)
@@ -113,6 +125,8 @@ def main():
             print("  8 -- Print NextMind settings")
             print("  9 -- Summary of extreme/outlier subjects")
             print(" ---")
+            print(" 10 -- Single subject summary")
+            print(" ---")
             print("  0 -- Exit\n")
 
         if args.mode:
@@ -128,7 +142,7 @@ def main():
             print("Exiting...")
             break
 
-        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8', '9'):
+        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10'):
             print("Invalid choice.")
             continue
 
@@ -211,6 +225,41 @@ def main():
             run_nextmind_settings_summary()
         elif scelta == '9':
             run_subject_extremes_summary()
+        elif scelta == '10':
+            subject_token = args.subject
+            args.subject = None
+
+            if not subject_token:
+                if args.non_interactive:
+                    print("  [SKIP] Option 10 requires --subject in --non-interactive mode")
+                    break
+
+                subjects = list_available_subjects()
+                print("\n[OPTION 10] Single subject summary")
+                if not subjects:
+                    print("No subject recordings found in RESULTS.")
+                    continue
+
+                print("Available subjects:")
+                for idx, (s_short, s_folder) in enumerate(subjects, 1):
+                    print(f"  {idx:>2} -- {s_folder}")
+                print("  ---")
+                print("   0 -- Cancel and return to menu\n")
+
+                user_pick = input("Choose subject [default 1, or type Sub id]: ").strip()
+                if not user_pick:
+                    user_pick = "1"
+                if user_pick.lower() in ('0', 'q', 'exit', 'annulla', 'cancel'):
+                    print("Returning to menu.")
+                    continue
+                subject_token = user_pick
+                if user_pick.isdigit():
+                    s_idx = int(user_pick) - 1
+                    if 0 <= s_idx < len(subjects):
+                        # Small numbers are list positions; anything else is a subject id
+                        subject_token = subjects[s_idx][1]
+
+            run_single_subject_summary(subject_token, export_plots=args.single_plots)
 
         if args.non_interactive:
             break

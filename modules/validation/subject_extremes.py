@@ -11,6 +11,9 @@ Summary analyzer to identify outlier and extreme subjects across key experimenta
 - Standard cognitive tasks (Stroop, SART, Arithmetic) mean cognitive variations (min and max).
 
 Exports results to RESULTS/subject_extremes_summary.txt.
+
+Also exposes build_cohort_dataframe(), the reusable cohort-level metric table
+consumed by the single-subject summary (Option 10).
 """
 
 import os
@@ -144,21 +147,29 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
     return res
 
 
-def run_subject_extremes_summary(results_root=None, records_root=None):
+DEFAULT_BIOMARKERS = ("ratio.tli.avg", "band.betah.avg", "ratio.ei.avg")
+
+
+def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
     """
-    Main entrypoint for Option 9: identify outlier subjects across task duration,
-    assembly errors, calibration performance, cognitive variations, and standard
-    cognitive tests (Stroop, SART, Arithmetic: RT, errors, and cognitive variations).
-    Saves a formatted report to RESULTS/subject_extremes_summary.txt.
+    Build the cohort-level table of per-subject experimental metrics (assembly duration
+    and errors, calibration performance, cognitive variations, standard cognitive tests).
+
+    Shared by the extreme/outlier report (Option 9) and the single-subject summary
+    (Option 10), so that both read exactly the same numbers.
+
+    Returns:
+        tuple[pd.DataFrame | None, tuple[str, str, str]]: (cohort table, (cl_bm, cs_bm, at_bm))
     """
     results_root = Path(results_root or _get_recordings_root())
     if not results_root.is_dir():
         results_root = Path(RESULTS_DIR)
 
-    print("\n" + "=" * 70)
-    print("  SUMMARY OF EXTREME AND OUTLIER SUBJECTS (Option 9)")
-    print("=" * 70)
-    print(f"Reading subjects from: {results_root}")
+    if verbose:
+        print("\n" + "=" * 70)
+        print("  SUMMARY OF EXTREME AND OUTLIER SUBJECTS (Option 9)")
+        print("=" * 70)
+        print(f"Reading subjects from: {results_root}")
 
     recordings = sorted([
         d for d in os.listdir(results_root)
@@ -167,7 +178,7 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
 
     if not recordings:
         print("[WARNING] No valid subject recordings found in RESULTS.")
-        return
+        return None, DEFAULT_BIOMARKERS
 
     # Check if variations.xlsx is present for recordings; if missing, generate it
     missing_vars = [r for r in recordings if not (results_root / r / "variations.xlsx").is_file()]
@@ -180,7 +191,7 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
 
     # Determine winning biomarkers from global.xlsx (closest sheet)
     global_file = results_root / "validation" / "global.xlsx"
-    cl_bm, cs_bm, at_bm = "ratio.tli.avg", "band.betah.avg", "ratio.ei.avg"
+    cl_bm, cs_bm, at_bm = DEFAULT_BIOMARKERS
     if global_file.is_file():
         try:
             df_closest = pd.read_excel(global_file, sheet_name="closest")
@@ -197,7 +208,8 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         except Exception as e:
             print(f"[WARNING] Could not read global.xlsx: {e}")
 
-    print(f"[INFO] Analyzed biomarkers: Cognitive Load = {cl_bm}, Cognitive Stress = {cs_bm}, Attention = {at_bm}")
+    if verbose:
+        print(f"[INFO] Analyzed biomarkers: Cognitive Load = {cl_bm}, Cognitive Stress = {cs_bm}, Attention = {at_bm}")
 
     subjects_data = []
 
@@ -394,9 +406,25 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
 
     if not subjects_data:
         print("[WARNING] No subjects could be processed.")
-        return
+        return None, (cl_bm, cs_bm, at_bm)
 
-    df_cohort = pd.DataFrame(subjects_data)
+    return pd.DataFrame(subjects_data), (cl_bm, cs_bm, at_bm)
+
+
+def run_subject_extremes_summary(results_root=None, records_root=None):
+    """
+    Main entrypoint for Option 9: identify outlier subjects across task duration,
+    assembly errors, calibration performance, cognitive variations, and standard
+    cognitive tests (Stroop, SART, Arithmetic: RT, errors, and cognitive variations).
+    Saves a formatted report to RESULTS/subject_extremes_summary.txt.
+    """
+    results_root = Path(results_root or _get_recordings_root())
+    if not results_root.is_dir():
+        results_root = Path(RESULTS_DIR)
+
+    df_cohort, (cl_bm, cs_bm, at_bm) = build_cohort_dataframe(results_root, records_root, verbose=True)
+    if df_cohort is None or df_cohort.empty:
+        return
 
     # =========================================================================
     # BUILD REPORT STRING

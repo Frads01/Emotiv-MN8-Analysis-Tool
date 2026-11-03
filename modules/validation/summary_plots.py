@@ -8,8 +8,17 @@ Invokes the interactive multi-tab plotter or headless PDF exporter from modules.
 from modules.plotter.summary_plotter import (
     run_summary_plots,
     export_all_summary_plots,
+    export_subject_variation_plots,
     SummaryPlotter,
-    SummaryPlotsApp
+    SummaryPlotsApp,
+    SubjectVariationsTab
 )
 
-__all__ = ["run_summary_plots", "export_all_summary_plots", "SummaryPlotter", "SummaryPlotsApp"]
+__all__ = [
+    "run_summary_plots",
+    "export_all_summary_plots",
+    "export_subject_variation_plots",
+    "SummaryPlotter",
+    "SummaryPlotsApp",
+    "SubjectVariationsTab",
+]

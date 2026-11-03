@@ -1036,6 +1036,11 @@ class MetricPlotter:
 
         plot_norm = getattr(cst, "PLOT_NORM", "percentile").lower()
 
+        # Determina se la metrica è una potenza di banda o un ratio
+        is_band_or_ratio = str(metric).lower().startswith(("band.", "ratio."))
+        is_log_variation = getattr(cst, "USE_LOG_FOR_VARIATION", True)
+        is_percent_variation = is_band_or_ratio and not is_log_variation
+
         if plot_norm == "mad":
             mad_source = getattr(cst, "MAD_SOURCE", "baseline").lower()
             values = []
@@ -1064,8 +1069,14 @@ class MetricPlotter:
                 self._threshold_cache[metric] = None
                 return None
 
-            median_m = float(np.median(data))
-            mad_val = float(np.median(np.abs(data - median_m)))
+            # Calcolo nello spazio logaritmico per scale asimmetriche (potenze/ratio in variazione %)
+            if is_percent_variation:
+                data_calc = 10.0 * np.log10(np.maximum(data + 100.0, 1e-6))
+            else:
+                data_calc = data
+
+            median_m = float(np.median(data_calc))
+            mad_val = float(np.median(np.abs(data_calc - median_m)))
             s = max(1.4826 * mad_val, 1e-12)
 
             points = [
@@ -1074,6 +1085,11 @@ class MetricPlotter:
                 median_m + 1.0 * s,
                 median_m + 2.0 * s,
             ]
+
+            # Riconversione nella scala originale della metrica (uV^2 / variazione %)
+            if is_percent_variation:
+                points = [float(10.0 ** (p / 10.0) - 100.0) for p in points]
+
             thresholds = np.asarray(points, dtype=float)
             for index in range(1, len(thresholds)):
                 if thresholds[index] <= thresholds[index - 1]:
@@ -1100,13 +1116,26 @@ class MetricPlotter:
             self._threshold_cache[metric] = None
             return None
 
-        if getattr(cst, "THRESH_MODE", "tertile") == "kmeans":
+        # Calcolo nello spazio logaritmico per scale asimmetriche (potenze/ratio in variazione %)
+        if is_percent_variation:
+            data_calc = 10.0 * np.log10(np.maximum(data + 100.0, 1e-6))
+        else:
+            data_calc = data
+
+        thresh_mode = getattr(cst, "THRESH_MODE", "tertile").lower()
+        if thresh_mode == "kmeans":
             from sklearn.cluster import KMeans
 
             model = KMeans(n_clusters=4, random_state=42, n_init=10)
-            points = np.sort(model.fit(data.reshape(-1, 1)).cluster_centers_.ravel())
+            points = np.sort(model.fit(data_calc.reshape(-1, 1)).cluster_centers_.ravel())
+        elif thresh_mode == "quartile":
+            points = np.percentile(data_calc, [12.5, 37.5, 62.5, 87.5])
         else:
-            points = np.percentile(data, [0.0, 33.333, 66.667, 100.0])
+            points = np.percentile(data_calc, [0.0, 33.333, 66.667, 100.0])
+
+        # Riconversione nella scala originale della metrica (uV^2 / variazione %)
+        if is_percent_variation:
+            points = [float(10.0 ** (p / 10.0) - 100.0) for p in points]
 
         thresholds = np.asarray(points, dtype=float)
         for index in range(1, len(thresholds)):
@@ -1125,8 +1154,14 @@ class MetricPlotter:
     def _discrete_scale(values, thresholds):
         if thresholds is None or len(thresholds) < 2:
             return values
-        if getattr(cst, "PLOT_NORM", "percentile").lower() == "mad" and len(thresholds) == 4:
-            bin_edges = [thresholds[1], thresholds[2], thresholds[3]]
+        plot_norm = getattr(cst, "PLOT_NORM", "percentile").lower()
+        thresh_mode = getattr(cst, "THRESH_MODE", "tertile").lower()
+        if (plot_norm == "mad" or thresh_mode in {"kmeans", "quartile"}) and len(thresholds) == 4:
+            bin_edges = [
+                (thresholds[0] + thresholds[1]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[1],
+                (thresholds[1] + thresholds[2]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[2],
+                (thresholds[2] + thresholds[3]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[3],
+            ]
             idx = np.digitize(values, bin_edges)
             level_values = np.array([0.0, 0.333, 0.667, 1.0])
             idx_clamped = np.clip(idx, 0, len(level_values) - 1)

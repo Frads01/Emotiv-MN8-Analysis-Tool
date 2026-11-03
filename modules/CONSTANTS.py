@@ -71,11 +71,11 @@ OVERLAP_SAMPLES = int(SAMPLING_FREQ_HZ * OVERLAP_SEC)
 
 # Abilita il rigetto automatico delle epoche con artefatti di voltaggio.
 # Valori: bool (True, False)
-DO_REJECT = False
+DO_REJECT = True
 
 # Soglia di ampiezza picco-picco per il rigetto degli artefatti (Volt).
 # Valori: float > 0 (es. 250e-6 = 250 µV, 300e-6 = 300 µV)
-REJECT_VOLT_V = 300e-6
+REJECT_VOLT_V = 200e-6
 
 # Soglia minima di qualità del segnale / contatto elettrodi (%).
 # Valori: float nel range [0.0, 100.0] (es. 50.0)
@@ -228,43 +228,6 @@ INTERPOLATE_MISSING_EPOCHS = True
 # Valori: bool (True, False)
 SEPARATE_RECORD_PIPELINES = True
 
-# Parametri di elaborazione per la registrazione continua completa (FULL_RECORD).
-# Valori: dict con chiavi corrispondenti ai parametri di epoca, filtro, rigetto e normalizzazione
-FULL_RECORD_SETTINGS = {
-    "EPOCH_SEC": EPOCH_SEC,
-    "STEP_SEC": STEP_SEC,
-    "DO_REJECT": True,
-    "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 200e-6,
-    "SMOOTH_DATA": True,
-    "SMOOTH_TYPE": "filter",
-    "FILTER_WINLEN_SEC": 5,
-    "FILTER_TYPE": "median",
-    "USE_LOG_FOR_VARIATION": True,
-    "WINSORIZE": False,
-    "BL_MEDIAN_AFTER_PROCESSING": False,
-}
-
-# Parametri di elaborazione per le registrazioni segmentate per task (TASK_RECORD).
-# Valori: dict con chiavi corrispondenti ai parametri di epoca, filtro, rigetto e normalizzazione
-TASK_RECORD_SETTINGS = {
-    "EPOCH_SEC": EPOCH_SEC,
-    "STEP_SEC": STEP_SEC,
-    "DO_REJECT": True,
-    "INTERPOLATE_MISSING_EPOCHS": False,
-    "REJECT_VOLT_V": 200e-6,
-    "SMOOTH_DATA": True,
-    "SMOOTH_TYPE": "filter",
-    "FILTER_WINLEN_SEC": 5,
-    "FILTER_TYPE": "median",
-    "USE_LOG_FOR_VARIATION": False,
-    "WINSORIZE": False,
-    "WINSOR_LOWER_Q": 0.00,
-    "WINSOR_UPPER_Q": 0.90,
-    "WINSOR_ON_BANDS": False,
-    "BL_MEDIAN_AFTER_PROCESSING": False,
-}
-
 # Se True calcola i ratio usando la media delle potenze di banda tra canali prima della divisione.
 # Valori: bool (True, False)
 USE_BAND_AVG = False
@@ -321,15 +284,19 @@ INCLUDE_BASELINE = True
 INTERPOLATE_GRAPHS = True
 
 # Metodo di calcolo delle soglie semantiche delle metriche.
+# Per scale asimmetriche (es. potenze/ratio in variazione %), le soglie vengono
+# calcolate nello spazio logaritmico (dB) e poi riconvertite per preservare lo scaling semantico.
 # Valori: "tertile" | "quartile" | "kmeans"
 #   - "tertile": suddivisione in terzili (0, 33.3%, 66.7%, 100%)
-#   - "quartile": suddivisione in quartili (Q25, Q50, Q75 o centri 12.5%, 37.5%, 62.5%, 87.5%)
+#   - "quartile": suddivisione in quartili tramite centri [12.5%, 37.5%, 62.5%, 87.5%]
 #   - "kmeans": clustering k-means a 4 centri
 THRESH_MODE = "tertile"
 
 # Metodo di calcolo delle soglie per i plot.
+# Per scale asimmetriche (es. potenze/ratio in variazione %), il MAD viene
+# calcolato nello spazio logaritmico (dB) e poi riconvertito nella scala originale.
 # Valori: "percentile" | "mad"
-#   - "percentile": soglie calcolate tramite percentili/terzili
+#   - "percentile": soglie calcolate tramite THRESH_MODE
 #   - "mad": soglie calcolate tramite mediana +- 1 MAD / 2 MAD
 PLOT_NORM = "mad"
 
@@ -352,11 +319,11 @@ CLIP_PLOTTED_DATA = False
 
 # Abilita la winsorizzazione (capping degli outlier estremi su quantili).
 # Valori: bool (True, False)
-WINSORIZE       = True
+WINSORIZE       = False
 
 # Se True applica la winsorizzazione anche alle singole bande oltre che ai ratio.
 # Valori: bool (True, False)
-WINSOR_ON_BANDS = True
+WINSOR_ON_BANDS = False
 
 # Quantile inferiore per la winsorizzazione.
 # Valori: float in [0.0, 0.5) (es. 0.00, 0.05, 0.10)
@@ -411,6 +378,47 @@ SAVGOL_DEGREE = 2
 # Numero di deviazioni standard / MAD per la soglia del filtro Hampel.
 # Valori: float > 0 (tipicamente 2.5, 3.0)
 HAMPEL_SIGMAS = 3.0
+
+
+# =============================================================================
+# DEFAULT SETTINGS
+# =============================================================================
+
+# Parametri di elaborazione per la registrazione continua completa (FULL_RECORD).
+# Valori: dict con chiavi corrispondenti ai parametri di epoca, filtro, rigetto e normalizzazione
+FULL_RECORD_SETTINGS = {
+    "EPOCH_SEC": EPOCH_SEC,
+    "STEP_SEC": STEP_SEC,
+    "DO_REJECT": DO_REJECT,
+    "REJECT_VOLT_V": REJECT_VOLT_V,
+    "SMOOTH_DATA": SMOOTH_DATA,
+    "SMOOTH_TYPE": SMOOTH_TYPE,
+    "FILTER_WINLEN_SEC": FILTER_WINLEN_SEC,
+    "FILTER_TYPE": FILTER_TYPE,
+    "WINSORIZE": WINSORIZE,
+
+    "INTERPOLATE_MISSING_EPOCHS": False,
+    "USE_LOG_FOR_VARIATION": True,
+    "BL_MEDIAN_AFTER_PROCESSING": True,
+}
+
+# Parametri di elaborazione per le registrazioni segmentate per task (TASK_RECORD).
+# Valori: dict con chiavi corrispondenti ai parametri di epoca, filtro, rigetto e normalizzazione
+TASK_RECORD_SETTINGS = {
+    "EPOCH_SEC": EPOCH_SEC,                 # 4s
+    "STEP_SEC": STEP_SEC,                   # 0.5s
+    "DO_REJECT": DO_REJECT,                 # True
+    "REJECT_VOLT_V": REJECT_VOLT_V,         # 200e-6
+    "SMOOTH_DATA": SMOOTH_DATA,             # True
+    "SMOOTH_TYPE": SMOOTH_TYPE,             # filter
+    "FILTER_WINLEN_SEC": FILTER_WINLEN_SEC, # 5s
+    "FILTER_TYPE": FILTER_TYPE,             # median
+    "WINSORIZE": WINSORIZE,                 # False
+
+    "INTERPOLATE_MISSING_EPOCHS": True,
+    "USE_LOG_FOR_VARIATION": False,
+    "BL_MEDIAN_AFTER_PROCESSING": False,
+}
 
 
 # =============================================================================

@@ -1594,6 +1594,25 @@ class SubjectVariationsTab:
     behavioral metrics, and cohort deviation across tasks in PLOTTER.py.
     """
 
+    @classmethod
+    def build_headless(cls, results_base, records_base=None, selected_metrics=None, metric_labels=None):
+        """
+        Build a data-only instance (no Tkinter widgets, no mainloop) whose _draw_* methods
+        can render the per-subject plots onto plain matplotlib Figures.
+        Used by export_subject_variation_plots() for the single-subject summary (Option 10).
+        """
+        obj = cls.__new__(cls)
+        obj.parent = None
+        obj.results_base = Path(results_base)
+        obj.records_base = Path(records_base) if records_base else None
+        obj.selected_metrics = selected_metrics or []
+        obj.metric_labels = metric_labels or {}
+        obj.results_root = obj.results_base.parent
+        obj._canvases = {}
+        obj._current_views = {}
+        obj.data = obj._load_data()
+        return obj
+
     def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None):
         self.parent = parent_frame
         self.results_base = Path(results_base)
@@ -2396,6 +2415,86 @@ class SubjectVariationsTab:
         ax.grid(axis='y', linestyle=':', alpha=0.6)
         ax.set_axisbelow(True)
 
+
+
+# Per-subject plot catalogue: (draw method name, view index, output filename, figure size).
+# A view index of None means the draw method takes no view argument.
+SUBJECT_PLOT_SPECS = [
+    ("_draw_cognitive_tasks", 0, "1_tasks_cognitive_variations.pdf", (8.5, 4.8)),
+    ("_draw_cognitive_tasks", 1, "1_tasks_initial_vs_final_drift.pdf", (8.5, 4.8)),
+    ("_draw_cognitive_tasks", 2, "1_tasks_min_max_range.pdf", (8.5, 4.8)),
+    ("_draw_cognitive_tasks", 3, "1_tasks_reaction_times.pdf", (7.0, 4.5)),
+    ("_draw_cognitive_tasks", 4, "1_tasks_responses_accuracy.pdf", (8.5, 4.8)),
+    ("_draw_calibration", 0, "2_calibration_cognitive_variations.pdf", (7.5, 4.8)),
+    ("_draw_calibration", 1, "2_calibration_initial_vs_final_drift.pdf", (7.5, 4.8)),
+    ("_draw_calibration", 2, "2_calibration_min_max_range.pdf", (7.5, 4.8)),
+    ("_draw_calibration", 3, "2_calibration_time_to_maxconfidence.pdf", (7.0, 4.5)),
+    ("_draw_calibration", 4, "2_calibration_trials_maxconfidence.pdf", (7.0, 4.5)),
+    ("_draw_vise", 0, "3_visetask_cognitive_variations.pdf", (7.5, 4.8)),
+    ("_draw_vise", 1, "3_visetask_initial_vs_final_drift.pdf", (7.5, 4.8)),
+    ("_draw_vise", 2, "3_visetask_min_max_range.pdf", (7.5, 4.8)),
+    ("_draw_vise", 3, "3_visetask_action_duration.pdf", (7.0, 4.5)),
+    ("_draw_vise", 4, "3_visetask_selection_interval.pdf", (7.0, 4.5)),
+    ("_draw_vise", 5, "3_visetask_selections_accuracy.pdf", (7.5, 4.8)),
+    ("_draw_dev", None, "4_deviation_from_cohort_mean.pdf", (9.5, 5.0)),
+]
+
+
+def export_subject_variation_plots(results_base, output_dir, records_base=None, verbose=True):
+    """
+    Headless exporter: render every per-subject summary bar plot of SubjectVariationsTab
+    as a vector PDF, without opening any Tkinter window.
+
+    Args:
+        results_base: the subject RESULTS directory (e.g. RESULTS/Sub146__112124_26nov02).
+        output_dir: destination directory for the PDF files.
+        records_base: optional matching RECORDS directory for the subject.
+
+    Returns:
+        list[Path]: the PDF files written.
+    """
+    results_base = Path(results_base)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        tab = SubjectVariationsTab.build_headless(results_base, records_base=records_base)
+    except Exception as exc:
+        print(f"[WARNING] Could not load per-subject plot data for {results_base.name}: {exc}")
+        return []
+
+    saved_files = []
+    if verbose:
+        print(f"[INFO] Exporting per-subject plots to PDF in: {output_dir}")
+
+    for method_name, view_idx, fname, fsize in SUBJECT_PLOT_SPECS:
+        draw = getattr(tab, method_name, None)
+        if draw is None:
+            continue
+        try:
+            fig = Figure(figsize=fsize, dpi=150)
+            ax = fig.add_subplot(1, 1, 1)
+            if view_idx is None:
+                draw(ax)
+            else:
+                draw(ax, view_idx)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                try:
+                    fig.tight_layout()
+                except Exception:
+                    pass
+            out_p = output_dir / fname
+            fig.savefig(out_p, format="pdf", bbox_inches="tight")
+            saved_files.append(out_p)
+            if verbose:
+                print(f"  -> Saved {out_p.name}")
+        except Exception as exc:
+            print(f"  [WARNING] Could not render {fname}: {exc}")
+
+    if verbose:
+        print(f"[OK] Exported {len(saved_files)} per-subject plot PDFs to: {output_dir}")
+    return saved_files
 
 
 def export_all_summary_plots(output_dir=None, results_root=None):
