@@ -1,5 +1,12 @@
-from . import *
-from ..plotter import BasePlotter
+from scipy.ndimage import uniform_filter1d
+from scipy.signal import lfilter
+from scipy.signal import lfilter_zi
+from scipy.signal import savgol_filter
+from statsmodels.nonparametric.smoothers_lowess import lowess
+import numpy as np
+import pandas as pd
+
+from .. import CONSTANTS as cst
 
 
 class StdMetrics:
@@ -36,8 +43,6 @@ class StdMetrics:
             raw_list = []
             for data in metric_data:
                 info = data['info']
-                bp_chans = list(data['variations']['bp'][bands_involved[0]].keys()) if bands_involved else []
-                ratio_chans = list(data['variations']['ratio'][ratios_involved[0]].keys()) if ratios_involved else []
                 raw_entry = {
                     **info,
                     'variations': {
