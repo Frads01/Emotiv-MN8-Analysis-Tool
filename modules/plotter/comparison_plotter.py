@@ -1,3 +1,5 @@
+"""Overlay plots of EEG metrics, Emotiv PM indexes and TSception predictions."""
+
 import os
 
 from matplotlib import ticker
@@ -23,6 +25,22 @@ from .results_paths import (
 
 
 class ComparisonPlotter:
+    """Overlay of EEG metric curves, Emotiv PM indexes and network predictions.
+
+    Draws them on a common time axis, with the task intervals, the behavioral
+    results (correct/wrong/timeout trials, NextMind trials) and the baseline
+    reference, and saves the figures under ``FULL_RECORD/PLOTS/comparison``.
+
+    Args:
+        save_dir: output folder; derived from ``base_dir`` if not given.
+        analysis_corr_dir: folder of the correlation analysis (kept for
+            callers, not used for the output path).
+        base_dir: session folder in ``RECORDS/`` or ``RESULTS/``.
+        reset_dir: if True, delete the old ``comparison`` and
+            ``statistic_plots`` folders first.
+        show_norm: plot the normalized (``_norm``) curves instead of the raw ones.
+    """
+
     NEXTMIND_STATUS_COLORS = {
         "success": "green",
         "timeout": "blue",
@@ -61,6 +79,7 @@ class ComparisonPlotter:
         
 
     def _metric_display_name(self, metric_key: str) -> str:
+        """Display name (Stress, Attention, Load) of a metric or ratio key."""
         mapping = {
             'bar': 'Stress',
             'ei': 'Attention',
@@ -72,6 +91,7 @@ class ComparisonPlotter:
         return mapping.get(metric_key, metric_key.upper())
 
     def _capture_window_geometry(self, fig):
+        """Remember the size and position of the figure window."""
         if fig is None:
             return
         try:
@@ -80,9 +100,10 @@ class ComparisonPlotter:
             if window is not None and hasattr(window, 'wm_geometry'):
                 self._last_window_geometry = window.wm_geometry()
         except Exception as e:
-            debug(f"lettura della geometria della finestra non riuscita: {e}")
+            debug(f"could not read the window geometry: {e}")
 
     def _apply_window_geometry(self, fig):
+        """Restore the remembered window size and position on a new figure."""
         if fig is None or not self._last_window_geometry:
             return
         try:
@@ -91,23 +112,25 @@ class ComparisonPlotter:
             if window is not None and hasattr(window, 'wm_geometry'):
                 window.wm_geometry(self._last_window_geometry)
         except Exception as e:
-            debug(f"ripristino della geometria della finestra non riuscito: {e}")
+            debug(f"could not restore the window geometry: {e}")
 
     def _bind_window_geometry_tracking(self, fig):
+        """Capture the window geometry when the figure is closed."""
         if fig is None:
             return
         try:
             fig.canvas.mpl_connect('close_event', lambda event: self._capture_window_geometry(event.canvas.figure))
         except Exception as e:
-            debug(f"aggancio del tracciamento della geometria non riuscito: {e}")
+            debug(f"could not hook the window geometry tracking: {e}")
 
-    # I corpi delle cinque funzioni seguenti stanno in results_paths.py:
-    # erano duplicati in DataLoader e in MetricPlotter. Qui restano come metodi
-    # statici per non cambiare l'interfaccia della classe.
+    # The implementations of these helpers live in results_paths.py, shared
+    # with DataLoader and MetricPlotter. They are kept here as static methods
+    # so that the class interface does not change.
     _resolve_results_session_dir = staticmethod(resolve_results_session_dir)
 
     @staticmethod
     def _resolve_records_session_dir(results_session_dir: str | None) -> str | None:
+        """Inverse of ``resolve_results_session_dir``: map a ``RESULTS/`` path to ``RECORDS/``."""
         if not results_session_dir:
             return results_session_dir
 
@@ -128,6 +151,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _normalize_task_name(task_name: str | None) -> str:
+        """Canonical task token used to look up results (see results_paths.py)."""
         if not task_name:
             return ''
         token = ''.join(ch if ch.isalnum() else '_' for ch in str(task_name).strip().lower()).strip('_')
@@ -149,6 +173,11 @@ class ComparisonPlotter:
         return token
 
     def _load_baseline_reference_stats(self):
+        """Read the ``*.baseline_norm`` values of ``baseline_reference_norm.csv``.
+
+        Returns:
+            dict | None: ``{column: value}``, or None if the file is missing.
+        """
         if not self.base_dir:
             return None
 
@@ -170,17 +199,17 @@ class ComparisonPlotter:
                 return None
 
             row = df_ref.iloc[0].to_dict()
-            # Carichiamo tutte le colonne che finiscono per .baseline_norm
+            # Load every column ending with .baseline_norm
             return {k: pd.to_numeric(v, errors='coerce') for k, v in row.items() if k.endswith('.baseline_norm')}
         except Exception as e:
             warning(f"Could not load baseline reference stats: {e}")
             return None
 
     def _get_baseline_value(self, key: str) -> float | None:
-        """Recupera il valore di baseline per una chiave canonica.
+        """Return the baseline value of a canonical key, or None if missing.
 
-        La chiave ha la forma ``<prefisso>.<metrica>.<canale>.<dimensione>.<suffisso>``,
-        per esempio ``ratio.tli.avg.load.baseline_norm``.
+        The key has the form ``<prefix>.<metric>.<channel>.<dimension>.<suffix>``,
+        for example ``ratio.tli.avg.load.baseline_norm``.
         """
         baseline_ref = self._baseline_reference_stats or {}
         value = baseline_ref.get(key)
@@ -189,9 +218,11 @@ class ComparisonPlotter:
         return float(value)
 
     def load_analysis_settings(self) -> str:
-        """
-        Carica i settings di analisi salvati nella directory RESULTS del soggetto.
-        Supporta analysis_settings.json (prioritario) e analysis_settings.txt (legacy).
+        """Return the analysis settings saved in the RESULTS folder of the subject.
+
+        ``analysis_settings.json`` is preferred; the older
+        ``analysis_settings.txt`` is read if the JSON is missing. Returns an
+        empty string if neither exists.
         """
         if not self.base_dir:
             return ""
@@ -207,10 +238,11 @@ class ComparisonPlotter:
                 with open(settings_path, "r", encoding="utf-8") as f:
                     return f.read().strip()
         except Exception as e:
-            print(f"[ComparisonPlotter] Impossibile caricare analysis_settings: {e}")
+            print(f"[ComparisonPlotter] Could not load analysis_settings: {e}")
         return ""
 
     def _load_task_results(self, task_name: str):
+        """Load (and cache) the behavioral results file of a task, or None."""
         task_norm = self._normalize_task_name(task_name)
         if task_norm in self._task_result_cache:
             return self._task_result_cache[task_norm]
@@ -251,13 +283,19 @@ class ComparisonPlotter:
 
     @staticmethod
     def _task_result_candidates(task_name: str) -> list[str]:
-        # La normalizzazione resta quella di questa classe: la docstring di
-        # results_paths.py spiega perche` le due versioni non si uniscono.
+        """File names that may hold the results of a task (see results_paths.py)."""
+        # The normalization stays the one of this class: the results_paths.py
+        # docstring explains why the two versions are not merged.
         return task_result_candidates(
             task_name, ComparisonPlotter._normalize_task_name(task_name))
 
     def _get_task_marker_bounds(self, task_name: str | None):
-        """Ritorna tutti gli intervalli (timestamp_start, timestamp_end) del task dai marker validati."""
+        """Return the ``(timestamp_start, timestamp_end)`` intervals of a task from the validated markers.
+
+        Markers are validated and selected with the same protocol as the
+        pipeline (``DataManager``). For split trials (``..._2``) only that
+        trial is returned. None if nothing matches.
+        """
         task_norm = self._normalize_task_name(task_name)
         if not task_norm or not self.base_dir:
             return None
@@ -283,7 +321,7 @@ class ComparisonPlotter:
                         cur_valid.append(row.to_dict())
                 records_markers.append((r_idx, fld, cur_valid))
             except Exception as e:
-                warning(f"lettura del CSV della metrica per i confini del marker non riuscita: {e}")
+                warning(f"could not read the marker CSV for the task bounds: {e}")
 
         if not records_markers:
             return None
@@ -330,6 +368,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _bounds_mask(values, task_bounds):
+        """Boolean mask of ``values`` inside the outer task bounds (all True if none)."""
         bounds = task_bounds or []
         if not bounds:
             return pd.Series(True, index=values.index)
@@ -340,6 +379,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _outer_bounds(task_bounds):
+        """Earliest start and latest end of a list of intervals, or ``(None, None)``."""
         bounds = task_bounds or []
         if not bounds:
             return None, None
@@ -347,8 +387,11 @@ class ComparisonPlotter:
 
     @staticmethod
     def _plot_task_results_errors(ax, df, t_global_start):
-        """
-        Overlay errori Task Results usando timestamp assoluti.
+        """Shade the trials of the behavioral results on the plot.
+
+        Cognitive tests: green for correct, blue for timeout, red for wrong.
+        NextMind files are delegated to the dedicated helpers. Times are
+        shifted by ``t_global_start`` when given.
         """
         if df is None or df.empty:
             return
@@ -384,6 +427,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _plot_nextmind_calibration_results(ax, df, t_global_start):
+        """Shade the NextMind calibration trials and mark the max-confidence instants."""
         has_label_interval = False
         has_label_confidence = False
 
@@ -423,6 +467,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _plot_nextmind_results(ax, df, t_global_start):
+        """Shade the NextMind trials, colored by completion status."""
         labels_seen = set()
 
         for _, row in df.iterrows():
@@ -451,12 +496,13 @@ class ComparisonPlotter:
 
     @staticmethod
     def _as_bool(value):
+        """Interpret booleans and strings such as ``"yes"``/``"1"`` as a bool."""
         if isinstance(value, str):
             return value.strip().lower() in {'true', '1', 'yes', 'y'}
         return bool(value)
 
     def _plot_nextmind_marker_intervals(self, ax, t_global_start):
-        """Disegna gli intervalli dei marker per calibrazione (grigio) e vise (giallo/oro)."""
+        """Shade the marker intervals of the calibration (gray) and Vise Challenge (gold) tasks."""
         if not self.base_dir:
             return
         records_dir = self._resolve_records_session_dir(self.base_dir) or self.base_dir
@@ -469,8 +515,8 @@ class ComparisonPlotter:
         try:
             df_marker = pd.read_csv(marker_files[0])
         except Exception as e:
-            warning(f"lettura del file di marker {marker_files[0]} non riuscita, "
-                    f"le etichette dei task non vengono mostrate: {e}")
+            warning(f"could not read the marker file {marker_files[0]}, "
+                    f"the task labels are not shown: {e}")
             return
 
         has_cal_label = False
@@ -500,6 +546,10 @@ class ComparisonPlotter:
 
     @staticmethod
     def _find_raw_eeg_file(records_dir: str | None) -> str | None:
+        """Return the raw Emotiv EEG export of a recording folder, or None.
+
+        Marker, results, settings and normalized files are skipped.
+        """
         if not records_dir or not os.path.isdir(records_dir):
             return None
         candidates = (
@@ -520,6 +570,7 @@ class ComparisonPlotter:
 
     @staticmethod
     def _load_raw_eeg_df(raw_file: str | None) -> pd.DataFrame | None:
+        """Read a raw Emotiv CSV (skipping the title line) with a ``Timestamp`` column."""
         if not raw_file or not os.path.isfile(raw_file):
             return None
         try:
@@ -532,11 +583,12 @@ class ComparisonPlotter:
                 df["Timestamp"] = df[time_col]
             return df
         except Exception as e:
-            print(f"[plotter] Errore lettura file raw {raw_file}: {e}")
+            print(f"[plotter] Error reading the raw file {raw_file}: {e}")
             return None
 
     @staticmethod
     def _curve_metric_from_filename(filename):
+        """Ratio key (tli, bar, ei) matching a load/stress/attention file name, or None."""
         fname = os.path.basename(filename).lower()
         if 'load' in fname:
             return 'tli'
@@ -547,6 +599,12 @@ class ComparisonPlotter:
         return None
 
     def _apply_trend(self, x, y, method, ssa_components=2):
+        """Return the trend of ``y`` for the method chosen in the GUI.
+
+        ``"Originale"`` returns the data unchanged, ``"Regressione"`` a
+        degree-4 polynomial fit; the other methods are handled below. The
+        input is returned unchanged with fewer than 3 points or on failure.
+        """
         if not method or method == "Originale":
             return y
         if len(y) < 3:
@@ -557,8 +615,8 @@ class ComparisonPlotter:
                 coeffs = np.polyfit(x, y, 4)
                 return np.polyval(coeffs, x)
             except Exception as e:
-                warning(f"regressione di grado 4 non riuscita, viene disegnata la "
-                        f"curva grezza senza lisciatura: {e}")
+                warning(f"degree-4 regression failed, drawing the raw curve "
+                        f"without smoothing: {e}")
                 return y
         elif method == "Singular Spectrum Analysis (SSA)":
             try:
@@ -584,9 +642,38 @@ class ComparisonPlotter:
         return y
 
     def plot_curve_comparison(self, eeg_norm_global_files, emotiv_path=None, network_path=None, selected_series=None, embedded_ax=None, embedded_fig=None, trend_method=None, show_original_bg=False, ssa_components=2, show_baseline=True, trend_pm=False, prob_class_1=False, task_name=None, show_norm=None):
-        """
-        Renders unified comparison plot of selected EEG curves, Emotiv PM, and neural predictions.
-        Synchronizes series using absolute UNIX timestamps and formats X axis as MM:SS.
+        """Draw the comparison plot of the selected EEG curves, Emotiv PM and network predictions.
+
+        All series are aligned on absolute Unix timestamps, restricted to the
+        task interval and shown on an MM:SS axis relative to the task start.
+        EEG curves go on the main axis; PM indexes and discrete or probability
+        network outputs go on a secondary axis. Behavioral trials or NextMind
+        intervals are shaded in the background.
+
+        Args:
+            eeg_norm_global_files: metric CSV files (load/stress/attention) of
+                the task; swapped for their ``_norm``/raw sibling according to
+                ``show_norm``.
+            emotiv_path: unused, kept for call-site compatibility.
+            network_path: optional ``{dataset: inference CSV}``, used when the
+                metric files have no ``tsc.*`` columns.
+            selected_series: per metric key (``tli``, ``bar``, ``ei``) the
+                ``bands``, ``ratios``, ``pm_fields`` and ``network`` series to
+                draw, plus an optional ``eeg_quality`` list; a default
+                selection is used if None.
+            embedded_ax, embedded_fig: draw into an existing (Tk-embedded)
+                figure instead of a new window.
+            trend_method: trend applied to the curves (see :meth:`_apply_trend`).
+            show_original_bg: also draw the original curve, faded, behind the trend.
+            ssa_components: number of SSA components for the SSA trend.
+            show_baseline: draw the baseline reference as a horizontal line.
+            trend_pm: apply the trend also to the scaled PM curves.
+            prob_class_1: draw the network probability instead of the class.
+            task_name: task name, used for bounds, results and title.
+            show_norm: overrides the instance setting.
+
+        Returns:
+            The mplcursors cursor of the tooltips, or None if nothing was drawn.
         """
         import pandas as pd
         import numpy as np
@@ -607,20 +694,20 @@ class ComparisonPlotter:
                 resolved_files.append(fp)
         eeg_norm_global_files = resolved_files
 
-        # Accumulo in liste, un solo concat per metrica dopo il ciclo: concatenare
-        # a ogni giro ricopierebbe tutto il frame accumulato fino a quel punto.
+        # Accumulate in lists and concat once per metric after the loop:
+        # concatenating at every iteration would copy the whole frame each time.
         eeg_frames = {}
         t0, t1 = None, None
         t_global_start = None
         task_name = task_name or "Task"
         task_bounds = self._get_task_marker_bounds(task_name)
 
-        # Caricamento EEG (algo_df)
+        # Load the EEG data
         for fpath in eeg_norm_global_files:
             try:
                 df = pd.read_csv(fpath)
             except Exception as e:
-                warning(f"lettura del CSV EEG {os.path.basename(fpath)} non riuscita: {e}")
+                warning(f"could not read the EEG CSV {os.path.basename(fpath)}: {e}")
                 continue
 
             if df.empty or 'start_timestamp' not in df.columns:
@@ -632,7 +719,7 @@ class ComparisonPlotter:
                 if df.empty:
                     continue
 
-            # Identificazione Task
+            # Identify the task
             if task_name == "Task":
                 path_parts = fpath.split(os.sep)
                 if "ANALYSIS_RES" in path_parts:
@@ -671,10 +758,10 @@ class ComparisonPlotter:
                 t1 = cur_t1
 
         if not eeg_dfs or t0 is None or t_global_start is None:
-            warning("nessun dato EEG valido trovato per il grafico")
+            warning("no valid EEG data found for the plot")
             return
 
-        # Caricamento Rete (net_df) - Priorità alle serie tsc preprocessate nei frame EEG
+        # Load the network outputs, preferring the tsc series already merged into the EEG frames
         net_frames = {}
         for ds_key, m_key, lbl_hi, lbl_lo in (('stew', 'tli', 'HighMWL', 'LowMWL'), ('msd', 'bar', 'Stress', 'Relax')):
             df_m = eeg_dfs.get(m_key)
@@ -702,7 +789,7 @@ class ComparisonPlotter:
                         try:
                             net_frames[ds_key] = pd.read_csv(ds_path)
                         except Exception as e:
-                            print(f"[plotter] Errore lettura rete {os.path.basename(ds_path)}: {e}")
+                            print(f"[plotter] Error reading the network file {os.path.basename(ds_path)}: {e}")
 
         selection_default = {
             'tli': {'network': True, 'bands': [], 'ratios': ['ratio.tli.avg'], 'pm_fields': []},
@@ -721,7 +808,7 @@ class ComparisonPlotter:
                     if plt.fignum_exists(self._last_curve_fig.number):
                         fig = self._last_curve_fig
                 except Exception as e:
-                    debug(f"figura precedente non riutilizzabile, ne viene creata una nuova: {e}")
+                    debug(f"previous figure not reusable, creating a new one: {e}")
                     fig = None
 
             if fig is None:
@@ -765,15 +852,15 @@ class ComparisonPlotter:
                         eeg_y = pd.to_numeric(df_m[col], errors='coerce').to_numpy()
                         mask = np.isfinite(eeg_x) & np.isfinite(eeg_y)
                         if mask.any():
-                            # Suffix BL per i grafici
+                            # Baseline suffix for the legend
 
                             
                             parts = col.split('.')
                             bl_val = None
                             if len(parts) >= 3:
                                 bl_suffix_key = "baseline_norm" if show_norm else "baseline"
-                                # col e` gia` canonico (ratio.<indice>.<canale>):
-                                # la chiave aggiunge dimensione e suffisso.
+                                # col is already canonical (ratio.<index>.<channel>):
+                                # the key adds the dimension and the suffix.
                                 bl_key = f"{col}.{cat}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
@@ -807,7 +894,7 @@ class ComparisonPlotter:
                             bl_val = None
                             if len(parts) >= 3:
                                 bl_suffix_key = "baseline_norm" if show_norm else "baseline"
-                                # col e` gia` canonico (band.<banda>.<canale>).
+                                # col is already canonical (band.<band>.<channel>).
                                 bl_key = f"{col}.{cat}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
@@ -1043,14 +1130,14 @@ class ComparisonPlotter:
                                             if t1 is None or x_vals[mask_finite].max() > t1:
                                                 t1 = x_vals[mask_finite].max()
                 except Exception as e:
-                    print(f"[plotter] Errore caricamento o plot EEG Quality: {e}")
+                    print(f"[plotter] Error loading or plotting the EEG quality: {e}")
 
         if plotted == 0:
-            print("[plotter] Nessuna curva selezionata o disponibile."); return
+            print("[plotter] No curve selected or available."); return
 
         cursor = add_plot_tooltips(lines_for_tooltips, t_global_start=0)
 
-        # Configurazione assi
+        # Axes setup
         if show_norm:
             if last_discrete_thr:
                 it = sorted(last_discrete_thr.items(), key=lambda x: x[1])

@@ -18,9 +18,9 @@ RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 MAX_WORKERS = 1 #min(3, os.cpu_count() or 1)
-# Deve restare 1: MAIN.main modifica il modulo condiviso CONSTANTS
-# (temporary_processing_settings), quindi due registrazioni elaborate in parallelo
-# nello stesso processo si sovrascriverebbero le impostazioni.
+# Must stay 1: MAIN.main modifies the shared CONSTANTS module
+# (temporary_processing_settings), so two recordings processed in parallel in
+# the same process would overwrite each other's settings.
 
 
 
@@ -56,15 +56,11 @@ def _clean_results_dir(results_dir):
     if os.path.isdir(results_dir):
         shutil.rmtree(results_dir)
     os.makedirs(results_dir, exist_ok=True)
-    print(f"[INIT] Pulita cartella RESULTS: {results_dir}")
+    print(f"[INIT] RESULTS folder cleaned: {results_dir}")
 
 
 def _ask_checkpoint_dir():
-    """Chiede all'utente la cartella dei pesi dei modelli.
-
-    Il corpo sta in modules/analysis_cli.py: era scritto identico anche
-    nell'altro script di analisi.
-    """
+    """Ask the user for the model weights folder (see modules/analysis_cli.py)."""
     return ask_checkpoint_folder(DEFAULT_CHECKPOINT_DIR)
 
 
@@ -92,7 +88,7 @@ def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None
         run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
         return True, ""
     except Exception as e:
-        error(f"inferenza su {os.path.basename(record_dir)} fallita: {type(e).__name__}: {e}")
+        error(f"inference on {os.path.basename(record_dir)} failed: {type(e).__name__}: {e}")
         error(traceback.format_exc())
         return False, f"{type(e).__name__}: {e}"
 
@@ -161,7 +157,7 @@ def save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status
             try:
                 os.remove(legacy_txt)
             except OSError as e:
-                warning(f"rimozione del vecchio settings.txt non riuscita: {e}")
+                warning(f"could not remove the old settings.txt: {e}")
 
         data = {
             "session": {
@@ -181,7 +177,7 @@ def save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status
         with open(settings_file, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     except Exception as e:
-        print(f"\t[WARN] Impossibile salvare analysis_settings.json: {e}")
+        print(f"\t[WARN] Could not save analysis_settings.json: {e}")
 
 
 save_settings_to_txt = save_settings_to_json
@@ -231,11 +227,11 @@ def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_m
             try:
                 os.remove(settings_txt)
             except OSError as e:
-                warning(f"rimozione del settings.txt non aggiornato non riuscita: {e}")
+                warning(f"could not remove the outdated settings.txt: {e}")
             return True
         except Exception as e:
-            warning(f"conversione del vecchio settings.txt di {rec_name} non riuscita, "
-                    f"il record verra` rielaborato: {e}")
+            warning(f"could not convert the old settings.txt of {rec_name}, "
+                    f"the record will be reprocessed: {e}")
             return False
 
     if not os.path.isfile(settings_json):
@@ -252,8 +248,8 @@ def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_m
             return False
         return True
     except Exception as e:
-        warning(f"lettura di settings.json per {rec_name} non riuscita, "
-                f"il record verra` rielaborato: {e}")
+        warning(f"could not read settings.json of {rec_name}, "
+                f"the record will be reprocessed: {e}")
         return False
 
 
@@ -267,7 +263,7 @@ def main(force=False, checkpoint_dir=None):
     except ImportError:
         cuda_available = False
     device_name = "GPU" if cuda_available else "CPU"
-    print(f"Dispositivo di calcolo (se disponibile): {device_name}")
+    print(f"Compute device (if available): {device_name}")
     print("=" * 70)
 
     if force:
@@ -277,19 +273,19 @@ def main(force=False, checkpoint_dir=None):
 
     records = _list_records(RECORDS_DIR)
     if not records:
-        print(f"[ABORT] Nessuna cartella trovata in: {RECORDS_DIR}")
+        print(f"[ABORT] No folder found in: {RECORDS_DIR}")
         return
 
     if not checkpoint_dir:
         checkpoint_dir = _ask_checkpoint_dir()
     if not checkpoint_dir:
-        print("[ABORT] Nessuna cartella checkpoint selezionata.")
+        print("[ABORT] No checkpoint folder selected.")
         return
     if not os.path.isdir(checkpoint_dir):
-        print(f"[ABORT] Cartella checkpoint non valida: {checkpoint_dir}")
+        print(f"[ABORT] Invalid checkpoint folder: {checkpoint_dir}")
         return
 
-    print(f"Cartelle RECORDS trovate: {len(records)}")
+    print(f"RECORDS folders found: {len(records)}")
     print(f"Checkpoint dir: {checkpoint_dir}")
 
     current_constants = _get_current_constants()
@@ -306,10 +302,10 @@ def main(force=False, checkpoint_dir=None):
 
     cached_count = sum(1 for v in cached_map.values() if v)
     if cached_count > 0:
-        print(f"[CACHE] {cached_count}/{len(records)} registrazioni gia' aggiornate rispetto a CONSTANTS e checkpoint.")
+        print(f"[CACHE] {cached_count}/{len(records)} recordings already up to date with CONSTANTS and checkpoints.")
 
     if cached_count == len(records):
-        print("[CACHE] Tutte le registrazioni sono gia' elaborate e coerenti. Nessun ricalcolo necessario.")
+        print("[CACHE] All the recordings are already processed and consistent. Nothing to recompute.")
         report = [(os.path.basename(r), "OK", "cached", "") for r in records]
         print("\n" + "=" * 70)
         print("REPORT FINALE")
@@ -322,7 +318,7 @@ def main(force=False, checkpoint_dir=None):
 
     print("[PRELOAD] Precaricamento modelli PyTorch in memoria...")
     preloaded_models = preload_checkpoints(checkpoint_dir)
-    print(f"[PRELOAD] {len(preloaded_models)} checkpoint caricati con successo.")
+    print(f"[PRELOAD] {len(preloaded_models)} checkpoints loaded successfully.")
 
     def _process_record(idx, total, record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
         """Worker task executing preprocessing, inference, and validation for a single recording."""

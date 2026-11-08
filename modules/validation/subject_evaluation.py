@@ -51,6 +51,15 @@ def _build_subject_legend_dataframe():
 # =============================================================================
 
 def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
+    """Evaluate the agreement between EEG metrics and targets for one FULL_RECORD folder.
+
+    Merges the cognitive load, attention and stress files (normalized if
+    available) with the variations, then compares every candidate EEG
+    metric with its targets (Emotiv PM and TSception predictions).
+
+    Returns:
+        The evaluation rows of the subject, or None if a metric file is missing.
+    """
     cl_files = glob.glob(str(full_record_dir / "1_cognitive_load" / f"*{subj_id}*.csv"))
     cl_file = next((f for f in cl_files if "_norm" in f), None) or (cl_files[0] if cl_files else None)
 
@@ -79,19 +88,19 @@ def _evaluate_single_full_record_dir(full_record_dir: Path, subj_id: str):
 
     stew_col = _find_column(df_cl, 'tsc.stew.scaled')
     if not stew_col:
-        raise ValueError(f"Colonna 'tsc.stew.scaled' non trovata in _evaluate_single_full_record_dir ({cl_file}).")
+        raise ValueError(f"Column 'tsc.stew.scaled' not found in _evaluate_single_full_record_dir ({cl_file}).")
 
     msd_col = _find_column(df_merged, 'tsc.msd.scaled')
     if not msd_col:
-        raise ValueError(f"Colonna 'tsc.msd.scaled' non trovata in _evaluate_single_full_record_dir ({str_file}).")
+        raise ValueError(f"Column 'tsc.msd.scaled' not found in _evaluate_single_full_record_dir ({str_file}).")
 
     pm_stress_col = _find_column(df_merged, 'pm.stress.scaled')
     if not pm_stress_col:
-        raise ValueError(f"Colonna 'pm.stress.scaled' non trovata in _evaluate_single_full_record_dir ({str_file}).")
+        raise ValueError(f"Column 'pm.stress.scaled' not found in _evaluate_single_full_record_dir ({str_file}).")
 
     pm_att_col = _find_column(df_merged, 'pm.attention.scaled')
     if not pm_att_col:
-        raise ValueError(f"Colonna 'pm.attention.scaled' non trovata in _evaluate_single_full_record_dir ({att_file}).")
+        raise ValueError(f"Column 'pm.attention.scaled' not found in _evaluate_single_full_record_dir ({att_file}).")
 
     stew_pred = pd.to_numeric(df_cl[stew_col], errors='coerce')
     msd_pred = pd.to_numeric(df_merged[msd_col], errors='coerce')

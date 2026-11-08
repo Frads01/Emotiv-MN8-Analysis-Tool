@@ -1,6 +1,6 @@
 # Python EEG Analysis Tool for Emotiv Devices
 
-A pipeline for preprocessing, feature extraction, neural inference, and statistical validation of EEG data collected from Emotiv MN8 (2 channels: T7, T8) and Emotiv Insight (5 channels: AF3, T7, Pz, T8, AF4).
+A pipeline for preprocessing, feature extraction, neural inference, and statistical validation of EEG data collected with the Emotiv MN8 earbuds (2 channels: T7, T8).
 
 ---
 
@@ -26,6 +26,12 @@ Requirements: **Python 3.13** (tested with 3.13.9 on Windows 11). The scripts wi
 
 ---
 
+## Documentation
+
+The technical documentation is in [`DOCS/`](DOCS/README.md): [pipeline and configuration](DOCS/PIPELINE.md), [neural network inference](DOCS/NETWORK.md) and [statistical validation](DOCS/VALIDATION.md).
+
+---
+
 ## Overview
 
 The toolkit provides an end-to-end workflow for cognitive state assessment (cognitive load, attention, and stress):
@@ -43,12 +49,11 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
      - **MSD**: mental stress detection.
      - **STEW**: cognitive workload assessment.
    - Pre-trained LOSO weights are included in `network/weights/final_weights/`.
-   - Automatically adapts input tensors to the device configuration (MN8 2-channel vs Insight multi-channel).
 
 3. **Statistical Validation & Biomarker Discovery (`VALIDATION.py`)**:
    - Visual curve comparison of EEG metrics, Emotiv Performance Metrics (PM), and neural predictions.
-   - Per-subject coherence evaluation: ADF stationarity test with automatic stationarization, Spearman correlation with Moving Block Bootstrap 95% CI, Ljung-Box autocorrelation checks, RMSE, cosine similarity, FastDTW.
-   - Global meta-analysis (Fisher z) and ranking of the best EEG biomarker per cognitive target.
+   - Per-subject evaluation of 19 candidate–target pairs: cosine similarity (primary), Spearman's rho, normalized Euclidean distance and FastDTW, with within-subject ranks.
+   - Global evaluation: winning biomarker B* per target by mean rank, Friedman omnibus test with Kendall's W, Wilcoxon signed-rank post-hoc tests with Holm correction.
    - Summary reports: trends, questionnaires, NextMind settings, outlier subjects, single-subject summary.
 
 4. **Orchestration & Visualization**:
@@ -69,9 +74,10 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 ├── VALIDATION.py            # Statistical validation, ranking and summary reports
 ├── requirements.txt
 │
-├── DOCS/
-│   ├── VALIDATION.md        # Details of the validation methods and outputs
-│   └── CORTEX_API.md        # Notes on the Emotiv Cortex API
+├── DOCS/                    # Technical documentation (start from DOCS/README.md)
+│   ├── PIPELINE.md          # Processing pipeline, output layout, configuration reference
+│   ├── NETWORK.md           # TSception models, weights and inference
+│   └── VALIDATION.md        # Validation methods and output files
 │
 ├── modules/
 │   ├── CONSTANTS.py         # Central configuration: sampling rate, filters, bands, ratios
@@ -120,15 +126,16 @@ Key parameters can be adjusted in [`modules/CONSTANTS.py`](modules/CONSTANTS.py)
 | :--- | :--- | :--- |
 | `SAMPLING_FREQ_HZ` | `128.0` | EEG sampling frequency in Hertz. |
 | `CHANS_MN8` | `['T7', 'T8']` | Channel configuration for Emotiv MN8. |
-| `CHANS_INSIGHT` | `['AF3', 'T7', 'Pz', 'T8', 'AF4']` | Channel configuration for Emotiv Insight. |
-| `EPOCH_SEC` / `STEP_SEC` | `4.0` / `4.0` | Epoch window length and step in seconds. |
-| `PSD_ALGORITHM` | `"multitaper"` | Spectral estimation method (`"multitaper"` or `"welch"`). |
-| `HIGHPASS_FREQ_HZ` | `4.0` | Highpass filter cutoff in Hz. |
-| `LOWPASS_FREQ_HZ` | `45.0` | Lowpass filter cutoff in Hz. |
-| `NOTCH_FREQ_HZ` | `50.0` | Notch filter frequency for power-line rejection. |
+| `EPOCH_SEC` / `STEP_SEC` | `4.0` / `0.25` | Epoch window length and step in seconds. |
+| `PSD_ALGORITHM` | `"welch"` | Spectral estimation method (`"welch"` or `"multitaper"`). |
+| `HIGHPASS_FREQ_HZ` | `2.0` | High-pass filter cutoff in Hz. |
+| `LOWPASS_FREQ_HZ` | `35.0` | Low-pass filter cutoff in Hz. |
+| `NOTCH_FREQ_HZ` | `50.0, 60.0` | Notch filter frequencies for power-line rejection. |
 | `BANDS` | `theta, alpha, betaL, betaH, beta` | Frequency band boundaries. |
-| `USE_LOG_FOR_VARIATION` | `False` | Computes variations in decibels (10·log10(P / P_base)). |
-| `USE_STD_FOR_VARIATION` | `True` | Standardizes variations against the baseline standard deviation (z-score). |
+| `USE_LOG_FOR_VARIATION` | `False` | Computes variations in decibels (10·log10(P / P_base)); `True` for FULL_RECORD. |
+| `USE_STD_FOR_VARIATION` | `False` | Standardizes variations against the baseline scale (z-score); otherwise percentage change. |
+
+The full reference, including the per-flow overrides, is in [`DOCS/PIPELINE.md`](DOCS/PIPELINE.md#6-configuration-reference-modulesconstantspy).
 
 ---
 

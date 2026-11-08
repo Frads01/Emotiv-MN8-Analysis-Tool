@@ -104,7 +104,7 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
                 try:
                     v_num = float(val1)
                 except (ValueError, TypeError) as e:
-                    debug(f"valore non numerico per {v_key}, letto come NaN: {val1!r} ({e})")
+                    debug(f"non-numeric value for {v_key}, read as NaN: {val1!r} ({e})")
                     v_num = np.nan
 
                 if v_key == "reactiontime":
@@ -131,7 +131,7 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
                 try:
                     v_num = float(val1)
                 except (ValueError, TypeError) as e:
-                    debug(f"valore non numerico per {k}, letto come NaN: {val1!r} ({e})")
+                    debug(f"non-numeric value for {k}, read as NaN: {val1!r} ({e})")
                     v_num = np.nan
                 if k == "reactiontime" and np.isnan(res[t]["rt"]):
                     res[t]["rt"] = v_num
@@ -151,11 +151,10 @@ DEFAULT_BIOMARKERS = ("ratio.tli.avg", "band.betah.avg", "ratio.ei.avg")
 
 
 def _metric_value(df, metric_name):
-    """Il valore di una metrica in un foglio di ``variations.xlsx``, o NaN.
+    """The value of a metric in a sheet of ``variations.xlsx``, or NaN.
 
-    Ogni foglio ha il nome della metrica nella prima colonna e il valore nella
-    seconda. Il confronto ignora spazi e maiuscole. Lo stesso schema era
-    riscritto a mano una dozzina di volte dentro ``build_cohort_dataframe``.
+    Each sheet has the metric name in the first column and the value in the
+    second. The comparison ignores whitespace and case.
     """
     m_col, val_col = df.columns[0], df.columns[1]
     rows = df[df[m_col].astype(str).str.strip().str.lower() == str(metric_name).lower()]
@@ -165,16 +164,16 @@ def _metric_value(df, metric_name):
 
 
 def _metric_int(df, metric_name, default=0):
-    """Come :func:`_metric_value` ma per un conteggio, con un valore di ripiego."""
+    """Like :func:`_metric_value` but for a count, with a fallback value."""
     value = _metric_value(df, metric_name)
     return default if pd.isna(value) else int(value)
 
 
 def _resolve_winning_biomarkers(results_root):
-    """I tre biomarcatori vincenti letti dal foglio ``closest`` di global.xlsx.
+    """The three winning biomarkers read from the ``closest`` sheet of global.xlsx.
 
-    Se il file manca, o la lettura non riesce, restano i tre di default. Una
-    riga assente lascia al suo posto il default corrispondente.
+    If the file is missing, or cannot be read, the three defaults are kept. A
+    missing row leaves the corresponding default in its place.
     """
     global_file = results_root / "validation" / "global.xlsx"
     cl_bm, cs_bm, at_bm = DEFAULT_BIOMARKERS
@@ -198,14 +197,14 @@ def _resolve_winning_biomarkers(results_root):
 
 
 def _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm):
-    """Durate, errori e variazioni cognitive dei fogli ``visechallenge_*``.
+    """Durations, errors and cognitive variations of the ``visechallenge_*`` sheets.
 
-    La durata totale di un task vale quattro volte la durata di una singola
-    azione, perche` l'assemblaggio del morsetto si compone di quattro azioni.
+    The total duration of a task is four times the duration of a single
+    action, because the clamp assembly consists of four actions.
 
     Returns:
-        dict: le medie di durata ed errori, il dettaglio per foglio e le tre
-        liste di variazioni cognitive dei soli task di assemblaggio.
+        dict: the mean durations and errors, the per-sheet detail and the
+        three lists of cognitive variations of the assembly tasks only.
     """
     vise_sheets = sorted([s for s in xls.sheet_names if s.startswith("visechallenge_")])
     task_durs, action_durs, task_errs, vise_details = [], [], [], []
@@ -257,14 +256,14 @@ def _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm):
 
 
 def _overall_cognitive_variations(xls, cl_bm, cs_bm, at_bm):
-    """Le variazioni cognitive medie su tutti i task, baseline esclusa.
+    """The mean cognitive variations over all the tasks, baseline excluded.
 
-    Il foglio ``cognitive_task`` contiene piu` righe per lo stesso biomarcatore
-    (una per test), quindi vanno raccolte tutte; i fogli di calibrazione e di
-    assemblaggio ne hanno una sola, quindi si prende la prima.
+    The ``cognitive_task`` sheet has several rows for the same biomarker (one
+    per test), so they are all collected; the calibration and assembly sheets
+    have only one, so the first is taken.
 
     Returns:
-        tuple: le tre medie, nell'ordine CL, CS, AT.
+        tuple: the three means, in the order CL, CS, AT.
     """
     all_cl, all_cs, all_at = [], [], []
     for s in xls.sheet_names:
@@ -295,12 +294,12 @@ def _overall_cognitive_variations(xls, cl_bm, cs_bm, at_bm):
 
 
 def _last_calibration_stats(xls, folders):
-    """Nome, successi e confidenza media dell'ultima calibrazione del soggetto.
+    """Name, successes and mean confidence of the subject's last calibration.
 
-    I blocchi vengono presi dai CSV di calibrazione di tutte le cartelle di
-    registrazione associate, cosi` le sessioni divise contano come una. Se non
-    c'e` nessun CSV si ripiega sul foglio di calibrazione piu` recente dentro
-    ``variations.xlsx``, dal quale si ricava il solo conteggio dei successi.
+    The blocks are taken from the calibration CSVs of all the associated
+    recording folders, so split sessions count as one. If there is no CSV,
+    the most recent calibration sheet in ``variations.xlsx`` is used, from
+    which only the success count can be derived.
     """
     all_cal_blocks = []
     for fld in folders:
@@ -312,7 +311,7 @@ def _last_calibration_stats(xls, folders):
                     if "maxConfidence" in b.columns:
                         all_cal_blocks.append((Path(fld).name, b))
             except Exception as e:
-                warning(f"lettura dei blocchi di calibrazione non riuscita: {e}")
+                warning(f"could not read the calibration blocks: {e}")
 
     cal_sheets = sorted([s for s in xls.sheet_names if s.startswith("calibration_")])
     last_cal_name = (f"calibration_{len(all_cal_blocks)}" if all_cal_blocks
@@ -335,7 +334,7 @@ def _last_calibration_stats(xls, folders):
 
 
 def _flatten_cognitive_metrics(cog_metrics):
-    """Appiattisce le metriche dei test in colonne ``<task>_<metrica>``."""
+    """Flatten the test metrics into ``<task>_<metric>`` columns."""
     flat = {}
     for task_code, _ in _STANDARD_TASKS:
         for field in ("rt", "err", "cl", "cs", "at"):
@@ -420,8 +419,8 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
         # Standard cognitive tasks metrics (SART, Stroop, Arithmetic)
         cog_metrics = _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm)
 
-        # L'ordine delle chiavi decide l'ordine delle colonne del DataFrame:
-        # va tenuto quello originale.
+        # The order of the keys decides the order of the DataFrame columns:
+        # it must stay the original one.
         row = {
             "subject": rec,
             "display": display_name,
@@ -453,8 +452,8 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
 
 
 
-#: Formattatori di cella usati dalle tabelle comparative.
-#: Ricevono un valore non nullo e restituiscono la stringa da stampare.
+#: Cell formatters used by the comparison tables.
+#: They take a non-null value and return the string to print.
 _PERCENT = lambda v: f"{v:+.2f}%"   # noqa: E731
 _SECONDS = lambda v: f"{v:.2f}"         # noqa: E731
 _INTEGER = lambda v: f"{int(v)}"         # noqa: E731
@@ -462,25 +461,24 @@ _INTEGER = lambda v: f"{int(v)}"         # noqa: E731
 
 def _append_comparison_table(lines, df_cohort, title, columns,
                              row_width, indent="   "):
-    """Aggiunge al report una tabella con una riga per soggetto.
+    """Append to the report a table with one row per subject.
 
-    Lo schema era ripetuto sette volte quasi identico dentro
-    ``run_subject_extremes_summary``: titolo, riga di intestazione con la
-    colonna del soggetto larga 40, riga di trattini, e una riga per soggetto
-    con i valori formattati oppure ``N/D`` se mancanti.
+    Layout: title, header row with a 40-character subject column, a row of
+    dashes, and one row per subject with the formatted values, or ``N/D`` if
+    missing.
 
     Args:
-        lines: la lista di righe del report, modificata sul posto.
-        df_cohort: il DataFrame della coorte. Serve la colonna ``display`` con
-            il nome del soggetto, piu` le colonne indicate in ``columns``.
-        title: la riga di titolo, senza rientro.
-        columns: lista di quadruple ``(intestazione, nome_colonna, larghezza,
-            render)``. ``render`` e` una funzione che riceve il valore e
-            restituisce la stringa; viene chiamata solo sui valori non nulli.
-        row_width: quanti trattini mettere nella riga separatrice. Non viene
-            calcolato dalle larghezze perche` nel report originale i valori
-            erano scelti a mano e diversi da tabella a tabella.
-        indent: gli spazi davanti a ogni riga, tre o sei.
+        lines: the list of report lines, modified in place.
+        df_cohort: the cohort DataFrame. It needs the ``display`` column with
+            the subject name, plus the columns listed in ``columns``.
+        title: the title line, without indentation.
+        columns: list of ``(header, column_name, width, render)`` tuples.
+            ``render`` takes the value and returns the string; it is called
+            only on non-null values.
+        row_width: how many dashes to put in the separator row. Not derived
+            from the widths because in the original report the values were
+            chosen by hand and differ from table to table.
+        indent: the spaces before each row, three or six.
     """
     lines.append(f"{indent}{title}")
     headers = " ".join(f"{h:<{w}}" for h, _, w, _ in columns)
@@ -492,26 +490,26 @@ def _append_comparison_table(lines, df_cohort, title, columns,
             for _, col, w, render in columns)
         lines.append(f"{indent}{r['display']:<40} {cells}")
 
-#: I tre test cognitivi standard: il codice usato nei nomi di colonna e il
-#: nome con cui compaiono nel report.
+#: The three standard cognitive tests: the code used in the column names and
+#: the name they appear with in the report.
 _STANDARD_TASKS = (("sart", "SART"), ("stroop", "Stroop"),
                    ("arithmetic", "Arithmetic"))
 
 
 def _append_min_max_per_task(lines, df_cohort, suffix, unit, fmt, indent="   "):
-    """Per ognuno dei tre test standard scrive il soggetto minimo e il massimo.
+    """For each of the three standard tests, write the minimum and maximum subject.
 
-    Lo stesso ciclo serviva cinque sezioni del report: tempi di risposta,
-    errori e le tre variazioni cognitive.
+    Used by five sections of the report: response times, errors and the
+    three cognitive variations.
 
     Args:
-        lines: la lista di righe del report, modificata sul posto.
-        df_cohort: la tabella di coorte.
-        suffix: il suffisso del nome di colonna, per esempio ``"rt"`` per
-            ``sart_rt``, ``stroop_rt`` e ``arithmetic_rt``.
-        unit: l'unita` da scrivere accanto al valore.
-        fmt: il formato del numero.
-        indent: tre spazi nelle sezioni 5 e 6, sei nelle sottosezioni di 7.
+        lines: the list of report lines, modified in place.
+        df_cohort: the cohort table.
+        suffix: the column name suffix, for example ``"rt"`` for
+            ``sart_rt``, ``stroop_rt`` and ``arithmetic_rt``.
+        unit: the unit to write next to the value.
+        fmt: the number format.
+        indent: three spaces in sections 5 and 6, six in the subsections of 7.
     """
     for task_code, task_title in _STANDARD_TASKS:
         col = f"{task_code}_{suffix}"
@@ -522,7 +520,7 @@ def _append_min_max_per_task(lines, df_cohort, suffix, unit, fmt, indent="   "):
 
 
 def _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm):
-    """L'intestazione del report: data, cartella, soggetti e biomarcatori."""
+    """The report header: date, folder, subjects and biomarkers."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines.append("=" * 80)
     lines.append("        REPORT SOGGETTI ESTREMI / OUTLIER - ANALISI SPERIMENTALE")
@@ -541,12 +539,12 @@ def _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm):
 
 
 def _section_task_duration(lines, df_cohort):
-    """Sezione 1: chi ha impiegato piu` tempo a completare l'assemblaggio.
+    """Section 1: who took the longest to complete the assembly.
 
     Returns:
-        dict: ``subjects`` coi nomi dei soggetti eletti e ``value`` col tempo,
-        oppure entrambi vuoti se la metrica non e` disponibile. Serve al quadro
-        di sintesi in fondo al report.
+        dict: ``subjects`` with the names of the selected subjects and
+        ``value`` with the time, or both empty if the metric is not
+        available. Used by the summary at the end of the report.
     """
     lines.append("1. TEMPO MEDIO DI COMPLETAMENTO TASK DI ASSEMBLAGGIO PIÙ ALTO")
     lines.append("   (Vise Challenge - assemblaggio del morsetto)")
@@ -585,10 +583,10 @@ def _section_task_duration(lines, df_cohort):
 
 
 def _section_assembly_errors(lines, df_cohort):
-    """Sezione 2: chi ha commesso piu` errori durante l'assemblaggio.
+    """Section 2: who made the most errors during the assembly.
 
     Returns:
-        dict: ``subjects`` e ``max`` per il quadro di sintesi.
+        dict: ``subjects`` and ``max`` for the summary.
     """
     lines.append("2. MAGGIOR NUMERO DI ERRORI COMMESSI DURANTE TASK DI ASSEMBLAGGIO")
     lines.append("   (Somma degli errori 'wrong_selections' nei Vise Challenge)")
@@ -618,10 +616,10 @@ def _section_assembly_errors(lines, df_cohort):
 
 
 def _section_calibration(lines, df_cohort):
-    """Sezione 3: chi ha raggiunto la confidenza massima meno volte.
+    """Section 3: who reached maximum confidence the fewest times.
 
     Returns:
-        dict: ``subjects``, ``min_succ`` e ``conf`` per il quadro di sintesi.
+        dict: ``subjects``, ``min_succ`` and ``conf`` for the summary.
     """
     lines.append("3. NUMERO PIÙ BASSO DI MAXCONFIDENCE RAGGIUNTA DURANTE L'ULTIMA CALIBRAZIONE")
     lines.append("   (Conteggio di trial a target 'maxConfidence >= 0.999' nell'ultima sessione)")
@@ -661,17 +659,17 @@ def _section_calibration(lines, df_cohort):
 
 
 def _top_by(df_cohort, column):
-    """Il soggetto col valore piu` alto in una colonna, o None se e` tutta vuota."""
+    """The subject with the highest value in a column, or None if it is all empty."""
     sorted_rows = df_cohort.dropna(subset=[column]).sort_values(by=column, ascending=False)
     return sorted_rows.iloc[0] if not sorted_rows.empty else None
 
 
 def _append_cognitive_peaks(lines, df_cohort, prefix, cl_bm, cs_bm, at_bm):
-    """Le tre righe col soggetto di picco per CL, CS e AT.
+    """The three rows with the peak subject for CL, CS and AT.
 
-    ``prefix`` e` ``"vise"`` per il solo assemblaggio o ``"overall"`` per la
-    media su tutti i task. Restituisce le tre righe della tabella di coorte
-    corrispondenti, che servono al quadro di sintesi.
+    ``prefix`` is ``"vise"`` for the assembly only or ``"overall"`` for the
+    mean over all the tasks. Returns the three matching rows of the cohort
+    table, used by the summary.
     """
     top = {code: _top_by(df_cohort, f"{prefix}_{code}")
            for code in ("cl", "cs", "at")}
@@ -688,10 +686,10 @@ def _append_cognitive_peaks(lines, df_cohort, prefix, cl_bm, cs_bm, at_bm):
 
 
 def _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm):
-    """Sezione 4: le variazioni cognitive medie piu` alte.
+    """Section 4: the highest mean cognitive variations.
 
     Returns:
-        dict: le tre righe di picco dell'assemblaggio, per il quadro di sintesi.
+        dict: the three assembly peak rows, for the summary.
     """
     lines.append("4. VARIAZIONI MEDIE DI CARICO COGNITIVO, STRESS E ATTENZIONE PIÙ ALTE")
     lines.append("   (Valori percentuali medi rispetto alla baseline)")
@@ -710,7 +708,7 @@ def _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm):
 
     lines.append("")
 
-    # 4.B Overall (Tutti i task)
+    # 4.B Overall (all the tasks)
     lines.append("   B) OVERALL (Media complessiva su tutti i task sperimentali):")
     _append_cognitive_peaks(lines, df_cohort, "overall", cl_bm, cs_bm, at_bm)
 
@@ -727,7 +725,7 @@ def _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm):
 
 
 def _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm):
-    """Sezioni 5, 6 e 7: tempi di risposta, errori e variazioni dei tre test."""
+    """Sections 5, 6 and 7: response times, errors and variations of the three tests."""
     lines.append("5. TEST COGNITIVI STANDARD: TEMPI DI RISPOSTA (MINIMO E MASSIMO)")
     lines.append("   (Tempi medi di reazione in secondi per SART, Stroop, Arithmetic)")
     lines.append("-" * 80)
@@ -783,7 +781,7 @@ def _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm):
 
 def _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
                               vise_peaks):
-    """Il quadro di sintesi finale, che ripete in breve i soggetti eletti."""
+    """The final summary, which briefly repeats the selected subjects."""
     lines.append("=" * 80)
     lines.append("                       QUADRO DI SINTESI DEI SOGGETTI OUTLIER")
     lines.append("=" * 80)
@@ -803,6 +801,7 @@ def _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
     lines.append(f"3. Minor confidenza / successi in calibrazione    : {s_min_succ} ({s_succ_str})")
 
     def _peak(code):
+        """``"Subject (+x.xx%)"`` for the assembly peak of a biomarker, or ``N/D``."""
         row = vise_peaks[code]
         return (f"{row['display']} ({row[f'vise_{code}']:+.2f}%)"
                 if row is not None else "N/D")
@@ -818,13 +817,13 @@ def _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
     lines.append(f"   - Stroop      : Min = {_format_summary_item(df_cohort, 'stroop_rt', True, 's', '.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_rt', False, 's', '.2f')}")
     lines.append(f"   - Arithmetic  : Min = {_format_summary_item(df_cohort, 'arithmetic_rt', True, 's', '.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_rt', False, 's', '.2f')}")
 
-    # 6. Errori commessi test cognitivi
+    # 6. Errors made in the cognitive tests
     lines.append("6. Test cognitivi standard: Errori commessi")
     lines.append(f"   - SART        : Min = {_format_summary_item(df_cohort, 'sart_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'sart_err', False, 'err', 'd')}")
     lines.append(f"   - Stroop      : Min = {_format_summary_item(df_cohort, 'stroop_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'stroop_err', False, 'err', 'd')}")
     lines.append(f"   - Arithmetic  : Min = {_format_summary_item(df_cohort, 'arithmetic_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'arithmetic_err', False, 'err', 'd')}")
 
-    # 7. Valori cognitivi medi test cognitivi
+    # 7. Mean cognitive values of the cognitive tests
     lines.append("7. Test cognitivi standard: Valori cognitivi medi")
     lines.append("   - Carico Cognitivo (CL)")
     lines.append(f"     * SART      : Min = {_format_summary_item(df_cohort, 'sart_cl', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'sart_cl', False, '%', '+.2f')}")

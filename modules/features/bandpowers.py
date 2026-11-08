@@ -1,3 +1,5 @@
+"""Band power computation from multitaper or Welch PSDs."""
+
 from mne.time_frequency import psd_array_multitaper
 from scipy.integrate import simpson
 from scipy.signal import welch
@@ -10,15 +12,15 @@ class Bandpower:
 
     @staticmethod
     def compute_psd(data, sfreq):
-        """PSD lungo l'ultimo asse con il metodo di ``cst.PSD_ALGORITHM``.
+        """PSD along the last axis, with the method set in ``cst.PSD_ALGORITHM``.
 
-        Accetta un'epoca ``(n_channels, n_times)`` oppure un blocco di epoche
-        ``(n_epochs, n_channels, n_times)``: calcolare tutte le epoche in una
-        chiamata evita il costo fisso per epoca.
+        Accepts one epoch ``(n_channels, n_times)`` or a block of epochs
+        ``(n_epochs, n_channels, n_times)``: computing all the epochs in one
+        call avoids the fixed per-epoch cost.
 
         Returns:
-            tuple: ``(freqs, psds)`` con ``psds`` della stessa forma di ``data``
-            tranne l'ultimo asse, ristretto a ``cst.FREQ_RANGE``.
+            tuple: ``(freqs, psds)``, where ``psds`` has the same shape as
+            ``data`` except the last axis, restricted to ``cst.FREQ_RANGE``.
         """
         if cst.PSD_ALGORITHM == "multitaper":
             psds, freqs = psd_array_multitaper(
@@ -28,11 +30,11 @@ class Bandpower:
                 adaptive=False,
                 normalization="full",
                 verbose=False,
-                # 1 invece di -1: con 2 canali il pool di processi costa piu` del calcolo.
+                # 1 instead of -1: with 2 channels the process pool costs more than the computation.
                 n_jobs=1
             )
         elif cst.PSD_ALGORITHM == "welch":
-            # scipy invece di mne.psd_array_welch: mne non supporta il detrend lineare per blocco
+            # scipy instead of mne.psd_array_welch: mne does not support per-segment linear detrend
             freqs, psds = welch(
                 data, fs=sfreq,
                 nperseg=cst.WELCH_NPERSEG,
@@ -42,7 +44,7 @@ class Bandpower:
                 scaling=cst.WELCH_SCALING,
                 axis=-1,
             )
-            keep = (freqs >= cst.FREQ_RANGE[0]) & (freqs <= cst.FREQ_RANGE[1])  # come fmin/fmax di mne
+            keep = (freqs >= cst.FREQ_RANGE[0]) & (freqs <= cst.FREQ_RANGE[1])  # same as mne's fmin/fmax
             freqs, psds = freqs[keep], psds[..., keep]
         else:
             raise ValueError("Invalid PSD algorithm")
@@ -50,12 +52,12 @@ class Bandpower:
 
     @staticmethod
     def _band_values_from_psd(freqs, psds, relative=False, log=False):
-        """Potenza per banda da una PSD ``(n_channels, n_freqs)``: ``{banda: {canale: valore}}``."""
+        """Band power from a PSD ``(n_channels, n_freqs)``: ``{band: {channel: value}}``."""
         total_power = simpson(psds, x=freqs, axis=-1)
 
         result = {}
         for b_name, (fmin, fmax) in cst.BANDS.items():
-            idx = (freqs >= fmin) & (freqs < fmax)  # estremo superiore escluso: niente bin condivisi tra bande adiacenti
+            idx = (freqs >= fmin) & (freqs < fmax)  # upper edge excluded: no bin shared by adjacent bands
             bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² -> µV²
 
             if relative:
@@ -89,19 +91,24 @@ class Bandpower:
 
     @staticmethod
     def calculate_task_bandpowers(data_2d, sfreq, get_relative=None, get_log=None, psd=None):
-        """Computes power across all configured frequency bands for an epoch.
+        """Compute the power in every configured frequency band for one epoch.
 
-        ``get_relative`` e ``get_log`` a ``None`` leggono ``cst.GET_RELATIVE_POWER`` e
-        ``cst.GET_LOG_POWER`` al momento della chiamata (prima venivano fissati
-        all'import del modulo). ``psd`` = ``(freqs, psds)`` gia` calcolata per
-        questa epoca: se passata non viene ricalcolata.
+        When ``get_relative`` and ``get_log`` are ``None`` they read
+        ``cst.GET_RELATIVE_POWER`` and ``cst.GET_LOG_POWER`` at call time.
+        ``psd`` is an already computed ``(freqs, psds)`` pair for this epoch:
+        if given, it is not recomputed.
+
+        Returns:
+            dict: ``{channel: {band: power}}``, plus an ``'avg'`` entry (mean of
+            T7 and T8) when both channels exist. Log powers use the ``_log``
+            suffix; relative powers, if enabled, overwrite the absolute ones.
         """
         if get_relative is None:
             get_relative = cst.GET_RELATIVE_POWER
         if get_log is None:
             get_log = cst.GET_LOG_POWER
 
-        # Una sola PSD per epoca: assoluta, log e relativa derivano tutte da questa.
+        # One PSD per epoch: absolute, log and relative powers are all derived from it.
         freqs, psds = psd if psd is not None else Bandpower.compute_psd(data_2d, sfreq)
         bp_dict_abs = Bandpower._band_values_from_psd(freqs, psds)
 

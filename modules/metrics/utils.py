@@ -1,3 +1,5 @@
+"""Global processing, external references (PM, TSception) and export of the metrics."""
+
 import json
 import os
 
@@ -10,95 +12,83 @@ from .std_metrics import StdMetrics
 import re
 from pathlib import Path
 
-# is_epoch_in_valid_infos era duplicata qui, identica a quella di
-# features/utils.py. Ora esiste una sola copia, quella del modulo che
-# produce le epoche.
+# is_epoch_in_valid_infos lives in features/utils.py, the module that
+# produces the epochs, and is re-exported from here.
 from ..features.utils import STAT_KEYS, is_epoch_in_valid_infos
 from ..logging_utils import warning
 
 # ---------------------------------------------------------------------------
-# Forma canonica dei nomi di colonna
+# Canonical form of the column names
 # ---------------------------------------------------------------------------
 #
-# Un nome di colonna e` canonico quando il canale sta in ULTIMA posizione:
+# A column name is canonical when the channel is in the LAST position:
 #
-#     band.<banda>.<canale>                  es. band.theta.T7
-#     ratio.<indice>.<canale>                es. ratio.tli.avg
-#     band.<banda>.<canale>.<statistica>     es. band.theta.T7.median
-#     ratio.<indice>.<canale>.<statistica>   es. ratio.tli.avg.iqr
+#     band.<band>.<channel>                 e.g. band.theta.T7
+#     ratio.<index>.<channel>               e.g. ratio.tli.avg
+#     band.<band>.<channel>.<statistic>     e.g. band.theta.T7.median
+#     ratio.<index>.<channel>.<statistic>   e.g. ratio.tli.avg.iqr
 #
-# Le funzioni di rinomina qui sotto portano in questa forma i nomi che
-# `pandas.json_normalize` ricava dai dizionari in memoria, dove l'ordine dei
-# campi segue l'annidamento (prima il canale, poi la banda).
+# The renaming functions below bring into this form the names that
+# `pandas.json_normalize` derives from the in-memory dicts, where the order of
+# the fields follows the nesting (channel first, then band).
 #
-# Tutte le regole sono IDEMPOTENTI: applicarle due volte da` lo stesso
-# risultato di applicarle una volta. L'idempotenza e` garantita dalla guardia
-# su CANALI_E_CLUSTER: lo scambio avviene solo se il primo campo e` un canale,
-# cioe` solo se il nome NON e` ancora canonico. Senza quella guardia un nome
-# gia` corretto come `ratio.tli.avg` verrebbe rovinato in `ratio.avg.tli`.
+# All the rules are IDEMPOTENT: applying them twice gives the same result as
+# applying them once. This is guaranteed by the guard on CHANNELS_AND_CLUSTERS:
+# the fields are swapped only if the first one is a channel, i.e. only if the
+# name is NOT canonical yet. Without the guard an already correct name such as
+# `ratio.tli.avg` would be broken into `ratio.avg.tli`.
 
-#: Canali reali dell'headset MN8 piu` il cluster mediato.
-#: Un nome e` da scambiare quando il PRIMO campo dopo il prefisso e` uno di
-#: questi: vuol dire che il canale sta in posizione sbagliata.
+#: Real channels of the MN8 headset plus the averaged cluster.
+#: A name must be swapped when the FIRST field after the prefix is one of
+#: these: it means the channel is in the wrong position.
 CHANNELS_AND_CLUSTERS = frozenset({"T7", "T8", "avg"})
 
-#: Suffissi che identificano una colonna di statistica.
-#: Vengono da ``STAT_KEYS`` in ``modules/features/utils.py``, cioe` dalle chiavi
-#: che ``_get_stats`` produce davvero. Prima erano elencati a mano e l'elenco
-#: era sbagliato: conteneva ``min`` e ``max``, che non esistono, e non
-#: conteneva ``mad``, ``mad_scaled``, ``min_val`` e ``max_val``, che esistono.
+#: Suffixes that identify a statistics column.
+#: They come from ``STAT_KEYS`` in ``modules/features/utils.py``, i.e. from the
+#: keys ``_get_stats`` actually produces, so the two lists cannot diverge.
 STAT_SUFFIXES = tuple(STAT_KEYS)
 
-#: Alternativa regex dei suffissi, dal piu` lungo al piu` corto.
-#: L'ordine decrescente evita che ``mad`` consumi il prefisso di
-#: ``mad_scaled`` lasciando l'ancora ``$`` senza corrispondenza.
+#: Regex alternation of the suffixes, from the longest to the shortest.
+#: The decreasing order prevents ``mad`` from consuming the prefix of
+#: ``mad_scaled`` and leaving the ``$`` anchor without a match.
 _RX_STAT = "|".join(re.escape(s) for s in sorted(STAT_SUFFIXES, key=len, reverse=True))
 
 
 def _valid(v):
-    """True se il valore e` utilizzabile, cioe` non ``None`` e non ``NaN``.
-
-    Era definita tre volte, identica, annidata dentro ``global_winsorization``,
-    ``global_normalization`` e ``normalize_baseline_reference``.
-    """
+    """True if the value is usable, i.e. neither ``None`` nor ``NaN``."""
     return v is not None and not np.isnan(v)
 
 
 def _to01(v, vmin, vmax):
-    """Normalizza un valore nell'intervallo [0, 1] secondo ``cst.NORM_TYPE``.
-
-    Era definita due volte, annidata dentro ``global_normalization`` e
-    ``normalize_baseline_reference``: i due corpi differivano solo per il nome
-    dei parametri, ``p1, p2`` contro ``vmin, vmax``.
+    """Normalize a value into [0, 1] according to ``cst.NORM_TYPE``.
 
     Args:
-        v: il valore da normalizzare.
-        vmin: estremo inferiore dell'intervallo di riferimento, calcolato
-            globalmente su tutti i task.
-        vmax: estremo superiore dello stesso intervallo.
+        v: the value to normalize.
+        vmin: lower bound of the reference range, computed globally over all
+            the tasks.
+        vmax: upper bound of the same range.
 
     Returns:
-        float: il valore portato in [0, 1], oppure ``NaN`` se ``v`` non e`
-        utilizzabile. Il calcolo dipende da ``cst.NORM_TYPE``:
+        float: the value mapped into [0, 1], or ``NaN`` if ``v`` is not
+        usable. The computation depends on ``cst.NORM_TYPE``:
 
-            - ``minmax`` riscala linearmente fra vmin e vmax e satura ai bordi;
-            - ``center`` usa un intervallo simmetrico attorno allo zero, di
-              ampiezza ``max(|vmin|, |vmax|)``. Non guarda l'ampiezza
-              ``vmax - vmin``, quindi con vmin uguale a vmax il risultato non
-              vale 0.5 a meno che anche il modulo sia nullo: e` voluto;
-            - ``exp`` applica una sigmoide centrata sulla media dei due
-              estremi.
+            - ``minmax`` rescales linearly between vmin and vmax and saturates
+              at the edges;
+            - ``center`` uses a range symmetric around zero, of half-width
+              ``max(|vmin|, |vmax|)``. It ignores the width ``vmax - vmin``,
+              so with vmin equal to vmax the result is not 0.5 unless the
+              magnitude is zero too: this is intended;
+            - ``exp`` applies a sigmoid centered on the mean of the two bounds.
 
-        Con un intervallo di ampiezza nulla restituisce 0.5.
+        With a zero-width range it returns 0.5.
 
     Raises:
-        ValueError: se ``cst.NORM_TYPE`` non e` uno dei tre valori previsti.
+        ValueError: if ``cst.NORM_TYPE`` is not one of the three values above.
 
-    Nota: esiste anche :func:`_to01_val`, che fa lo stesso calcolo ma e` piu`
-    tollerante. Accetta estremi ``None`` restituendo ``NaN``, e con un
-    ``NORM_TYPE`` sconosciuto ripiega su minmax invece di sollevare un errore.
-    Le due non sono state unite perche` unificare il ramo dell'errore
-    cambierebbe il comportamento dei rispettivi chiamanti.
+    Note: :func:`_to01_val` does the same computation but is more tolerant: it
+    accepts ``None`` bounds (returning ``NaN``) and falls back to minmax for an
+    unknown ``NORM_TYPE`` instead of raising. The two are kept separate because
+    unifying the error branch would change the behavior of their callers.
     """
     if not _valid(v):
         return np.nan
@@ -123,18 +113,18 @@ def _to01(v, vmin, vmax):
 
 
 def _canonical_name(prefix, first, second, suffix=""):
-    """Mette il canale in ultima posizione, se non lo e` gia`.
+    """Move the channel to the last position, if it is not there already.
 
     Args:
-        prefisso: ``"band."``, ``"ratio."`` oppure ``""``.
-        primo: primo campo dopo il prefisso.
-        secondo: secondo campo dopo il prefisso.
-        suffisso: statistica finale, con il punto davanti, oppure stringa vuota.
+        prefix: ``"band."``, ``"ratio."`` or ``""``.
+        first: first field after the prefix.
+        second: second field after the prefix.
+        suffix: trailing statistic, with the leading dot, or an empty string.
 
     Returns:
-        str: il nome canonico. Se ``primo`` e` un canale i due campi vengono
-        scambiati; altrimenti restano come sono, perche` il nome e` gia`
-        canonico e toccarlo lo romperebbe.
+        str: the canonical name. If ``first`` is a channel the two fields are
+        swapped; otherwise they are kept as they are, because the name is
+        already canonical and touching it would break it.
     """
     if first in CHANNELS_AND_CLUSTERS:
         return f"{prefix}{second}.{first}{suffix}"
@@ -142,13 +132,13 @@ def _canonical_name(prefix, first, second, suffix=""):
 
 
 def _remap_output_column_name(col_name):
-    """Porta nella forma canonica il nome di una colonna di dati.
+    """Bring the name of a data column into the canonical form.
 
-    Gestisce i nomi che arrivano da ``json_normalize`` sulle strutture in
-    memoria. Le forme riconosciute, con un esempio ciascuna:
+    Handles the names produced by ``json_normalize`` on the in-memory
+    structures. The recognized forms, with one example each:
 
     ===============================  ======================
-    in ingresso                      in uscita
+    input                            output
     ===============================  ======================
     ``bandpower.T7.theta``           ``band.theta.T7``
     ``ratios.tli.avg``               ``ratio.tli.avg``
@@ -160,8 +150,8 @@ def _remap_output_column_name(col_name):
     ``variations.ratio.avg.tli``     ``ratio.tli.avg``
     ===============================  ======================
 
-    Un nome che nessuna regola riconosce viene restituito intatto, e cosi` un
-    valore che non sia una stringa.
+    A name that no rule recognizes is returned unchanged, and so is a value
+    that is not a string.
     """
     if not isinstance(col_name, str):
         return col_name
@@ -181,12 +171,12 @@ def _remap_output_column_name(col_name):
     if m:
         return _canonical_name("band.", m.group(1), m.group(2))
 
-    # band.T7.theta -> band.theta.T7   (band.theta.T7 resta invariato)
+    # band.T7.theta -> band.theta.T7   (band.theta.T7 is left unchanged)
     m = re.match(r"^band\.([^.]+)\.([^.]+)$", col_name)
     if m:
         return _canonical_name("band.", m.group(1), m.group(2))
 
-    # ratio.avg.tli -> ratio.tli.avg   (ratio.tli.avg resta invariato)
+    # ratio.avg.tli -> ratio.tli.avg   (ratio.tli.avg is left unchanged)
     m = re.match(r"^ratio\.([^.]+)\.([^.]+)$", col_name)
     if m:
         return _canonical_name("ratio.", m.group(1), m.group(2))
@@ -201,13 +191,13 @@ def _remap_output_column_name(col_name):
     if m:
         return _canonical_name("ratio.", m.group(1), m.group(2))
 
-    # Riferimento di baseline, cinque campi con la dimensione cognitiva:
+    # Baseline reference, five fields including the cognitive dimension:
     #   bp.load.theta.T7.baseline_norm -> band.theta.T7.load.baseline_norm
     #   ratio.load.tli.avg.baseline    -> ratio.tli.avg.load.baseline
-    # La dimensione passa dopo il canale, cosi` i primi tre campi restano la
-    # forma canonica. Rete di sicurezza: oggi la struttura di
-    # `normalize_baseline_reference` produce gia` l'ordine giusto, ma un
-    # produttore che usasse il vecchio ordine verrebbe corretto in esportazione.
+    # The dimension moves after the channel, so the first three fields stay in
+    # canonical form. Safety net: `normalize_baseline_reference` already
+    # produces the right order, but a producer using the old order would be
+    # fixed at export time.
     m = re.match(r"^(bp|band|ratio)\.([^.]+)\.([^.]+)\.([^.]+)\.(baseline|baseline_norm)$",
                  col_name)
     if m:
@@ -221,30 +211,30 @@ def _remap_output_column_name(col_name):
 
 
 def _remap_stats_column_name(col_name, raw_prefix=""):
-    """Porta nella forma canonica il nome di una colonna di statistiche.
+    """Bring the name of a statistics column into the canonical form.
 
-    Come :func:`_remap_output_column_name`, ma per i nomi che terminano con una
-    statistica fra quelle di :data:`STAT_SUFFIXES`:
+    Like :func:`_remap_output_column_name`, but for names ending with one of
+    the statistics in :data:`STAT_SUFFIXES`:
 
     =========================  ============  ===========================
-    in ingresso                prefisso      in uscita
+    input                      prefix        output
     =========================  ============  ===========================
-    ``bp.T7.theta.min_val``    (indiff.)     ``band.theta.T7.min_val``
-    ``band.T7.theta.iqr``      (indiff.)     ``band.theta.T7.iqr``
-    ``ratio.avg.tli.max_val``  (indiff.)     ``ratio.tli.avg.max_val``
+    ``bp.T7.theta.min_val``    (any)         ``band.theta.T7.min_val``
+    ``band.T7.theta.iqr``      (any)         ``band.theta.T7.iqr``
+    ``ratio.avg.tli.max_val``  (any)         ``ratio.tli.avg.max_val``
     ``T7.theta.median``        ``"band."``   ``band.theta.T7.median``
     ``avg.tli.mad_scaled``     ``"ratio."``  ``ratio.tli.avg.mad_scaled``
     ``T7.theta.median``        ``""``        ``theta.T7.median``
     =========================  ============  ===========================
 
     Args:
-        col_name: nome della colonna.
-        prefisso_grezzo: prefisso da aggiungere ai nomi che non ne hanno uno,
-            ``"band."`` oppure ``"ratio."``. Serve per i file di statistiche
-            grezze, dove ``json_normalize`` produce ``T7.theta.median``: il
-            nome da solo non dice se ``theta`` sia una banda o un indice, quindi
-            l'informazione arriva da :func:`save_data_to_file`, che sa in quale
-            sottocartella sta scrivendo. Vuoto significa: non aggiungere nulla.
+        col_name: name of the column.
+        raw_prefix: prefix to add to the names that have none, ``"band."`` or
+            ``"ratio."``. Needed for the raw statistics files, where
+            ``json_normalize`` produces ``T7.theta.median``: the name alone
+            does not say whether ``theta`` is a band or an index, so the
+            information comes from :func:`save_data_to_file`, which knows the
+            subfolder it is writing to. Empty means: add nothing.
     """
     if not isinstance(col_name, str):
         return col_name
@@ -264,7 +254,7 @@ def _remap_stats_column_name(col_name, raw_prefix=""):
     if m:
         return _canonical_name("ratio.", m.group(1), m.group(2), f".{m.group(3)}")
 
-    # T7.theta.median -> band.theta.T7.median   (statistiche grezze)
+    # T7.theta.median -> band.theta.T7.median   (raw statistics)
     m = re.match(rf"^([^.]+)\.([^.]+)\.({_RX_STAT})$", col_name)
     if m:
         return _canonical_name(raw_prefix, m.group(1), m.group(2), f".{m.group(3)}")
@@ -289,6 +279,15 @@ def load_emotiv_pm(path):
 
 
 def _interp_on_unix_timestamps(src_timestamp, src_values, dst_timestamp):
+    """Linearly interpolate a time series onto new Unix timestamps.
+
+    Non-finite source points are dropped and duplicate timestamps collapsed.
+    Destination points more than 8 s outside the source range become ``NaN``;
+    closer ones are clamped to the edge values.
+
+    Returns:
+        numpy.ndarray: interpolated values, same shape as ``dst_timestamp``.
+    """
     src_t = np.asarray(src_timestamp, dtype=float)
     src_v = np.asarray(src_values, dtype=float)
     dst_t = np.asarray(dst_timestamp, dtype=float)
@@ -320,12 +319,27 @@ def _interp_on_unix_timestamps(src_timestamp, src_values, dst_timestamp):
 
 
 def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats=None, bl_info=None, valid_infos=None):
+    """Attach the Emotiv PM indexes (stress, attention) to the metric epochs, in place.
+
+    Each PM series is interpolated on the epoch timestamps (``raw``), smoothed
+    like the EEG metrics (``smoothed``; per valid task interval if
+    ``valid_infos`` is given) and min-max scaled over the valid tasks only
+    (``scaled``). The result goes in ``epoch['pm'][name]``.
+
+    Args:
+        metric_pack: ``{metric_key: [epoch, ...]}``; only ``stress`` and
+            ``att`` get PM values.
+        pm_df_valid: output of ``DataManager.load_emotiv_context``.
+        pm_baseline_stats: unused, kept for call-site compatibility.
+        bl_info: unused, kept for call-site compatibility.
+        valid_infos: list of valid task intervals (``tmin``/``tmax``).
+    """
     from .std_metrics import StdMetrics
 
     pm_timestamp = pd.to_numeric(pm_df_valid['Timestamp'], errors='coerce').to_numpy(dtype=float)
 
-    # Definizione sorgenti PM per MN8 (PM.CognitiveStress e PM.Attention)
-    # Per specifica, il campo Scaled di Emotiv (in [0, 1]) costituisce la serie .raw originale
+    # PM sources for MN8 (PM.CognitiveStress and PM.Attention).
+    # By design, Emotiv's Scaled field (in [0, 1]) is used as the original .raw series.
     def _get_pm_col(name):
         col_scaled = f'PM.{name}.Scaled'
         if col_scaled in pm_df_valid.columns:
@@ -364,7 +378,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats=None, bl_in
         for pm_name in pm_names:
             raw_interp = _interp_on_unix_timestamps(pm_timestamp, pm_sources[pm_name], dst_timestamps)
 
-            # 1. Smoothing coerente con impostazioni EEG
+            # 1. Smoothing consistent with the EEG settings
             if smooth_enabled and any(np.isfinite(raw_interp)):
                 if valid_infos:
                     raw_series_smoothed = pd.Series(raw_interp).copy()
@@ -389,7 +403,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats=None, bl_in
             else:
                 smoothed_series = raw_interp.copy()
 
-            # 2. Scaling su pool dei soli task validi
+            # 2. Scaling over the pool of the valid tasks only
             if valid_infos:
                 valid_mask = np.array([is_epoch_in_valid_infos(e, valid_infos) for e in metric_data], dtype=bool)
                 pool_vals = smoothed_series[valid_mask]
@@ -405,7 +419,7 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats=None, bl_in
 
             scaled_series = np.array([_to01_val(v, p_min, p_max) for v in smoothed_series], dtype=float)
 
-            # 3. Memorizzazione nei tre livelli (.raw, .smoothed, .scaled)
+            # 3. Store the three levels (.raw, .smoothed, .scaled)
             for i, epoch in enumerate(metric_data):
                 epoch_pm = epoch.setdefault('pm', {})
                 epoch_pm[pm_name] = {
@@ -416,9 +430,15 @@ def attach_pm_to_metrics(metric_pack, pm_df_valid, pm_baseline_stats=None, bl_in
 
 
 def attach_tsc_to_metrics(metric_pack, tsc_sources, valid_infos=None):
-    """
-    Aggancia le inferenze neurali TSCeption (STEW per cognitive load, MSD per stress)
-    memorizzando i tre livelli: .raw, .smoothed, .scaled.
+    """Attach the TSception predictions (STEW for cognitive load, MSD for stress), in place.
+
+    Same three levels as :func:`attach_pm_to_metrics` (``raw``, ``smoothed``,
+    ``scaled``), stored in ``epoch['tsc'][dataset]``.
+
+    Args:
+        metric_pack: ``{metric_key: [epoch, ...]}``.
+        tsc_sources: ``{'stew'|'msd': {'timestamp': [...], 'probs': [...]}}``.
+        valid_infos: list of valid task intervals (``tmin``/``tmax``).
     """
     from .std_metrics import StdMetrics
 
@@ -474,7 +494,7 @@ def attach_tsc_to_metrics(metric_pack, tsc_sources, valid_infos=None):
         else:
             smoothed_series = raw_interp.copy()
 
-        # 2. Scaling su pool valid_infos
+        # 2. Scaling over the valid_infos pool
         if valid_infos:
             valid_mask = np.array([is_epoch_in_valid_infos(e, valid_infos) for e in metric_data], dtype=bool)
             pool_vals = smoothed_series[valid_mask]
@@ -490,7 +510,7 @@ def attach_tsc_to_metrics(metric_pack, tsc_sources, valid_infos=None):
 
         scaled_series = np.array([_to01_val(v, p_min, p_max) for v in smoothed_series], dtype=float)
 
-        # 3. Memorizzazione in epoch['tsc'][ds_key]
+        # 3. Store in epoch['tsc'][ds_key]
         for i, epoch in enumerate(metric_data):
             epoch_tsc = epoch.setdefault('tsc', {})
             epoch_tsc[ds_key] = {
@@ -501,6 +521,10 @@ def attach_tsc_to_metrics(metric_pack, tsc_sources, valid_infos=None):
 
 
 def _filter_metric_extra_fields(data, keep_fields, key='pm'):
+    """Copy of ``data`` where ``epoch[key][name]`` keeps only ``keep_fields``.
+
+    Entries left empty are removed, and so is ``epoch[key]`` itself.
+    """
     filtered = []
     for epoch in data:
         row = {**epoch}
@@ -525,10 +549,12 @@ def _filter_metric_extra_fields(data, keep_fields, key='pm'):
 
 
 def filter_metric_pm_fields_for_raw(data):
+    """Keep only the ``raw`` PM values, for the raw (non-normalized) exports."""
     return _filter_metric_extra_fields(data, keep_fields=('raw',), key='pm')
 
 
 def filter_metric_pm_fields_for_norm(data):
+    """Keep only the ``smoothed`` and ``scaled`` PM values, for the normalized exports."""
     return _filter_metric_extra_fields(data, keep_fields=('smoothed', 'scaled'), key='pm')
 
 
@@ -561,18 +587,14 @@ def save_data_to_file(save_path, subfolder, var_name, data, ext='csv'):
             json.dump(data, f, indent=4)
     else:
         df_export = pd.json_normalize(data)
-        # Prima la rinomina dei nomi di dato, poi quella delle statistiche, e
-        # solo sulle colonne che terminano davvero con una statistica.
-        # L'elenco dei suffissi viene da STAT_SUFFIXES: la catena di endswith
-        # scritta a mano che stava qui elencava '.min' e '.max', che non
-        # esistono, e ometteva '.mad', '.mad_scaled', '.min_val' e '.max_val',
-        # che esistono. Per questo nei file *_stats.csv convivevano due forme:
-        # 'theta.T7.median' accanto a 'T7.theta.mad'.
+        # First rename the data names, then the statistics, and the latter
+        # only on the columns that really end with a statistic (the suffixes
+        # come from STAT_SUFFIXES, so every statistic gets the same treatment).
         stat_suffix_dots = tuple(f".{s}" for s in STAT_SUFFIXES)
 
-        # I file di statistiche grezze hanno colonne come 'T7.theta.median':
-        # il nome da solo non dice se 'theta' e` una banda o un indice. La
-        # sottocartella lo dice, quindi il prefisso arriva da qui.
+        # The raw statistics files have columns such as 'T7.theta.median':
+        # the name alone does not say whether 'theta' is a band or an index.
+        # The subfolder does, so the prefix comes from here.
         raw_prefix = {"bp": "band.", "ratio": "ratio."}.get(
             subfolder.rstrip('/').split('/')[-1], "")
 
@@ -655,10 +677,23 @@ def global_winsorization(
         ratios_by_metric: dict,
         valid_infos: list | None = None,
 ) -> dict:
-    """
-    Applica la winsorizzazione globale ai valori raw di tutte le metriche.
-    I limiti (percentili) vengono calcolati su un pool globale per banda/ratio,
-    coerentemente con la logica di pooling della normalizzazione.
+    """Global winsorization of the variations of all the metrics, in place.
+
+    Percentile limits are computed on a global pool per band/ratio (and
+    channel, unless ``cst.POOL_CHANNELS_BY_BAND``), with the same pooling logic
+    as the normalization. Baseline tasks enter the pool only if
+    ``cst.INCLUDE_BASELINE``. Skipped when winsorization is disabled, when log
+    powers are used, or when it is already applied to the raw bands
+    (``cst.WINSOR_ON_BANDS``).
+
+    Args:
+        all_task_metrics: ``{task_name: {metric_key: [epoch, ...]}}``.
+        bands_by_metric: ``{metric_key: [band, ...]}``.
+        ratios_by_metric: ``{metric_key: [ratio, ...]}``.
+        valid_infos: if given, only epochs inside these intervals feed the pool.
+
+    Returns:
+        dict: ``all_task_metrics`` itself.
     """
     if not getattr(cst, "WINSORIZE", False) or cst.GET_LOG_POWER or getattr(cst, "WINSOR_ON_BANDS", True):
         return all_task_metrics
@@ -678,7 +713,7 @@ def global_winsorization(
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
     chosen_baseline = "baseline_closed"
 
-    # 1. Raccolta dati nel pool globale
+    # 1. Collect the values in the global pool
     for task_name, t_metrics in all_task_metrics.items():
         if _is_baseline_name(task_name):
             if not include_baseline:
@@ -707,11 +742,11 @@ def global_winsorization(
 
 
 
-    # 2. Calcolo percentili
+    # 2. Percentile limits
     lq, uq = cst.WINSOR_LOWER_Q * 100, cst.WINSOR_UPPER_Q * 100
     limits = {k: np.percentile(v, [lq, uq]) for k, v in pool.items() if v}
 
-    # 3. Applicazione clipping basato su percentili
+    # 3. Clip to the percentile limits
     for _, t_metrics in all_task_metrics.items():
         for metric_key, bands in bands_by_metric.items():
             ratios = ratios_by_metric.get(metric_key, [])
@@ -739,9 +774,20 @@ def global_winsorization(
 
 
 def smooth_raw_features(bp_list=None, ratio_list=None, valid_infos=None):
-    """
-    Applica lo smoothing temporale sui segmenti validi per bandpower e ratio grezzi.
-    Preserva gli estremi dei confini del task tramite padding contestuale dai campioni continui adiacenti.
+    """Temporal smoothing of the raw band powers and ratios, per valid segment.
+
+    Each valid task interval is smoothed on its own, padded with the adjacent
+    continuous samples (half a filter window on each side) so that the values
+    at the task boundaries are not distorted. The ``avg`` channel is then
+    recomputed from T7/T8. Does nothing unless ``cst.SMOOTH_DATA``.
+
+    Args:
+        bp_list: per-epoch band powers, modified in place.
+        ratio_list: per-epoch ratios, modified in place.
+        valid_infos: valid task intervals; if None the whole series is smoothed.
+
+    Returns:
+        tuple: ``(bp_list, ratio_list)``.
     """
     if not getattr(cst, "SMOOTH_DATA", True):
         return bp_list, ratio_list
@@ -785,7 +831,7 @@ def smooth_raw_features(bp_list=None, ratio_list=None, valid_infos=None):
                         lambda e, c=ch, b=band: e['bandpower'].get(c, {}).get(b, np.nan),
                         lambda e, v, c=ch, b=band: e['bandpower'][c].update({b: v})
                     )
-            # Ricalcola cluster avg per MN8 (T7, T8)
+            # Recompute 'avg' for MN8 (T7, T8)
             for epoch in bp_list:
                 bp_all = epoch.get('bandpower', {})
                 if 'T7' in bp_all and 'T8' in bp_all:
@@ -822,11 +868,9 @@ def apply_global_processing_pipeline(
     1. Winsorization
     2. Global Normalization
 
-    Lo smoothing non e` piu` qui: le metriche arrivano gia` lisciate una volta da
-    ``StdMetrics.calculate_raw_metrics`` (FULL_RECORD) o da ``smooth_raw_features``
-    sulle bande grezze (TASK_RECORD). Il secondo passaggio (``global_smoothing``)
-    applicava la mediana mobile due volte alle curve di FULL_RECORD ed e` stato
-    rimosso il 2026-11-06 (LEGACY/removed_2026-11-06/modules/metrics/utils_removed.py).
+    Smoothing is not done here: the metrics arrive already smoothed once, by
+    ``StdMetrics.calculate_raw_metrics`` (FULL_RECORD) or by
+    ``smooth_raw_features`` on the raw bands (TASK_RECORD).
     """
 
     # 1. Winsorization
@@ -857,7 +901,27 @@ def global_normalization(
         baseline_metrics: dict | None = None,
         valid_infos: list | None = None,
 ) -> tuple[dict, dict]:
-    """Unified global [0, 1] normalization for EEG metrics and Emotiv PMs."""
+    """Global [0, 1] normalization of the metric variations, in place.
+
+    The min/max range of every band/ratio (and channel, unless
+    ``cst.POOL_CHANNELS_BY_BAND``) is computed over all the tasks (plus the
+    baseline if ``cst.INCLUDE_BASELINE``), or over all EEG values together if
+    ``cst.NORM_RANGE == "all"``. Each value then gets a ``<channel>_norm``
+    sibling computed with :func:`_to01`; channels without their own range use
+    the range of ``avg``.
+
+    Args:
+        all_task_metrics: ``{task_name: {metric_key: [epoch, ...]}}``.
+        bands_by_metric: ``{metric_key: [band, ...]}``.
+        ratios_by_metric: ``{metric_key: [ratio, ...]}``.
+        baseline_metrics: baseline metric pack, pooled if
+            ``cst.INCLUDE_BASELINE``.
+        valid_infos: if given, only epochs inside these intervals feed the pool.
+
+    Returns:
+        tuple: ``(all_task_metrics, global_range)`` where ``global_range`` maps
+        each pool key to its ``(min, max)``.
+    """
     from collections import defaultdict
 
     def _is_baseline_name(name):
@@ -894,7 +958,7 @@ def global_normalization(
 
 
 
-    # 1) Pool globale
+    # 1) Global pool
     global_vals = defaultdict(list)
     include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
     chosen_baseline = "baseline_closed"
@@ -910,11 +974,11 @@ def global_normalization(
     if include_baseline and baseline_metrics:
         _push_values(global_vals, baseline_metrics)
 
-    # # Assicuriamoci che lo 0.0 (baseline) sia incluso nel pool per mappare correttamente
+    # # Make sure 0.0 (the baseline) is in the pool so that it maps correctly
     # for k in global_vals:
     #     global_vals[k].append(0.0)
 
-    # 2) Ranges globali
+    # 2) Global ranges
     global_range = {}
     if getattr(cst, "NORM_RANGE", None) == "all":
         eeg_vals = []
@@ -941,7 +1005,7 @@ def global_normalization(
                 arr = np.asarray(vals, dtype=float)
                 global_range[k] = (float(arr.min()), float(arr.max()))
 
-    # 3) Applicazione normalizzazione
+    # 3) Apply the normalization
     for _, t_metrics in all_task_metrics.items():
         for metric_key, bands in bands_by_metric.items():
             ratios = ratios_by_metric.get(metric_key, [])
@@ -980,10 +1044,23 @@ def normalize_baseline_reference(
         bands_by_metric: dict,
         ratios_by_metric: dict,
 ) -> dict:
-    """
-    Costruisce un riferimento baseline comune nello stesso spazio [0,1] delle metriche.
-    Il campo 'baseline' contiene il valore grezzo originale (pre-variazione),
-    mentre 'baseline_norm' è il valore normalizzato nel range globale [0,1].
+    """Build the baseline reference in the same [0, 1] space as the metrics.
+
+    The ``baseline`` field holds the original raw value (before the
+    variation), while ``baseline_norm`` is where a zero variation (i.e. the
+    baseline itself) falls in the global [0, 1] range.
+
+    Args:
+        baseline_bp_stats: ``{channel: {band: stats}}`` of the baseline.
+        baseline_ratio_stats: ``{channel: {ratio: stats}}`` of the baseline.
+        baseline_pm_stats: ``{pm_name: stats}``, optional.
+        global_ranges: second output of :func:`global_normalization`.
+        bands_by_metric: ``{metric_key: [band, ...]}``.
+        ratios_by_metric: ``{metric_key: [ratio, ...]}``.
+
+    Returns:
+        dict: ``{"norm_type", "band", "ratio", "pm"}``, nested as
+        ``band[band][channel][metric_key] = {"baseline", "baseline_norm"}``.
     """
     global_range_eeg = global_ranges.get("eeg", {})  # Note: updated keys below
     if not global_range_eeg:  # fallback to the whole dict if structure is flat
@@ -996,17 +1073,17 @@ def normalize_baseline_reference(
             return ("bp", name)
         return (metric_key, kind, name, ch)
 
-    # L'annidamento del dizionario decide i nomi delle colonne, perche`
-    # json_normalize li costruisce unendo le chiavi con un punto. L'ordine e`
-    # quindi quello della forma canonica: prefisso, metrica, canale, e solo
-    # dopo la dimensione cognitiva.
+    # The nesting of the dict decides the column names, because json_normalize
+    # builds them by joining the keys with a dot. The order is therefore the
+    # canonical one: prefix, metric, channel, and only then the cognitive
+    # dimension.
     #
     #   out["band"]["theta"]["T7"]["load"]["baseline_norm"]
     #     -> band.theta.T7.load.baseline_norm
     #
-    # La dimensione (load, att, stress) non si puo` omettere: la stessa banda
-    # compare sotto piu` dimensioni con intervalli di normalizzazione diversi,
-    # quindi 'band.alpha.T7' da solo sarebbe ambiguo fra load e stress.
+    # The dimension (load, att, stress) cannot be omitted: the same band appears
+    # under several dimensions with different normalization ranges, so
+    # 'band.alpha.T7' alone would be ambiguous between load and stress.
     out = {
         "norm_type": cst.NORM_TYPE,
         "band": {},
@@ -1057,7 +1134,7 @@ def normalize_baseline_reference(
                     "baseline_norm": baseline_norm,
                 }
 
-    # 3. PM (Se statistiche baseline fornite)
+    # 3. PM (if baseline statistics are given)
     if baseline_pm_stats:
         for pm_name in baseline_pm_stats.keys():
             rng = global_range_eeg.get(("pm", pm_name))
@@ -1076,7 +1153,17 @@ def normalize_baseline_reference(
 
 
 def save_processed_global(save_path, name_task, t_metrics):
-    """Exports processed results. For full_record includes only .raw for pm/tsc; for TASK_RECORD includes .raw, .smoothed, .scaled."""
+    """Export the processed (non-normalized) metrics of a task as JSON and CSV.
+
+    The ``*_norm`` values are left out. For ``full_record`` only the ``raw``
+    PM/TSception values are kept; for the tasks of TASK_RECORD ``raw``,
+    ``smoothed`` and ``scaled`` are kept.
+
+    Args:
+        save_path: subject output folder.
+        name_task: task name, or ``"full_record"``.
+        t_metrics: ``{metric_key: [epoch, ...]}``.
+    """
     target_extra_fields = ('raw',) if name_task == "full_record" else ('raw', 'smoothed', 'scaled')
 
     for metric_key, mcfg in cst.METRICS_CONFIG.items():
@@ -1110,7 +1197,7 @@ def save_processed_global(save_path, name_task, t_metrics):
 
             row = {**epoch, "variations": out_var}
 
-            # Filtro campi PM e TSC
+            # Filter the PM and TSC fields
             for extra_key in ('pm', 'tsc'):
                 pack = epoch.get(extra_key)
                 if isinstance(pack, dict):
@@ -1145,7 +1232,12 @@ def save_processed_global(save_path, name_task, t_metrics):
 
 
 def save_norm_global(save_path, name_task, t_metrics):
-    """Exports globally normalized results (*_norm), preserving normalized values and .smoothed/.scaled for pm/tsc."""
+    """Export the globally normalized metrics (``*_norm``) of a task as JSON and CSV.
+
+    Only the ``*_norm`` values are kept (renamed to the plain channel name),
+    together with the ``smoothed`` and ``scaled`` PM/TSception values.
+    Arguments as in :func:`save_processed_global`.
+    """
     target_extra_fields = ('smoothed', 'scaled')
 
     for metric_key, mcfg in cst.METRICS_CONFIG.items():
@@ -1182,7 +1274,7 @@ def save_norm_global(save_path, name_task, t_metrics):
 
             row = {**epoch, "variations": out_var}
 
-            # Filtro campi PM e TSC per file normalizzato
+            # Filter the PM and TSC fields for the normalized file
             for extra_key in ('pm', 'tsc'):
                 pack = epoch.get(extra_key)
                 if isinstance(pack, dict):
@@ -1254,7 +1346,11 @@ def _match_task_inference_file(task_name: str, ds: str, inf_dir: str | Path) -> 
 
 
 def _to01_val(v, p1, p2):
-    """Normalizes scalar value to [0, 1] according to configured NORM_TYPE."""
+    """Tolerant variant of :func:`_to01`.
+
+    Returns ``NaN`` when the value or a bound is missing or not finite, and
+    falls back to min-max scaling for an unknown ``cst.NORM_TYPE``.
+    """
     if not np.isfinite(v) or p1 is None or p2 is None or not np.isfinite(p1) or not np.isfinite(p2):
         return np.nan
     norm_type = getattr(cst, "NORM_TYPE", "minmax")
@@ -1276,7 +1372,28 @@ def _to01_val(v, p1, p2):
 
 
 def _sync_inference_series(df_inf, df_metric, smooth_enabled, valid_infos=None):
-    """Interpolates neural inference probabilities onto metric epoch timestamps and generates smoothed series."""
+    """Interpolate the inference probabilities on the metric epochs, raw and smoothed.
+
+    Uses Unix timestamps when both sides have them, relative timestamps
+    otherwise. Smoothing follows the EEG settings, per valid task interval if
+    ``valid_infos`` is given.
+
+    Args:
+        df_inf: inference results with ``timestamp``/``timestamp_rel`` and
+            ``PROB_CLASS_1``.
+        df_metric: metric table with ``start_timestamp``/``start_timestamp_rel``.
+        smooth_enabled: whether to smooth.
+        valid_infos: valid task intervals.
+
+    Returns:
+        tuple: ``(raw, smoothed)`` numpy arrays, or ``(None, None)`` if there
+        is nothing to align.
+
+    Raises:
+        ValueError: if the inference step differs from the analysis step by
+            more than 0.05 s (the inference must be re-run with the same
+            ``STEP_SEC``).
+    """
     if df_inf is None or df_inf.empty or df_metric is None or df_metric.empty:
         return None, None
 
@@ -1303,8 +1420,8 @@ def _sync_inference_series(df_inf, df_metric, smooth_enabled, valid_infos=None):
             if np.isfinite(inf_step) and np.isfinite(analysis_step):
                 if abs(inf_step - analysis_step) > 0.05:
                     raise ValueError(
-                        f"Mismatch step temporale: inferenza={inf_step:.3f}s, atteso={analysis_step:.3f}s. "
-                        f"Rieseguire l'inferenza con STEP_SEC={analysis_step:.3f}s."
+                        f"Time step mismatch: inference={inf_step:.3f}s, expected={analysis_step:.3f}s. "
+                        f"Re-run the inference with STEP_SEC={analysis_step:.3f}s."
                     )
 
     if src_ts is not None and dst_ts is not None and np.any(np.isfinite(src_ts)) and np.any(np.isfinite(dst_ts)):
@@ -1314,7 +1431,7 @@ def _sync_inference_series(df_inf, df_metric, smooth_enabled, valid_infos=None):
     else:
         return None, None
 
-    # Smoothing coerente
+    # Smoothing consistent with the EEG settings
     if smooth_enabled and np.any(np.isfinite(raw_interp)):
         half_win = getattr(cst, "FILTER_WINLEN_EPOCH", 10) // 2
         if valid_infos and "start_timestamp" in df_metric.columns:
@@ -1349,11 +1466,18 @@ def _sync_inference_series(df_inf, df_metric, smooth_enabled, valid_infos=None):
 
 
 def _update_target_metric_files(metric_folder: Path, ds_key: str, raw, smoothed, scaled, is_full_record: bool):
-    """Appends standardized inference metric fields (.raw, .smoothed, .scaled) to CSV and JSON files inside metric folder."""
+    """Write the inference columns (``tsc.<ds>.raw/.smoothed/.scaled``) into a metric folder.
+
+    Updates in place every CSV and JSON file of the folder, after dropping the
+    obsolete alias columns. In FULL_RECORD the non-normalized files get only
+    ``raw`` and the ``*_norm`` files get ``smoothed``/``scaled``; in
+    TASK_RECORD the non-normalized files get all three. Columns are written
+    only when their length matches the file.
+    """
     if not metric_folder.is_dir():
         return
 
-    # Rimozione tassativa delle vecchie colonne legacy/obsolete
+    # Always drop the old, obsolete column names
     alias_cols = [
         f"pm.{ds_key}.raw_var", f"{ds_key}.raw_var",
         f"pm.{ds_key}.scaled", f"{ds_key}.scaled",
@@ -1407,7 +1531,7 @@ def _update_target_metric_files(metric_folder: Path, ds_key: str, raw, smoothed,
         except Exception as e:
             print(f"Error updating raw json {r_json}: {e}")
 
-    # 2. Norm CSV & JSON (solo in FULL_RECORD)
+    # 2. Norm CSV & JSON (only in FULL_RECORD)
     norm_csvs = [f for f in metric_folder.glob("*_norm.csv")]
     norm_jsons = [f for f in metric_folder.glob("*_norm.json")]
 
@@ -1444,14 +1568,26 @@ def _update_target_metric_files(metric_folder: Path, ds_key: str, raw, smoothed,
 
 
 def attach_inferences_to_results(record_results_dir: str | Path):
-    """Synchronizes STEW into cognitive load and MSD into stress files with standardized .raw, .smoothed, .scaled."""
+    """Merge the saved inference results into the metric files of a recording.
+
+    STEW predictions go into the cognitive-load files (``1_cognitive_load``)
+    and MSD predictions into the stress files (``3_stress``), both for
+    FULL_RECORD and for every task of TASK_RECORD. The ``scaled`` level is
+    min-max scaled over the valid (non-baseline) tasks only.
+
+    Args:
+        record_results_dir: ``RESULTS/<subject>`` folder.
+
+    Returns:
+        bool: False if the folder does not exist, True otherwise.
+    """
     rec_dir = Path(record_results_dir)
     if not rec_dir.is_dir():
         return False
 
     smooth_enabled = getattr(cst, "SMOOTH_DATA", True)
 
-    # Identificazione intervalli validi da TASK_RECORD per pooling normalizzazione
+    # Valid intervals from TASK_RECORD, used as the pool for the scaling
     task_rec_dir = rec_dir / "TASK_RECORD"
     task_res_dir = task_rec_dir / "ANALYSIS_RES"
     valid_task_ranges = []
@@ -1467,9 +1603,10 @@ def attach_inferences_to_results(record_results_dir: str | Path):
                             if len(ts) > 0:
                                 valid_task_ranges.append((float(ts.min()), float(ts.max()) + getattr(cst, "EPOCH_SEC", 4.0)))
                     except Exception as e:
-                        warning(f"lettura del CSV delle metriche per il timestamp di riferimento non riuscita: {e}")
+                        warning(f"could not read the metrics CSV for the reference timestamps: {e}")
 
     def _is_ts_in_valid_tasks(ts):
+        """True if ``ts`` falls in a valid task (always True when there are none)."""
         if not valid_task_ranges or not np.isfinite(ts):
             return True
         return any(t0 - 1e-4 <= ts <= t1 + 1e-4 for t0, t1 in valid_task_ranges)
@@ -1493,7 +1630,7 @@ def attach_inferences_to_results(record_results_dir: str | Path):
                 df_cl = pd.read_csv(raw_csv)
                 raw_interp, smoothed_interp = _sync_inference_series(df_stew, df_cl, smooth_enabled)
                 if raw_interp is not None and smoothed_interp is not None:
-                    # Calcolo min/max solo sul pool di epoch validi
+                    # min/max over the pool of valid epochs only
                     ts_arr = pd.to_numeric(df_cl.get("start_timestamp"), errors="coerce").to_numpy(dtype=float) if "start_timestamp" in df_cl.columns else np.array([])
                     if len(ts_arr) == len(smoothed_interp) and valid_task_ranges:
                         mask_valid = np.array([_is_ts_in_valid_tasks(t) for t in ts_arr], dtype=bool)
@@ -1570,7 +1707,7 @@ def attach_inferences_to_results(record_results_dir: str | Path):
 
             task_data_cache[t_name] = {"stew": stew_res, "msd": msd_res}
 
-        # Derivazione min/max dal pool dei soli task validi
+        # min/max from the pool of the valid tasks only
         stew_rng_scl = (float(np.min(stew_pool_scl)), float(np.max(stew_pool_scl))) if len(stew_pool_scl) > 0 else (0.0, 1.0)
         msd_rng_scl = (float(np.min(msd_pool_scl)), float(np.max(msd_pool_scl))) if len(msd_pool_scl) > 0 else (0.0, 1.0)
 

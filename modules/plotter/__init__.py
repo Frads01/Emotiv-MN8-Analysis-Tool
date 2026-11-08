@@ -1,26 +1,26 @@
 """
 modules.plotter
 ===============
-Grafici e interfacce interattive, usati da ``PLOTTER.py`` e dalle opzioni di
+Plots and interactive windows, used by ``PLOTTER.py`` and by the options of
 ``VALIDATION.py``.
 
-- :class:`DataLoader` - localizza e carica i file di un soggetto da
-  ``RESULTS/``, risolvendo la corrispondenza fra cartelle ``RECORDS`` e
-  ``RESULTS`` e le sessioni divise su due cartelle.
-- :class:`MetricPlotter` - grafici per singola metrica e per singolo task:
-  andamento temporale, componenti, confronto con gli indici Emotiv.
-- :class:`ComparisonPlotter` - sovrapposizione di curve EEG, indici Emotiv e
-  predizioni di rete sullo stesso asse dei tempi.
-- :class:`SummaryPlotter` - grafici di sintesi su tutta la coorte;
-  :class:`SummaryPlotsApp` e :class:`SubjectVariationsTab` sono le finestre
-  Tkinter che li mostrano, ``run_summary_plots`` le avvia.
+- :class:`DataLoader` - finds and loads the files of a subject from
+  ``RESULTS/``, resolving the mapping between ``RECORDS`` and ``RESULTS``
+  folders and the sessions split over two folders.
+- :class:`MetricPlotter` - plots per metric and per task: time course,
+  components, comparison with the Emotiv indexes.
+- :class:`ComparisonPlotter` - overlay of EEG curves, Emotiv indexes and
+  network predictions on the same time axis.
+- :class:`SummaryPlotter` - summary plots over the whole cohort;
+  :class:`SummaryPlotsApp` and :class:`SubjectVariationsTab` are the Tkinter
+  windows that show them, ``run_summary_plots`` starts them.
 
-Questo file espone soltanto l'interfaccia pubblica del package. Non importa
-librerie per conto dei sottomoduli: ciascuno dichiara le proprie dipendenze.
+This file only exposes the public interface of the package. It does not import
+libraries on behalf of the submodules: each one declares its own dependencies.
 
-Nota: importare questo package carica Matplotlib con il backend Tk. I moduli
-di calcolo non devono dipendere da qui, altrimenti la pipeline non gira su una
-macchina senza interfaccia grafica.
+Note: importing this package loads Matplotlib with the Tk backend. The
+computation modules must not depend on it, otherwise the pipeline would not run
+on a machine without a graphical interface.
 """
 
 from .metrics_plotter import MetricPlotter

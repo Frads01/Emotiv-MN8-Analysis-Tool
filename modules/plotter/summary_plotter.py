@@ -1,3 +1,5 @@
+"""Group-level summary bar plots (from variation_summary.xlsx) and their Tkinter viewer."""
+
 from .. import CONSTANTS as cst
 import os
 import re
@@ -16,26 +18,26 @@ from .utils import close_tk_window
 
 
 def _safe_tight_layout(fig):
-    """Applica ``tight_layout`` senza far fallire l'esportazione.
+    """Apply ``tight_layout`` without making the export fail.
 
-    Su alcune figure matplotlib non riesce a calcolare il layout e solleva
-    un'eccezione oppure emette un ``UserWarning``. In un export headless non
-    deve fermare nulla: la figura viene salvata comunque, col layout di
-    default, e il motivo finisce nei messaggi di debug.
+    On some figures matplotlib cannot compute the layout and raises an
+    exception or emits a ``UserWarning``. In a headless export this must not
+    stop anything: the figure is saved anyway, with the default layout, and
+    the reason goes to the debug messages.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         try:
             fig.tight_layout()
         except Exception as e:
-            debug(f"tight_layout non applicabile a questa figura: {e}")
+            debug(f"tight_layout not applicable to this figure: {e}")
 
 
 def _save_pdf(fig, path):
-    """Salva la figura come PDF vettoriale e restituisce il percorso scritto.
+    """Save the figure as a vector PDF and return the written path.
 
-    Raccoglie la coda ripetuta di ogni esportazione: layout, salvataggio e
-    riga di avanzamento a terminale.
+    Collects the common tail of every export: layout, saving and a progress
+    line on the terminal.
     """
     _safe_tight_layout(fig)
     fig.savefig(path, format="pdf", bbox_inches="tight")
@@ -43,24 +45,24 @@ def _save_pdf(fig, path):
     return path
 
 
-#: PDF dei task cognitivi: (vista, nome del file, dimensione in pollici).
+#: PDFs of the cognitive tasks: (view, file name, size in inches).
 _TASKS_PDF = (
     (0, "1_tasks_cognitive_variations.pdf", (8.5, 4.8)),
     (1, "1_tasks_reaction_times.pdf", (7.0, 4.5)),
     (2, "1_tasks_responses_accuracy.pdf", (8.5, 4.8)),
 )
 
-#: PDF della calibrazione. Vista ``None`` vuol dire che il disegno riceve la
-#: figura intera, perche` produce due riquadri affiancati invece di uno solo.
+#: PDFs of the calibration. View ``None`` means the renderer gets the whole
+#: figure, because it draws two side-by-side panels instead of one.
 _CALIB_PDF = (
     (0, "2_calibration_cognitive_variations.pdf", (7.5, 4.8)),
     (None, "2_calibration_performance.pdf", (10.0, 4.5)),
     (3, "2_calibration_initial_vs_final_drift.pdf", (7.5, 4.8)),
 )
 
-#: PDF di ogni condizione visechallenge. Il nome del file viene preceduto dal
-#: prefisso ``3_visetask_<numero della condizione>_``. Stessa convenzione di
-#: ``_CALIB_PDF`` per la vista ``None``.
+#: PDFs of each visechallenge condition. The file name gets the prefix
+#: ``3_visetask_<condition number>_``. Same convention as ``_CALIB_PDF`` for
+#: view ``None``.
 _VISE_PDF = (
     (0, "global_cognitive_variations.pdf", (7.5, 4.8)),
     (None, "global_performance.pdf", (10.0, 4.5)),
@@ -148,7 +150,7 @@ class SummaryPlotter:
         try:
             return float(val), 0.0
         except (ValueError, TypeError) as e:
-            debug(f"valore non numerico nel foglio, letto come 0.0: {val!r} ({e})")
+            debug(f"non-numeric value in the sheet, read as 0.0: {val!r} ({e})")
             return 0.0, 0.0
 
     @staticmethod
@@ -205,12 +207,12 @@ class SummaryPlotter:
         try:
             m_val = float(m) if pd.notna(m) else 0.0
         except (ValueError, TypeError) as e:
-            debug(f"media non numerica, letta come 0.0: {m!r} ({e})")
+            debug(f"non-numeric mean, read as 0.0: {m!r} ({e})")
             m_val = 0.0
         try:
             s_val = float(s) if pd.notna(s) else 0.0
         except (ValueError, TypeError) as e:
-            debug(f"deviazione standard non numerica, letta come 0.0: {s!r} ({e})")
+            debug(f"non-numeric standard deviation, read as 0.0: {s!r} ({e})")
             s_val = 0.0
         return m_val, s_val
 
@@ -226,9 +228,22 @@ class SummaryPlotter:
 
     @staticmethod
     def load_summary_data(results_root=None, validation_dir=None):
-        """
-        Load group aggregated summary data directly from RESULTS/variation_summary.xlsx.
-        Guarantees 100% numerical consistency with the generated report tables without recomputing variations.
+        """Load the group summary data directly from ``RESULTS/variation_summary.xlsx``.
+
+        Reading the report instead of recomputing the variations keeps the
+        plots numerically identical to the report tables. The report is built
+        first if missing. The winning biomarkers of load, stress and attention
+        come from ``validation/global.xlsx`` (sheet ``closest``).
+
+        Args:
+            results_root: the ``RESULTS`` folder; defaults to ``./RESULTS``.
+            validation_dir: the validation folder; defaults to
+                ``<results_root>/validation``.
+
+        Returns:
+            dict | None: subjects, biomarkers and the mean/std values of the
+            cognitive tasks, calibration, Vise conditions and initial-vs-final
+            drift; None if the report cannot be found or built.
         """
         if results_root is None:
             results_root = Path(os.getcwd()) / "RESULTS"
@@ -272,7 +287,7 @@ class SummaryPlotter:
                 if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
                 if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
             except Exception as e:
-                warning(f"lettura del foglio 'closest' del report globale non riuscita: {e}")
+                warning(f"could not read the 'closest' sheet of the global report: {e}")
 
         wb = openpyxl.load_workbook(summary_file, data_only=True)
 
@@ -338,6 +353,7 @@ class SummaryPlotter:
         # 3. Vise Task conditions
         vise_sheets = [s for s in wb.sheetnames if s.startswith("visechallenge_")]
         def _v_sort(s):
+            """Sort key: the condition number of a ``visechallenge_<n>`` sheet."""
             m = re.match(r"^visechallenge_(\d+)$", s)
             return int(m.group(1)) if m else 1
         vise_sheets = sorted(vise_sheets, key=_v_sort)
@@ -394,28 +410,27 @@ class SummaryPlotter:
 
     @staticmethod
     def _mean_std_series(container, keys, field):
-        """Due liste parallele: le medie e le deviazioni di una serie.
+        """Two parallel lists: the means and the deviations of a series.
 
-        ``container[k][field]`` viene passato a :meth:`_get_mean_std` per ogni
-        ``k`` in ``keys``. Lo schema ``[m for m, s in ...], [s for m, s in ...]``
-        era scritto a mano una volta per ogni serie di ogni vista.
+        ``container[k][field]`` is passed to :meth:`_get_mean_std` for every
+        ``k`` in ``keys``.
         """
         pairs = [SummaryPlotter._get_mean_std(container[k][field]) for k in keys]
         return [m for m, s in pairs], [s for m, s in pairs]
 
     @staticmethod
     def _label_bars(ax, gruppi, text_pad, fmt, fontsize, signed):
-        """Scrive l'etichetta ``media ± deviazione`` sopra ogni barra.
+        """Write the ``mean ± deviation`` label above every bar.
 
         Args:
-            ax: il riquadro su cui scrivere.
-            gruppi: lista di terne ``(barre, medie, deviazioni)``.
-            text_pad: distanza fra la cima della barra e il testo.
-            fmt: funzione che riceve media e deviazione e restituisce la stringa.
-            fontsize: corpo del carattere.
-            signed: se vero, le barre negative hanno l'etichetta sotto invece
-                che sopra. Le viste di conteggio non ne hanno bisogno perche`
-                i valori non sono mai negativi.
+            ax: the axes to write on.
+            gruppi: list of ``(bars, means, deviations)`` triples.
+            text_pad: distance between the top of the bar and the text.
+            fmt: function taking mean and deviation and returning the string.
+            fontsize: font size.
+            signed: if true, negative bars get the label below instead of
+                above. Count views do not need it because their values are
+                never negative.
         """
         for b_list, m_list, s_list in gruppi:
             for rect, val, sval in zip(b_list, m_list, s_list):
@@ -429,19 +444,19 @@ class SummaryPlotter:
 
     @staticmethod
     def _draw_cognitive_groups(ax, data, xlabels, series, xtick_fontsize=10):
-        """Tre serie di barre affiancate, una per biomarcatore cognitivo.
+        """Three side-by-side bar series, one per cognitive biomarker.
 
-        Lo stesso blocco serviva le variazioni per task, quelle per azione e le
-        differenze fra fasi di assemblaggio: cambiavano solo i dati, le
-        etichette dell'asse x e il corpo del carattere di quelle etichette.
+        Used for the variations per task, per action and for the differences
+        between assembly phases: only the data, the X labels and their font
+        size change.
 
         Args:
-            ax: il riquadro su cui disegnare.
-            data: il dizionario di sintesi, serve per i nomi dei biomarcatori.
-            xlabels: un'etichetta per ogni gruppo di tre barre.
-            series: tre coppie ``(medie, deviazioni)`` nell'ordine CL, CS, AT,
-                ognuna con un valore per ogni etichetta.
-            xtick_fontsize: corpo delle etichette sull'asse x.
+            ax: the axes to draw on.
+            data: the summary dict, used for the biomarker names.
+            xlabels: one label per group of three bars.
+            series: three ``(means, deviations)`` pairs in the order CL, CS,
+                AT, each with one value per label.
+            xtick_fontsize: font size of the X tick labels.
         """
         (cl_m, cl_s), (cs_m, cs_s), (at_m, at_s) = series
         x = np.arange(len(xlabels))
@@ -474,7 +489,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _render_tasks_cognitive(ax, data, t_data, valid_tasks, task_labels):
-        """Vista 0: le variazioni dei tre biomarcatori cognitivi per ogni task."""
+        """View 0: the variations of the three cognitive biomarkers for each task."""
         SummaryPlotter._draw_cognitive_groups(
             ax, data, task_labels,
             (SummaryPlotter._mean_std_series(t_data, valid_tasks, "cl"),
@@ -486,7 +501,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _render_tasks_reaction_times(ax, t_data, valid_tasks, task_labels):
-        """Vista 1: il tempo di reazione medio per ogni task."""
+        """View 1: the mean reaction time of each task."""
         rt_m, rt_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "rt")
 
         x = np.arange(len(valid_tasks))
@@ -507,7 +522,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _render_tasks_accuracy(ax, t_data, valid_tasks, task_labels):
-        """Vista 2: risposte corrette, errate e scadute per ogni task."""
+        """View 2: correct, wrong and timed-out responses for each task."""
         c_m, c_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "corr")
         e_m, e_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "err")
         to_m, to_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "timeout")
@@ -572,11 +587,10 @@ class SummaryPlotter:
 
     @staticmethod
     def _cognitive_biomarkers(data):
-        """I codici dei tre biomarcatori cognitivi, nell'ordine CL, CS, AT.
+        """The codes of the three cognitive biomarkers, in the order CL, CS, AT.
 
-        I valori arrivano da ``data["biomarkers"]``; se la chiave manca, o se
-        ``data`` e` vuoto, valgono i tre codici di default scritti qui. Erano
-        ripetuti identici in quattro punti del file.
+        The values come from ``data["biomarkers"]``; if the key is missing, or
+        ``data`` is empty, the three default codes written here are used.
         """
         bms = data.get("biomarkers", {}) if data else {}
         return (bms.get("CL", "ratio.tli.avg"),
@@ -585,7 +599,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _cognitive_labels(data, newline=True):
-        """Le etichette da mettere sull'asse x per i tre biomarcatori cognitivi."""
+        """The X-axis labels of the three cognitive biomarkers."""
         cl_bm, cs_bm, at_bm = SummaryPlotter._cognitive_biomarkers(data)
         return [
             SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=newline),
@@ -595,12 +609,12 @@ class SummaryPlotter:
 
     @staticmethod
     def _draw_cognitive_triplet(ax, cats, vals, stds):
-        """Disegna le tre barre dei biomarcatori cognitivi con la loro deviazione.
+        """Draw the three cognitive biomarker bars with their deviation.
 
-        Lo stesso blocco serviva piu` viste: tre barre affiancate, l'etichetta
-        ``media ± deviazione`` sopra la barra se il valore e` positivo e sotto
-        se e` negativo, i limiti dell'asse y ricavati dai valori piu` la
-        deviazione, e la linea tratteggiata dello zero.
+        Shared by several views: three side-by-side bars, the
+        ``mean ± deviation`` label above the bar if the value is positive and
+        below if negative, Y limits derived from the values plus the
+        deviation, and the dashed zero line.
         """
         colors = ["#2b5c8f", "#c0392b", "#27ae60"]
         bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
@@ -628,11 +642,11 @@ class SummaryPlotter:
 
     @staticmethod
     def _draw_single_bar(ax, value, std, color, edgecolor, xlabel, text):
-        """Disegna una barra sola con la deviazione e l'etichetta sopra.
+        """Draw a single bar with its deviation and a label above it.
 
-        Serve le viste che riportano un unico numero di performance: il tempo
-        per raggiungere la confidenza massima, il conteggio dei trial riusciti,
-        e le viste equivalenti degli altri grafici.
+        Used by the views that report a single performance number: the time
+        to reach max confidence, the count of successful trials, and the
+        equivalent views of the other plots.
         """
         bars = ax.bar([0], [value], yerr=[std], capsize=5, width=0.35, color=color, edgecolor=edgecolor, alpha=0.9)
         y_max = max(value + std, 1.0)
@@ -748,7 +762,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _render_vise_action_intervals(ax, c_dict, task_title):
-        """Vista 5: l'intervallo fra selezioni corrette, una barra per azione."""
+        """View 5: the interval between correct selections, one bar per action."""
         act_names = list(c_dict["actions"].keys())
         if not act_names:
             ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
@@ -778,18 +792,20 @@ class SummaryPlotter:
 
     @staticmethod
     def _assembly_phase_differences(actions):
-        """Le differenze cognitive fra fasi consecutive di assemblaggio.
+        """The cognitive differences between consecutive assembly phases.
 
-        Cerca le azioni per parola chiave (explode, left, center, right) e per
-        ogni passaggio fra due fasi presenti calcola, per i tre biomarcatori,
-        la differenza delle medie e la deviazione combinata come radice della
-        somma dei quadrati.
+        Finds the actions by keyword (explode, left, center, right) and, for
+        each transition between two phases that are present, computes for the
+        three biomarkers the difference of the means and the combined
+        deviation as the root of the sum of squares.
 
         Returns:
-            tuple: le etichette dei passaggi validi, le tre liste di differenze
-            e le tre liste di deviazioni, nell'ordine CL, CS, AT.
+            tuple: the labels of the valid transitions, then one
+            ``(differences, deviations)`` pair per biomarker, in the order CL,
+            CS, AT.
         """
         def _find_act(kw):
+            """First action whose name contains ``kw`` (case-insensitive), or None."""
             for a in actions:
                 if kw.lower() in a.lower():
                     return a
@@ -821,7 +837,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _render_vise_phase_differences(ax, data, c_dict, task_title):
-        """Vista 6: quanto cambia il carico cognitivo fra una fase e la successiva."""
+        """View 6: how much the cognitive load changes from one phase to the next."""
         title = f"{task_title} - Assembly Phases Cognitive Differences"
         actions = c_dict.get("actions", {})
         if not actions:
@@ -1073,7 +1089,7 @@ class SummaryPlotsApp:
             try:
                 self.root.attributes('-zoomed', True)
             except Exception as e:
-                debug(f"ingrandimento della finestra non supportato dal gestore: {e}")
+                debug(f"window maximization not supported by the window manager: {e}")
 
         try:
             self.root.attributes('-topmost', True)
@@ -1081,7 +1097,7 @@ class SummaryPlotsApp:
             self.root.lift()
             self.root.focus_force()
         except Exception as e:
-            debug(f"porta la finestra in primo piano non riuscito: {e}")
+            debug(f"could not bring the window to the front: {e}")
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -1102,13 +1118,14 @@ class SummaryPlotsApp:
         self._init_vise_tab()
 
     def _on_close(self):
-        # Corpo in plotter/utils.py: era identico nelle due applicazioni Tk.
+        """Close the window (shared implementation in plotter/utils.py)."""
         close_tk_window(self.root)
 
     # -------------------------------------------------------------------------
     # TAB 1: COGNITIVE TASKS
     # -------------------------------------------------------------------------
     def _init_tasks_tab(self):
+        """Build the cognitive tasks tab: view selector, plot, label editor, PDF export."""
         ctrl_frame = ttk.Frame(self.tab_tasks)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1161,6 +1178,7 @@ class SummaryPlotsApp:
         self._render_tasks_plot()
 
     def _render_tasks_plot(self):
+        """Redraw the cognitive tasks plot for the selected view and reset the label fields."""
         view_idx = self.combo_tasks_view.current()
         def_title, def_xl, def_yl = SummaryPlotter.render_tasks_plot(self.ax_tasks, self.data, view_idx)
 
@@ -1175,6 +1193,7 @@ class SummaryPlotsApp:
         self.canvas_tasks.draw()
 
     def _apply_tasks_labels(self):
+        """Apply the edited title and axis labels to the cognitive tasks plot."""
         self.ax_tasks.set_title(self.entry_tasks_title.get(), fontsize=11, fontweight="bold", pad=12)
         self.ax_tasks.set_xlabel(self.entry_tasks_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_tasks.set_ylabel(self.entry_tasks_ylabel.get(), fontsize=10, fontweight="bold")
@@ -1187,6 +1206,7 @@ class SummaryPlotsApp:
     # TAB 2: CALIBRATION
     # -------------------------------------------------------------------------
     def _init_calib_tab(self):
+        """Build the calibration tab: view selector, plot, label editor, PDF export."""
         ctrl_frame = ttk.Frame(self.tab_calib)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1240,6 +1260,7 @@ class SummaryPlotsApp:
         self._render_calib_plot()
 
     def _render_calib_plot(self):
+        """Redraw the calibration plot for the selected view and reset the label fields."""
         view_idx = self.combo_calib_view.current()
         def_title, def_xl, def_yl = SummaryPlotter.render_calib_plot(self.ax_calib, self.data, view_idx)
 
@@ -1254,6 +1275,7 @@ class SummaryPlotsApp:
         self.canvas_calib.draw()
 
     def _apply_calib_labels(self):
+        """Apply the edited title and axis labels to the calibration plot."""
         self.ax_calib.set_title(self.entry_calib_title.get(), fontsize=11, fontweight="bold", pad=12)
         self.ax_calib.set_xlabel(self.entry_calib_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_calib.set_ylabel(self.entry_calib_ylabel.get(), fontsize=10, fontweight="bold")
@@ -1266,6 +1288,7 @@ class SummaryPlotsApp:
     # TAB 3: VISE CHALLENGE
     # -------------------------------------------------------------------------
     def _init_vise_tab(self):
+        """Build the Vise Task tab: condition and view selectors, plot, label editor, PDF export."""
         ctrl_frame = ttk.Frame(self.tab_vise)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1332,6 +1355,7 @@ class SummaryPlotsApp:
         self._render_vise_plot()
 
     def _render_vise_plot(self):
+        """Redraw the Vise Task plot for the selected condition and view."""
         cond_keys = list(self.data["visechallenge"].keys())
         if not cond_keys:
             self.ax_vise.clear()
@@ -1356,6 +1380,7 @@ class SummaryPlotsApp:
         self.canvas_vise.draw()
 
     def _apply_vise_labels(self):
+        """Apply the edited title and axis labels to the Vise Task plot."""
         self.ax_vise.set_title(self.entry_vise_title.get(), fontsize=11, fontweight="bold", pad=12)
         self.ax_vise.set_xlabel(self.entry_vise_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_vise.set_ylabel(self.entry_vise_ylabel.get(), fontsize=10, fontweight="bold")
@@ -1365,6 +1390,7 @@ class SummaryPlotsApp:
         self.root.after(3000, lambda: self.lbl_vise_status.config(text=""))
 
     def _export_pdf(self, fig, prefix):
+        """Ask for a file name (default under RESULTS/plots) and save the figure as PDF."""
         default_name = f"plot_summary_{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
         out_dir = Path(os.getcwd()) / "RESULTS" / "plots"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1415,6 +1441,14 @@ class SubjectVariationsTab:
         return obj
 
     def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None):
+        """
+        Args:
+            parent_frame: Tk frame that hosts the notebook of the tab.
+            results_base: ``RESULTS/<subject>`` folder.
+            records_base: matching ``RECORDS/`` folder, optional.
+            selected_metrics: metrics chosen by the validation (kept for callers).
+            metric_labels: display labels of the metrics.
+        """
         self.parent = parent_frame
         self.results_base = Path(results_base)
         self.records_base = Path(records_base) if records_base else None
@@ -1504,9 +1538,10 @@ class SubjectVariationsTab:
                             t_dict[bm_k] = {"drift": 0.0, "range": 0.0}
                     csv_metrics[fld.name.lower()] = t_dict
                 except Exception as e:
-                    warning(f"lettura del CSV delle variazioni del soggetto non riuscita: {e}")
+                    warning(f"could not read the variations CSV of the subject: {e}")
 
         def _get_csv_metric(patterns):
+            """Drift/range of the first task folder whose name contains all the patterns."""
             if isinstance(patterns, str):
                 patterns = [patterns]
             for fld_name, m_dict in csv_metrics.items():
@@ -1602,6 +1637,7 @@ class SubjectVariationsTab:
         return res
 
     def _init_cog_tab(self):
+        """Build the cognitive tasks tab (view selector and plot)."""
         ctrl_frame = ttk.Frame(self.tab_cog)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1633,6 +1669,7 @@ class SubjectVariationsTab:
         self._canvases["cog"] = (fig, ax, canvas, toolbar)
 
     def _init_calib_tab(self):
+        """Build the calibration tab (view selector and plot)."""
         ctrl_frame = ttk.Frame(self.tab_calib)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1664,6 +1701,7 @@ class SubjectVariationsTab:
         self._canvases["calib"] = (fig, ax, canvas, toolbar)
 
     def _init_vise_tab(self):
+        """Build the Vise Task tab (view selector and plot)."""
         ctrl_frame = ttk.Frame(self.tab_vise)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1696,6 +1734,7 @@ class SubjectVariationsTab:
         self._canvases["vise"] = (fig, ax, canvas, toolbar)
 
     def _init_dev_tab(self):
+        """Build the tab with the deviation from the group mean."""
         ctrl_frame = ttk.Frame(self.tab_dev)
         ctrl_frame.pack(fill='x', padx=10, pady=6)
 
@@ -1718,10 +1757,11 @@ class SubjectVariationsTab:
         self._canvases["dev"] = (fig, ax, canvas, toolbar)
 
     def _render_current_active_tab(self):
+        """Redraw the plot of the currently selected tab."""
         try:
             curr_idx = self.notebook.index(self.notebook.select())
         except Exception as e:
-            debug(f"scheda attiva non leggibile, viene ridisegnata la prima: {e}")
+            debug(f"active tab not readable, redrawing the first one: {e}")
             curr_idx = 0
 
         if curr_idx == 0:
@@ -1734,6 +1774,7 @@ class SubjectVariationsTab:
             self._render_dev_plot()
 
     def _render_cog_plot(self):
+        """Redraw the cognitive tasks plot if the selected view changed."""
         v_idx = self.combo_cog_view.current()
         if self._current_views.get("cog") == v_idx:
             return
@@ -1744,6 +1785,7 @@ class SubjectVariationsTab:
         self._current_views["cog"] = v_idx
 
     def _render_calib_plot(self):
+        """Redraw the calibration plot if the selected view changed."""
         v_idx = self.combo_calib_view.current()
         if self._current_views.get("calib") == v_idx:
             return
@@ -1754,6 +1796,7 @@ class SubjectVariationsTab:
         self._current_views["calib"] = v_idx
 
     def _render_vise_plot(self):
+        """Redraw the Vise Task plot if the selected view changed."""
         v_idx = self.combo_vise_view.current()
         if self._current_views.get("vise") == v_idx:
             return
@@ -1764,6 +1807,7 @@ class SubjectVariationsTab:
         self._current_views["vise"] = v_idx
 
     def _render_dev_plot(self):
+        """Draw the deviation-from-cohort plot once."""
         if self._current_views.get("dev") == 0:
             return
         fig, ax, canvas, _ = self._canvases["dev"]
@@ -1774,6 +1818,7 @@ class SubjectVariationsTab:
 
     @staticmethod
     def _format_bars_with_err(ax, b_lists, unit="%", fmt=None):
+        """Label ``(bars, means, stds)`` groups with ``mean ± std`` and fit the Y limits."""
         all_vals = []
         all_stds = []
         for b_list, m_list, s_list in b_lists:
@@ -1805,6 +1850,7 @@ class SubjectVariationsTab:
 
     @staticmethod
     def _format_bars_single(ax, b_lists, fmt="{val:+.2f}%", is_positive_only=False):
+        """Label ``(bars, values)`` groups with their value and fit the Y limits."""
         all_vals = []
         for b_list, v_list in b_lists:
             all_vals.extend([v for v in v_list if pd.notna(v)])
@@ -1842,6 +1888,11 @@ class SubjectVariationsTab:
             ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
 
     def _draw_cognitive_tasks(self, ax, view_idx):
+        """Draw the subject's cognitive tasks view.
+
+        Views: 0 mean variation, 1 start-end drift, 2 min-max range,
+        3 response times, 4 response accuracy.
+        """
         ax.clear()
         t_data = self.data["cognitive_tasks"]
         valid_tasks = [t for t in ["sart", "stroop", "arithmetic"] if t in t_data]
@@ -1859,7 +1910,7 @@ class SubjectVariationsTab:
         x = np.arange(len(valid_tasks))
         w = 0.25
 
-        if view_idx == 0:  # Variazione Media %
+        if view_idx == 0:  # Mean variation %
             cl_ms = [t_data[t]["cl"] for t in valid_tasks]
             cs_ms = [t_data[t]["cs"] for t in valid_tasks]
             at_ms = [t_data[t]["at"] for t in valid_tasks]
@@ -1877,7 +1928,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 1:  # Differenza Inizio-Fine %
+        elif view_idx == 1:  # Start-end difference %
             cl_vals = [t_data[t]["drift"]["CL"] for t in valid_tasks]
             cs_vals = [t_data[t]["drift"]["CS"] for t in valid_tasks]
             at_vals = [t_data[t]["drift"]["AT"] for t in valid_tasks]
@@ -1892,7 +1943,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 2:  # Differenza Min-Max %
+        elif view_idx == 2:  # Min-max range %
             cl_vals = [t_data[t]["range"]["CL"] for t in valid_tasks]
             cs_vals = [t_data[t]["range"]["CS"] for t in valid_tasks]
             at_vals = [t_data[t]["range"]["AT"] for t in valid_tasks]
@@ -1906,7 +1957,7 @@ class SubjectVariationsTab:
             ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 3:  # Tempi di Risposta Medi (s)
+        elif view_idx == 3:  # Mean response times (s)
             rt_ms = [t_data[t]["rt"] for t in valid_tasks]
             rt_m, rt_s = [m for m, s in rt_ms], [s for m, s in rt_ms]
             b = ax.bar(x, rt_m, yerr=rt_s, width=0.35, capsize=4, color="#34495e", edgecolor="#1c2833", alpha=0.9)
@@ -1914,7 +1965,7 @@ class SubjectVariationsTab:
             ax.set_title(r"Task Cognitivi - Tempi di Risposta Medi ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
-        elif view_idx == 4:  # Accuratezza Risposte
+        elif view_idx == 4:  # Response accuracy
             c_vals = [t_data[t]["corr"][0] for t in valid_tasks]
             e_vals = [t_data[t]["err"][0] for t in valid_tasks]
             to_vals = [t_data[t]["timeout"][0] for t in valid_tasks]
@@ -1935,6 +1986,11 @@ class SubjectVariationsTab:
         ax.set_axisbelow(True)
 
     def _draw_calibration(self, ax, view_idx):
+        """Draw the subject's calibration view.
+
+        Views: 0 mean variation, 1 start-end drift, 2 min-max range,
+        3 time to max confidence, 4 trials reaching max confidence.
+        """
         ax.clear()
         cal_data = self.data["calibrations"]
         valid_cals = sorted(list(cal_data.keys()))
@@ -1952,7 +2008,7 @@ class SubjectVariationsTab:
         x = np.arange(len(valid_cals))
         w = 0.25
 
-        if view_idx == 0:  # Variazione Media %
+        if view_idx == 0:  # Mean variation %
             cl_ms = [cal_data[k]["cl"] for k in valid_cals]
             cs_ms = [cal_data[k]["cs"] for k in valid_cals]
             at_ms = [cal_data[k]["at"] for k in valid_cals]
@@ -1970,7 +2026,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 1:  # Differenza Inizio-Fine %
+        elif view_idx == 1:  # Start-end difference %
             cl_vals = [cal_data[k]["drift"]["CL"] for k in valid_cals]
             cs_vals = [cal_data[k]["drift"]["CS"] for k in valid_cals]
             at_vals = [cal_data[k]["drift"]["AT"] for k in valid_cals]
@@ -1985,7 +2041,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 2:  # Differenza Min-Max %
+        elif view_idx == 2:  # Min-max range %
             cl_vals = [cal_data[k]["range"]["CL"] for k in valid_cals]
             cs_vals = [cal_data[k]["range"]["CS"] for k in valid_cals]
             at_vals = [cal_data[k]["range"]["AT"] for k in valid_cals]
@@ -1999,7 +2055,7 @@ class SubjectVariationsTab:
             ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 3:  # Tempo a maxConfidence == 1 (s)
+        elif view_idx == 3:  # Time to maxConfidence == 1 (s)
             t_ms = [cal_data[k]["time"] for k in valid_cals]
             t_m, t_s = [m for m, s in t_ms], [s for m, s in t_ms]
             b = ax.bar(x, t_m, yerr=t_s, width=0.35, capsize=4, color="#8e44ad", edgecolor="#512e5f", alpha=0.9)
@@ -2007,7 +2063,7 @@ class SubjectVariationsTab:
             ax.set_title(r"NextMind Calibrazione - Tempo a maxConfidence == 1 ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
-        elif view_idx == 4:  # Trial con maxConfidence == 1 (Conteggio)
+        elif view_idx == 4:  # Trials with maxConfidence == 1 (count)
             succ_vals = [cal_data[k]["succ"][0] for k in valid_cals]
             b = ax.bar(x, succ_vals, width=0.35, color="#2980b9", edgecolor="#1b4f72", alpha=0.9)
             self._format_bars_single(ax, [(b, succ_vals)], fmt="{val:.0f}", is_positive_only=True)
@@ -2021,6 +2077,11 @@ class SubjectVariationsTab:
         ax.set_axisbelow(True)
 
     def _draw_vise(self, ax, view_idx):
+        """Draw the subject's Vise Task view.
+
+        Views: 0 mean variation, 1 start-end drift, 2 min-max range,
+        3 action duration, 4 correct-selection interval, 5 selections.
+        """
         ax.clear()
         vise_data = self.data["visechallenges"]
         valid_vises = sorted(list(vise_data.keys()))
@@ -2038,7 +2099,7 @@ class SubjectVariationsTab:
         x = np.arange(len(valid_vises))
         w = 0.25
 
-        if view_idx == 0:  # Variazione Media %
+        if view_idx == 0:  # Mean variation %
             cl_ms = [vise_data[k]["cl"] for k in valid_vises]
             cs_ms = [vise_data[k]["cs"] for k in valid_vises]
             at_ms = [vise_data[k]["at"] for k in valid_vises]
@@ -2056,7 +2117,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 1:  # Differenza Inizio-Fine %
+        elif view_idx == 1:  # Start-end difference %
             cl_vals = [vise_data[k]["drift"]["CL"] for k in valid_vises]
             cs_vals = [vise_data[k]["drift"]["CS"] for k in valid_vises]
             at_vals = [vise_data[k]["drift"]["AT"] for k in valid_vises]
@@ -2071,7 +2132,7 @@ class SubjectVariationsTab:
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 2:  # Differenza Min-Max %
+        elif view_idx == 2:  # Min-max range %
             cl_vals = [vise_data[k]["range"]["CL"] for k in valid_vises]
             cs_vals = [vise_data[k]["range"]["CS"] for k in valid_vises]
             at_vals = [vise_data[k]["range"]["AT"] for k in valid_vises]
@@ -2085,7 +2146,7 @@ class SubjectVariationsTab:
             ax.set_ylabel("Escursione Min-Max (%)", fontsize=10, fontweight="bold")
             ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 
-        elif view_idx == 3:  # Durata Media Azione (s)
+        elif view_idx == 3:  # Mean action duration (s)
             dur_ms = [vise_data[k]["dur"] for k in valid_vises]
             dur_m, dur_s = [m for m, s in dur_ms], [s for m, s in dur_ms]
             b = ax.bar(x, dur_m, yerr=dur_s, width=0.35, capsize=4, color="#16a085", edgecolor="#0e6655", alpha=0.9)
@@ -2093,7 +2154,7 @@ class SubjectVariationsTab:
             ax.set_title(r"Vise Challenge - Durata Media Singola Azione ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
-        elif view_idx == 4:  # Intervallo Selezione Corretta (s)
+        elif view_idx == 4:  # Correct selection interval (s)
             int_ms = [vise_data[k]["int"] for k in valid_vises]
             int_m, int_s = [m for m, s in int_ms], [s for m, s in int_ms]
             b = ax.bar(x, int_m, yerr=int_s, width=0.35, capsize=4, color="#d35400", edgecolor="#873600", alpha=0.9)
@@ -2101,7 +2162,7 @@ class SubjectVariationsTab:
             ax.set_title(r"Vise Challenge - Intervallo tra Selezioni Corrette ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
-        elif view_idx == 5:  # Selezioni Corrette ed Errori (Conteggio)
+        elif view_idx == 5:  # Correct and wrong selections (count)
             c_vals = [vise_data[k]["corr"][0] for k in valid_vises]
             w_vals = [vise_data[k]["wrong"][0] for k in valid_vises]
 
@@ -2120,6 +2181,7 @@ class SubjectVariationsTab:
         ax.set_axisbelow(True)
 
     def _draw_dev(self, ax):
+        """Draw the difference between the subject's and the group's mean variations per task."""
         ax.clear()
         group_data = self.data["group_data"]
         if not group_data:

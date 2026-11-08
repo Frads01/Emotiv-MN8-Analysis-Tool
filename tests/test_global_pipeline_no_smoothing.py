@@ -1,11 +1,11 @@
 """
-``apply_global_processing_pipeline`` non liscia piu` le metriche (2026-11-06).
+``apply_global_processing_pipeline`` no longer smooths the metrics (2026-11-06).
 
-Prima la pipeline globale applicava una seconda mediana mobile (``global_smoothing``)
-a curve gia` lisciate da ``StdMetrics.calculate_raw_metrics``: in FULL_RECORD lo
-smoothing avveniva due volte. Ora i valori raw delle variazioni devono uscire dalla
-pipeline identici a come sono entrati; la normalizzazione aggiunge solo le chiavi
-``*_norm``.
+The global pipeline used to apply a second moving median (``global_smoothing``)
+to curves already smoothed by ``StdMetrics.calculate_raw_metrics``: in
+FULL_RECORD the smoothing happened twice. Now the raw variation values must
+leave the pipeline exactly as they entered it; the normalization only adds the
+``*_norm`` keys.
 """
 import copy
 
@@ -37,7 +37,7 @@ def test_pipeline_leaves_raw_variations_untouched(monkeypatch):
     monkeypatch.setattr(cst, "WINSORIZE", False)
     rng = np.random.default_rng(1)
     vals = rng.standard_normal(200)
-    vals[::17] += 25.0  # picchi isolati: una mediana mobile li cancellerebbe
+    vals[::17] += 25.0  # isolated spikes: a moving median would remove them
     all_metrics = {"full": {"load": _metric_epochs(vals)}}
     before = copy.deepcopy(all_metrics)
 

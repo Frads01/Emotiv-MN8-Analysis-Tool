@@ -1,19 +1,13 @@
 """
 modules.validation.xlsx_style
 =============================
-Formattazione dei fogli Excel prodotti dalle opzioni di ``VALIDATION.py``.
+Formatting of the Excel sheets produced by the options of ``VALIDATION.py``.
 
-Prima queste tre funzioni erano scritte in quattro file diversi:
-``apply_border`` come funzione annidata in ``global_evaluation.py`` e in
-``subject_evaluation.py``, ``autofit_forms_sheet`` in
-``questionnaire_summary.py`` e in ``validation/utils.py``, e
-``autofit_columns`` in ``validation/utils.py`` con una variante in
-``variation_evaluation.py``.
-
-Le due versioni di ``autofit_columns`` non erano identiche: la variante salta
-la colonna D e usa una larghezza minima di 16 invece di 14. La differenza e`
-ora espressa con due parametri, cosi` il comportamento di entrambi i chiamanti
-resta esattamente quello di prima.
+These helpers are shared by ``global_evaluation.py``,
+``subject_evaluation.py``, ``questionnaire_summary.py``,
+``variation_evaluation.py`` and ``validation/utils.py``. The two callers of
+``autofit_columns`` differ (one skips column D and uses a minimum width of 16
+instead of 14); the difference is expressed through two parameters.
 """
 
 from openpyxl.styles import Border
@@ -23,19 +17,19 @@ __all__ = ["apply_border", "autofit_columns", "autofit_forms_sheet"]
 
 
 def apply_border(cell, top=None, bottom=None, left=None, right=None):
-    """Aggiunge dei bordi a una cella conservando quelli che ha gia`.
+    """Add borders to a cell while keeping the ones it already has.
 
-    ``openpyxl`` non permette di modificare un bordo esistente: assegnando
-    ``cell.border`` si sostituisce tutto l'oggetto. Questa funzione rilegge i
-    quattro lati attuali e sovrascrive solo quelli passati come argomento.
+    ``openpyxl`` does not allow changing an existing border: assigning
+    ``cell.border`` replaces the whole object. This function reads the four
+    current sides and overwrites only the ones passed as arguments.
 
     Args:
-        cell: la cella di openpyxl.
-        top: oggetto ``Side`` per il lato superiore, oppure ``None`` per
-            conservare quello che c'e` gia`.
-        bottom: come ``top``, per il lato inferiore.
-        left: come ``top``, per il lato sinistro.
-        right: come ``top``, per il lato destro.
+        cell: the openpyxl cell.
+        top: ``Side`` object for the top side, or ``None`` to keep the
+            existing one.
+        bottom: as ``top``, for the bottom side.
+        left: as ``top``, for the left side.
+        right: as ``top``, for the right side.
     """
     cur = cell.border
     cell.border = Border(
@@ -47,21 +41,19 @@ def apply_border(cell, top=None, bottom=None, left=None, right=None):
 
 
 def autofit_columns(ws, min_width=14, padding=3, skip=()):
-    """Allarga le colonne in base al testo piu` lungo che contengono.
+    """Widen the columns to fit the longest text they contain.
 
-    I numeri in virgola mobile vengono misurati come compaiono nel foglio,
-    cioe` con due decimali, non con tutte le cifre che hanno in memoria. Le
-    celle che contengono piu` righe vengono misurate riga per riga: conta la
-    riga piu` lunga, non la somma delle lunghezze.
+    Floats are measured as they appear in the sheet, i.e. with two decimals,
+    not with all the digits they have in memory. Multi-line cells are
+    measured line by line: the longest line counts, not the sum.
 
     Args:
-        ws: il foglio di openpyxl.
-        min_width: larghezza minima, in caratteri. Nessuna colonna scende sotto
-            questo valore, nemmeno se e` vuota.
-        padding: caratteri di margine aggiunti alla lunghezza misurata.
-        salta: lettere di colonna da lasciare come sono, per esempio ``{"D"}``.
-            Serve ai fogli che hanno una colonna di note la cui larghezza e`
-            stata scelta a mano e non va ricalcolata.
+        ws: the openpyxl worksheet.
+        min_width: minimum width, in characters. No column goes below this
+            value, not even an empty one.
+        padding: margin characters added to the measured length.
+        skip: column letters to leave untouched, for example ``{"D"}``. Used
+            by sheets with a notes column whose width was chosen by hand.
     """
     for col in ws.columns:
         col_letter = get_column_letter(col[0].column)
@@ -81,18 +73,17 @@ def autofit_columns(ws, min_width=14, padding=3, skip=()):
 
 
 def autofit_forms_sheet(ws):
-    """Allarga le colonne di un foglio di questionari.
+    """Widen the columns of a questionnaire sheet.
 
-    Differisce da :func:`autofit_columns` in tre punti: misura ogni cella con
-    ``str()`` senza trattare i numeri in virgola mobile in modo speciale, non
-    spezza le celle che contengono piu` righe, e usa margine 4 con larghezza
-    minima 12.
+    Differs from :func:`autofit_columns` in three ways: it measures each cell
+    with ``str()`` without special handling of floats, it does not split
+    multi-line cells, and it uses a margin of 4 with a minimum width of 12.
 
-    Resta una funzione a se` perche` i fogli dei questionari contengono i testi
-    lunghi delle domande, dove questi valori danno un risultato piu` leggibile.
+    It stays a separate function because the questionnaire sheets contain the
+    long question texts, where these values give a more readable result.
 
     Args:
-        ws: il foglio di openpyxl.
+        ws: the openpyxl worksheet.
     """
     for col in ws.columns:
         max_len = 0

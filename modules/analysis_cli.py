@@ -1,15 +1,11 @@
 """
 modules.analysis_cli
 ====================
-Richieste all'utente condivise dagli script di analisi.
+User prompts shared by the analysis runners (``ANALYSIS_SINGLE.py`` and
+``ANALYSIS_MULTI.py``).
 
-``ANALYSIS_MULTI.py`` e ``ANALYSIS_SINGLE.py`` avevano la stessa funzione
-``_ask_checkpoint_dir`` scritta due volte, identica. Entrambe dipendevano da un
-``DEFAULT_CHECKPOINT_DIR`` definito a livello di modulo con lo stesso valore,
-``<cartella corrente>/network/weights``.
-
-Qui la cartella di partenza si passa come argomento, cosi` la funzione non
-dipende da una costante globale e si puo` riusare con altri percorsi.
+The starting folder of the dialog is passed as an argument, so the helpers do
+not depend on a module-level constant and can be reused with other paths.
 """
 
 import glob
@@ -21,28 +17,32 @@ __all__ = ["ask_checkpoint_folder", "find_first_pm_file"]
 
 
 def find_first_pm_file(record_dir):
-    """Locate first .pm.bp*.csv file in the target recording directory.
+    """Return the first ``*.pm.bp*.csv`` file in a recording folder.
 
-    Era duplicata identica in ANALYSIS_SINGLE.py e ANALYSIS_MULTI.py.
+    Args:
+        record_dir: recording folder to search (not recursive).
+
+    Returns:
+        str | None: path of the first match in alphabetical order, or ``None``
+        if the folder contains no Emotiv performance-metrics export.
     """
     matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
     return matches[0] if matches else None
 
 
 def ask_checkpoint_folder(default_folder=None, title=None):
-    """Apre una finestra di scelta cartella per i pesi dei modelli.
+    """Open a folder-picker dialog for the model weights.
 
-    La finestra viene portata in primo piano e distrutta subito dopo la scelta,
-    così non resta una finestra Tk vuota in giro.
+    The dialog is brought to the front and its Tk root is destroyed right
+    after the choice, so no empty Tk window is left around.
 
     Args:
-        cartella_predefinita: cartella da cui partire. Se non esiste, o se non
-            viene passata, si parte dalla cartella di lavoro corrente.
-        titolo: titolo della finestra. Se non viene passato si usa quello
-            predefinito in italiano.
+        default_folder: folder to start from. If it does not exist, or is not
+            given, the dialog starts from the current working directory.
+        title: window title. If not given, the default (Italian) title is used.
 
     Returns:
-        str | None: il percorso scelto, oppure ``None`` se l'utente annulla.
+        str | None: the selected path, or ``None`` if the user cancels.
     """
     if default_folder and os.path.isdir(default_folder):
         initial_folder = default_folder

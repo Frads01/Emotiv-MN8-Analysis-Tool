@@ -62,7 +62,7 @@ def update_constants(win_sec):
     WINDOW_SAMPLES = int(WINDOW_SEC * FS_ORIGINAL)
     STEP_SAMPLES   = int(STEP_SEC   * FS_ORIGINAL)
     INPUT_SIZE     = (1, 2, WINDOW_SAMPLES)
-    print(f"[CONFIG] Finestra impostata a {WINDOW_SEC}s ({WINDOW_SAMPLES} campioni)")
+    print(f"[CONFIG] Window set to {WINDOW_SEC}s ({WINDOW_SAMPLES} samples)")
 
 STEW_LABELS_2 = {0: 'LowMWL', 1: 'HighMWL'}
 STEW_LABELS_3 = {0: 'Relaxed', 1: 'NormalWL', 2: 'HighWL'}
@@ -97,6 +97,7 @@ _ORIGINAL_PRINT = builtins.print
 def configure_output():
     """Configure minimal console output filter for batch mode."""
     def _filtered_print(*args, **kwargs):
+        """Print only the ``[SAVE]`` and ``[ABORT]`` lines."""
         msg = " ".join(str(a) for a in args)
         if "[SAVE]" in msg or "[ABORT]" in msg:
             _ORIGINAL_PRINT(*args, **kwargs)
@@ -129,22 +130,22 @@ def get_model(model_name: str, num_classes: int,
         return TSception(num_classes, input_size, FS_ORIGINAL,
                          hp.get('num_T', 15), hp.get('num_S', 6),
                          hp.get('hidden', 32), hp.get('dropout', 0.5))
-    raise ValueError(f'Modello non riconosciuto: {model_name} '
-                     f'(supportati: TSception)')
+    raise ValueError(f'Unknown model: {model_name} '
+                     f'(supported: TSception)')
 
 # Preprocessing
 
 def filter_signal(data: np.ndarray, fs: float = FS_ORIGINAL) -> np.ndarray:
     """Apply bandpass (2-45 Hz), notch filters (50 & 60 Hz), and DC removal."""
     nyquist = fs / 2
-    # 1. Bandpass 2-45 Hz (Butterworth ordine 3 come da richiesta)
+    # 1. Band-pass 2-45 Hz (order-3 Butterworth)
     b_bp, a_bp = scipy.signal.butter(3, [2 / nyquist, 45 / nyquist], btype='band')
 
-    # 2. Notch 50 Hz e 60 Hz (Butterworth ordine 2 bandstop)
+    # 2. Notch at 50 Hz and 60 Hz (order-2 Butterworth band-stop)
     b_notch50, a_notch50 = scipy.signal.butter(2, [49 / nyquist, 51 / nyquist], btype='bandstop')
     b_notch60, a_notch60 = scipy.signal.butter(2, [59 / nyquist, 61 / nyquist], btype='bandstop')
 
-    # Rimozione DC offset (sottrazione della media per ciascun canale)
+    # DC offset removal (subtract the mean of each channel)
     data_no_dc = data.copy().astype(np.float64)
     for ch in range(data_no_dc.shape[0]):
         data_no_dc[ch] = data_no_dc[ch] - np.mean(data_no_dc[ch])
@@ -210,7 +211,7 @@ def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
     """Resample multi-channel signal to FS_ORIGINAL if input frequency differs."""
     if abs(fs_in - FS_ORIGINAL) < 1:
         return data
-    print(f"  [INFO] Ricampionamento {fs_in:.1f} Hz → {FS_ORIGINAL} Hz …")
+    print(f"  [INFO] Resampling {fs_in:.1f} Hz → {FS_ORIGINAL} Hz …")
     from math import gcd
     g = gcd(int(fs_in), FS_ORIGINAL)
     up   = FS_ORIGINAL // g
@@ -234,22 +235,23 @@ def load_edf(path: str):
     ch_names_lower = [c.lower() for c in raw.ch_names]
 
     def _find(token):
+        """Index of the first channel whose name contains ``token``, or None."""
         return next((i for i, n in enumerate(ch_names_lower) if token in n), None)
 
     t7_idx  = _find('t7')
     t8_idx  = _find('t8')
 
     if t7_idx is None or t8_idx is None:
-        print(f"  [WARN] Canali T7/T8 non trovati. "
-              f"Canali disponibili: {raw.ch_names}")
-        print("  [INFO] Uso i primi due canali.")
+        print(f"  [WARN] T7/T8 channels not found. "
+              f"Available channels: {raw.ch_names}")
+        print("  [INFO] Using the first two channels.")
         t7_idx, t8_idx = 0, 1
 
     data = raw.get_data(picks=[t7_idx, t8_idx]).astype(np.float32)
     data = _resample_if_needed(data, fs)
     print(f"  [EDF] {os.path.basename(path)} | device: MN8 | "
-              f"canali: [{raw.ch_names[t7_idx]}, {raw.ch_names[t8_idx]}] | "
-              f"campioni: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
+              f"channels: [{raw.ch_names[t7_idx]}, {raw.ch_names[t8_idx]}] | "
+              f"samples: {data.shape[1]} ({data.shape[1]/FS_ORIGINAL:.1f}s)")
     return data, list(MN8_CHANNELS), 'mn8'
 
 
@@ -260,6 +262,7 @@ def load_csv(path: str):
     cols_lower = {c.lower(): c for c in df.columns}
 
     def _find_col(token):
+        """Name of the ``EEG.<token>`` column (or the first containing ``token``), or None."""
         return cols_lower.get(f'eeg.{token}') or next((cols_lower[k] for k in cols_lower if token in k), None)
 
     t7_col  = _find_col('t7')
@@ -269,13 +272,13 @@ def load_csv(path: str):
         data = df[[t7_col, t8_col]].to_numpy(dtype=np.float32).T
         ch_names_out = list(MN8_CHANNELS)
         device = 'mn8'
-        print(f"  [CSV] device: MN8 | Colonne usate: [{t7_col}, {t8_col}]")
+        print(f"  [CSV] device: MN8 | Columns used: [{t7_col}, {t8_col}]")
     else:
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
         if len(numeric_cols) < 2:
             sys.exit("Errore: CSV non contiene almeno 2 colonne numeriche.")
-        print(f"  [WARN] Colonne T7/T8 non trovate. "
-              f"Uso: [{numeric_cols[0]}, {numeric_cols[1]}]")
+        print(f"  [WARN] T7/T8 columns not found. "
+              f"Using: [{numeric_cols[0]}, {numeric_cols[1]}]")
         data = df[numeric_cols[:2]].to_numpy(dtype=np.float32).T
         ch_names_out = list(MN8_CHANNELS)
         device = 'mn8'
@@ -289,11 +292,11 @@ def load_csv(path: str):
         med_dt = np.median(diffs)
         if med_dt > 0:
             fs_in = 1.0 / med_dt
-            print(f"  [CSV] Frequenza stimata dalla colonna '{time_col}': "
+            print(f"  [CSV] Frequency estimated from the '{time_col}' column: "
                   f"{fs_in:.2f} Hz")
 
     data = _resample_if_needed(data, fs_in)
-    print(f"  [CSV] {os.path.basename(path)} | campioni: {data.shape[1]} "
+    print(f"  [CSV] {os.path.basename(path)} | samples: {data.shape[1]} "
           f"({data.shape[1]/FS_ORIGINAL:.1f}s)")
     return data, ch_names_out, device
 
@@ -323,7 +326,7 @@ def find_interval_marker_file(eeg_path: str) -> str:
             return marker
 
     if len(marker_files) > 1:
-        print("  [WARN] Trovati più file _intervalMarker.csv. Uso il primo in ordine alfabetico.")
+        print("  [WARN] Several _intervalMarker.csv files found. Using the first in alphabetical order.")
     return marker_files[0]
 
 
@@ -344,8 +347,8 @@ def _edf_start_unix(path: str):
             return meas_date.timestamp()
         return None
     except Exception as e:
-        warning(f"data di inizio registrazione non ricavabile dall'EDF: i tempi "
-                f"verranno allineati con un'altra fonte: {e}")
+        warning(f"recording start date not available from the EDF: the times "
+                f"will be aligned with another source: {e}")
         return None
 
 
@@ -362,7 +365,7 @@ def _recording_start_unix_from_marker(marker_path: str):
             return None
         return float(np.nanmedian(ts[valid] - lat[valid]))
     except Exception as e:
-        warning(f"data di inizio registrazione non ricavabile da {marker_path}: {e}")
+        warning(f"recording start date not available from {marker_path}: {e}")
         return None
 
 
@@ -374,7 +377,7 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
     df = pd.read_csv(marker_path)
     required = {'latency', 'duration'}
     if not required.issubset(set(df.columns)):
-        print(f"  [WARN] Marker senza colonne richieste {required}: {marker_path}")
+        print(f"  [WARN] Marker file without the required columns {required}: {marker_path}")
         return []
 
     lat = np.asarray(pd.to_numeric(df['latency'], errors='coerce'), dtype=np.float64)
@@ -392,7 +395,7 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
             delta = ts_lat - lat
             delta_med = np.nanmedian(delta[valid])
             if np.isfinite(delta_med) and abs(abs(delta_med) - 3600.0) <= 180.0:
-                print(f"  [INFO] Riallineamento marker EDF applicato (offset ~{delta_med:.1f}s)")
+                print(f"  [INFO] EDF marker realignment applied (offset ~{delta_med:.1f}s)")
                 ts_lat = ts_lat - delta_med
             starts = np.where(np.isfinite(ts_lat), ts_lat, starts)
 
@@ -439,7 +442,7 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
                 f"e task '{cur['task_label']}' ({cur['start_sec']:.3f}-{cur['end_sec']:.3f}s)."
             )
 
-    print(f"  [INFO] Task validi dal marker: {len(tasks)}")
+    print(f"  [INFO] Valid tasks from the markers: {len(tasks)}")
     return tasks
 
 
@@ -516,10 +519,11 @@ def load_pytorch_checkpoint(ckpt_path: str, device: str = 'mn8'):
 # Inference and Continuous Probability
 
 def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = False) -> np.ndarray:
-    """
-    Esegue l'inferenza su tutti i windows.
-    Se return_probs=True, restituisce le probabilità continue estratte
-    applicando Softmax ai logit grezzi della rete.
+    """Run the model on all the windows, in batches of 32.
+
+    If ``return_probs`` is True, return the continuous class probabilities
+    obtained by applying softmax to the raw logits of the network; otherwise
+    return the raw outputs.
     """
     model.eval()
     all_outputs = []
@@ -532,7 +536,7 @@ def infer_pytorch(model: nn.Module, windows: np.ndarray, return_probs: bool = Fa
             out = model(xb) # out contiene i logit crudi
 
             if return_probs:
-                # Applica Softmax per estrarre le probabilità continue (da 0.0 a 1.0)
+                # Softmax gives the continuous probabilities (from 0.0 to 1.0)
                 probs = torch.softmax(out, dim=1).cpu().numpy()
                 all_outputs.append(probs)
             else:
@@ -587,16 +591,16 @@ def ask_missing_params(dataset, model):
     root.attributes("-topmost", True)
 
     if not dataset:
-        print("\n[?] Dataset non rilevato automaticamente.")
-        print("Scegli dataset:")
+        print("\n[?] Dataset not detected automatically.")
+        print("Choose the dataset:")
         print("  1: SAM40")
         print("  2: STEW")
         print("  3: MSD")
-        ds_idx = input("Scelta (1/2/3): ")
+        ds_idx = input("Choice (1/2/3): ")
         dataset = {'1': 'sam40', '2': 'stew', '3': 'msd'}.get(ds_idx, 'sam40')
 
     if not model:
-        print("\n[?] Modello non rilevato automaticamente.")
+        print("\n[?] Model not detected automatically.")
         model = 'TSception'
 
     root.destroy()
@@ -608,7 +612,7 @@ def collect_checkpoints(ckpt_dir: str):
     pt_all = sorted(glob.glob(os.path.join(ckpt_dir, '**', '*.pt'), recursive=True))
     pt_all = [p for p in pt_all if _model_from_path(p) == 'TSception']
 
-    print(f"  [INFO] Checkpoint validi trovati: {len(pt_all)} .pt")
+    print(f"  [INFO] Valid checkpoints found: {len(pt_all)} .pt")
     return pt_all, []
 
 # GUI Dialogs
@@ -691,8 +695,8 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
                 non_bl = [t for t in raw_tasks if "baseline" not in str(t.get('task_label', '')).lower()]
                 valid_intervals = ([sel_bl] if sel_bl is not None else []) + non_bl
             except Exception as e:
-                warning(f"selezione degli intervalli validi non riuscita, si "
-                        f"procede senza filtro sui task: {e}")
+                warning(f"could not select the valid intervals, "
+                        f"continuing without the task filter: {e}")
                 valid_intervals = None
 
     from collections import Counter
@@ -704,7 +708,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
             if int(task_idx) == 0:
                 is_glob = True
         except (ValueError, TypeError) as e:
-            debug(f"indice di task non numerico, confronto con 0 saltato: {e}")
+            debug(f"non-numeric task index, comparison with 0 skipped: {e}")
         if not is_glob:
             t_lbl_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
             t_lbl = re.sub(r'[^A-Za-z0-9_-]+', '_', t_lbl_raw).strip('_') or 'task'
@@ -724,7 +728,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
             if int(task_idx) == 0:
                 is_global = True
         except (ValueError, TypeError) as e:
-            debug(f"indice di task non numerico, confronto con 0 saltato: {e}")
+            debug(f"non-numeric task index, comparison with 0 skipped: {e}")
 
         if is_global:
             out_dir = os.path.join(base_results_dir, full_record_subfolder, "INFERENCE")
@@ -741,7 +745,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
         out_path = os.path.join(out_dir, filename)
 
         preds = entry['preds']
-        probs = entry['probs']  # Probabilità continue estratte
+        probs = entry['probs']  # Continuous class probabilities
         label_map = get_label_map(dataset, num_classes)
         pred_labels = [label_map.get(int(p), str(p)) for p in preds]
 
@@ -798,7 +802,7 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
         float_cols = df_out.select_dtypes(include=['float', 'float32', 'float64']).columns
         df_out[float_cols] = df_out[float_cols].round(3)
         df_out.to_csv(out_path, index=False, float_format='%.3f')
-        print(f"  [SAVE] Risultati salvati in: {os.path.relpath(out_path, os.getcwd())}")
+        print(f"  [SAVE] Results saved to: {os.path.relpath(out_path, os.getcwd())}")
 
 
 def preload_checkpoints(ckpt_dir: str, device: str = 'mn8') -> dict:
@@ -810,13 +814,15 @@ def preload_checkpoints(ckpt_dir: str, device: str = 'mn8') -> dict:
             m, meta = load_pytorch_checkpoint(p, device)
             loaded[p] = (m, meta)
         except Exception as e:
-            print(f"  [WARN] Impossibile precaricare {p}: {e}")
+            print(f"  [WARN] Could not preload {p}: {e}")
     return loaded
 
 
 def run_inference_on_record(record_dir: str, checkpoint_dir: str, preloaded_models: dict = None, non_interactive: bool = True) -> bool:
     """Execute in-process inference pipeline on a single recording directory."""
     class _Args:
+        """Stand-in for the argparse namespace of :func:`main`."""
+
         def __init__(self):
             self.window = 4.0
             self.record_dir = record_dir
@@ -851,21 +857,21 @@ def main(args=None, preloaded_models=None):
         update_constants(args.window)
 
     print("=" * 70)
-    print("  Inferenza EEG — Emotiv MN8  |  SAM40 + STEW + MSD")
+    print("  EEG inference — Emotiv MN8  |  SAM40 + STEW + MSD")
     print("=" * 70)
 
     from modules.processing.data_loader import DataManager
 
     record_dir = args.record_dir if args.record_dir else ask_record_dir()
     if not record_dir:
-        print("[ABORT] Nessuna cartella selezionata.")
+        print("[ABORT] No folder selected.")
         return False
 
     subject_folders, subject_meta = DataManager.get_subject_recording_folders(record_dir)
     primary_dir = subject_folders[0]
     is_multi = len(subject_folders) > 1
 
-    print(f"\n[SESSION] Soggetto: {subject_meta['subject_id']} (Trovate {len(subject_folders)} cartelle):")
+    print(f"\n[SESSION] Subject: {subject_meta['subject_id']} ({len(subject_folders)} folder(s) found):")
     for fld in subject_folders:
         print(f"  -> {fld}")
 
@@ -891,7 +897,7 @@ def main(args=None, preloaded_models=None):
     if is_multi and os.path.isdir(os.path.join(base_results_dir, "FULL_RECORD")):
         import shutil
         shutil.rmtree(os.path.join(base_results_dir, "FULL_RECORD"))
-        print("  [CLEANUP] Rimossa cartella FULL_RECORD obsoleta per registrazione multi-part.")
+        print("  [CLEANUP] Removed the obsolete FULL_RECORD folder of a multi-part recording.")
 
     records_info = []
     records_markers = []
@@ -901,7 +907,7 @@ def main(args=None, preloaded_models=None):
             if f.startswith("Sub") and f.endswith(".csv") and not f.endswith("_intervalMarker.csv") and not f.endswith("NOHEAD.csv")
         ]
         if not eeg_candidates:
-            print(f"[ABORT] Nessun file EEG valido trovato in: {fld}")
+            print(f"[ABORT] No valid EEG file found in: {fld}")
             return False
         cur_eeg = eeg_candidates[0]
         cur_marker = find_interval_marker_file(cur_eeg)
@@ -913,7 +919,7 @@ def main(args=None, preloaded_models=None):
                     f"Nessun file *_intervalMarker.csv trovato in {fld}.",
                     parent=root)
                 root.destroy()
-            print(f"[ABORT] File _intervalMarker.csv non trovato in: {fld}")
+            print(f"[ABORT] _intervalMarker.csv file not found in: {fld}")
             return False
 
         cur_markers = DataManager.load_markers(cur_marker)
@@ -943,15 +949,15 @@ def main(args=None, preloaded_models=None):
             root = _make_root()
             messagebox.showerror("Marker non validi", str(exc), parent=root)
             root.destroy()
-        print(f"[ABORT] Errore nella selezione dei marker: {exc}")
+        print(f"[ABORT] Error while selecting the markers: {exc}")
         return False
 
-    print("\n[STEP 2] Selezione cartella checkpoint …")
+    print("\n[STEP 2] Selecting the checkpoint folder …")
     ckpt_dir = args.checkpoint_dir if args.checkpoint_dir else ask_checkpoint_dir()
     if not ckpt_dir:
-        print("[ABORT] Nessuna cartella selezionata.")
+        print("[ABORT] No folder selected.")
         return False
-    print(f"  Cartella: {ckpt_dir}")
+    print(f"  Folder: {ckpt_dir}")
 
     ds, mod = deduce_params_from_path(ckpt_dir)
     if args.dataset:
@@ -962,11 +968,11 @@ def main(args=None, preloaded_models=None):
         if args.non_interactive:
             ds  = ds  or 'sam40'
             mod = mod or 'TSception'
-            info(f"Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}")
+            info(f"Parameters not fully inferable: using the automatic defaults ds={ds}, model={mod}")
         else:
             ds, mod = ask_missing_params(ds, mod)
 
-    print(f"\n[CONFIG] Dataset: {ds.upper()} | Modello: {mod} | Finestra: {WINDOW_SEC}s")
+    print(f"\n[CONFIG] Dataset: {ds.upper()} | Model: {mod} | Window: {WINDOW_SEC}s")
 
     pt_files, _ = collect_checkpoints(ckpt_dir)
     if not pt_files:
@@ -978,7 +984,7 @@ def main(args=None, preloaded_models=None):
                 parent=root)
             root.destroy()
         return False
-    print(f"  Trovati: {len(pt_files)} .pt")
+    print(f"  Found: {len(pt_files)} .pt")
 
     from collections import defaultdict
     pt_groups = defaultdict(list)
@@ -1025,13 +1031,13 @@ def main(args=None, preloaded_models=None):
         subfolder = f"FULL_RECORD_{r_idx + 1}" if is_multi else "FULL_RECORD"
 
         print("\n" + "=" * 70)
-        print(f"  Elaborazione Registrazione {r_idx + 1}/{len(records_info)}: {os.path.basename(fld)} -> {subfolder}")
+        print(f"  Processing recording {r_idx + 1}/{len(records_info)}: {os.path.basename(fld)} -> {subfolder}")
         print("=" * 70)
 
         try:
             data, ch_names, device = load_signal(eeg_path)
         except Exception as exc:
-            error(f"caricamento del segnale da {eeg_path} non riuscito: {exc}")
+            error(f"could not load the signal from {eeg_path}: {exc}")
             traceback.print_exc(file=sys.__stdout__)
             return False
 
@@ -1043,14 +1049,14 @@ def main(args=None, preloaded_models=None):
             data_pre = filter_signal(data)
             data_pre = standardize_raw_data(data_pre)
         except Exception as exc:
-            error(f"filtraggio o standardizzazione del segnale non riusciti: {exc}")
+            error(f"signal filtering or standardization failed: {exc}")
             traceback.print_exc(file=sys.__stdout__)
             return False
 
         windows_global, mask_global = sliding_window(data_pre, pad_last=False)
 
         if len(windows_global) == 0:
-            print(f"  [WARN] Nessuna finestra disponibile per {fld}. Skippato.")
+            print(f"  [WARN] No window available for {fld}. Skipped.")
             continue
 
         global_probs_groups = {}
@@ -1075,7 +1081,7 @@ def main(args=None, preloaded_models=None):
                     all_fold_probs.append(probs)
                     last_meta = meta
                 except Exception as exc:
-                    print(f"    [ERROR] Caricamento fold {ckpt_path}: {exc}")
+                    print(f"    [ERROR] Loading fold {ckpt_path}: {exc}")
 
             if all_fold_probs:
                 avg_probs = np.mean(all_fold_probs, axis=0)
@@ -1163,7 +1169,7 @@ def main(args=None, preloaded_models=None):
                     ends_clipped.append(local_end)
 
             if not selected_indices:
-                print(f"  [WARN] Nessuna finestra si sovrappone al task {t_label}. Skippato.")
+                print(f"  [WARN] No window overlaps the task {t_label}. Skipped.")
                 continue
 
             for (cur_ds, cur_mod), avg_probs in global_probs_groups.items():
@@ -1240,11 +1246,11 @@ def main(args=None, preloaded_models=None):
             print(f"\n    Task {task_id} ({task_label}):")
             for r in task_rows:
                 print(f"      {r['model_name']:<14}  → {r['label']}")
-            print(f"      ★ Combinazione ({len(task_rows)} modelli): "
+            print(f"      ★ Ensemble ({len(task_rows)} models): "
                   f"[{ensemble_vote}] {ensemble_label.upper()}")
 
     print("\n" + "═" * 70)
-    print("  RIEPILOGO FINALE DEI TASK")
+    print("  FINAL TASK SUMMARY")
     print("═" * 70)
     print_summary(all_subject_tasks_sam40, 'sam40')
     print_summary(all_subject_tasks_stew,  'stew')

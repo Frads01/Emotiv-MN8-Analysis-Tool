@@ -24,8 +24,8 @@ from .utils import (
 )
 from .global_evaluation import run_global_evaluation
 from ..logging_utils import error, info, warning
-# La variante locale saltava la colonna D e usava larghezza minima 16:
-# ora sono due parametri della funzione condivisa.
+# This module skips column D and uses a minimum width of 16: both are
+# parameters of the shared function.
 from .xlsx_style import autofit_columns
 
 def _find_subject_records_dir(rec, results_root):
@@ -75,7 +75,7 @@ def _parse_delimited_blocks(csv_path):
 
 def _load_task_eeg(task_dir):
     """
-    Load non-normative EEG feature series across cognitive load, attention, and stress subfolders.
+    Load the non-normalized EEG feature series across cognitive load, attention, and stress subfolders.
     """
     if not task_dir or not task_dir.is_dir():
         return pd.DataFrame()
@@ -182,8 +182,8 @@ def _parse_vise_action_triggers(onset_time, raw_json, error_count):
 
         return corr_cnt, wrong_cnt, m, s, n, discrete_intervals
     except Exception as e:
-        warning(f"selectionTriggers non interpretabile: l'azione viene contata "
-                f"con zero selezioni corrette e intervalli vuoti: {e}")
+        warning(f"unparsable selectionTriggers: the action is counted "
+                f"with zero correct selections and no intervals: {e}")
         return 0, err, np.nan, np.nan, 0, []
 
 
@@ -379,13 +379,13 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 try:
                     im_dfs.append(pd.read_csv(im_files[0]))
                 except Exception as e:
-                    warning(f"lettura del CSV delle metriche intermedie non riuscita: {e}")
+                    warning(f"could not read the intermediate metrics CSV: {e}")
         if im_dfs:
             df_im = pd.concat(im_dfs, ignore_index=True)
 
     all_task_dirs = [d for d in ar_dir.iterdir() if d.is_dir()]
 
-    # 1. Baseline (Valori assoluti)
+    # 1. Baseline (absolute values)
     bl_dir = next((d for d in all_task_dirs if "baseline" in d.name.lower()), None)
     if bl_dir:
         df_eeg = _load_task_eeg(bl_dir)
@@ -438,7 +438,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                         err_cnt = int(((df_b["isCorrect"].astype(str).str.lower() == "false") & (df_b["isTimeout"].astype(str).str.lower() == "false")).sum()) if ("isCorrect" in df_b.columns and "isTimeout" in df_b.columns) else 0
                         break
                     except Exception as e:
-                        warning(f"lettura del CSV comportamentale non riuscita: {e}")
+                        warning(f"could not read the behavioral CSV: {e}")
 
         extra_rows = pd.DataFrame([
             {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
@@ -521,7 +521,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                         if df_v["completionStatus"].astype(str).str.lower().str.contains("abort").any():
                             continue
                 except Exception as e:
-                    warning(f"lettura del CSV del vise challenge non riuscita: {e}")
+                    warning(f"could not read the Vise Challenge CSV: {e}")
                 vise_blocks.extend(_parse_delimited_blocks(vise_file))
 
     if vise_blocks:
@@ -896,6 +896,7 @@ def build_global_report(results_root, out_file):
         cal_sheets = [s for s in sd["sheets"].keys() if s.startswith("calibration_")]
         if cal_sheets:
             def _cal_idx(s):
+                """Sort key: the number of a ``calibration_<n>`` sheet."""
                 m = re.match(r"^calibration_(\d+)$", s)
                 return int(m.group(1)) if m else 1
             last_cal_sheet = max(cal_sheets, key=_cal_idx)
@@ -931,6 +932,7 @@ def build_global_report(results_root, out_file):
                 all_vise_conditions.append(s)
 
     def _vise_sort_key(s):
+        """Sort key: the number of a ``visechallenge_<n>`` sheet."""
         m = re.match(r"^visechallenge_(\d+)$", s)
         return int(m.group(1)) if m else 1
 
@@ -1017,7 +1019,7 @@ def build_global_report(results_root, out_file):
             if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
             if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
         except Exception as e:
-            warning(f"lettura del foglio 'closest' del report globale non riuscita: {e}")
+            warning(f"could not read the 'closest' sheet of the global report: {e}")
 
     target_bms = [cl_bm, cs_bm, at_bm]
     target_tasks = [
@@ -1110,8 +1112,8 @@ def build_global_report(results_root, out_file):
 
 def run_variation_evaluation():
     """
-    Generate per-subject multi-sheet Excel reports (variation_summary.xlsx)
-    and aggregated group-level report (variation_summary.xlsx) aligned with CL (tsc.stew),
+    Generate per-subject multi-sheet Excel reports (RESULTS/<sub>/variations.xlsx)
+    and the aggregated group-level report (RESULTS/variation_summary.xlsx) aligned with CL (tsc.stew),
     CS (stress_combined), and AT (pm.attention.scaled).
     """
     print("================================================================================")

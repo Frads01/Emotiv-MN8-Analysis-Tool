@@ -1,17 +1,17 @@
 """
-Crea lo zip condivisibile del progetto a partire da un commit.
+Build the shareable zip of the project from a commit.
 
-Usa `git archive`, quindi lo zip contiene solo i file tracciati dal repository
-(niente .venv, .claude, __pycache__, RESULTS, LEGACY, dataset grezzi) e salta
-quelli marcati `export-ignore` in .gitattributes (test, strumenti di sviluppo,
-plot generati, script non ufficiali).
+It uses `git archive`, so the zip contains only the files tracked by the
+repository (no .venv, .claude, __pycache__, RESULTS, LEGACY, raw datasets) and
+skips the ones marked `export-ignore` in .gitattributes (tests, development
+tools, generated plots, unofficial scripts).
 
-Uso (dalla radice del progetto o da qualunque cartella):
-    python tools/make_release.py                 # ultimo commit (HEAD)
-    python tools/make_release.py --ref v1.0-tesi # un tag o un commit preciso
-    python tools/make_release.py --out C:\\percorso\\cartella
+Usage (from the project root or any folder):
+    python tools/make_release.py                 # last commit (HEAD)
+    python tools/make_release.py --ref v1.0-tesi # a specific tag or commit
+    python tools/make_release.py --out C:\\path\\to\\folder
 
-Le modifiche non ancora committate NON finiscono nello zip.
+Uncommitted changes do NOT end up in the zip.
 """
 
 import argparse
@@ -25,22 +25,24 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def git(*args):
+    """Run a git command in the repository and return its stripped stdout (exit on error)."""
     result = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True
     )
     if result.returncode != 0:
-        sys.exit(f"git {' '.join(args)} non riuscito:\n{result.stderr.strip()}")
+        sys.exit(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
     return result.stdout.strip()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Crea lo zip condivisibile del progetto.")
-    parser.add_argument("--ref", default="HEAD", help="Commit o tag da esportare (default: HEAD)")
-    parser.add_argument("--out", default=str(REPO_ROOT / "dist"), help="Cartella di destinazione")
+    """Parse the arguments, run git archive and print a short report of the zip."""
+    parser = argparse.ArgumentParser(description="Build the shareable zip of the project.")
+    parser.add_argument("--ref", default="HEAD", help="Commit or tag to export (default: HEAD)")
+    parser.add_argument("--out", default=str(REPO_ROOT / "dist"), help="Destination folder")
     args = parser.parse_args()
 
     if args.ref == "HEAD" and git("status", "--porcelain", "--untracked-files=no"):
-        print("ATTENZIONE: ci sono modifiche non committate, nello zip non ci saranno.\n")
+        print("WARNING: there are uncommitted changes, they will not be in the zip.\n")
 
     version = git("describe", "--tags", "--always", args.ref)
     out_dir = Path(args.out)
@@ -59,11 +61,11 @@ def main():
         names = [n for n in zf.namelist() if not n.endswith("/")]
     n_weights = sum(n.endswith(".pt") for n in names)
 
-    print(f"Creato: {zip_path}")
-    print(f"  file: {len(names)}  (di cui pesi .pt: {n_weights})")
-    print(f"  dimensione: {zip_path.stat().st_size / 1e6:.1f} MB")
+    print(f"Created: {zip_path}")
+    print(f"  files: {len(names)}  (.pt weights: {n_weights})")
+    print(f"  size: {zip_path.stat().st_size / 1e6:.1f} MB")
     if n_weights == 0:
-        print("ATTENZIONE: nessun peso .pt nello zip. Sono stati committati?")
+        print("WARNING: no .pt weights in the zip. Were they committed?")
 
 
 if __name__ == "__main__":

@@ -1,19 +1,18 @@
 """
-Contratti di equivalenza fra implementazioni duplicate.
-=======================================================
+Equivalence contracts between duplicated implementations.
+==========================================================
 
-L'audit ha trovato la stessa logica scritta due volte in moduli diversi. Il
-refactoring unifichera` ogni coppia in un'unica funzione condivisa.
+The audit found the same logic written twice in different modules. The
+refactoring merges each pair into a single shared function.
 
-Questi test servono a dimostrare, **prima** dell'unificazione, che le due copie
-si comportano davvero in modo identico, e a garantire **dopo** l'unificazione
-che il comportamento scelto sia ancora quello. Se una coppia non fosse
-equivalente, unirla cambierebbe i risultati: il test lo rende evidente adesso
-invece che a valle.
+These tests show, **before** the merge, that the two copies really behave
+identically, and guarantee **after** the merge that the chosen behavior is
+still the same. If a pair were not equivalent, merging it would change the
+results: the test makes it evident now instead of downstream.
 
-Ogni test confronta le due copie sulla stessa batteria di ingressi, inclusi i
-casi limite. Non verifica che il risultato sia "giusto": verifica che sia lo
-stesso.
+Each test compares the two copies on the same set of inputs, edge cases
+included. It does not check that the result is "right": it checks that it is
+the same.
 """
 
 import os
@@ -63,10 +62,10 @@ def test_both_copies_of_is_epoch_in_valid_infos_agree(epoch, infos):
 
 
 def test_both_copies_have_the_same_source_code():
-    """Controllo diretto: i due corpi devono essere testualmente identici.
+    """Direct check: the two bodies must be textually identical.
 
-    Se qualcuno modifica una copia e non l'altra, questo test fallisce subito,
-    prima che la divergenza arrivi nei risultati.
+    If someone changes one copy and not the other, this test fails at once,
+    before the divergence reaches the results.
     """
     import inspect
     import textwrap
@@ -100,7 +99,7 @@ def test_both_copies_of_get_metric_components_agree(metric):
     ("tli", ("tli", "avg", ["T7", "T8"])),
 ])
 def test_get_metric_components_splits_base_and_channel(metric, expected):
-    """Con almeno tre campi l'ultimo e` il canale; altrimenti il canale e` 'avg'."""
+    """With at least three fields the last one is the channel; otherwise the channel is 'avg'."""
     assert componenti_metrics_plotter(metric) == expected
 
 
@@ -119,7 +118,7 @@ PATH_CASES = [
     os.path.join("niente", "da", "sostituire"),
     "RECORDS",
     os.sep + os.path.join("abs", "RECORDS", "Sub1"),
-    os.path.join("RECORDS", "RECORDS", "Sub1"),   # solo la prima occorrenza
+    os.path.join("RECORDS", "RECORDS", "Sub1"),   # only the first occurrence
 ]
 
 
@@ -169,11 +168,11 @@ def test_both_copies_of_task_result_candidates_agree(task):
             == DataLoader._task_result_candidates(task))
 
 
-# Le due _normalize_task_name NON sono equivalenti e non vanno unite.
-# Il test che c'era prima qui affermava il contrario, ma passava solo perche`
-# i 12 nomi di task scelti erano fra quelli su cui le due versioni concordano.
-# I due test seguenti lo sostituiscono: il primo fissa i casi su cui
-# concordano, il secondo documenta le divergenze.
+# The two _normalize_task_name are NOT equivalent and must not be merged.
+# The test that used to be here claimed the opposite, but passed only because
+# the 12 task names it used were among those on which the two versions agree.
+# The two tests below replace it: the first pins down the cases where they
+# agree, the second documents the divergences.
 
 NAMES_BOTH_AGREE_ON = [
     "stroop", "sart", "arithmetic", "0_baseline", "1_stroop",
@@ -182,20 +181,20 @@ NAMES_BOTH_AGREE_ON = [
     "full_record", "baseline", "", "SART 2", "task 3",
 ]
 
-#: (ingresso, risultato di ComparisonPlotter, risultato di DataLoader)
+#: (input, ComparisonPlotter result, DataLoader result)
 DIVERGENCES = [
-    # ComparisonPlotter riconosce 'calibration' e 'calibrazione' da soli,
-    # DataLoader pretende che compaia anche 'nextmind'.
+    # ComparisonPlotter recognizes 'calibration' and 'calibrazione' on their
+    # own, DataLoader also requires 'nextmind'.
     ("calibration", "nextmind_calibration", "calibration"),
     ("calibrazione", "nextmind_calibration", "calibrazione"),
-    # ComparisonPlotter riconosce 'vise' da solo, DataLoader pretende
-    # 'nextmind' oppure 'challenge'.
+    # ComparisonPlotter recognizes 'vise' on its own, DataLoader requires
+    # 'nextmind' or 'challenge'.
     ("vise", "vise_challenge", "vise"),
-    # ComparisonPlotter ha tre regole in piu`: stroop, sart, arith.
+    # ComparisonPlotter has three extra rules: stroop, sart, arith.
     ("Arith", "arithmetic", "arith"),
     ("arith_test", "arithmetic", "arith_test"),
-    # Trattamento diverso dei caratteri non alfanumerici: una usa
-    # str.isalnum() carattere per carattere, l'altra re.sub(r"[^a-z0-9]+").
+    # Different handling of non-alphanumeric characters: one uses
+    # str.isalnum() character by character, the other re.sub(r"[^a-z0-9]+").
     ("a--b", "a__b", "a_b"),
     ("prova \u00e0\u00e8\u00ec", "prova_\u00e0\u00e8\u00ec", "prova"),
 ]
@@ -203,9 +202,9 @@ DIVERGENCES = [
 
 @pytest.mark.parametrize("task", NAMES_BOTH_AGREE_ON)
 def test_both_normalize_task_name_agree_on_the_real_names(task):
-    """Sui nomi di task che esistono davvero in RECORDS le due concordano.
+    """On the task names that really exist in RECORDS the two agree.
 
-    E` la ragione per cui la divergenza non ha mai dato problemi finora.
+    This is why the divergence has never caused problems so far.
     """
     assert (ComparisonPlotter._normalize_task_name(task)
             == DataLoader._normalize_task_name(task))
@@ -214,14 +213,14 @@ def test_both_normalize_task_name_agree_on_the_real_names(task):
 @pytest.mark.parametrize("given, expected_comparison, expected_dataloader", DIVERGENCES)
 def test_both_normalize_task_name_diverge_and_must_NOT_be_merged(
         given, expected_comparison, expected_dataloader):
-    """Le sette divergenze note, registrate di proposito.
+    """The seven known divergences, recorded on purpose.
 
-    Unificare le due funzioni cambierebbe quali file vengono cercati per quali
-    task, cioe` cambierebbe i risultati dell'analisi. Prima serve decidere
-    quale delle due regole e` quella corretta.
+    Merging the two functions would change which files are looked up for
+    which tasks, i.e. it would change the results of the analysis. It first
+    needs a decision on which of the two rules is the correct one.
 
-    Questo test NON dice che la situazione attuale sia giusta: serve a far
-    fallire la suite se qualcuno le unisce senza una decisione esplicita.
+    This test does NOT say that the current situation is right: it makes the
+    suite fail if someone merges them without an explicit decision.
     """
     assert ComparisonPlotter._normalize_task_name(given) == expected_comparison
     assert DataLoader._normalize_task_name(given) == expected_dataloader
@@ -229,7 +228,7 @@ def test_both_normalize_task_name_diverge_and_must_NOT_be_merged(
 
 
 def test_task_result_candidates_has_no_duplicates():
-    """Quando nome grezzo e nome normalizzato coincidono resta un solo candidato."""
+    """When the raw and the normalized names coincide, a single candidate is left."""
     candidates = ComparisonPlotter._task_result_candidates("stroop")
     assert len(candidates) == len(set(candidates))
 
@@ -270,10 +269,10 @@ RESULT_COLUMNS = [
     ["maxConfidence", "trialTime"],
     ["maxConfidenceTime"],
     ["completionStatus", "wrong_selections"],
-    ["MAXCONFIDENCE"],                      # il confronto ignora le maiuscole
+    ["MAXCONFIDENCE"],                      # the comparison ignores case
     ["response_time", "errors"],
     [],
-    ["completionStatus", "maxConfidence"],  # la calibrazione ha precedenza
+    ["completionStatus", "maxConfidence"],  # calibration takes precedence
 ]
 
 
@@ -342,11 +341,11 @@ def _sample_sheet():
 
 
 def test_both_copies_of_autofit_forms_sheet_give_the_same_widths():
-    """Le due copie sono state unite in xlsx_style.autofit_forms_sheet.
+    """The two copies were merged into xlsx_style.autofit_forms_sheet.
 
-    Il test resta valido: verifica che il nome vecchio, ri-esportato da
-    validation/utils.py, e quello nuovo diano lo stesso risultato. Serve a
-    garantire che la ri-esportazione non si rompa.
+    The test is still valid: it checks that the old name, re-exported by
+    validation/utils.py, and the new one give the same result, so that the
+    re-export does not break.
     """
     wb_a, ws_a = _sample_sheet()
     wb_b, ws_b = _sample_sheet()
@@ -358,7 +357,7 @@ def test_both_copies_of_autofit_forms_sheet_give_the_same_widths():
 
 
 def test_autofit_forms_sheet_minimum_width_is_twelve():
-    """Una colonna con testo corto non scende sotto 12 caratteri."""
+    """A column with short text does not go below 12 characters."""
     wb, ws = _sample_sheet()
     autofit_utils(ws)
     assert ws.column_dimensions["C"].width == 12
@@ -367,5 +366,5 @@ def test_autofit_forms_sheet_minimum_width_is_twelve():
 def test_autofit_forms_sheet_width_comes_from_the_longest_text():
     wb, ws = _sample_sheet()
     autofit_utils(ws)
-    # "Sub123__114831_26ott09" sono 22 caratteri, piu` 4 di margine
+    # "Sub123__114831_26ott09" is 22 characters, plus 4 of margin
     assert ws.column_dimensions["A"].width == len("Sub123__114831_26ott09") + 4

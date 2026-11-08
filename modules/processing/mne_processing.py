@@ -1,3 +1,5 @@
+"""MNE-based filtering, DC removal and epoching of the raw EEG."""
+
 from .. import CONSTANTS as cst
 import mne
 
@@ -8,7 +10,20 @@ class MNEProcessing:
 
     @staticmethod
     def epoch_data(r, raw_path_csv=None, info=None, do_reject=None):
-        """Segments raw continuous EEG into fixed-duration overlapping epochs."""
+        """Segment continuous EEG into fixed-length, overlapping epochs.
+
+        Epoch length and overlap come from ``cst.EPOCH_SEC`` and
+        ``cst.OVERLAP_SEC``. ``raw_path_csv`` and ``info`` are accepted for
+        call-site compatibility and are not used.
+
+        Args:
+            r: MNE ``Raw`` object.
+            do_reject: if True, drop epochs whose peak-to-peak amplitude exceeds
+                ``cst.REJECT_VOLT_V``; if None, use ``cst.DO_REJECT``.
+
+        Returns:
+            mne.Epochs: the preloaded epochs.
+        """
         event_len = cst.EPOCH_SEC
         event_overlap = cst.OVERLAP_SEC
 

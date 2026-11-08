@@ -1,20 +1,20 @@
 """
-Test di riferimento per ``modules/features/utils.py`` e per la classe
-``Variations``.
+Reference tests for ``modules/features/utils.py`` and for the ``Variations``
+class.
 
-Qui sta il cuore scientifico della pipeline: il calcolo delle statistiche di
-baseline, la decisione se un'epoca ricade in un intervallo valido, e il calcolo
-della variazione rispetto alla baseline nelle tre modalita` previste.
+This is the scientific core of the pipeline: the baseline statistics, the
+decision whether an epoch falls inside a valid interval, and the variation
+with respect to the baseline in the three available modes.
 
-Glossario minimo usato in questo file:
+Minimal glossary used in this file:
 
-- **epoca**: una finestra di 4 secondi di segnale, descritta da un dizionario
-  con ``start_timestamp_rel`` (istante di inizio in secondi dall'avvio della
-  registrazione) e i valori di potenza per banda e canale.
-- **marker / info**: un intervallo ``{'tmin': ..., 'tmax': ...}`` in secondi che
-  delimita un blocco sperimentale, per esempio uno Stroop.
-- **variazione**: di quanto una metrica si discosta dal proprio valore di
-  baseline, in percentuale, in decibel oppure in deviazioni standard.
+- **epoch**: a 4-second window of signal, described by a dict with
+  ``start_timestamp_rel`` (start time in seconds from the beginning of the
+  recording) and the power values per band and channel.
+- **marker / info**: an interval ``{'tmin': ..., 'tmax': ...}`` in seconds that
+  delimits an experimental block, for example a Stroop.
+- **variation**: how far a metric is from its baseline value, as a
+  percentage, in decibels or in standard deviations.
 """
 
 import numpy as np
@@ -26,7 +26,7 @@ from modules.features.variations import Variations
 
 
 # ---------------------------------------------------------------------------
-# _get_stats: statistiche descrittive su una lista di valori
+# _get_stats: descriptive statistics of a list of values
 # ---------------------------------------------------------------------------
 
 def test_get_stats_known_values():
@@ -59,13 +59,13 @@ def test_get_stats_a_single_value_has_zero_spread():
 
 
 def test_get_stats_mad_scaled_is_mad_times_the_conversion_factor():
-    """Il fattore 1.4826 rende la MAD confrontabile con una deviazione standard."""
+    """The 1.4826 factor makes the MAD comparable to a standard deviation."""
     s = _get_stats([1.0, 2.0, 3.0, 4.0, 100.0])
     assert s["mad_scaled"] == pytest.approx(s["mad"] * 1.4826)
 
 
 def test_get_stats_mad_resists_an_outlier_while_std_does_not():
-    """Motivo per cui la pipeline usa mediana e IQR invece di media e std."""
+    """Why the pipeline uses median and IQR instead of mean and std."""
     without_outlier = _get_stats([10.0, 11.0, 12.0, 13.0])
     with_outlier = _get_stats([10.0, 11.0, 12.0, 13.0, 10000.0])
     assert with_outlier["std"] > without_outlier["std"] * 100
@@ -80,48 +80,48 @@ def test_get_stats_without_valid_data_returns_all_nan(data):
 
 @pytest.mark.parametrize("data", [[], [None, np.nan], [5.0], [1.0, 2.0, 3.0]])
 def test_get_stats_always_returns_the_same_keys(data):
-    """Il dizionario ha la stessa forma con o senza dati validi.
+    """The dict has the same shape with or without valid data.
 
-    Prima i due rami di uscita erano asimmetrici: quello normale aveva 11
-    chiavi, quello senza dati validi 10, perche` mancava ``slope``. Un
-    chiamante che leggesse ``stats['slope']`` su una serie vuota otteneva un
-    KeyError. ``slope`` e` stata rimossa del tutto, quindi i rami coincidono.
+    The two exit branches used to be asymmetric: the normal one had 11 keys,
+    the one without valid data 10, because ``slope`` was missing. A caller
+    reading ``stats['slope']`` on an empty series got a KeyError. ``slope`` has
+    been removed entirely, so the branches now match.
     """
     assert tuple(_get_stats(data).keys()) == STAT_KEYS
     assert len(STAT_KEYS) == 10
 
 
 def test_get_stats_no_longer_computes_the_slope():
-    """``slope`` e` stata rimossa: era calcolata con ``np.polyfit`` a ogni
-    chiamata, per ogni banda, canale, task e soggetto, e non veniva letta da
-    nessuna parte nel progetto."""
+    """``slope`` was removed: it was computed with ``np.polyfit`` at every
+    call, for every band, channel, task and subject, and nothing in the
+    project read it."""
     assert "slope" not in _get_stats([1.0, 2.0, 3.0])
 
 
 # ---------------------------------------------------------------------------
-# is_epoch_in_valid_infos: l'epoca si sovrappone a un intervallo valido?
+# is_epoch_in_valid_infos: does the epoch overlap a valid interval?
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
 def epoch_sec(monkeypatch):
-    """Fissa la durata dell'epoca a 4 s, per non dipendere da CONSTANTS."""
+    """Fix the epoch length at 4 s, so as not to depend on CONSTANTS."""
     monkeypatch.setattr(cst, "EPOCH_SEC", 4.0, raising=False)
     return 4.0
 
 
 def test_epoch_valid_if_valid_infos_is_none(epoch_sec):
-    """Nessun filtro richiesto: tutte le epoche passano."""
+    """No filter requested: every epoch passes."""
     assert is_epoch_in_valid_infos({"start_timestamp_rel": 999.0}, None) is True
 
 
 def test_epoch_inside_the_interval(epoch_sec):
-    # epoca 10.0 -> 14.0, intervallo 8.0 -> 20.0
+    # epoch 10.0 -> 14.0, interval 8.0 -> 20.0
     assert is_epoch_in_valid_infos(
         {"start_timestamp_rel": 10.0}, [{"tmin": 8.0, "tmax": 20.0}]) is True
 
 
 def test_epoch_straddling_the_start_counts_as_valid(epoch_sec):
-    """Basta una sovrapposizione parziale: l'epoca 10->14 tocca l'intervallo 12->20."""
+    """A partial overlap is enough: the epoch 10->14 touches the interval 12->20."""
     assert is_epoch_in_valid_infos(
         {"start_timestamp_rel": 10.0}, [{"tmin": 12.0, "tmax": 20.0}]) is True
 
@@ -132,7 +132,7 @@ def test_epoch_entirely_outside(epoch_sec):
 
 
 def test_epoch_ending_exactly_at_the_interval_start(epoch_sec):
-    """Confine: l'epoca 10->14 e l'intervallo 14->20 non si sovrappongono."""
+    """Boundary: the epoch 10->14 and the interval 14->20 do not overlap."""
     assert is_epoch_in_valid_infos(
         {"start_timestamp_rel": 10.0}, [{"tmin": 14.0, "tmax": 20.0}]) is False
 
@@ -143,7 +143,7 @@ def test_epoch_valid_if_at_least_one_interval_matches(epoch_sec):
 
 
 @pytest.mark.parametrize("epoch", [
-    {},                                  # nessun istante di inizio
+    {},                                  # no start time
     {"start_timestamp_rel": None},
     {"start_timestamp_rel": float("nan")},
 ])
@@ -162,14 +162,14 @@ def test_uses_tmin_when_start_timestamp_rel_is_missing(epoch_sec):
 
 
 # ---------------------------------------------------------------------------
-# Variations.calculate_variation: le tre modalita` di calcolo
+# Variations.calculate_variation: the three computation modes
 # ---------------------------------------------------------------------------
 
 def test_percent_variation_is_the_default_when_both_flags_are_false():
     v = Variations.calculate_variation(
         baseline_m=10.0, current_value=12.0,
         get_log_variation=False, get_std_variation=False)
-    assert v == pytest.approx(20.0)      # +20% rispetto alla baseline
+    assert v == pytest.approx(20.0)      # +20% with respect to the baseline
 
 
 def test_negative_percent_variation():
@@ -180,7 +180,7 @@ def test_negative_percent_variation():
 
 
 def test_percent_variation_with_a_zero_baseline_returns_the_raw_value():
-    """Divisione per zero evitata: si restituisce il valore corrente cosi` com'e`."""
+    """Division by zero avoided: the current value is returned as it is."""
     v = Variations.calculate_variation(
         baseline_m=0.0, current_value=7.0,
         get_log_variation=False, get_std_variation=False)
@@ -188,7 +188,7 @@ def test_percent_variation_with_a_zero_baseline_returns_the_raw_value():
 
 
 def test_logarithmic_variation_in_decibels():
-    """Raddoppiare la potenza vale circa +3 dB."""
+    """Doubling the power is about +3 dB."""
     v = Variations.calculate_variation(
         baseline_m=1.0, current_value=2.0,
         get_log_variation=True, get_std_variation=False)
@@ -204,15 +204,15 @@ def test_logarithmic_variation_of_an_identical_value_is_zero_db():
 
 
 @pytest.mark.parametrize("baseline_m, current_value, expected", [
-    (1.0, 0.0, -1.0),      # valore corrente non positivo
+    (1.0, 0.0, -1.0),      # current value not positive
     (1.0, -2.0, -3.0),
-    (0.0, 2.0, 2.0),       # baseline non positiva
+    (0.0, 2.0, 2.0),       # baseline not positive
     (-1.0, 2.0, 3.0),
 ])
 def test_logarithmic_variation_falls_back_to_the_difference_if_not_positive(
         baseline_m, current_value, expected):
-    """Il logaritmo richiede valori strettamente positivi: altrimenti si usa
-    la differenza semplice ``corrente - baseline``."""
+    """The logarithm needs strictly positive values: otherwise the plain
+    difference ``current - baseline`` is used."""
     v = Variations.calculate_variation(
         baseline_m=baseline_m, current_value=current_value,
         get_log_variation=True, get_std_variation=False)
@@ -228,8 +228,8 @@ def test_standardized_variation_in_deviations():
 
 @pytest.mark.parametrize("baseline_s", [None, 0.0, -1.0, float("nan"), float("inf")])
 def test_standardized_variation_with_an_unusable_scale(baseline_s):
-    """Scala assente o non positiva: viene sostituita da 1e-12, cioe` il
-    rapporto diventa enorme invece di dare una divisione per zero."""
+    """Missing or non-positive scale: it is replaced by 1e-12, i.e. the ratio
+    becomes huge instead of raising a division by zero."""
     v = Variations.calculate_variation(
         baseline_m=0.0, current_value=1.0, baseline_s=baseline_s,
         get_log_variation=False, get_std_variation=True)
@@ -244,7 +244,7 @@ def test_log_and_std_together_raise_an_error():
 
 
 def test_flags_left_at_none_read_the_configuration(monkeypatch):
-    """Passando None, la modalita` viene letta da CONSTANTS."""
+    """Passing None, the mode is read from CONSTANTS."""
     monkeypatch.setattr(cst, "USE_LOG_FOR_VARIATION", False, raising=False)
     monkeypatch.setattr(cst, "USE_STD_FOR_VARIATION", False, raising=False)
     assert Variations.calculate_variation(baseline_m=10.0, current_value=12.0) == pytest.approx(20.0)

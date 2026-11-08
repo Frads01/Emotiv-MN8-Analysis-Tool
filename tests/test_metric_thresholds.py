@@ -1,4 +1,4 @@
-"""Test delle soglie percentili usate da MetricPlotter."""
+"""Tests of the percentile thresholds used by MetricPlotter."""
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -31,7 +31,7 @@ def test_thresholds_are_equidistant_between_the_percentile_limits(monkeypatch, n
 
 
 def test_thresholds_do_not_follow_the_distribution():
-    """Le soglie dipendono solo dai due limiti, non da come si addensano i valori."""
+    """The thresholds depend only on the two limits, not on how the values are distributed."""
     data = np.concatenate([np.zeros(900), np.linspace(0.0, 100.0, 100)])
     low, high = np.percentile(data, [2.5, 97.5])
     assert MetricPlotter._compute_thresholds(data) == pytest.approx(np.linspace(low, high, 4))

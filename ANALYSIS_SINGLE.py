@@ -62,11 +62,7 @@ def _ask_record_dir():
 
 
 def _ask_checkpoint_dir():
-    """Chiede all'utente la cartella dei pesi dei modelli.
-
-    Il corpo sta in modules/analysis_cli.py: era scritto identico anche
-    nell'altro script di analisi.
-    """
+    """Ask the user for the model weights folder (see modules/analysis_cli.py)."""
     return ask_checkpoint_folder(DEFAULT_CHECKPOINT_DIR)
 
 
@@ -128,59 +124,59 @@ def main():
     # Input selection
     record_dir = _ask_record_dir()
     if not record_dir:
-        print("[ABORT] Nessuna cartella registrazione selezionata.")
+        print("[ABORT] No recording folder selected.")
         return
     if not os.path.isdir(record_dir):
-        print(f"[ABORT] Cartella non valida: {record_dir}")
+        print(f"[ABORT] Invalid folder: {record_dir}")
         return
 
     checkpoint_dir = _ask_checkpoint_dir()
     if not checkpoint_dir:
-        print("[ABORT] Nessuna cartella checkpoint selezionata.")
+        print("[ABORT] No checkpoint folder selected.")
         return
 
     rec_name = os.path.basename(record_dir)
-    print(f"\n[START] Elaborazione registrazione: {rec_name}")
+    print(f"\n[START] Processing recording: {rec_name}")
 
     eeg_file = _find_first_pm_file(record_dir)
     if not eeg_file:
-        print(f"[FAIL] Nessun file .pm.bp.csv o .pm.bp.fe.csv trovato in: {record_dir}")
+        print(f"[FAIL] No .pm.bp.csv or .pm.bp.fe.csv file found in: {record_dir}")
         return
 
     # Pipeline execution
     print("\n[1/3] Preprocessing (MAIN.py)...")
     ok_main, main_det = run_main_with_details(eeg_file)
     if not ok_main:
-        print(f"[FAIL] Errore in MAIN.py: {main_det}")
+        print(f"[FAIL] Error in MAIN.py: {main_det}")
         return
-    print("[OK] Preprocessing completato.")
+    print("[OK] Preprocessing completed.")
 
-    print("\n[2/3] Inferenza (inference.py)...")
+    print("\n[2/3] Inference (inference.py)...")
     ok_inf, inf_det = run_inference_with_details(record_dir, checkpoint_dir)
     if not ok_inf:
-        print(f"[FAIL] Errore in inference.py: {inf_det}")
+        print(f"[FAIL] Error in inference.py: {inf_det}")
     else:
-        print("[OK] Inferenza completata.")
+        print("[OK] Inference completed.")
 
-    print("\n[3/3] Validazione e Plotting (VALIDATION.py)...")
+    print("\n[3/3] Validation and plotting (VALIDATION.py)...")
     ok_val, val_det = run_validation_with_details(record_dir)
     if not ok_val:
-        print(f"[FAIL] Errore in VALIDATION.py: {val_det}")
+        print(f"[FAIL] Error in VALIDATION.py: {val_det}")
     else:
-        print("[OK] Validazione completata.")
+        print("[OK] Validation completed.")
 
     # Final summary
     print("\n" + "=" * 70)
-    print("ANALISI COMPLETATA")
+    print("ANALYSIS COMPLETED")
     print("=" * 70)
-    status = "OK" if ok_main and ok_inf and ok_val else "PARZIALE"
-    print(f"Soggetto: {rec_name}")
-    print(f"Status finale: {status}")
+    status = "OK" if ok_main and ok_inf and ok_val else "PARTIAL"
+    print(f"Subject: {rec_name}")
+    print(f"Final status: {status}")
     
     if not ok_inf:
-        print(f"[NOTIFIC] L'inferenza non è stata completata correttamente: {inf_det}")
+        print(f"[NOTICE] The inference did not complete correctly: {inf_det}")
     if not ok_val:
-        print(f"[NOTIFIC] La validazione non è stata completata correttamente: {val_det}")
+        print(f"[NOTICE] The validation did not complete correctly: {val_det}")
 
 
 if __name__ == "__main__":

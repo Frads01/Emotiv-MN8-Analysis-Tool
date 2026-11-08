@@ -50,12 +50,12 @@ def process(raw_data):
     return filtered_data
 
 
-# Esempio di utilizzo:
+# Usage example:
 edf_path = r'C:\Users\franc\Desktop\Tesi\Codice\python\analysis\RECORDS\AIO-stroop2_260113_175653\rec_MN8_413186_2026.01.13T17.53.18+01.00.edf'
 data, ch_names, sfreq = edf_to_npy_pyedflib(Path(edf_path).as_posix())
 print(data, ch_names, sfreq)
 
 data = process(data)
 
-# Salva come file .npy
+# Save as a .npy file
 np.save('data.npy', data)

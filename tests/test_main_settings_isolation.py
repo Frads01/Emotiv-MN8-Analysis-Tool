@@ -1,11 +1,11 @@
 """
-Isolamento delle impostazioni di FULL_RECORD e TASK_RECORD in ``MAIN.py`` (2026-11-06).
+Isolation of the FULL_RECORD and TASK_RECORD settings in ``MAIN.py`` (2026-11-06).
 
-``temporary_processing_settings`` applica le impostazioni di un ramo modificando il
-modulo condiviso ``CONSTANTS``. Finche` i due rami giravano in thread paralleli, il
-secondo sovrascriveva le impostazioni del primo: FULL_RECORD leggeva
-``BL_MEDIAN_AFTER_PROCESSING=True`` e ``INTERPOLATE_MISSING_EPOCHS=True`` di
-TASK_RECORD, saltava il proprio smoothing e interpolava le epoche scartate.
+``temporary_processing_settings`` applies the settings of a branch by modifying
+the shared ``CONSTANTS`` module. While the two branches ran in parallel
+threads, the second overwrote the settings of the first: FULL_RECORD read the
+``BL_MEDIAN_AFTER_PROCESSING=True`` and ``INTERPOLATE_MISSING_EPOCHS=True`` of
+TASK_RECORD, skipped its own smoothing and interpolated the dropped epochs.
 """
 import inspect
 import re
@@ -28,10 +28,10 @@ def test_derived_window_follows_the_branch_settings():
 
 
 def test_full_and_task_record_do_not_run_concurrently():
-    """TASK_RECORD deve partire solo dopo che FULL_RECORD ha finito.
+    """TASK_RECORD must start only after FULL_RECORD has finished.
 
-    Controllo sul sorgente di ``MAIN.main``: i due rami sono funzioni annidate e
-    non si possono eseguire da soli senza una registrazione completa.
+    The check is on the source of ``MAIN.main``: the two branches are nested
+    functions and cannot run on their own without a complete recording.
     """
     src = inspect.getsource(MAIN.main)
     body = src[src.index("def _run_eeg_processing"):]

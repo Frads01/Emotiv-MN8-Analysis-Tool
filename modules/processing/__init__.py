@@ -1,21 +1,21 @@
 """
 modules.processing
 ==================
-Lettura delle registrazioni e condizionamento del segnale, a monte di tutto il
-resto.
+Reading the recordings and conditioning the signal, upstream of everything
+else.
 
-- :class:`DataManager` - trova le cartelle di una registrazione, legge i
-  marker e i file Emotiv, e risolve le **sessioni divise**: due soggetti hanno
-  la registrazione su due cartelle, mappate in ``RECORDS/notes.csv``. Per
-  questo le cartelle di ``RECORDS/`` non vanno mai lette una per una: va
-  sempre usata ``DataManager.get_subject_recording_folders()``, altrimenti un
-  soggetto risulta senza dati e un altro con metà.
-- :class:`MNEProcessing` - filtri notch e passabanda, rimozione della
-  componente continua, suddivisione in epoche sovrapposte.
-- ``verify_signal_integrity`` - controllo di integrita` del segnale.
+- :class:`DataManager` - finds the folders of a recording, reads the markers
+  and the Emotiv files, and resolves **split sessions**: two subjects have
+  their recording spread over two folders, mapped in ``RECORDS/notes.csv``.
+  For this reason the folders in ``RECORDS/`` must never be read one by one:
+  always use ``DataManager.get_subject_recording_folders()``, otherwise one
+  subject ends up with no data and another with half of it.
+- :class:`MNEProcessing` - notch and band-pass filters, DC offset removal,
+  splitting into overlapping epochs.
+- ``verify_signal_integrity`` - signal integrity check.
 
-Questo file espone soltanto l'interfaccia pubblica del package. Non importa
-librerie per conto dei sottomoduli: ciascuno dichiara le proprie dipendenze.
+This file only exposes the public interface of the package. It does not import
+libraries on behalf of the submodules: each one declares its own dependencies.
 """
 
 from .data_loader import DataManager

@@ -1,24 +1,24 @@
 """
 modules.features
 ================
-Estrazione delle feature EEG da epoche MNE.
+EEG feature extraction from MNE epochs.
 
-Contiene tre classi di calcolo e le funzioni di alto livello che le
-combinano:
+It contains three computation classes and the high-level functions that
+combine them:
 
-- :class:`Bandpower` - potenze di banda per canale (theta, alpha, betaL, betaH).
-- :class:`Indexes` - indici cognitivi derivati dalle bande (tli, btr, ei, bar).
-- :class:`Variations` - variazione di una metrica rispetto alla baseline, in
-  percentuale, in decibel oppure in deviazioni standard.
+- :class:`Bandpower` - band powers per channel (theta, alpha, betaL, betaH).
+- :class:`Indexes` - cognitive indexes derived from the bands (tli, btr, ei, bar).
+- :class:`Variations` - change of a metric with respect to the baseline, as a
+  percentage, in decibels or in standard deviations.
 
-Le funzioni di ``utils`` sono il punto di ingresso usato da ``MAIN.py``:
-``calculate_task_data`` per l'intero blocco, ``calculate_bp_only`` e
-``calculate_ratios_and_stats`` per i due passi separati,
-``global_winsorize_bands`` per il taglio dei valori estremi e
-``calculate_task_variations_from_baseline`` per le variazioni.
+The functions in ``utils`` are the entry point used by ``MAIN.py``:
+``calculate_task_data`` for the whole block, ``calculate_bp_only`` and
+``calculate_ratios_and_stats`` for the two separate steps,
+``global_winsorize_bands`` to clip extreme values and
+``calculate_task_variations_from_baseline`` for the variations.
 
-Questo file espone soltanto l'interfaccia pubblica del package. Non importa
-librerie per conto dei sottomoduli: ciascuno dichiara le proprie dipendenze.
+This file only exposes the public interface of the package. It does not import
+libraries on behalf of the submodules: each one declares its own dependencies.
 """
 
 from .bandpowers import Bandpower

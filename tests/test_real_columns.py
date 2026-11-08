@@ -1,21 +1,21 @@
 """
-Regressione sui nomi di colonna realmente presenti in ``RESULTS/``.
+Regression on the column names actually found in ``RESULTS/``.
 
-La fixture ``fixtures/real_columns.txt`` contiene i 741 nomi di colonna
-distinti trovati in tutti i CSV di tutti i soggetti, raccolti **prima** della
-canonicalizzazione. Serve a verificare le funzioni di rinomina su dati veri e
-non solo su esempi inventati.
+The fixture ``fixtures/real_columns.txt`` contains the 741 distinct column
+names found in all the CSVs of all the subjects, collected **before** the
+canonicalization. It checks the renaming functions on real data and not only
+on made-up examples.
 
-Cosa viene verificato:
+What is checked:
 
-1. ogni nome e` idempotente sotto ciascuno dei tre prefissi possibili;
-2. un nome gia` canonico non viene toccato;
-3. i nomi a cinque campi di ``baseline_reference_norm.csv`` passano intatti;
-4. i nomi Emotiv (``pm.*``) e di inferenza neurale (``tsc.*``) passano intatti;
-5. nessun nome finisce con il prefisso raddoppiato.
+1. every name is idempotent under each of the three possible prefixes;
+2. an already canonical name is not touched;
+3. the five-field names of ``baseline_reference_norm.csv`` pass unchanged;
+4. the Emotiv (``pm.*``) and neural inference (``tsc.*``) names pass unchanged;
+5. no name ends up with a doubled prefix.
 
-Per rigenerare la fixture dopo una nuova esecuzione della pipeline, il comando
-e` scritto in testa al file stesso.
+The command to regenerate the fixture after a new pipeline run is written at
+the top of the fixture file.
 """
 
 import re
@@ -31,10 +31,10 @@ from modules.metrics.utils import (
 
 FIXTURE = Path(__file__).parent / "fixtures" / "real_columns.txt"
 
-#: Forma canonica: <prefisso>.<metrica>.<canale> con statistica opzionale.
+#: Canonical form: <prefix>.<metric>.<channel> with an optional statistic.
 CANONICAL = re.compile(r"^(band|ratio)\.[^.]+\.(T7|T8|avg)(\.[A-Za-z_0-9]+)?$")
 
-#: Colonne che non descrivono una metrica EEG e non vanno rinominate.
+#: Columns that do not describe an EEG metric and must not be renamed.
 NON_METRIC = frozenset({
     "epoch_idx", "start_timestamp", "start_timestamp_rel", "tmin", "tmax",
     "norm_type", "LABEL", "PREDICTION", "PROB_CLASS_0", "PROB_CLASS_1",
@@ -55,7 +55,7 @@ NAMES = _real_column_names() if FIXTURE.exists() else []
 
 
 def _apply_remap(name, prefix):
-    """Applica la stessa sequenza di ``save_data_to_file``."""
+    """Apply the same sequence of renamings as ``save_data_to_file``."""
     result = _remap_output_column_name(name)
     if name.endswith(SUFFIXES):
         result = _remap_stats_column_name(result, prefix)
@@ -64,9 +64,9 @@ def _apply_remap(name, prefix):
 
 @pytest.mark.parametrize("prefix", ["band.", "ratio.", ""])
 def test_every_real_name_is_idempotent(prefix):
-    """Applicare la rinomina due volte deve dare lo stesso risultato di una.
+    """Applying the renaming twice must give the same result as once.
 
-    Su tutti i nomi veri, non su una selezione.
+    On all the real names, not on a selection.
     """
     unstable = []
     for name in NAMES:
@@ -92,8 +92,8 @@ def test_the_prefix_is_never_doubled(prefix):
     assert not doubled, f"prefisso raddoppiato su: {doubled[:5]}"
 
 
-#: Forma canonica del riferimento di baseline, cinque campi:
-#: <prefisso>.<metrica>.<canale>.<dimensione>.<baseline|baseline_norm>
+#: Canonical form of the baseline reference, five fields:
+#: <prefix>.<metric>.<channel>.<dimension>.<baseline|baseline_norm>
 CANONICAL_BASELINE = re.compile(
     r"^(band|ratio)\.[^.]+\.(T7|T8|avg)\.[^.]+\.(baseline|baseline_norm)$")
 
@@ -101,10 +101,10 @@ CANONICAL_BASELINE = re.compile(
 def test_baseline_reference_names_become_canonical():
     """``bp.load.theta.T7.baseline_norm`` -> ``band.theta.T7.load.baseline_norm``.
 
-    La dimensione cognitiva (load, att, stress) passa dopo il canale, cosi` i
-    primi tre campi restano la forma canonica. Non si puo` togliere: la stessa
-    banda compare sotto piu` dimensioni con intervalli di normalizzazione
-    diversi, quindi ``band.alpha.T7`` da solo sarebbe ambiguo.
+    The cognitive dimension (load, att, stress) moves after the channel, so
+    the first three fields stay in canonical form. It cannot be dropped: the
+    same band appears under several dimensions with different normalization
+    ranges, so ``band.alpha.T7`` alone would be ambiguous.
     """
     five_field_names = [n for n in NAMES if ".baseline" in n]
     assert five_field_names, "la fixture non contiene colonne di baseline_reference"
@@ -125,7 +125,7 @@ def test_baseline_reference_names_are_idempotent(prefix):
     ("bp.stress.betaH.avg.baseline", "band.betaH.avg.stress.baseline"),
     ("ratio.load.tli.avg.baseline_norm", "ratio.tli.avg.load.baseline_norm"),
     ("ratio.att.ei.T8.baseline", "ratio.ei.T8.att.baseline"),
-    # gia` canonici: invariati
+    # already canonical: unchanged
     ("band.theta.T7.load.baseline_norm", "band.theta.T7.load.baseline_norm"),
     ("ratio.tli.avg.load.baseline", "ratio.tli.avg.load.baseline"),
 ])
@@ -134,7 +134,7 @@ def test_explicit_baseline_reference_rename(given, expected):
 
 
 def test_the_cognitive_dimension_stays_distinguishable():
-    """Due dimensioni sulla stessa banda non devono collassare sullo stesso nome."""
+    """Two dimensions of the same band must not collapse onto the same name."""
     a = _remap_output_column_name("bp.load.alpha.T7.baseline_norm")
     b = _remap_output_column_name("bp.stress.alpha.T7.baseline_norm")
     assert a != b
@@ -144,9 +144,9 @@ def test_the_cognitive_dimension_stays_distinguishable():
 
 @pytest.mark.parametrize("root", ["pm.", "tsc."])
 def test_emotiv_and_inference_names_pass_through_untouched(root):
-    """``pm.attention.raw`` e ``tsc.stew.scaled`` hanno tre campi come una
-    metrica, ma il terzo non e` una statistica di ``STAT_SUFFIXES``, quindi
-    nessuna regola scatta."""
+    """``pm.attention.raw`` and ``tsc.stew.scaled`` have three fields like a
+    metric, but the third is not a statistic of ``STAT_SUFFIXES``, so no rule
+    fires."""
     names = [n for n in NAMES if n.startswith(root)]
     assert names, f"la fixture non contiene colonne {root}*"
     for name in names:
@@ -162,13 +162,14 @@ def test_non_metric_columns_pass_through_untouched():
 
 
 def test_the_fixture_holds_the_wrong_forms_the_refactoring_fixes():
-    """Controllo di sanita` sulla fixture.
+    """Sanity check of the fixture.
 
-    Deve contenere le due forme non canoniche che esistevano nei file prima del
-    refactoring, altrimenti i test sopra non starebbero verificando niente:
+    It must contain the two non-canonical forms that existed in the files
+    before the refactoring, otherwise the tests above would be checking
+    nothing:
 
-    - ``T7.theta.mad``, statistiche grezze senza prefisso e col canale davanti;
-    - ``ratio.T7.tli.mad``, statistiche di variazione col canale davanti.
+    - ``T7.theta.mad``, raw statistics without prefix and with the channel first;
+    - ``ratio.T7.tli.mad``, variation statistics with the channel first.
     """
     assert any(re.match(r"^(T7|T8|avg)\.[^.]+\.(mad|min_val|max_val)$", n) for n in NAMES)
     assert any(re.match(r"^(band|ratio|bp)\.(T7|T8|avg)\.[^.]+\.", n) for n in NAMES)

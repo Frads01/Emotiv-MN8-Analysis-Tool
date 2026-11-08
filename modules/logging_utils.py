@@ -1,93 +1,92 @@
 """
 modules.logging_utils
 =====================
-Messaggi di diagnostica della pipeline.
+Diagnostic messages for the pipeline.
 
-Prima ogni modulo scriveva i propri avvisi con ``print(f"[WARNING] ...")``, in
-una ventina di punti, e in altri 41 non li scriveva affatto: c'era un
-``except: pass`` che inghiottiva l'errore senza lasciare traccia. Due bug sono
-rimasti invisibili per questo motivo.
+These four functions are the single place every warning and error goes
+through, so that no module silently swallows a failure with a bare
+``except: pass``. They write to ``sys.stderr``, not ``stdout``, so messages do
+not mix with the output of the interactive menus and can be redirected to a
+file separately.
 
-Queste quattro funzioni sono il punto unico da cui passano i messaggi. Scrivono
-su ``sys.stderr``, non su ``stdout``, cosi` non si mescolano all'output dei menu
-interattivi e si possono dirottare su file con una redirezione separata.
-
-Uso tipico::
+Typical use::
 
     from ..logging_utils import warning
 
     try:
-        df = pd.read_csv(percorso)
+        df = pd.read_csv(path)
     except Exception as e:
-        warning(f"lettura di {percorso} non riuscita: {e}")
+        warning(f"could not read {path}: {e}")
         return None
 
-Le funzioni non sollevano mai eccezioni: un problema nella diagnostica non deve
-fermare l'analisi.
+The functions never raise: a problem in the diagnostics must not stop the
+analysis.
 
-Non c'e` dipendenza da ``logging`` della libreria standard. Introdurlo
-richiederebbe configurare un logger negli entry point e cambierebbe dove
-finiscono i messaggi; il formato ``[LIVELLO] testo`` e` quello che il progetto
-usa gia` e che compare negli output salvati.
+The standard-library ``logging`` module is deliberately not used: it would
+require configuring a logger in every entry point and would change where the
+messages end up. The ``[LEVEL] text`` format is the one already found in the
+saved outputs.
 """
 
 import sys
 
 __all__ = ["debug", "error", "info", "warning"]
 
-#: Mostra o nasconde i messaggi di :func:`debug`. I messaggi di debug servono
-#: per i punti che possono scattare molte volte durante un singolo disegno,
-#: dove un avviso per ogni volta riempirebbe il terminale.
+#: Shows or hides the :func:`debug` messages. Debug messages are meant for code
+#: paths that can fire many times during a single redraw, where one warning
+#: per call would flood the terminal.
 SHOW_DEBUG = False
 
 
 def _emit(level, message):
+    """Print ``[level] message`` to stderr, ignoring any failure."""
     try:
         print(f"[{level}] {message}", file=sys.stderr, flush=True)
     except Exception:
-        # La diagnostica non deve mai interrompere l'analisi: se perfino la
-        # scrittura del messaggio fallisce, si tira avanti in silenzio.
+        # Diagnostics must never interrupt the analysis: if even writing the
+        # message fails, carry on silently.
         pass
 
 
 def warning(message):
-    """Segnala un problema che non interrompe l'elaborazione.
+    """Report a problem that does not stop the processing.
 
-    Da usare quando un dato manca, un file non si legge o un calcolo
-    opzionale non riesce, e l'analisi puo` continuare senza quel pezzo.
+    Use it when some data is missing, a file cannot be read or an optional
+    computation fails, and the analysis can continue without that piece.
 
     Args:
-        message: descrizione di cosa non e` riuscito. Conviene indicare il
-            contesto e, se c'e` un'eccezione, includerla: ``f"...: {e}"``.
+        message: what went wrong. Include the context and, if there is an
+            exception, the exception itself: ``f"...: {e}"``.
     """
     _emit("WARNING", message)
 
 
 def error(message):
-    """Segnala un problema che impedisce di produrre il risultato richiesto.
+    """Report a problem that prevents producing the requested result.
 
-    Non solleva eccezioni: chi chiama decide se fermarsi o proseguire.
+    Does not raise: the caller decides whether to stop or continue.
     """
     _emit("ERROR", message)
 
 
 def info(message):
-    """Informazione sull'avanzamento, non un problema."""
+    """Progress information, not a problem."""
     _emit("INFO", message)
 
 
 def debug(message):
-    """Dettaglio utile solo durante la diagnosi, silenzioso per default.
+    """Detail useful only while diagnosing, silent by default.
 
-    Attivabile con ``SHOW_DEBUG = True`` oppure con la variabile d'ambiente
-    ``PAT_DEBUG=1``. Serve per i punti che possono scattare a ogni ridisegno
-    di un grafico, dove un avviso per ogni volta sarebbe rumore.
+    Enable it with ``SHOW_DEBUG = True`` or with the environment variable
+    ``PAT_DEBUG=1``. Meant for code paths that can fire at every redraw of a
+    plot, where one warning per call would just be noise.
     """
     if SHOW_DEBUG:
         _emit("DEBUG", message)
 
 
 def _debug_from_environment():
+    """Return True if the ``PAT_DEBUG`` environment variable enables debug output."""
     import os
     return os.environ.get("PAT_DEBUG", "").strip() not in ("", "0", "false", "False")
 

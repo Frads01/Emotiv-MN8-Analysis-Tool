@@ -1,3 +1,5 @@
+"""Per-task plots of the selected EEG metrics, Emotiv PM indexes and network predictions."""
+
 import os
 import re
 from pathlib import Path
@@ -13,8 +15,8 @@ from .utils import _extend_step
 from ..logging_utils import debug, warning
 
 
-# Ri-esportata per non cambiare l'interfaccia del modulo: il corpo sta in
-# results_paths.py, dove non e` piu` duplicato con data_loader.py.
+# Re-exported to keep the module interface unchanged: the implementation lives
+# in results_paths.py, shared with data_loader.py.
 from .results_paths import (  # noqa: E402,F401
     confidence_color,
     get_metric_components,
@@ -32,14 +34,14 @@ class MetricPlotter:
         "aborted": "red",
     }
     PALETTE = (
-        "#E68632",  # arancio
-        "#3B82C4",  # blu
-        "#3B9B6D",  # verde
-        "#A66BBE",  # viola
-        "#C44E52",  # rosso
-        "#1B9E77",  # verde ottanio
-        "#D95F02",  # arancio/ruggine
-        "#7570B3",  # indaco
+        "#E68632",  # orange
+        "#3B82C4",  # blue
+        "#3B9B6D",  # green
+        "#A66BBE",  # purple
+        "#C44E52",  # red
+        "#1B9E77",  # teal
+        "#D95F02",  # rust orange
+        "#7570B3",  # indigo
     )
     THRESHOLD_LABELS = {
         3: ("Low", "Medium", "High"),
@@ -47,6 +49,19 @@ class MetricPlotter:
     }
 
     def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None, show_scaled=False):
+        """
+        Args:
+            save_dir: folder where the PNG files are saved.
+            all_tasks_data: output of ``DataLoader.load_all`` (per-task data).
+            selected_metrics: metric names to plot; each gets a palette color.
+            metric_labels: optional ``{metric: label}`` for the titles.
+            records_base: recording folder in ``RECORDS/`` (PM, markers).
+            results_base: matching ``RESULTS/`` folder; derived if not given.
+            clip_plotted_data: clip negative variations to 0; defaults to
+                ``cst.BASELINE_PLOT_CLIP``.
+            show_scaled: plot the ``scaled`` PM/inference series instead of
+                the ``smoothed`` ones.
+        """
         self.save_dir = save_dir
         self.all_tasks_data = all_tasks_data
         self.selected_metrics = selected_metrics
@@ -71,6 +86,11 @@ class MetricPlotter:
         os.makedirs(self.save_dir, exist_ok=True)
 
     def plot_single_metric(self, task_name, task_data, metric, parent_frame=None):
+        """Plot one metric (average channel plus T7/T8) for one task and save it as PNG.
+
+        Behavioral trials are shaded in the background and low-quality
+        contact intervals are shown as gaps in the main curve.
+        """
         fig, ax = plt.subplots(figsize=(16, 5))
         payload = task_data["metrics"].get(metric)
         if payload is None:
@@ -95,14 +115,21 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_metric(self, group_name, trial_tuples, metric, parent_frame=None):
+        """Plot one metric for several trials of the same task, one subplot per trial.
+
+        Args:
+            group_name: name of the task group, used in title and file name.
+            trial_tuples: list of ``(task_name, task_data, label_prefix)``.
+            parent_frame: Tk frame to embed the figure in, or None for a window.
+        """
         n_trials = len(trial_tuples)
         if n_trials <= 3:
             nrows = 1
@@ -170,15 +197,15 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_metric(self, group_name, trial_tuples, metric, parent_frame=None, records_base=None):
-        """Traccia la metrica per NextMind (Calibrazione + Vise) in un unico plot continuo."""
+        """Plot a metric over the NextMind tasks (calibration + Vise) as one continuous curve."""
         fig, ax = plt.subplots(figsize=(16, 5))
 
         dfs = []
@@ -220,15 +247,16 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     @staticmethod
     def _plot_nextmind_marker_intervals(ax, t_global_start, records_base=None):
+        """Shade the calibration (gray) and Vise Challenge (gold) marker intervals."""
         if not records_base:
             return
         marker_files = sorted(Path(records_base).glob("*_intervalMarker.csv"))
@@ -237,8 +265,8 @@ class MetricPlotter:
         try:
             markers = pd.read_csv(marker_files[0])
         except Exception as e:
-            warning(f"lettura del file di marker {marker_files[0]} non riuscita, "
-                    f"le bande dei task non vengono disegnate: {e}")
+            warning(f"could not read the marker file {marker_files[0]}, "
+                    f"the task bands are not drawn: {e}")
             return
 
         has_cal_label = False
@@ -267,6 +295,7 @@ class MetricPlotter:
                 has_vise_label = True
 
     def _get_pm_data(self):
+        """Load (and cache) the raw Emotiv PM export of the subject, or None."""
         if self._pm_df_cache is not None:
             return self._pm_df_cache
         if not self.records_base:
@@ -287,6 +316,15 @@ class MetricPlotter:
         return None
 
     def _slice_pm_for_task(self, task_data: dict):
+        """Return the Emotiv stress and attention series of a task.
+
+        Looked up, in order, in the task metric frames, in the task
+        ``3_stress``/``2_attention`` files and finally in the raw PM export.
+
+        Returns:
+            tuple: ``(stress, attention, t_global_start)``, where each series
+            is an ``(x, y)`` pair or None.
+        """
         ref_df = None
         for p in task_data.get("metrics", {}).values():
             if isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame):
@@ -304,7 +342,7 @@ class MetricPlotter:
         stress_res = None
         att_res = None
 
-        # 1. Cerca col_stress e col_att direttamente nei metric dataframes del task
+        # 1. Look for col_stress and col_att directly in the task metric frames
         for p in task_data.get("metrics", {}).values():
             if not (isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame)):
                 continue
@@ -327,7 +365,7 @@ class MetricPlotter:
                 if mask_at.any():
                     att_res = (x_time[mask_at], y_at[mask_at])
 
-        # 2. Se mancanti, cerca nella cartella del task (3_stress e 2_attention)
+        # 2. If missing, look in the task folder (3_stress and 2_attention)
         task_dir = task_data.get("task_dir")
         if not task_dir:
             first_p = next(iter(task_data.get("metrics", {}).values()), None)
@@ -350,7 +388,7 @@ class MetricPlotter:
                             if mask.any():
                                 stress_res = (x_time[mask], y_st[mask])
                     except Exception as e:
-                        warning(f"lettura del CSV dello stress Emotiv non riuscita: {e}")
+                        warning(f"could not read the Emotiv stress CSV: {e}")
 
             if att_res is None:
                 att_files = [f for f in (task_path / "2_attention").glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem.lower()]
@@ -366,12 +404,12 @@ class MetricPlotter:
                             if mask.any():
                                 att_res = (x_time[mask], y_at[mask])
                     except Exception as e:
-                        warning(f"lettura del CSV dell'attenzione Emotiv non riuscita: {e}")
+                        warning(f"could not read the Emotiv attention CSV: {e}")
 
         if stress_res is not None or att_res is not None:
             return stress_res, att_res, t_global_start
 
-        # 3. Fallback su file PM grezzo
+        # 3. Fall back to the raw PM file
         pm_df = self._get_pm_data()
         if pm_df is None or pm_df.empty or ref_df is None or "start_timestamp" not in ref_df.columns:
             return None, None, t_global_start
@@ -404,6 +442,14 @@ class MetricPlotter:
         return stress_res, att_res, t_global_start
 
     def _load_inference_series_for_task(self, task_name: str, task_data: dict, ds: str):
+        """Return the TSception series (``ds`` = ``"stew"`` or ``"msd"``) of a task.
+
+        Looked up in the task metric frames, then in the task metric folder,
+        then in the FULL_RECORD ``_norm`` files restricted to the task time.
+
+        Returns:
+            tuple: ``(x, y, t_global_start)``; ``x`` and ``y`` are None if not found.
+        """
         suffix = "scaled" if getattr(self, "show_scaled", False) else "smoothed"
         target_col = f"tsc.{ds}.{suffix}"
         subfolder = "1_cognitive_load" if ds == "stew" else "3_stress"
@@ -418,7 +464,7 @@ class MetricPlotter:
         if ref_df is not None:
             _, t_global_start = self._time_axis(ref_df)
 
-        # 1. Cerca direttamente nei metric dataframes del task
+        # 1. Look directly in the task metric frames
         for p in task_data.get("metrics", {}).values():
             if not (isinstance(p, dict) and "df" in p and isinstance(p["df"], pd.DataFrame)):
                 continue
@@ -433,7 +479,7 @@ class MetricPlotter:
                     if valid.any():
                         return x_time[valid], y_series[valid], t_global_start
 
-        # 2. Cerca nella cartella del task (subfolder corrispondente: 1_cognitive_load o 3_stress)
+        # 2. Look in the task folder (subfolder 1_cognitive_load or 3_stress)
         task_dir = task_data.get("task_dir")
         if not task_dir:
             first_p = next(iter(task_data.get("metrics", {}).values()), None)
@@ -456,9 +502,9 @@ class MetricPlotter:
                             if valid.any():
                                 return x_time[valid], y_series[valid], t_global_start
                 except Exception as e:
-                    warning(f"lettura del CSV di inferenza per il task non riuscita: {e}")
+                    warning(f"could not read the inference CSV of the task: {e}")
 
-        # 3. Controllo se presente nei file _norm.csv di FULL_RECORD
+        # 3. Check the _norm.csv files of FULL_RECORD
         df_norm = None
         if self.results_base:
             norm_candidates = sorted(list(Path(self.results_base).glob(f"FULL_RECORD*/{subfolder}/*_norm.csv")))
@@ -466,8 +512,8 @@ class MetricPlotter:
                 try:
                     df_norm = pd.read_csv(norm_candidates[0])
                 except Exception as e:
-                    warning(f"lettura di {norm_candidates[0]} non riuscita, la curva "
-                            f"normalizzata non viene disegnata: {e}")
+                    warning(f"could not read {norm_candidates[0]}, the normalized "
+                            f"curve is not drawn: {e}")
                     df_norm = None
 
         if df_norm is not None and target_col in df_norm.columns and ref_df is not None and "start_timestamp" in ref_df.columns:
@@ -488,6 +534,7 @@ class MetricPlotter:
         return None, None, t_global_start
 
     def plot_single_pm(self, task_name, task_data, parent_frame=None):
+        """Plot the Emotiv stress and attention indexes of one task and save it as PNG."""
         fig, ax = plt.subplots(figsize=(16, 5))
         stress_data, att_data, t_global_start = self._slice_pm_for_task(task_data)
 
@@ -517,14 +564,21 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_pm_metrics.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_pm(self, group_name, trial_tuples, parent_frame=None):
+        """Plot the Emotiv indexes for several trials of a task, one subplot per trial.
+
+        Args:
+            group_name: name of the task group, used in title and file name.
+            trial_tuples: list of ``(task_name, task_data, label_prefix)``.
+            parent_frame: Tk frame to embed the figure in, or None for a window.
+        """
         n_trials = len(trial_tuples)
         if n_trials <= 3:
             nrows = 1
@@ -596,14 +650,15 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_pm_metrics.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_pm(self, group_name, trial_tuples, parent_frame=None, records_base=None):
+        """Plot the Emotiv indexes over the NextMind tasks as one continuous curve."""
         fig, ax = plt.subplots(figsize=(16, 5))
         all_x_st, all_y_st = [], []
         all_x_at, all_y_at = [], []
@@ -650,14 +705,15 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_pm_metrics_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_single_inferences(self, task_name, task_data, parent_frame=None):
+        """Plot the MSD (stress) and STEW (workload) predictions of one task and save it as PNG."""
         fig, ax = plt.subplots(figsize=(16, 5))
         x_msd, y_msd, t_gs_m = self._load_inference_series_for_task(task_name, task_data, "msd")
         x_stew, y_stew, t_gs_s = self._load_inference_series_for_task(task_name, task_data, "stew")
@@ -687,14 +743,21 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_inferences.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_inferences(self, group_name, trial_tuples, parent_frame=None):
+        """Plot the network predictions for several trials of a task, one subplot per trial.
+
+        Args:
+            group_name: name of the task group, used in title and file name.
+            trial_tuples: list of ``(task_name, task_data, label_prefix)``.
+            parent_frame: Tk frame to embed the figure in, or None for a window.
+        """
         n_trials = len(trial_tuples)
         if n_trials <= 3:
             nrows = 1
@@ -766,14 +829,15 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_inferences.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_inferences(self, group_name, trial_tuples, parent_frame=None, records_base=None):
+        """Plot the network predictions over the NextMind tasks as one continuous curve."""
         fig, ax = plt.subplots(figsize=(16, 5))
         all_x_msd, all_y_msd = [], []
         all_x_stew, all_y_stew = [], []
@@ -821,14 +885,21 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_inferences_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        # Chiude la figura: plt.subplots la registra in un elenco globale di
-        # pyplot, quindi senza questa riga resta in memoria anche dopo il
-        # salvataggio. Con una figura per metrica per task si arriva in fretta
-        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        # Close the figure: plt.subplots registers it in a global pyplot list,
+        # so without this line it stays in memory even after saving. With one
+        # figure per metric per task, Matplotlib's 20-open-figures warning is
+        # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
+        """Draw the channels of a metric on ``ax`` and set up its Y axis.
+
+        The primary channel is drawn bold, T7/T8 thin and dashed. With
+        ``cst.Y_PLOT_RANGE`` set to ``threshold`` or ``discrete`` the values
+        are clipped (and snapped) to the metric thresholds; with
+        ``continue`` the Y range is shared by all the tasks of the metric.
+        """
         mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
         main_color = self._darken(base_color, 0.65)
@@ -898,7 +969,7 @@ class MetricPlotter:
                     else:
                         self._plot_smooth_line(ax, x_arr, y, **kwargs)
 
-        # Baseline e assi
+        # Baseline and axes
         ax.axhline(
             0.0,
             color="gray",
@@ -944,6 +1015,7 @@ class MetricPlotter:
         ax.set_ylim(y_min - padding, y_max + padding)
 
     def _metric_continuous_range(self, metric):
+        """Min/max of a metric over all the tasks, cached; None if there are no values."""
         clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "BASELINE_PLOT_CLIP", False))
         cache_key = (metric, clip_enabled)
         if hasattr(self, "_continuous_range_cache") and cache_key in self._continuous_range_cache:
@@ -978,13 +1050,21 @@ class MetricPlotter:
         return y_min, y_max
 
     def _metric_thresholds(self, metric, clip_baseline=False):
+        """Thresholds of a metric, computed over the tasks chosen by ``cst.THRESH_TASKS``.
+
+        ``"all"`` uses every task, ``"cognitive"`` only ``cst.VALIDATION_TASKS``;
+        the baseline is included if ``cst.INCLUDE_BASELINE``. Cached per metric.
+
+        Raises:
+            ValueError: if ``cst.THRESH_TASKS`` is not ``"all"`` or ``"cognitive"``.
+        """
         cache_key = (metric, bool(clip_baseline))
         if cache_key in self._threshold_cache:
             return self._threshold_cache[cache_key]
 
         task_source = cst.THRESH_TASKS
         if task_source not in {"all", "cognitive"}:
-            raise ValueError(f'THRESH_TASKS deve essere "all" o "cognitive", trovato {task_source!r}')
+            raise ValueError(f'THRESH_TASKS must be "all" or "cognitive", got {task_source!r}')
 
         values = []
         include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", True))
@@ -1008,17 +1088,22 @@ class MetricPlotter:
 
     @staticmethod
     def _compute_thresholds(data, clip_baseline=False):
-        """Calcola N_THRESH soglie equidistanti tra i valori di DOWNLIM e UPLIM.
+        """Compute ``N_THRESH`` evenly spaced thresholds between the DOWNLIM and UPLIM percentiles.
 
-        La prima e l'ultima soglia sono anche i valori a cui clippare le curve.
-        Con ``clip_baseline`` la prima soglia e` la baseline (0). Restituisce
-        None se i dati non bastano o se i due estremi non sono distinti.
+        The first and last thresholds are also the values the curves are
+        clipped to. With ``clip_baseline`` the first threshold is the baseline
+        (0). Returns None if there is not enough data or the two bounds
+        coincide.
+
+        Raises:
+            ValueError: if ``N_THRESH`` is not 3 or 4, or the percentile
+                limits are invalid.
         """
         n_thresh = cst.N_THRESH
         if n_thresh not in MetricPlotter.THRESHOLD_LABELS:
-            raise ValueError(f"N_THRESH deve essere 3 o 4, trovato {n_thresh}")
+            raise ValueError(f"N_THRESH must be 3 or 4, got {n_thresh}")
         if not 0.0 <= cst.DOWNLIM < cst.UPLIM <= 100.0:
-            raise ValueError(f"Limiti percentili non validi: DOWNLIM={cst.DOWNLIM}, UPLIM={cst.UPLIM}")
+            raise ValueError(f"Invalid percentile limits: DOWNLIM={cst.DOWNLIM}, UPLIM={cst.UPLIM}")
 
         data = data[np.isfinite(data)]
         if data.size < n_thresh:
@@ -1033,7 +1118,7 @@ class MetricPlotter:
 
     @staticmethod
     def _snap_to_thresholds(values, thresholds):
-        """Porta ogni valore alla soglia piu` vicina, lasciando NaN i dati assenti."""
+        """Snap each value to the nearest threshold, leaving missing data as NaN."""
         values = np.asarray(values, dtype=float)
         midpoints = (thresholds[:-1] + thresholds[1:]) / 2.0
         snapped = thresholds[np.digitize(values, midpoints)]
@@ -1041,6 +1126,7 @@ class MetricPlotter:
 
     @staticmethod
     def _component_values(payload, component):
+        """Finite values of one channel of a metric payload (empty array if missing)."""
         if payload is None or component not in payload.get("columns", {}):
             return np.array([], dtype=float)
         values = pd.to_numeric(
@@ -1051,6 +1137,11 @@ class MetricPlotter:
 
     @staticmethod
     def _time_axis(df):
+        """X values in seconds from the recording start, and that start (Unix time).
+
+        The start is derived from ``start_timestamp - start_timestamp_rel``;
+        without timestamps the row index is used and the start is None.
+        """
         if "start_timestamp" in df.columns:
             absolute = pd.to_numeric(df["start_timestamp"], errors="coerce").to_numpy(dtype=float)
             if "start_timestamp_rel" in df.columns:
@@ -1068,6 +1159,7 @@ class MetricPlotter:
 
     @staticmethod
     def _plot_smooth_line(ax, x, y, **kwargs):
+        """Plot a line, smoothed with PCHIP interpolation if ``cst.INTERPOLATE_GRAPHS``."""
         x = np.asarray(x, dtype=float)
         y = np.asarray(y, dtype=float)
         valid = np.isfinite(x) & np.isfinite(y)
@@ -1090,12 +1182,13 @@ class MetricPlotter:
                     ax.plot(xs, ys, **kwargs)
                     return
             except Exception as e:
-                warning(f"interpolazione PCHIP non disponibile, si disegna la linea senza lisciatura: {e}")
+                warning(f"PCHIP interpolation not available, drawing the line without smoothing: {e}")
 
         ax.plot(x, y, **kwargs)
 
     @staticmethod
     def _plot_segmented_primary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
+        """Draw the main curve in segments, fading the parts inside low-quality intervals."""
         x_arr = np.asarray(x, dtype=float)
         y_arr = np.asarray(y, dtype=float)
 
@@ -1151,6 +1244,10 @@ class MetricPlotter:
 
     @staticmethod
     def _plot_segmented_secondary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
+        """Draw a background (T7/T8) curve, hiding it inside low-quality intervals.
+
+        With ``cst.EQ_REJECT_THRESH`` at 50 or below the curve is drawn whole.
+        """
         x_arr = np.asarray(x, dtype=float)
         y_arr = np.asarray(y, dtype=float)
 
@@ -1191,7 +1288,7 @@ class MetricPlotter:
                 i += 1
             end_idx = min(i, n)
 
-            # Quando la curva main è tratteggiata (dirty), le curve in background NON compaiono
+            # Where the main curve is faded (dirty), the background curves are NOT drawn
             if current_status:
                 continue
 
@@ -1215,6 +1312,7 @@ class MetricPlotter:
 
     @staticmethod
     def _plot_test_results(ax, df, t_global_start):
+        """Shade the behavioral trials (green correct, blue timeout, red wrong) or NextMind trials."""
 
         if df is None or df.empty:
             return
@@ -1243,12 +1341,13 @@ class MetricPlotter:
             start, end = sorted((float(onset), float(response)))
             ax.axvspan(start, end, color=color, alpha=0.1, zorder=0)
 
-    # I corpi delle tre funzioni seguenti stanno in results_paths.py: erano
-    # identici a quelli di ComparisonPlotter, a meno delle virgolette.
+    # The implementations of these helpers live in results_paths.py, shared
+    # with ComparisonPlotter.
     _result_kind = staticmethod(result_kind)
 
     @staticmethod
     def _plot_nextmind_calibration_results(ax, df, t_global_start):
+        """Shade the calibration trials and mark the max-confidence instants; True if anything was drawn."""
         has_label_interval = False
         has_label_confidence = False
         changed_legend = False
@@ -1293,6 +1392,7 @@ class MetricPlotter:
 
     @staticmethod
     def _parse_selection_triggers(raw_val):
+        """Parse the JSON ``selectionTriggers`` field into a list (empty if invalid)."""
         import json
         if not raw_val or pd.isna(raw_val):
             return []
@@ -1302,12 +1402,13 @@ class MetricPlotter:
             try:
                 return json.loads(raw_val)
             except Exception as e:
-                debug(f"campo JSON non interpretabile, trattato come vuoto: {e}")
+                debug(f"unparsable JSON field, treated as empty: {e}")
                 return []
         return []
 
     @staticmethod
     def _plot_nextmind_results(ax, df, t_global_start):
+        """Shade the NextMind trials by status and mark their selection triggers; True if anything was drawn."""
         labels_seen = set()
         changed_legend = False
 
@@ -1332,7 +1433,7 @@ class MetricPlotter:
             ax.axvspan(start, end, color=color, alpha=0.1, zorder=0, label=legend_label)
             changed_legend = True
 
-            # Tracciamento dei selectionTriggers (linea tratteggiata verde se True, rossa se False)
+            # Draw the selectionTriggers (dashed line, green if correct, red if not)
             triggers = MetricPlotter._parse_selection_triggers(row.get("selectionTriggers"))
             for trig in triggers:
                 if not isinstance(trig, dict):
@@ -1361,6 +1462,7 @@ class MetricPlotter:
 
     @staticmethod
     def _refresh_legend(ax):
+        """Rebuild the legend without duplicate or hidden (``_``-prefixed) labels."""
         handles, labels = ax.get_legend_handles_labels()
         unique_handles = []
         unique_labels = []
@@ -1376,12 +1478,14 @@ class MetricPlotter:
 
     @staticmethod
     def _as_bool(value):
+        """Interpret booleans and strings such as ``"yes"``/``"1"`` as a bool."""
         if isinstance(value, str):
             return value.strip().lower() in {"true", "1", "yes", "y"}
         return bool(value)
 
     @staticmethod
     def _format_axis(ax, show_x_label):
+        """Format the X axis as MM:SS and add a light grid."""
         ax.xaxis.set_major_formatter(
             ticker.FuncFormatter(lambda value, _: f"{int(value // 60):02d}:{int(value % 60):02d}")
         )
@@ -1391,6 +1495,7 @@ class MetricPlotter:
 
     @staticmethod
     def _display_figure(fig, parent_frame):
+        """Show the figure in a window, or embed it with a toolbar in a Tk frame."""
         if parent_frame is None:
             if plt.get_backend().lower() == "agg":
                 plt.close(fig)
@@ -1409,16 +1514,19 @@ class MetricPlotter:
 
     @staticmethod
     def _darken(color, factor):
+        """Return ``color`` with its RGB components multiplied by ``factor``."""
         rgb = np.asarray(to_rgb(color)) * factor
         return to_hex(np.clip(rgb, 0.0, 1.0))
 
     @staticmethod
     def _empty_axis(ax, metric):
+        """Show a "no data" placeholder on an axis."""
         ax.set_title(metric, loc="left")
         ax.text(0.5, 0.5, "Nessun dato", ha="center", va="center", transform=ax.transAxes)
 
     @staticmethod
     def _is_baseline(task_name):
+        """True for ``baseline`` and ``baseline_*`` tasks (step prefix ignored)."""
         if not task_name:
             return False
         name = re.sub(r"^\d+_", "", str(task_name).lower())
@@ -1426,11 +1534,13 @@ class MetricPlotter:
 
     @staticmethod
     def _is_cognitive_task(task_name):
+        """True if the task is one of ``cst.VALIDATION_TASKS``."""
         name = str(task_name).lower()
         return any(task in name for task in cst.VALIDATION_TASKS)
 
     @staticmethod
     def _task_label(task_name, task_data=None):
+        """Display name of a task (from ``task_data`` if available)."""
         if task_data and isinstance(task_data, dict) and "display_name" in task_data:
             return task_data["display_name"]
         if not task_name:
@@ -1440,4 +1550,5 @@ class MetricPlotter:
 
     @staticmethod
     def _safe_name(value):
+        """File-system-safe version of a string."""
         return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value)).strip("_") or "task"

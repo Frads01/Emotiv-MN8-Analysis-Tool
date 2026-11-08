@@ -1,39 +1,37 @@
 """
 modules.plotter.results_paths
 =============================
-Funzioni di supporto condivise fra i tre plotter.
+Helper functions shared by the three plotters.
 
-Prima queste sette funzioni erano scritte due volte ciascuna: una copia in
-``ComparisonPlotter`` o in ``DataLoader`` e una in ``MetricPlotter``. I corpi
-erano identici, a parte lo stile delle virgolette. Tenerne una sola copia evita
-che le due versioni divergano senza che nessuno se ne accorga.
+Keeping a single copy of these functions, instead of one per plotter class,
+prevents the versions from drifting apart unnoticed.
 
-Tutte le funzioni di questo modulo sono pure: il risultato dipende solo dagli
-argomenti, non leggono file e non hanno stato interno.
+All the functions in this module are pure: the result depends only on the
+arguments, they read no files and keep no internal state.
 
-Cosa NON sta qui, e perche`
----------------------------
-``_normalize_task_name`` esiste in due versioni diverse, una in
-``ComparisonPlotter`` e una in ``DataLoader``, e **non sono state unificate**.
-Non sono equivalenti: su 24 nomi di task provati danno un risultato diverso in
-7 casi. Le differenze sono quattro.
+What is NOT here, and why
+-------------------------
+``_normalize_task_name`` exists in two different versions, one in
+``ComparisonPlotter`` and one in ``DataLoader``, and they **have not been
+unified**. They are not equivalent: on 24 task names tried they give a
+different result in 7 cases. There are four differences.
 
-1. La versione di ``ComparisonPlotter`` riconosce ``calibration`` e
-   ``calibrazione`` da soli; quella di ``DataLoader`` pretende che nel nome
-   compaia anche ``nextmind``.
-2. ``ComparisonPlotter`` riconosce ``vise`` da solo; ``DataLoader`` pretende
-   anche ``nextmind`` oppure ``challenge``.
-3. ``ComparisonPlotter`` ha tre regole in piu`, per ``stroop``, ``sart`` e
-   ``arith``; ``DataLoader`` non le ha.
-4. Sui caratteri non ASCII si comportano in modo diverso, perche` una usa
-   ``str.isalnum()`` e l'altra ``re.sub(r"[^a-z0-9]+")``. La prima conserva le
-   lettere accentate, la seconda le sostituisce con un underscore.
+1. The ``ComparisonPlotter`` version recognizes ``calibration`` and
+   ``calibrazione`` on their own; the ``DataLoader`` version also requires
+   ``nextmind`` in the name.
+2. ``ComparisonPlotter`` recognizes ``vise`` on its own; ``DataLoader`` also
+   requires ``nextmind`` or ``challenge``.
+3. ``ComparisonPlotter`` has three extra rules, for ``stroop``, ``sart`` and
+   ``arith``; ``DataLoader`` does not.
+4. They behave differently on non-ASCII characters, because one uses
+   ``str.isalnum()`` and the other ``re.sub(r"[^a-z0-9]+")``. The first keeps
+   accented letters, the second replaces them with an underscore.
 
-Unificarle cambierebbe quali file vengono cercati per quali task, cioe`
-cambierebbe i risultati dell'analisi. Prima serve decidere quale delle due
-regole e` quella corretta. Per questo :func:`task_result_candidates` riceve il
-nome **gia` normalizzato** come secondo argomento: ogni classe applica la
-propria regola e passa il risultato.
+Unifying them would change which files are looked up for which tasks, i.e. it
+would change the results of the analysis. It first needs a decision on which
+of the two rules is correct. This is why :func:`task_result_candidates` takes
+the **already normalized** name as its second argument: each class applies its
+own rule and passes the result.
 """
 
 import os
@@ -53,27 +51,27 @@ __all__ = [
 
 
 def resolve_results_session_dir(records_session_dir):
-    """Converte il percorso di una sessione da ``RECORDS/`` a ``RESULTS/``.
+    """Convert the path of a session from ``RECORDS/`` to ``RESULTS/``.
 
-    Sostituisce il primo segmento di percorso che si chiama ``records``, con
-    qualunque combinazione di maiuscole e minuscole, con ``RESULTS``. Conserva
-    la lettera di unita` su Windows e la radice su Linux.
+    Replaces the first path segment called ``records``, in any combination of
+    upper and lower case, with ``RESULTS``. Keeps the drive letter on Windows
+    and the root on Linux.
 
     Args:
-        records_session_dir: percorso della cartella di registrazione. Se e`
-            vuoto o ``None`` viene restituito tale e quale.
+        records_session_dir: path of the recording folder. If empty or
+            ``None`` it is returned as is.
 
     Returns:
-        Il percorso corrispondente sotto ``RESULTS``, oppure il percorso di
-        partenza se non contiene nessun segmento ``records``.
+        The corresponding path under ``RESULTS``, or the original path if it
+        contains no ``records`` segment.
 
-    Esempi::
+    Examples::
 
         resolve_results_session_dir("RECORDS/Sub123")   # "RESULTS/Sub123"
         resolve_results_session_dir("x/RECORDS/y")      # "x/RESULTS/y"
-        resolve_results_session_dir("niente/qui")       # "niente/qui"
+        resolve_results_session_dir("nothing/here")     # "nothing/here"
 
-    Viene sostituita solo la prima occorrenza: ``RECORDS/RECORDS/Sub1`` diventa
+    Only the first occurrence is replaced: ``RECORDS/RECORDS/Sub1`` becomes
     ``RESULTS/RECORDS/Sub1``.
     """
     if not records_session_dir:
@@ -96,17 +94,17 @@ def resolve_results_session_dir(records_session_dir):
 
 
 def task_result_candidates(task_name, task_norm):
-    """Elenca i nomi di file in cui possono stare i risultati di un task.
+    """List the file names that may hold the behavioral results of a task.
 
     Args:
-        task_name: nome del task come compare nella cartella, per esempio
+        task_name: task name as it appears in the folder, for example
             ``5_nextmind_vise_1``.
-        task_norm: lo stesso nome dopo la normalizzazione. Viene passato
-            dall'esterno perche` le due classi chiamanti normalizzano in modo
-            diverso: la ragione e` spiegata nella docstring del modulo.
+        task_norm: the same name after normalization. It is passed in from
+            outside because the two calling classes normalize differently:
+            the reason is explained in the module docstring.
 
     Returns:
-        list[str]: i nomi di file da provare, nell'ordine, senza ripetizioni.
+        list[str]: the file names to try, in order, without duplicates.
     """
     candidates = [f'{task_name}_results.csv', f'{task_norm}_results.csv']
     if task_norm == 'nextmind_calibration':
@@ -117,22 +115,22 @@ def task_result_candidates(task_name, task_norm):
 
 
 def get_metric_components(metric_str):
-    """Scompone il nome di una metrica in base, canale e canali secondari.
+    """Split a metric name into base, channel and secondary channels.
 
     Args:
-        metric_str: nome della metrica, per esempio ``ratio.tli.avg``.
+        metric_str: name of the metric, for example ``ratio.tli.avg``.
 
     Returns:
-        tuple: la terna ``(base, canale, canali_secondari)``.
+        tuple: ``(base, channel, secondary_channels)``.
 
-            Con almeno tre campi separati da punto, l'ultimo e` il canale e il
-            resto e` la base, quindi ``ratio.tli.avg`` da`
-            ``("ratio.tli", "avg", ["T7", "T8"])``. Con meno di tre campi il
-            canale vale ``"avg"`` e la base e` il nome intero, quindi
-            ``tli.avg`` da` ``("tli.avg", "avg", ["T7", "T8"])``.
+            With at least three dot-separated fields, the last one is the
+            channel and the rest is the base, so ``ratio.tli.avg`` gives
+            ``("ratio.tli", "avg", ["T7", "T8"])``. With fewer than three
+            fields the channel is ``"avg"`` and the base is the whole name, so
+            ``tli.avg`` gives ``("tli.avg", "avg", ["T7", "T8"])``.
 
-    I canali secondari sono sempre ``["T7", "T8"]``, cioe` i due elettrodi
-    dell'headset MN8.
+    The secondary channels are always ``["T7", "T8"]``, the two electrodes of
+    the MN8 headset.
     """
     metric_str = str(metric_str).strip()
     parts = metric_str.split('.')
@@ -149,18 +147,18 @@ def get_metric_components(metric_str):
 
 
 def result_kind(df):
-    """Capisce di che tipo e` un file di risultati guardando le sue colonne.
+    """Tell the kind of a results file from its columns.
 
     Args:
-        df: il DataFrame letto dal file dei risultati.
+        df: the DataFrame read from the results file.
 
     Returns:
-        str: ``"nextmind_calibration"`` se ci sono le colonne della
-        calibrazione BCI, ``"nextmind"`` se c'e` quella di completamento del
-        montaggio, altrimenti ``"standard"``, cioe` un test cognitivo.
+        str: ``"nextmind_calibration"`` if it has the BCI calibration columns,
+        ``"nextmind"`` if it has the completion-status column, otherwise
+        ``"standard"``, i.e. a cognitive test.
 
-    Il confronto ignora maiuscole e minuscole. La calibrazione ha la precedenza:
-    un file che avesse entrambe le colonne viene classificato come calibrazione.
+    The comparison ignores case. Calibration takes precedence: a file with
+    both columns is classified as calibration.
     """
     columns = {str(col).lower() for col in df.columns}
     if {'maxconfidencetime', 'maxconfidence'} & columns:
@@ -171,19 +169,18 @@ def result_kind(df):
 
 
 def numeric_time(row, column, fallback=None):
-    """Legge un tempo da una riga, con una colonna di ripiego.
+    """Read a time value from a row, with a fallback column.
 
     Args:
-        row: la riga, un dizionario oppure una Series di pandas.
-        column: nome della colonna da leggere.
-        fallback: colonna da usare se la prima non contiene un numero finito.
+        row: the row, a dict or a pandas Series.
+        column: name of the column to read.
+        fallback: column to use if the first one does not hold a finite number.
 
     Returns:
-        float: il valore della prima colonna se e` un numero finito; altrimenti
-        quello della colonna di ripiego; altrimenti ``NaN``.
+        float: the value of the first column if it is a finite number;
+        otherwise the value of the fallback column; otherwise ``NaN``.
 
-    I valori che non si possono convertire diventano ``NaN`` invece di
-    sollevare un errore.
+    Values that cannot be converted become ``NaN`` instead of raising.
     """
     value = pd.to_numeric(row.get(column), errors='coerce')
     if np.isfinite(value):
@@ -194,16 +191,16 @@ def numeric_time(row, column, fallback=None):
 
 
 def confidence_color(value):
-    """Traduce una confidenza fra 0 e 1 in un colore dal rosso al verde.
+    """Map a confidence between 0 and 1 to a color from red to green.
 
     Args:
-        value: la confidenza. I valori fuori dall'intervallo [0, 1] vengono
-            riportati entro i bordi; quelli non numerici valgono 0.
+        value: the confidence. Values outside [0, 1] are clipped to the
+            bounds; non-numeric values count as 0.
 
     Returns:
-        tuple: la terna RGB, con le tre componenti fra 0 e 1. Confidenza 0 da`
-        rosso pieno ``(1, 0, 0)``, confidenza 1 da` verde ``(0, 0.7, 0)``, e i
-        valori intermedi stanno sul segmento fra i due.
+        tuple: the RGB triple, each component between 0 and 1. Confidence 0
+        gives full red ``(1, 0, 0)``, confidence 1 gives green
+        ``(0, 0.7, 0)``, and intermediate values lie on the segment between.
     """
     confidence = pd.to_numeric(value, errors='coerce')
     if not np.isfinite(confidence):
@@ -215,16 +212,16 @@ def confidence_color(value):
 
 
 def time_formatter(val, pos=None):
-    """Formatta un numero di secondi come ``mm:ss``, per le etichette dell'asse.
+    """Format a number of seconds as ``mm:ss``, for axis labels.
 
     Args:
-        val: i secondi. I valori negativi prendono il segno meno davanti.
-        pos: posizione del tick. Matplotlib la passa ai formattatori ma qui non
-            serve: esiste solo perche` la firma sia compatibile con
-            ``ticker.FuncFormatter``.
+        val: the seconds. Negative values get a leading minus sign.
+        pos: tick position. Matplotlib passes it to formatters but it is not
+            needed here: it exists only so that the signature is compatible
+            with ``ticker.FuncFormatter``.
 
     Returns:
-        str: per esempio ``"02:35"`` oppure ``"-00:40"``.
+        str: for example ``"02:35"`` or ``"-00:40"``.
     """
     sign = "-" if val < 0 else ""
     v = abs(val)

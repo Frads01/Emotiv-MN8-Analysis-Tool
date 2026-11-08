@@ -1,12 +1,12 @@
 """
-Test di riferimento per ``modules/validation/utils.py``.
+Reference tests for ``modules/validation/utils.py``.
 
-Scopo: fissare il comportamento attuale delle funzioni pure usate dalle opzioni
-di ``VALIDATION.py``. "Funzione pura" qui vuol dire che l'uscita dipende solo
-dagli argomenti: niente lettura di file, niente stato interno, niente finestre.
+Purpose: pin down the current behavior of the pure functions used by the
+options of ``VALIDATION.py``. "Pure function" here means that the output
+depends only on the arguments: no file reading, no internal state, no windows.
 
-Questi test non giudicano se il comportamento sia quello desiderato. Lo
-registrano, cosi` che un refactoring che lo cambia venga notato subito.
+These tests do not judge whether the behavior is the desired one. They record
+it, so that a refactoring that changes it is noticed at once.
 """
 
 import numpy as np
@@ -29,18 +29,18 @@ from modules.validation.utils import (
 
 
 # ---------------------------------------------------------------------------
-# _normalize_token: riduce una stringa a lettere minuscole, cifre e underscore
+# _normalize_token: reduces a string to lower-case letters, digits and underscores
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("given, expected", [
     ("Vise Challenge 1", "vise_challenge_1"),
-    ("  Sub123__114831 ", "sub123_114831"),   # spazi esterni via, doppio _ unito
+    ("  Sub123__114831 ", "sub123_114831"),   # outer spaces removed, double _ merged
     ("ratio.tli.avg", "ratio_tli_avg"),
     ("STROOP", "stroop"),
-    ("già", "gi"),                            # i caratteri non ASCII cadono
-    ("---", ""),                              # underscore ai bordi rimossi
+    ("già", "gi"),                            # non-ASCII characters are dropped
+    ("---", ""),                              # underscores at the edges removed
     ("", ""),
-    (123, "123"),                             # input non stringa convertito
+    (123, "123"),                             # non-string input converted
     (None, "none"),
 ])
 def test_normalize_token(given, expected):
@@ -48,31 +48,31 @@ def test_normalize_token(given, expected):
 
 
 # ---------------------------------------------------------------------------
-# _format_numeric_value: formattazione per l'export CSV
+# _format_numeric_value: formatting for the CSV export
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("given, expected", [
     (1.5, "1.500"),
     (-2.25, "-2.250"),
-    (3, "3.0"),            # intero -> rappresentazione float, non "3.000"
-    (0.0, "0.0"),          # lo zero non entra nel ramo scientifico
+    (3, "3.0"),            # integer -> float representation, not "3.000"
+    (0.0, "0.0"),          # zero does not enter the scientific branch
     (2.0, "2.0"),
-    (0.0001, "1.000e-04"),  # sotto 1e-3 -> notazione scientifica
+    (0.0001, "1.000e-04"),  # below 1e-3 -> scientific notation
     (-0.0005, "-5.000e-04"),
-    (0.001, "0.001"),      # esattamente 1e-3 NON e` scientifico
+    (0.001, "0.001"),      # exactly 1e-3 is NOT scientific
 ])
 def test_format_numeric_value(given, expected):
     assert _format_numeric_value(given) == expected
 
 
 def test_format_numeric_value_nan_stays_nan():
-    """Un valore mancante viene restituito tale e quale, non formattato."""
+    """A missing value is returned as it is, not formatted."""
     result = _format_numeric_value(np.nan)
     assert isinstance(result, float) and np.isnan(result)
 
 
 # ---------------------------------------------------------------------------
-# _clean_numeric_pair: tiene solo i campioni finiti in entrambe le serie
+# _clean_numeric_pair: keeps only the samples that are finite in both series
 # ---------------------------------------------------------------------------
 
 def test_clean_numeric_pair_drops_non_finite_values_pairwise():
@@ -90,7 +90,7 @@ def test_clean_numeric_pair_also_drops_infinities():
 @pytest.mark.parametrize("x, y", [
     ([], []),
     ([1, 2, 3], []),
-    ([1, 2, 3], [1, 2]),       # forme diverse -> coppia vuota, non errore
+    ([1, 2, 3], [1, 2]),       # different shapes -> empty pair, not an error
 ])
 def test_clean_numeric_pair_degenerate_cases(x, y):
     a, b = _clean_numeric_pair(x, y)
@@ -102,17 +102,17 @@ def test_clean_numeric_pair_degenerate_cases(x, y):
 # ---------------------------------------------------------------------------
 
 def test_zscore_uses_the_sample_standard_deviation():
-    # su [1,2,3] la deviazione con ddof=1 vale esattamente 1.0
+    # on [1,2,3] the deviation with ddof=1 is exactly 1.0
     assert _zscore(np.array([1.0, 2.0, 3.0])).tolist() == [-1.0, 0.0, 1.0]
 
 
 def test_zscore_of_a_constant_series_returns_zeros():
-    """Deviazione nulla: la funzione evita la divisione per zero."""
+    """Zero deviation: the function avoids the division by zero."""
     assert _zscore(np.array([5.0, 5.0, 5.0])).tolist() == [0.0, 0.0, 0.0]
 
 
 # ---------------------------------------------------------------------------
-# Le quattro metriche di similarita` usate per ordinare i candidati
+# The four similarity measures used to rank the candidates
 # ---------------------------------------------------------------------------
 
 def test_cosine_of_identical_series_is_one():
@@ -128,7 +128,7 @@ def test_spearman_of_a_rising_monotonic_series_is_one():
 
 
 def test_spearman_on_a_constant_series_is_zero():
-    """Con un rango indefinito scipy restituisce NaN: la funzione lo azzera."""
+    """With an undefined rank scipy returns NaN: the function turns it into 0."""
     assert _calc_spearman([1, 2, 3, 4], [5, 5, 5, 5]) == 0.0
 
 
@@ -142,21 +142,21 @@ def test_dtw_of_identical_series_is_zero():
 
 @pytest.mark.parametrize("fn", [_calc_cosine, _calc_spearman, _calc_euclidean, _calc_dtw])
 def test_every_metric_returns_zero_below_three_samples(fn):
-    """Soglia comune: meno di 3 campioni validi -> 0.0, non un errore."""
+    """Common threshold: fewer than 3 valid samples -> 0.0, not an error."""
     assert fn([1.0, 2.0], [1.0, 2.0]) == 0.0
     assert fn([1.0, np.nan, np.nan], [1.0, 2.0, 3.0]) == 0.0
 
 
 @pytest.mark.parametrize("fn", [_calc_cosine, _calc_spearman, _calc_euclidean, _calc_dtw])
 def test_every_metric_is_symmetric_or_nearly_so(fn):
-    """Scambiare gli argomenti non cambia il risultato per queste quattro."""
+    """Swapping the arguments does not change the result for these four."""
     x = [1.0, 4.0, 2.0, 8.0, 5.0]
     y = [2.0, 3.0, 5.0, 7.0, 4.0]
     assert fn(x, y) == pytest.approx(fn(y, x), abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
-# _find_column: ricerca colonna senza distinzione fra maiuscole e minuscole
+# _find_column: case-insensitive column lookup
 # ---------------------------------------------------------------------------
 
 def test_find_column_ignores_case_and_spaces():
@@ -174,7 +174,7 @@ def test_find_column_returns_none_for_a_null_dataframe():
 
 
 # ---------------------------------------------------------------------------
-# _align_metrics: aggancia le predizioni della rete alle epoche EEG
+# _align_metrics: attaches the network predictions to the EEG epochs
 # ---------------------------------------------------------------------------
 
 def _sample_inference():
@@ -187,13 +187,13 @@ def _sample_inference():
 def test_align_metrics_assigns_the_window_that_contains_the_epoch():
     metrics = pd.DataFrame({"start_timestamp_rel": [0.0, 4.5]})
     result = _align_metrics(metrics, _sample_inference())
-    # t=0.0 cade nella finestra che parte a 0; t=4.5 in quella che parte a 4
+    # t=0.0 falls in the window starting at 0; t=4.5 in the one starting at 4
     assert result["PREDICTION"].tolist() == [0.1, 0.5]
     assert result["PROB_CLASS_1"].tolist() == [0.1, 0.5]
 
 
 def test_align_metrics_out_of_range_uses_the_nearest_window():
-    """Nessuna finestra copre t=20: viene preso il campione piu` vicino."""
+    """No window covers t=20: the nearest sample is taken."""
     metrics = pd.DataFrame({"start_timestamp_rel": [20.0]})
     result = _align_metrics(metrics, _sample_inference())
     assert result["PREDICTION"].tolist() == [0.9]
@@ -220,7 +220,7 @@ def test_align_metrics_an_empty_input_returns_an_empty_dataframe(metrics, infere
 
 
 # ---------------------------------------------------------------------------
-# _merge_norm_dataframes: unione dei file *_norm.csv
+# _merge_norm_dataframes: merging of the *_norm.csv files
 # ---------------------------------------------------------------------------
 
 def test_merge_norm_an_empty_list_returns_none():

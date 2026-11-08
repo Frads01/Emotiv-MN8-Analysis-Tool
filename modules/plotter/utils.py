@@ -1,3 +1,5 @@
+"""Shared plotting helpers: saving, line drawing, tooltips, axis labels, Tk shutdown."""
+
 import os
 from scipy.interpolate import make_interp_spline
 
@@ -7,14 +9,22 @@ from .. import CONSTANTS as cst
 from ..logging_utils import debug
 
 def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
-    """Saves metrics plot figure to specified directory."""
+    """Save a Matplotlib figure into ``save_dir`` (created if needed)."""
     os.makedirs(save_dir, exist_ok=True)
     filepath = os.path.join(save_dir, filename)
     fig.savefig(filepath, dpi=dpi, bbox_inches=bbox_inches)
-    print(f"[plotter] Salvato grafico metrics: {filename}")
+    print(f"[plotter] Saved metrics plot: {filename}")
 
 
 def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
+    """Plot a line, optionally smoothed with a quadratic spline.
+
+    With ``interp`` and more than three points the curve is drawn through a
+    300-point spline; if the spline fails, the plain polyline is drawn.
+
+    Returns:
+        matplotlib.lines.Line2D: the drawn line.
+    """
     if interp and len(x) > 3:
         try:
             spline = make_interp_spline(x, y, k=2)
@@ -22,7 +32,7 @@ def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTE
             ys = spline(xs)
             line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
         except Exception as e:
-            debug(f"interpolazione spline non riuscita, viene disegnata la spezzata: {e}")
+            debug(f"spline interpolation failed, drawing the plain polyline: {e}")
             line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
         return line
 
@@ -30,7 +40,7 @@ def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTE
     return line
 
 # ---------------------------------------------------------------------------
-# Helpers unità di misura — modulo-level per uso condiviso tra classi
+# Unit-of-measure helpers, module level so that every class can share them
 # ---------------------------------------------------------------------------
 
 def _variation_unit_label(data_type='bp'):
@@ -57,14 +67,15 @@ def add_plot_tooltips(lines, unit='', t_global_start=None):
 
     @cursor.connect("add")
     def on_add(sel):
+        """Fill the tooltip with label, time (MM:SS if a start is known) and value."""
         label = sel.artist.get_label()
-        t_abs = sel.target[0]  # Timestamp assoluto dall'asse X
+        t_abs = sel.target[0]  # absolute timestamp from the X axis
         v = sel.target[1]
 
-        # Formattazione unità di misura
+        # Unit of measure
         unit_str = f" {unit}" if unit else ""
 
-        # Conversione timestamp in formato relativo MM:SS
+        # Convert the timestamp to relative MM:SS
         if t_global_start is not None:
             t_rel = t_abs - t_global_start
             mins = int(t_rel // 60)
@@ -87,7 +98,7 @@ def _extend_step(x, y, dt=None):
     if len(x) < 2:
         return x, y
     if dt is None:
-        dt = x[-1] - x[-2]  # durata dell'ultimo intervallo
+        dt = x[-1] - x[-2]  # duration of the last interval
     return np.append(x, x[-1] + dt), np.append(y, y[-1])
 
 def clip_data_series(series_data, clip_enabled=None):
@@ -100,29 +111,27 @@ def clip_data_series(series_data, clip_enabled=None):
 
 
 def close_tk_window(root):
-    """Chiude una finestra Tkinter senza far fallire la chiusura dell'applicazione.
+    """Close a Tkinter window without making the application shutdown fail.
 
-    Fa due cose in sequenza, ognuna protetta per conto suo: esce dal ciclo di
-    eventi con ``quit()`` e poi distrugge la finestra con ``destroy()``. Se la
-    prima non riesce si tenta comunque la seconda, perche` una finestra non
-    distrutta lascia il processo appeso.
+    Does two things in sequence, each guarded on its own: leaves the event
+    loop with ``quit()`` and then destroys the window with ``destroy()``. If
+    the first fails the second is still attempted, because a window that is
+    not destroyed leaves the process hanging.
 
-    I fallimenti vengono registrati con ``debug`` e non con ``warning``: a
-    questo punto l'utente ha gia` chiuso la finestra e un avviso sarebbe solo
-    rumore.
+    Failures are logged with ``debug`` rather than ``warning``: at this point
+    the user has already closed the window and a warning would just be noise.
 
-    Era scritta due volte, identica, come metodo ``_on_close`` di
-    ``SummaryPlotsApp`` in summary_plotter.py e di
-    ``InteractiveCurveComparisonApp`` in validation/curve_comparison.py.
+    Used as the ``_on_close`` handler of ``SummaryPlotsApp`` and of
+    ``InteractiveCurveComparisonApp``.
 
     Args:
-        root: la finestra radice Tkinter.
+        root: the Tkinter root window.
     """
     try:
         root.quit()
     except Exception as e:
-        debug(f"uscita dal ciclo di eventi Tk non riuscita: {e}")
+        debug(f"could not leave the Tk event loop: {e}")
     try:
         root.destroy()
     except Exception as e:
-        debug(f"distruzione della finestra non riuscita: {e}")
+        debug(f"could not destroy the window: {e}")

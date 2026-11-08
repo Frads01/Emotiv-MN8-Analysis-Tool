@@ -1,3 +1,5 @@
+"""Convert the official MSD (mental stress) EDF recordings into the NPY training set."""
+
 from pathlib import Path
 import re
 import shutil
@@ -7,12 +9,17 @@ import pyedflib
 import numpy as np
 from scipy import signal
 
-# Se True, ritaglia i file più lunghi di 5 minuti a 38400 campioni (centrati)
+# If True, files longer than 5 minutes are cropped to 38400 samples (centered)
 CLIP_DATA = False
 
 
 
 def edf_to_npy_pyedflib(edf_file_path):
+    """Read an MSD EDF file and return its T7/T8 data in microvolts.
+
+    Returns:
+        tuple: ``(data, ch_names, sfreq)`` with ``data`` of shape ``(2, n_samples)``.
+    """
     raw = mne.io.read_raw_edf(edf_file_path, preload=True, verbose=False)
     raw.pick(['T7', 'T8'])
     data = raw.get_data() * 1e6
@@ -22,6 +29,10 @@ def edf_to_npy_pyedflib(edf_file_path):
 
 
 def process(raw_data):
+    """Filter each channel: DC removal, 50/60 Hz notch and 2-45 Hz band-pass (128 Hz data).
+
+    Same preprocessing as the STEW dataset and as ``network/inference.py``.
+    """
     NOTCH_FREQ = [50, 60]  # Hz
     BP_FREQ = [2, 45]  # Hz
     ORIGINAL_FS = 128  # Hz
@@ -42,9 +53,9 @@ def process(raw_data):
     filtered_data = np.zeros_like(raw_data)
 
     for ch in range(raw_data.shape[0]):
-        # Rimuovi DC offset (sottrazione della media)
+        # Remove the DC offset (subtract the mean)
         ch_data = raw_data[ch, :] - np.mean(raw_data[ch, :])
-        # Notch 50 e 60 Hz
+        # Notch at 50 and 60 Hz
         temp = signal.filtfilt(b_notch_50, a_notch_50, ch_data)
         temp = signal.filtfilt(b_notch_60, a_notch_60, temp)
         # Bandpass Filter (2-45 Hz)
@@ -54,6 +65,12 @@ def process(raw_data):
 
 
 def main():
+    """Convert every EDF file of ``EDF/<category>/`` into ``NPY/<category>/SXX.npy``.
+
+    The ``NPY`` folder is deleted and rebuilt at every run. A conversion log
+    (``conversion.log``) and a dataset description (``dataset_info.md``) are
+    written next to the script.
+    """
     base_dir = Path(__file__).parent
     output_base_dir = base_dir / "NPY"
 

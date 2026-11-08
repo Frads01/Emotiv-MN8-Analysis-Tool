@@ -1,7 +1,10 @@
+"""Cognitive indexes (BTR, TLI, EI, BAR) computed from band powers."""
+
 import numpy as np
 
 from .. import CONSTANTS as cst
 
+#: Weight of theta in the BTR denominator (0 = ignore theta, 1 = full theta).
 btr_wt = 1
 
 
@@ -10,6 +13,7 @@ class Indexes:
 
     @staticmethod
     def _get_val(bp_dict, ch, band_name):
+        """Read a band value from either a ``{ch: {band}}`` or a ``{band: {ch}}`` dict."""
         if ch in bp_dict and band_name in bp_dict[ch]:
             return bp_dict[ch][band_name]
         elif band_name in bp_dict and ch in bp_dict[band_name]:

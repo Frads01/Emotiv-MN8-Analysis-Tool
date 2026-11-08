@@ -1,13 +1,13 @@
 """
-Test di riferimento per ``modules/plotter/utils.py``.
+Reference tests for ``modules/plotter/utils.py``.
 
-Copre le tre funzioni pure del modulo: l'etichetta dell'asse delle ordinate,
-il prolungamento dell'ultimo gradino nei grafici a scalini, e il taglio delle
-serie a zero.
+They cover the three pure functions of the module: the Y-axis label, the
+extension of the last step in step plots, and the clipping of the series at
+zero.
 
-Le funzioni di disegno veri e propri (``plot_line``, ``_setup_ax``,
-``_annotate_stat``, ``add_plot_tooltips``) non sono coperte: richiedono un asse
-Matplotlib e, nel caso dei tooltip, la libreria ``mplcursors``.
+The actual drawing functions (``plot_line``, ``add_plot_tooltips``) are not
+covered: they need a Matplotlib axis and, for the tooltips, the
+``mplcursors`` library.
 """
 
 import numpy as np
@@ -18,12 +18,12 @@ from modules.plotter.utils import _extend_step, _variation_unit_label, clip_data
 
 
 # ---------------------------------------------------------------------------
-# _variation_unit_label: etichetta coerente con la scala scelta in CONSTANTS
+# _variation_unit_label: label consistent with the scale chosen in CONSTANTS
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
 def flags_off(monkeypatch):
-    """Porta a False tutti i flag di scala, cosi` ogni test ne accende uno solo."""
+    """Set every scaling flag to False, so that each test turns on just one."""
     for name in ("USE_LOG_FOR_VARIATION", "USE_STD_FOR_VARIATION",
                  "IS_ROBUST_SCALING", "CLIP_OUTLIERS"):
         monkeypatch.setattr(cst, name, False, raising=False)
@@ -37,7 +37,7 @@ def test_the_default_label_is_the_percentage(flags_off):
 
 
 def test_the_decibel_label_applies_only_to_bands(flags_off):
-    """La scala logaritmica vale per le potenze di banda, non per i rapporti."""
+    """The log scale applies to the band powers, not to the ratios."""
     flags_off.setattr(cst, "USE_LOG_FOR_VARIATION", True, raising=False)
     assert _variation_unit_label("bp") == "Variation (dB)"
     assert _variation_unit_label("ratio") == "Variation (% vs baseline)"
@@ -61,7 +61,7 @@ def test_the_robust_scale_label_with_clipping_reports_the_iqr_count(flags_off):
 
 
 def test_the_logarithmic_scale_takes_precedence_over_the_others(flags_off):
-    """Ordine dei controlli nel codice: log, poi z-score, poi robusta."""
+    """Order of the checks in the code: log, then z-score, then robust."""
     flags_off.setattr(cst, "USE_LOG_FOR_VARIATION", True, raising=False)
     flags_off.setattr(cst, "USE_STD_FOR_VARIATION", True, raising=False)
     flags_off.setattr(cst, "IS_ROBUST_SCALING", True, raising=False)
@@ -74,7 +74,7 @@ def test_the_default_argument_value_is_bp(flags_off):
 
 
 # ---------------------------------------------------------------------------
-# _extend_step: prolunga l'ultimo intervallo nei grafici a gradini
+# _extend_step: extends the last interval in step plots
 # ---------------------------------------------------------------------------
 
 def test_extend_step_repeats_the_last_value_and_extends_the_axis():
@@ -90,7 +90,7 @@ def test_extend_step_with_an_explicit_step():
 
 
 def test_extend_step_infers_the_step_from_the_last_two_points():
-    """Il passo non e` la media: e` esattamente l'ultimo intervallo."""
+    """The step is not the mean: it is exactly the last interval."""
     x, _ = _extend_step([0.0, 1.0, 5.0], [1.0, 2.0, 3.0])
     assert x.tolist() == [0.0, 1.0, 5.0, 9.0]    # 5.0 - 1.0 = 4.0
 
@@ -111,7 +111,7 @@ def test_extend_step_does_not_mutate_the_input_arrays():
 
 
 # ---------------------------------------------------------------------------
-# clip_data_series: azzera i valori negativi quando il taglio e` attivo
+# clip_data_series: zeroes the negative values when clipping is enabled
 # ---------------------------------------------------------------------------
 
 def test_clip_on_zeroes_the_negative_values():
@@ -141,7 +141,7 @@ def test_clip_also_works_on_a_plain_python_list(monkeypatch):
 
 
 def test_clip_preserves_missing_values():
-    """np.maximum propaga NaN: un dato assente resta assente, non diventa 0."""
+    """np.maximum propagates NaN: a missing value stays missing, it does not become 0."""
     result = clip_data_series(np.array([-1.0, np.nan, 2.0]), clip_enabled=True)
     assert result[0] == 0.0
     assert np.isnan(result[1])

@@ -21,9 +21,9 @@ from .utils import BASE_DIR, RESULTS_DIR
 from ..logging_utils import error, info, warning
 from .xlsx_style import autofit_forms_sheet
 
-#: Le quattro domande a risposta chiusa del questionario demografico, nello
-#: stesso ordine delle colonne del CSV (dalla quarta alla settima). La colonna
-#: vera viene agganciata a runtime da :func:`_demographics_questions`.
+#: The four closed questions of the demographics questionnaire, in the same
+#: order as the CSV columns (fourth to seventh). The actual column is attached
+#: at runtime by :func:`_demographics_questions`.
 _DEMO_QUESTIONS = (
     {
         "short_title": "Do you know what a Brain-Computer Interface (BCI) is?",
@@ -47,8 +47,8 @@ _DEMO_QUESTIONS = (
     },
 )
 
-#: Le tre domande sì/no ripetute in italiano nei grafici singoli. Ogni voce
-#: porta il titolo e i due nomi di file con cui il PDF viene salvato.
+#: The three yes/no questions repeated in Italian in the individual plots.
+#: Each entry holds the title and the two file names the PDF is saved under.
 _DEMO_QUESTIONS_ITA = (
     {
         "title": "Sai cos'è una Brain-Computer Interface (BCI)?",
@@ -67,20 +67,20 @@ _DEMO_QUESTIONS_ITA = (
     },
 )
 
-#: Verde per il sì, rosso per il no, negli stessi toni degli altri grafici.
+#: Green for yes, red for no, in the same tones as the other plots.
 _DEMO_BAR_COLORS = ["#27ae60", "#c0392b"]
 
-#: Le cinque lettere di opzione usate come intestazioni di colonna.
+#: The five option letters used as column headers.
 _DEMO_LETTERS = ["A", "B", "C", "D", "E"]
 
 
 def _demographics_questions(q_cols):
-    """Unisce le domande fisse alle colonne del CSV che le contengono."""
+    """Attach to each fixed question the CSV column that holds it."""
     return [dict(q, col=col) for q, col in zip(_DEMO_QUESTIONS, q_cols)]
 
 
 def _option_counts(df_demo, column, lowercase=False):
-    """Quante volte compare ogni risposta a una domanda, spazi esclusi."""
+    """How many times each answer to a question appears, ignoring whitespace."""
     values = df_demo[column].astype(str).str.strip()
     if lowercase:
         values = values.str.lower()
@@ -88,11 +88,11 @@ def _option_counts(df_demo, column, lowercase=False):
 
 
 def _row_per_letter(short_title, letters, per_letter):
-    """Una riga di foglio: il titolo, poi un valore per ognuna delle cinque lettere.
+    """One sheet row: the title, then one value for each of the five letters.
 
-    Le lettere che la domanda non usa restano celle vuote, come nel report
-    originale. ``per_letter`` riceve l'indice dell'opzione e restituisce il
-    valore da scrivere.
+    Letters the question does not use stay empty cells, as in the original
+    report. ``per_letter`` receives the option index and returns the value to
+    write.
     """
     row = [short_title]
     for opt in _DEMO_LETTERS:
@@ -102,7 +102,7 @@ def _row_per_letter(short_title, letters, per_letter):
 
 def _demographics_sheet(wb, df_demo, questions_config, n_participants,
                         age_mean, age_std):
-    """Scrive il foglio ``demographics``: conteggi e tabella di corrispondenza."""
+    """Write the ``demographics`` sheet: counts and correspondence table."""
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
     sub_header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
@@ -153,7 +153,7 @@ def _demographics_sheet(wb, df_demo, questions_config, n_participants,
 
 
 def _plot_demographics_grid(df_demo, questions_config, out_dir):
-    """Il PDF riassuntivo in inglese: quattro grafici a barre orizzontali."""
+    """The English summary PDF: four horizontal bar charts."""
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
     axes = axes.flatten()
 
@@ -188,11 +188,11 @@ def _plot_demographics_grid(df_demo, questions_config, out_dir):
 
 
 def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
-    """I PDF in italiano: uno per domanda piu` il riassunto a tre riquadri.
+    """The Italian PDFs: one per question plus the three-panel summary.
 
-    Ogni grafico singolo viene scritto in tre cartelle (``RESULTS/plots/pdf``,
-    ``plots/pdf`` nella radice del progetto e ``out_dir``) e con due nomi
-    diversi, perche` la tesi li cita in entrambe le forme.
+    Each individual plot is written to three folders (``RESULTS/plots/pdf``,
+    ``plots/pdf`` in the project root and ``out_dir``) and under two
+    different names, because the thesis cites them in both forms.
     """
     plots_pdf_dir = out_dir.parent / "plots" / "pdf"
     plots_pdf_dir.mkdir(parents=True, exist_ok=True)
@@ -321,12 +321,12 @@ def _process_demographics(forms_dir, wb, out_dir):
 
 
 
-#: Le sei sottoscale del NASA-TLX, nell'ordine in cui compaiono nel CSV e in
-#: tutti i report.
+#: The six NASA-TLX subscales, in the order they appear in the CSV and in all
+#: the reports.
 _NASA_SUBSCALES = ['Mental Demand', 'Physical Demand', 'Temporal Demand',
                    'Performance', 'Effort', 'Frustration']
 
-#: Il colore di ogni sottoscala nel grafico a barre impilate.
+#: The color of each subscale in the stacked bar chart.
 _NASA_COLORS = {
     'Mental Demand': '#377eb8',
     'Physical Demand': '#ff7f00',
@@ -336,19 +336,19 @@ _NASA_COLORS = {
     'Frustration': '#a65628'
 }
 
-#: Il questionario confronta le sottoscale a coppie: sei sottoscale danno
-#: quindici confronti, e i conteggi di ogni soggetto devono sommare a quindici.
+#: The questionnaire compares the subscales in pairs: six subscales give
+#: fifteen comparisons, and the counts of each subject must sum to fifteen.
 _NASA_COMPARISONS = 15
 
 
 def _nasatlx_subject_results(df_nasa, comp_cols, file_name):
-    """Per ogni soggetto: valutazioni, conteggi, pesi e punteggio complessivo.
+    """For each subject: ratings, counts, weights and overall score.
 
-    La scala ``Performance`` del questionario e` invertita (1 = scarso,
-    10 = eccellente), quindi viene riportata alle altre come ``(11 - x) * 10``.
-    Una valutazione mancante o fuori dall'intervallo 1-10 diventa 1.0 e produce
-    un avviso. Un soggetto i cui confronti non sommano a quindici produce un
-    avviso ma viene comunque incluso, come prima.
+    The ``Performance`` scale of the questionnaire is inverted (1 = poor,
+    10 = excellent), so it is aligned with the others as ``(11 - x) * 10``.
+    A rating that is missing or outside 1-10 becomes 1.0 and produces a
+    warning. A subject whose comparisons do not sum to fifteen produces a
+    warning but is still included.
     """
     subject_results = []
     for _, row in df_nasa.iterrows():
@@ -388,7 +388,7 @@ def _nasatlx_subject_results(df_nasa, comp_cols, file_name):
 
 
 def _nasatlx_summary_rows(subject_results):
-    """La media di coorte di ogni sottoscala, col conteggio e il peso totali."""
+    """The cohort mean of each subscale, with the total count and weight."""
     n_subs = len(subject_results)
     summary_rows = []
     for s in _NASA_SUBSCALES:
@@ -406,7 +406,7 @@ def _nasatlx_summary_rows(subject_results):
 
 
 def _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std):
-    """Scrive il foglio ``nasatlx``: il riassunto di coorte e un blocco per soggetto."""
+    """Write the ``nasatlx`` sheet: the cohort summary and one block per subject."""
     subscales = _NASA_SUBSCALES
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
@@ -458,7 +458,7 @@ def _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std)
 
 
 def _plot_nasatlx_stacked(subject_results, out_dir):
-    """Il PDF a barre impilate: il peso di ogni sottoscala, soggetto per soggetto."""
+    """The stacked bar PDF: the weight of each subscale, subject by subject."""
     subscales = _NASA_SUBSCALES
     n_subs = len(subject_results)
     fig, ax = plt.subplots(figsize=(11, 7.5))
@@ -541,11 +541,11 @@ def _plot_nasatlx_stacked(subject_results, out_dir):
 
 
 def _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir):
-    """Il PDF a scatole: come si distribuiscono le valutazioni fra i soggetti.
+    """The box plot PDF: how the ratings are distributed across the subjects.
 
-    Sopra ogni scatola i singoli punti vengono sparpagliati con un piccolo
-    scostamento casuale, per non sovrapporli quando due soggetti danno lo
-    stesso voto.
+    Over each box the individual points are scattered with a small random
+    jitter, so that they do not overlap when two subjects give the same
+    rating.
     """
     subscales = _NASA_SUBSCALES
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -639,6 +639,7 @@ def _process_sus(forms_dir, wb, out_dir):
         warning(f"Expected 10 items in SUS ({sus_file.name}), found {len(item_cols)}")
 
     def get_sus_rating(score):
+        """Adjective rating of a SUS score (Bangor et al. thresholds)."""
         if score >= 84.1:
             return "Best imaginable"
         elif score >= 77.2:

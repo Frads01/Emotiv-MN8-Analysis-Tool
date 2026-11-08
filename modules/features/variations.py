@@ -1,3 +1,5 @@
+"""Baseline-relative variations of EEG metrics."""
+
 import numpy as np
 
 from .. import CONSTANTS as cst
@@ -10,7 +12,29 @@ class Variations:
                             baseline_s=None,
                             get_std_variation=None,
                             get_log_variation=None):
+        """Change of ``current_value`` with respect to the baseline.
 
+        Exactly one of three formulas is used:
+
+        - z-score: ``(current - mean) / std`` if ``get_std_variation``;
+        - decibels: ``10 * log10(current / mean)`` if ``get_log_variation``
+          (falls back to the plain difference when a value is not positive);
+        - otherwise percentage change (ERD/ERS): ``current / mean * 100 - 100``.
+
+        Args:
+            baseline_m: baseline mean.
+            current_value: value to compare with the baseline.
+            baseline_s: baseline standard deviation (z-score only); values
+                that are missing or not positive are replaced by ``1e-12``.
+            get_std_variation: defaults to ``cst.USE_STD_FOR_VARIATION``.
+            get_log_variation: defaults to ``cst.USE_LOG_FOR_VARIATION``.
+
+        Returns:
+            float: the variation.
+
+        Raises:
+            ValueError: if both log and std variations are requested.
+        """
         if get_std_variation is None:
             get_std_variation = cst.USE_STD_FOR_VARIATION
         if get_log_variation is None:

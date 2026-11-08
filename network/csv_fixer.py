@@ -108,18 +108,18 @@ def process_files(files, selected_averages):
 
             df = pd.DataFrame(rows).sort_values(by=["acc_mean", "f1_mean"], ascending=False).reset_index(drop=True)
             df.to_csv(out_path, index=False)
-            print(f"[OK] Salvato: {out_path}")
+            print(f"[OK] Saved: {out_path}")
 
     messagebox.showinfo("Successo", "Elaborazione completata con successo.")
 
 
 def main():
     """GUI entrypoint for selecting state JSON files and metric averaging schemes."""
-    # Finestra principale nascosta per il primo dialogo
+    # Hidden main window for the first dialog
     root = tk.Tk()
     root.withdraw()
 
-    print("[INFO] Seleziona i file JSON...")
+    print("[INFO] Select the JSON files...")
     files = filedialog.askopenfilenames(
         title="Seleziona i file JSON di stato",
         filetypes=[("JSON files", "*.json")],
@@ -127,17 +127,17 @@ def main():
     )
 
     if not files:
-        print("[INFO] Nessun file selezionato. Uscita.")
+        print("[INFO] No file selected. Exiting.")
         return
 
     files = sorted(list(files))
 
-    # Creazione della piccola finestra per le opzioni dei parametri
+    # Small window with the computation options
     options_win = tk.Toplevel(root)
     options_win.title("Opzioni di Calcolo")
     options_win.geometry("250x180")
 
-    # Assicura il focus e arresta il flusso fino alla chiusura o conferma
+    # Keep the focus and block until the window is closed or confirmed
     options_win.grab_set()
 
     tk.Label(options_win, text="Seleziona i tipi di F1 (avg):", font=("Arial", 10, "bold")).pack(pady=10)
@@ -151,6 +151,7 @@ def main():
     tk.Checkbutton(options_win, text="weighted", variable=var_weighted).pack(anchor="w", padx=40)
 
     def on_confirm():
+        """Collect the selected averaging schemes, close the dialog and process the files."""
         averages = []
         if var_macro.get(): averages.append("macro")
         if var_binary.get(): averages.append("binary")

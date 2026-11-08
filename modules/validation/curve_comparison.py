@@ -32,7 +32,7 @@ from .utils import (
 from ..logging_utils import debug, warning
 from modules.plotter.utils import close_tk_window
 
-# Era duplicata identica in ComparisonPlotter: ora c'è una sola implementazione.
+# Shared with ComparisonPlotter: a single implementation.
 _curve_metric_from_filename = ComparisonPlotter._curve_metric_from_filename
 
 def _get_active_files_for_scale(eeg_files, show_norm=True):
@@ -107,7 +107,7 @@ def _collect_task_plot_payloads(base_dir, show_norm=True):
                     cur_valid.append(row.to_dict())
             records_markers.append((r_idx, fld, cur_valid))
         except Exception as e:
-            warning(f"lettura del CSV della metrica per il timestamp iniziale non riuscita: {e}")
+            warning(f"could not read the metric CSV for the start timestamp: {e}")
 
     n_calib = 0
     n_vise = 0
@@ -212,6 +212,13 @@ class InteractiveCurveComparisonApp:
     Interactive Tkinter application for multi-modal EEG, Emotiv, and TSception curve inspection.
     """
     def __init__(self, base_dir, plotter, task_payloads, show_norm=True):
+        """
+        Args:
+            base_dir: session folder.
+            plotter: the ``ComparisonPlotter`` that draws the curves.
+            task_payloads: list of ``(task, eeg_files, network_paths)``.
+            show_norm: start with the normalized curves selected.
+        """
         self.base_dir = base_dir
         self.plotter = plotter
         self.task_payloads = task_payloads
@@ -235,14 +242,14 @@ class InteractiveCurveComparisonApp:
             try:
                 self.root.attributes('-zoomed', True)
             except Exception as e:
-                debug(f"ingrandimento della finestra non supportato dal gestore: {e}")
+                debug(f"window maximization not supported by the window manager: {e}")
         try:
             self.root.attributes('-topmost', True)
             self.root.attributes('-topmost', False)
             self.root.lift()
             self.root.focus_force()
         except Exception as e:
-            debug(f"porta la finestra in primo piano non riuscito: {e}")
+            debug(f"could not bring the window to the front: {e}")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
             
@@ -283,6 +290,7 @@ class InteractiveCurveComparisonApp:
         self.notebook.bind('<<NotebookTabChanged>>', self._on_tab_changed)
 
     def _build_discovery_map(self):
+        """Scan the files of every task and record which bands, ratios, PM fields and network series exist."""
         self.discovery = {}
         task_map = {task: (eeg_files, network_paths) for task, eeg_files, network_paths in self.task_payloads}
         for task in self.tasks_ordered:
@@ -315,7 +323,7 @@ class InteractiveCurveComparisonApp:
                         elif col_str.startswith('tsc.') and (col_str.endswith('.scaled') or col_str.endswith('.smoothed') or col_str.endswith('.raw')):
                             task_info['network'][col] = mk
                 except Exception as e:
-                    warning(f"lettura dell'intestazione del CSV per la mappa delle metriche non riuscita: {e}")
+                    warning(f"could not read the CSV header for the metric map: {e}")
             
             if network_paths:
                 if network_paths.get('sam40'): task_info['network']['sam40'] = 'bar'
@@ -327,6 +335,7 @@ class InteractiveCurveComparisonApp:
             self.discovery[task] = task_info
 
     def _create_task_tab(self, task):
+        """Build the tab of a task: series checkboxes on the left, plot and comparison metrics on the right."""
         task_tab = tk.Frame(self.notebook)
         self.notebook.add(task_tab, text=task.upper())
         self.task_tabs[task] = task_tab
@@ -508,6 +517,7 @@ class InteractiveCurveComparisonApp:
         self._set_empty_ax(task)
 
     def _populate_hierarchical(self, task, parent, item_dict, cat_prefix, order_keys):
+        """Add the checkboxes of a category grouped by metric name, with one toggle per group."""
         groups = {}
         for col, mk in item_dict.items():
             parts = str(col).split('.')
@@ -552,6 +562,7 @@ class InteractiveCurveComparisonApp:
                     self._add_checkbox(task, parent, c_col, c_col, cat_prefix, c_mk, indent=False)
 
     def _filter_by_task_bounds(self, df, time_col, task_bounds):
+        """Keep the rows of ``df`` whose time falls inside the task bounds."""
         if df is None or df.empty or not task_bounds or time_col not in df.columns:
             return df
 
@@ -569,6 +580,7 @@ class InteractiveCurveComparisonApp:
         return df[mask].copy()
 
     def _get_task_x_limits(self, task):
+        """Start and end of the task on the relative time axis (marker bounds, else the data)."""
         t0, t1 = 0, 100
         task_bounds = None
         if hasattr(self, 'plotter') and hasattr(self.plotter, '_get_task_marker_bounds'):
@@ -600,10 +612,11 @@ class InteractiveCurveComparisonApp:
                             if pd.notna(t_min) and pd.notna(t_max) and t_max > t_min:
                                 return 0, (t_max - t_min)
                     except Exception as e:
-                        warning(f"lettura del CSV per i limiti dell'asse dei tempi non riuscita: {e}")
+                        warning(f"could not read the CSV for the time-axis limits: {e}")
         return t0, t1
 
     def _apply_common_x_skeleton(self, task, ax):
+        """Set the X limits, ticks and MM:SS format shared by every plot of the task."""
         
         t0, t1 = self._get_task_x_limits(task)
         duration = t1 - t0
@@ -619,12 +632,14 @@ class InteractiveCurveComparisonApp:
         ax.grid(True, alpha=0.2, axis='x')
 
     def _apply_common_y_skeleton(self, ax, show_norm=True):
+        """Set the [0, 1] Y axis used for the normalized curves."""
         if show_norm:
             ax.set_ylim(-0.1, 1.1)
             ax.set_yticks(np.linspace(0.0, 1.0, 6))
         ax.set_ylabel("")
 
     def _set_empty_ax(self, task):
+        """Clear the plot of a task, keeping the common axis layout."""
         ax = self.ax_map[task]
         ax.clear()
         for twin in self.fig_map[task].axes:
@@ -641,6 +656,7 @@ class InteractiveCurveComparisonApp:
                 ha='center', va='center', color='gray', fontsize=12, alpha=0.7)
 
     def _add_checkbox(self, task, parent, text, value_id, category, mk, indent=False, side='top'):
+        """Add a series checkbox and register its variable; toggling it redraws the plot."""
         var = tk.BooleanVar(value=False)
         padx = (20, 0) if indent else (0, 0)
         cb = tk.Checkbutton(parent, text=text, variable=var, anchor='w')
@@ -668,6 +684,7 @@ class InteractiveCurveComparisonApp:
         return var
 
     def _schedule_update(self, task):
+        """Redraw the task plot after 200 ms, collapsing rapid successive changes."""
         if self._ignore_updates:
             return
         if self._pending_after.get(task):
@@ -675,6 +692,7 @@ class InteractiveCurveComparisonApp:
         self._pending_after[task] = self.root.after(200, lambda t=task: self._update_plot(t))
 
     def _on_trend_method_changed(self, task):
+        """Propagate the trend method to every tab and show the SSA controls when needed."""
         new_val = self.trend_vars[task].get()
         for t in self.tasks_ordered:
             if t in self.trend_vars:
@@ -689,6 +707,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_ssa_components_changed(self, task, val=None):
+        """Propagate the number of SSA components to every tab and redraw."""
         if self._ignore_updates:
             return
         new_val = self.ssa_components_vars[task].get()
@@ -702,6 +721,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_show_original_bg_changed(self, task):
+        """Propagate the 'show original curve' option to every tab and redraw."""
         new_val = self.show_original_bg_vars[task].get()
         for t in self.tasks_ordered:
             if t in self.show_original_bg_vars:
@@ -709,6 +729,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_show_baseline_changed(self, task):
+        """Propagate the 'show baseline' option to every tab and redraw."""
         new_val = self.show_baseline_vars[task].get()
         for t in self.tasks_ordered:
             if t in self.show_baseline_vars:
@@ -716,6 +737,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_trend_pm_changed(self, task):
+        """Propagate the 'trend on PM' option to every tab and redraw."""
         new_val = self.trend_pm_vars[task].get()
         for t in self.tasks_ordered:
             if t in self.trend_pm_vars:
@@ -723,6 +745,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_prob_class_1_changed(self, task):
+        """Propagate the 'network probability' option to every tab and redraw."""
         new_val = self.prob_class_1_vars[task].get()
         for t in self.tasks_ordered:
             if t in self.prob_class_1_vars:
@@ -730,6 +753,7 @@ class InteractiveCurveComparisonApp:
         self._schedule_update(task)
 
     def _on_show_norm_changed(self, task):
+        """Propagate the normalized/raw choice to every tab and redraw."""
         new_val = self.show_norm_vars[task].get()
         if hasattr(self, 'show_norm_var'):
             self.show_norm_var.set(new_val)
@@ -739,6 +763,7 @@ class InteractiveCurveComparisonApp:
             self._schedule_update(t)
 
     def _on_global_show_norm_changed(self):
+        """Apply the normalized/raw choice of the settings tab to every tab."""
         new_val = self.show_norm_var.get()
         for t in self.tasks_ordered:
             if t in self.show_norm_vars:
@@ -746,6 +771,7 @@ class InteractiveCurveComparisonApp:
             self._schedule_update(t)
 
     def _set_metrics_text(self, task, text):
+        """Replace the text of the read-only comparison metrics box of a task."""
         widget = self.metrics_label_map[task]
         widget.config(state="normal")
         widget.delete("1.0", tk.END)
@@ -753,6 +779,7 @@ class InteractiveCurveComparisonApp:
         widget.config(state="disabled")
 
     def _on_tab_changed(self, event):
+        """Redraw the plot of the tab that has just been selected."""
         try:
             selected_tab = self.notebook.select()
             if not selected_tab:
@@ -765,6 +792,7 @@ class InteractiveCurveComparisonApp:
             print(f"[UI] Error in _on_tab_changed: {e}")
 
     def _update_plot(self, task):
+        """Collect the checked series of a task and redraw its comparison plot and metrics."""
         selection = {
             'tli': {'network': [], 'bands': [], 'ratios': [], 'pm_fields': []},
             'bar': {'network': [], 'bands': [], 'ratios': [], 'pm_fields': []},
@@ -791,7 +819,7 @@ class InteractiveCurveComparisonApp:
             try:
                 self.cursors_map[task].remove()
             except Exception as e:
-                debug(f"rimozione del cursore del grafico precedente non riuscita: {e}")
+                debug(f"could not remove the cursor of the previous plot: {e}")
             self.cursors_map[task] = None
             
         ax.clear()
@@ -840,6 +868,12 @@ class InteractiveCurveComparisonApp:
         self._update_metrics(task, selection, (task_data_info[0], active_files, task_data_info[2]) if task_data_info else None)
 
     def _update_metrics(self, task, selection, task_data_info):
+        """Compute and show the agreement metrics between the selected series of a task.
+
+        The selected EEG, PM and network series are aligned on time and
+        compared pairwise (Spearman, distances), with the same trend and
+        normalization settings as the plot.
+        """
         if not task_data_info: return
         _, eeg_files, network_paths = task_data_info
         show_norm_val = self.show_norm_vars[task].get() if task in self.show_norm_vars else True
@@ -859,12 +893,12 @@ class InteractiveCurveComparisonApp:
                     t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
                     break
             except Exception as e:
-                warning(f"lettura del CSV della metrica non riuscita: {e}")
+                warning(f"could not read the metric CSV: {e}")
 
         series_data = []
-        # Mappa metrica -> DataFrame del relativo file, costruita dentro il
-        # ciclo e consumata dopo, nel blocco delle predizioni di rete, che
-        # ricava le colonne tsc.* dai file delle metriche.
+        # Map metric -> DataFrame of its file, built inside the loop and used
+        # later by the network predictions block, which takes the tsc.*
+        # columns from the metric files.
         eeg_frames = {}
         try:
             for fpath in eeg_files:
@@ -969,7 +1003,7 @@ class InteractiveCurveComparisonApp:
                                         'data': eq_df
                                     })
                         
-            # Un solo concat per metrica, fuori dal ciclo di lettura.
+            # A single concat per metric, outside the reading loop.
             eeg_dfs = {
                 mk: (frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True))
                 for mk, frames in eeg_frames.items()
@@ -1049,7 +1083,7 @@ class InteractiveCurveComparisonApp:
                             series_data.append({'name': f"NN {ds.upper()}", 
                                                 'data': pd.DataFrame(net_cols)})
         except Exception as e:
-            warning(f"caricamento dei dati per il task {task} non riuscito: {e}")
+            warning(f"could not load the data of task {task}: {e}")
             self._set_metrics_text(task, f"Error loading data: {e}")
             return
 
@@ -1121,15 +1155,17 @@ class InteractiveCurveComparisonApp:
             debug_log += res_text
             self._set_metrics_text(task, debug_log)
         except Exception as e:
-            warning(f"calcolo delle metriche di confronto per il task {task} non riuscito: {e}")
+            warning(f"could not compute the comparison metrics of task {task}: {e}")
             debug_log += f"\n[METRICS COMPARISON]\nCalculation error: {e}\n"
             self._set_metrics_text(task, debug_log)
 
     def _on_show_stats_changed(self):
+        """Redraw every tab after the statistics display option changes."""
         for task in self.tasks_ordered:
             self._schedule_update(task)
 
     def _update_notebook_tabs(self):
+        """Show or hide the task tabs according to the baseline and NextMind split options."""
         split_nm = self.split_nextmind_var.get()
         visible_tasks = []
         for task in self.tasks_ordered:
@@ -1164,14 +1200,17 @@ class InteractiveCurveComparisonApp:
         self.notebook.add(self.settings_tab, text="SETTINGS")
 
     def _on_show_baseline_tab_changed(self):
+        """Show or hide the baseline tab."""
         self._update_notebook_tabs()
 
     def _on_split_nextmind_changed(self):
+        """Switch between one NextMind tab and separate calibration/Vise tabs."""
         self._update_notebook_tabs()
         for task in self.tasks_ordered:
             self._schedule_update(task)
 
     def _create_settings_tab(self):
+        """Build the SETTINGS tab with the display options shared by all the tasks."""
         self.settings_tab = tk.Frame(self.notebook)
         self.notebook.add(self.settings_tab, text="SETTINGS")
         settings_tab = self.settings_tab
@@ -1307,7 +1346,7 @@ class InteractiveCurveComparisonApp:
         txt_widget.config(state="disabled")
 
     def _on_close(self):
-        # Corpo in plotter/utils.py: era identico nelle due applicazioni Tk.
+        """Close the window (shared implementation in plotter/utils.py)."""
         close_tk_window(self.root)
 
 
@@ -1338,9 +1377,9 @@ def run_plot_curve_comparison(base_dir=None, show_norm=True):
                 if 0 <= idx_ch < len(subdirs):
                     norm_b = os.path.join(norm_b, subdirs[idx_ch])
                 else:
-                    warning(f"scelta {sub_ch} fuori intervallo, si usa la cartella radice")
+                    warning(f"choice {sub_ch} out of range, using the root folder")
             except ValueError:
-                warning(f"scelta '{sub_ch}' non e' un numero, si usa la cartella radice")
+                warning(f"choice '{sub_ch}' is not a number, using the root folder")
 
     results_session = _resolve_results_root_dir(norm_b)
     target_dir = results_session or norm_b

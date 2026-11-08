@@ -180,7 +180,7 @@ def resolve_subject(token, results_root=None):
                         if re.match(rf"^Sub{primary}(__|$)", d, re.IGNORECASE):
                             return d
         except Exception as e:
-            warning(f"lettura di RECORDS/notes.csv per risolvere il soggetto non riuscita: {e}")
+            warning(f"could not read RECORDS/notes.csv to resolve the subject: {e}")
 
     return None
 
@@ -434,7 +434,7 @@ def _fmt_value(value, unit="", fmt=".2f"):
     try:
         v = float(value)
     except (TypeError, ValueError) as e:
-        debug(f"valore non numerico, riportato come testo: {value!r} ({e})")
+        debug(f"non-numeric value, written as text: {value!r} ({e})")
         return str(value)
     if fmt == ".0f":
         out = f"{int(round(v))}"

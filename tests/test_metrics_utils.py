@@ -1,8 +1,8 @@
 """
-Test di riferimento per ``modules/metrics/utils.py``.
+Reference tests for ``modules/metrics/utils.py``.
 
-Copre le funzioni pure: rinomina delle colonne di output, interpolazione sui
-timestamp Unix, normalizzazione in [0, 1] e filtraggio dei campi Emotiv PM.
+They cover the pure functions: renaming of the output columns, interpolation
+on Unix timestamps, [0, 1] normalization and filtering of the Emotiv PM fields.
 """
 
 import numpy as np
@@ -23,20 +23,20 @@ from modules.metrics.utils import (
 
 
 # ---------------------------------------------------------------------------
-# _remap_output_column_name: porta i nomi delle colonne nella forma canonica
+# _remap_output_column_name: brings the column names into the canonical form
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("given, expected", [
-    # file grezzi: ora prefissati come tutti gli altri
+    # raw files: now prefixed like all the others
     ("bandpower.T7.theta", "band.theta.T7"),
     ("bandpower.T8.betah", "band.betah.T8"),
     ("ratios.tli.avg", "ratio.tli.avg"),
     ("ratios.ei.T7", "ratio.ei.T7"),
-    # forma canonica con prefisso
+    # canonical form with prefix
     ("bp.T7.theta", "band.theta.T7"),
     ("band.T7.theta", "band.theta.T7"),
     ("ratio.avg.tli", "ratio.tli.avg"),
-    # lo scambio avviene solo se il primo campo e` un canale
+    # the fields are swapped only if the first one is a channel
     ("variations.bp.T7.theta", "band.theta.T7"),
     ("variations.bp.avg.theta", "band.theta.avg"),
     ("variations.bp.theta.T7", "band.theta.T7"),
@@ -54,10 +54,10 @@ def test_remap_output_column_name(given, expected):
     "ratio.tli.avg", "ratio.ei.avg", "ratio.bar.T7",
 ])
 def test_remap_output_column_name_leaves_canonical_names_alone(canonical_name):
-    """Il canale e` gia` in ultima posizione: il nome non va scambiato.
+    """The channel is already in the last position: the name must not be swapped.
 
-    Questo e` il punto che prima era rotto: ``ratio.tli.avg``, il biomarcatore
-    del carico cognitivo, veniva trasformato in ``ratio.avg.tli``.
+    This is what used to be broken: ``ratio.tli.avg``, the cognitive load
+    biomarker, was turned into ``ratio.avg.tli``.
     """
     assert _remap_output_column_name(canonical_name) == canonical_name
 
@@ -65,10 +65,10 @@ def test_remap_output_column_name_leaves_canonical_names_alone(canonical_name):
 @pytest.mark.parametrize("given", [
     "epoch_idx",
     "start_timestamp",
-    "band.theta.T7",              # gia` canonico: non va toccato
+    "band.theta.T7",              # already canonical: must not be touched
     "tli.avg",
     "theta.T7",
-    "bandpower.T7.theta.extra",   # troppi campi: nessuna regola si applica
+    "bandpower.T7.theta.extra",   # too many fields: no rule applies
 ])
 def test_remap_output_column_name_leaves_unknown_names_unchanged(given):
     assert _remap_output_column_name(given) == given
@@ -89,11 +89,11 @@ DATA_INPUTS = [
 
 @pytest.mark.parametrize("given", DATA_INPUTS)
 def test_remap_output_column_name_is_always_idempotent(given):
-    """Applicare due volte la rinomina deve dare lo stesso risultato di una.
+    """Applying the renaming twice must give the same result as once.
 
-    Vale per tutte le regole senza eccezioni. L'idempotenza e` garantita dalla
-    guardia sul primo campo: lo scambio avviene solo quando quel campo e` un
-    canale, cioe` solo quando il nome non e` ancora canonico.
+    It holds for every rule without exceptions. Idempotence is guaranteed by
+    the guard on the first field: the swap happens only when that field is a
+    channel, i.e. only when the name is not canonical yet.
     """
     once = _remap_output_column_name(given)
     assert _remap_output_column_name(once) == once
@@ -110,7 +110,7 @@ def test_remap_output_column_name_is_stable_after_five_passes(given):
 @pytest.mark.parametrize("prefix", ["band", "ratio"])
 @pytest.mark.parametrize("channel", ["T7", "T8", "avg"])
 def test_the_channel_always_ends_up_in_last_position(prefix, channel):
-    """Contratto della forma canonica: ``<prefisso>.<metrica>.<canale>``."""
+    """Contract of the canonical form: ``<prefix>.<metric>.<channel>``."""
     metric = "theta" if prefix == "band" else "tli"
     assert (_remap_output_column_name(f"{prefix}.{channel}.{metric}")
             == f"{prefix}.{metric}.{channel}")
@@ -124,7 +124,7 @@ def test_remap_output_column_name_ignores_non_strings(given):
 
 
 # ---------------------------------------------------------------------------
-# _remap_stats_column_name: stessa cosa per le colonne di statistiche
+# _remap_stats_column_name: the same for the statistics columns
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("given, expected", [
@@ -134,7 +134,7 @@ def test_remap_output_column_name_ignores_non_strings(given):
     ("bp.T7.theta.median", "band.theta.T7.median"),
     ("band.T7.theta.iqr", "band.theta.T7.iqr"),
     ("ratio.avg.tli.median", "ratio.tli.avg.median"),
-    # i quattro suffissi che prima non venivano riconosciuti
+    # the four suffixes that used not to be recognized
     ("T7.theta.mad", "theta.T7.mad"),
     ("T7.theta.mad_scaled", "theta.T7.mad_scaled"),
     ("T7.theta.min_val", "theta.T7.min_val"),
@@ -148,13 +148,12 @@ def test_remap_stats_column_name(given, expected):
 
 @pytest.mark.parametrize("suffix", STAT_SUFFIXES)
 def test_remap_stats_column_name_covers_every_statistic_produced(suffix):
-    """L'elenco dei suffissi deve coincidere con quello che ``_get_stats``
-    produce davvero.
+    """The list of suffixes must match what ``_get_stats`` actually produces.
 
-    Prima era scritto a mano e sbagliato: elencava ``min`` e ``max``, che non
-    esistono, e ometteva ``mad``, ``mad_scaled``, ``min_val`` e ``max_val``,
-    che esistono. Per questo nei file ``*_stats.csv`` convivevano due forme,
-    ``theta.T7.median`` accanto a ``T7.theta.mad``.
+    It used to be written by hand and wrong: it listed ``min`` and ``max``,
+    which do not exist, and left out ``mad``, ``mad_scaled``, ``min_val`` and
+    ``max_val``, which do. This is why the ``*_stats.csv`` files mixed two
+    forms, ``theta.T7.median`` next to ``T7.theta.mad``.
     """
     assert _remap_stats_column_name(f"T7.theta.{suffix}") == f"theta.T7.{suffix}"
 
@@ -164,12 +163,12 @@ def test_the_suffixes_are_exactly_the_get_stats_keys():
 
 
 # ---------------------------------------------------------------------------
-# Il prefisso per le statistiche grezze
+# The prefix of the raw statistics
 # ---------------------------------------------------------------------------
 #
-# In un file di statistiche grezze json_normalize produce 'T7.theta.median':
-# il nome da solo non dice se 'theta' sia una banda o un indice. Il prefisso
-# arriva da save_data_to_file, che sa in quale sottocartella sta scrivendo.
+# In a raw statistics file json_normalize produces 'T7.theta.median': the name
+# alone does not say whether 'theta' is a band or an index. The prefix comes
+# from save_data_to_file, which knows the subfolder it is writing to.
 
 @pytest.mark.parametrize("given, prefix, expected", [
     ("T7.theta.median", "band.", "band.theta.T7.median"),
@@ -177,7 +176,7 @@ def test_the_suffixes_are_exactly_the_get_stats_keys():
     ("avg.tli.mad_scaled", "ratio.", "ratio.tli.avg.mad_scaled"),
     ("tli.avg.mad_scaled", "ratio.", "ratio.tli.avg.mad_scaled"),
     ("T8.betaH.min_val", "band.", "band.betaH.T8.min_val"),
-    # prefisso vuoto: comportamento di prima, nessuna aggiunta
+    # empty prefix: previous behavior, nothing added
     ("T7.theta.median", "", "theta.T7.median"),
 ])
 def test_remap_stats_column_name_adds_the_requested_prefix(given, prefix, expected):
@@ -229,7 +228,7 @@ def test_in_stats_names_the_channel_comes_before_the_statistic(prefix, channel, 
 
 
 # ---------------------------------------------------------------------------
-# _interp_on_unix_timestamps: riporta una serie sui timestamp di un'altra
+# _interp_on_unix_timestamps: maps a series onto the timestamps of another
 # ---------------------------------------------------------------------------
 
 def test_interp_interpolates_linearly():
@@ -243,7 +242,7 @@ def test_interp_a_fully_invalid_source_returns_nan():
 
 
 def test_interp_a_single_valid_point_fills_with_that_value():
-    """Con un solo timestamp non si puo` interpolare: il valore viene propagato."""
+    """With a single timestamp there is nothing to interpolate: the value is propagated."""
     result = _interp_on_unix_timestamps([5.0], [42.0], [0.0, 5.0, 100.0])
     assert result.tolist() == [42.0, 42.0, 42.0]
 
@@ -254,7 +253,7 @@ def test_interp_sorts_the_source_when_it_arrives_unordered():
 
 
 def test_interp_tolerates_up_to_eight_seconds_past_the_edges():
-    """Entro 8 s dal bordo il valore viene bloccato all'estremo, non azzerato."""
+    """Within 8 s of the edge the value is clamped to the edge value, not set to NaN."""
     result = _interp_on_unix_timestamps([0.0, 10.0], [0.0, 10.0], [-7.9, 17.9])
     assert result.tolist() == [0.0, 10.0]
 
@@ -271,11 +270,11 @@ def test_interp_duplicate_timestamps_do_not_raise():
 
 def test_interp_drops_non_finite_source_values():
     result = _interp_on_unix_timestamps([0.0, 5.0, 10.0], [0.0, np.nan, 10.0], [5.0])
-    assert result.tolist() == [5.0]   # il punto a 5 s e` stato ignorato
+    assert result.tolist() == [5.0]   # the point at 5 s was ignored
 
 
 # ---------------------------------------------------------------------------
-# _to01_val: normalizzazione di uno scalare in [0, 1]
+# _to01_val: normalization of a scalar into [0, 1]
 # ---------------------------------------------------------------------------
 
 def test_to01_minmax(monkeypatch):
@@ -292,7 +291,7 @@ def test_to01_minmax_clamps_outside_the_range(monkeypatch):
 
 
 def test_to01_center(monkeypatch):
-    """Modalita` 'center': l'intervallo e` simmetrico attorno allo zero."""
+    """'center' mode: the range is symmetric around zero."""
     monkeypatch.setattr(cst, "NORM_TYPE", "center", raising=False)
     assert _to01_val(0.0, -2.0, 2.0) == pytest.approx(0.5)
     assert _to01_val(2.0, -2.0, 2.0) == pytest.approx(1.0)
@@ -313,26 +312,27 @@ def test_to01_an_unknown_kind_behaves_like_minmax(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["minmax", "exp", "altro"])
 def test_to01_equal_percentiles_returns_one_half(monkeypatch, kind):
-    """Intervallo di ampiezza nulla: convenzione del progetto, si restituisce 0.5."""
+    """Zero-width range: by project convention, 0.5 is returned."""
     monkeypatch.setattr(cst, "NORM_TYPE", kind, raising=False)
     assert _to01_val(7.0, 3.0, 3.0) == 0.5
 
 
 def test_to01_center_looks_at_the_absolute_value_not_the_amplitude(monkeypatch):
-    """Comportamento voluto della modalita` 'center', non un difetto.
+    """Intended behavior of the 'center' mode, not a defect.
 
-    'center' non usa p1 e p2 come estremi di un intervallo: ne ricava solo
-    un'ampiezza simmetrica attorno allo zero, pari a ``max(|p1|, |p2|)``. Per
-    questo la guardia sul caso degenere controlla il modulo e non la differenza
-    ``p2 - p1``, al contrario di 'minmax' e di 'exp'.
+    'center' does not use p1 and p2 as the bounds of an interval: it only
+    derives from them a half-width symmetric around zero, ``max(|p1|, |p2|)``.
+    This is why the guard for the degenerate case checks the magnitude and
+    not the difference ``p2 - p1``, unlike 'minmax' and 'exp'.
 
-    Con p1 = p2 = 3 l'ampiezza e` zero ma il modulo e` 3, quindi la guardia non
-    scatta: il valore 7 cade fuori da [-3, +3] e satura a 1.0. Corretto.
+    With p1 = p2 = 3 the width is zero but the magnitude is 3, so the guard
+    does not fire: the value 7 falls outside [-3, +3] and saturates at 1.0.
+    Correct.
     """
     monkeypatch.setattr(cst, "NORM_TYPE", "center", raising=False)
     assert _to01_val(7.0, 3.0, 3.0) == 1.0
     assert _to01_val(2.0, 3.0, 3.0) == pytest.approx((2.0 + 3.0) / 6.0)
-    # la guardia scatta solo quando anche il modulo e` nullo
+    # the guard fires only when the magnitude is zero too
     assert _to01_val(7.0, 0.0, 0.0) == 0.5
 
 
@@ -349,7 +349,7 @@ def test_to01_invalid_inputs_return_nan(monkeypatch, v, p1, p2):
 
 
 # ---------------------------------------------------------------------------
-# _filter_metric_extra_fields: tiene solo alcuni campi dentro il pacchetto 'pm'
+# _filter_metric_extra_fields: keeps only some fields inside the 'pm' pack
 # ---------------------------------------------------------------------------
 
 def _sample_epochs():
@@ -371,7 +371,7 @@ def test_filter_raw_keeps_only_the_raw_field():
 
 
 def test_filter_norm_drops_entries_missing_the_required_fields():
-    """PM.CognitiveStress ha solo 'raw': senza campi da tenere viene eliminata."""
+    """PM.CognitiveStress has only 'raw': with no field to keep, it is removed."""
     result = filter_metric_pm_fields_for_norm(_sample_epochs())
     assert result[0]["pm"] == {"PM.Attention": {"smoothed": 2.0, "scaled": 3.0}}
 

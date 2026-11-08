@@ -1,3 +1,5 @@
+"""EEG analysis pipeline: preprocessing, feature extraction, metrics and export for one recording."""
+
 from tkinter import Tk, filedialog
 from slugify import slugify
 from contextlib import contextmanager
@@ -13,27 +15,26 @@ from modules.logging_utils import warning
 import time
 import threading as _threading
 
-#region AVANZAMENTO
+#region PROGRESS
 
-#: Istante di partenza, riazzerato a ogni chiamata di :func:`main`.
+#: Start instant, reset at every call of :func:`main`.
 _PROGRESS_START = time.perf_counter()
 
-#: Le due fasi girano su thread diversi: senza questo blocco le righe di due
-#: thread possono finire mescolate sulla stessa riga del terminale.
+#: The two phases run on different threads: without this lock the lines of two
+#: threads could end up mixed on the same terminal line.
 _PROGRESS_LOCK = _threading.Lock()
 
 
 def _progress(stage, message):
-    """Scrive una riga di avanzamento con i secondi trascorsi dall'avvio.
+    """Print a progress line with the seconds elapsed since the start.
 
-    Serve a capire a colpo d'occhio se la pipeline sta avanzando o e` ferma:
-    ogni riga dice in quale fase si trova e da quanto tempo gira. Vengono
-    stampate alcune decine di righe per esecuzione, quindi il costo sui tempi
-    non e` misurabile.
+    Shows at a glance whether the pipeline is moving or stuck: each line says
+    which phase it is in and how long it has been running. A few dozen lines
+    are printed per run, so the cost is not measurable.
 
     Args:
-        stage: nome breve della fase, per esempio ``"FULL_RECORD"``.
-        message: cosa sta facendo adesso.
+        stage: short name of the phase, for example ``"FULL_RECORD"``.
+        message: what it is doing now.
     """
     elapsed = time.perf_counter() - _PROGRESS_START
     with _PROGRESS_LOCK:
@@ -56,9 +57,9 @@ def _refresh_derived_epoch_constants():
 def temporary_processing_settings(**overrides):
     """Temporarily overrides processing configuration within a context manager.
 
-    Modifica il modulo CONSTANTS, condiviso da tutti i thread: non e` thread-safe.
-    Due blocchi con impostazioni diverse non devono essere attivi nello stesso
-    momento (per questo FULL_RECORD e TASK_RECORD girano in sequenza).
+    It modifies the CONSTANTS module, shared by all the threads: it is not
+    thread-safe. Two blocks with different settings must not be active at the
+    same time (this is why FULL_RECORD and TASK_RECORD run in sequence).
     """
     keys = set(overrides) | {
         "OVERLAP_SEC",
@@ -83,36 +84,36 @@ def temporary_processing_settings(**overrides):
 def print_settings_summary():
     """Prints a console summary of active configuration parameters and filtering thresholds."""
     print("\n" + "="*80)
-    print(" RIEPILOGO SETTINGS UTILIZZATI ".center(80, "="))
+    print(" SUMMARY OF THE SETTINGS USED ".center(80, "="))
     print("="*80)
 
-    # Parametri di acquisizione
-    print(f"\n{'ACQUISIZIONE E CAMPIONAMENTO':^80}")
+    # Acquisition parameters
+    print(f"\n{'ACQUISITION AND SAMPLING':^80}")
     print("-" * 80)
-    print(f"  Frequenza campionamento: {cst.SAMPLING_FREQ_HZ} Hz")
-    print(f"  Canali EEG: {list(cst.CHANS_ENUM.keys())}")
+    print(f"  Sampling frequency: {cst.SAMPLING_FREQ_HZ} Hz")
+    print(f"  EEG channels: {list(cst.CHANS_ENUM.keys())}")
 
-    # Parametri epoching
+    # Epoching parameters
     print(f"\n{'EPOCHING':^80}")
     print("-" * 80)
-    print(f"  Durata epoca: {cst.EPOCH_SEC} s ({cst.EPOCH_SAMPLES} campioni)")
-    print(f"  Step epoca: {cst.STEP_SEC} s ({cst.STEP_SAMPLES} campioni)")
-    print(f"  Overlap: {cst.OVERLAP_SEC} s ({cst.OVERLAP_SAMPLES} campioni)")
-    print(f"  Soglia reiezione: {cst.REJECT_VOLT_V * 1e6:.1f} µV")
+    print(f"  Epoch length: {cst.EPOCH_SEC} s ({cst.EPOCH_SAMPLES} samples)")
+    print(f"  Epoch step: {cst.STEP_SEC} s ({cst.STEP_SAMPLES} samples)")
+    print(f"  Overlap: {cst.OVERLAP_SEC} s ({cst.OVERLAP_SAMPLES} samples)")
+    print(f"  Rejection threshold: {cst.REJECT_VOLT_V * 1e6:.1f} µV")
 
     # Baseline
     print(f"\n{'BASELINE':^80}")
     print("-" * 80)
-    print(f"  Tipo baseline: {cst.BASELINE_TYPE.upper()}")
-    print(f"  Offset inizio: {cst.BASELINE_START_OFFSET} s")
-    print(f"  Offset fine: {cst.BASELINE_END_OFFSET} s")
+    print(f"  Baseline type: {cst.BASELINE_TYPE.upper()}")
+    print(f"  Start offset: {cst.BASELINE_START_OFFSET} s")
+    print(f"  End offset: {cst.BASELINE_END_OFFSET} s")
 
-    # Bande di frequenza
-    print(f"\n{'BANDE DI FREQUENZA':^80}")
+    # Frequency bands
+    print(f"\n{'FREQUENCY BANDS':^80}")
     print("-" * 80)
     for band, (low, high) in cst.BANDS.items():
         print(f"  {band:10s}: {low:5.1f} - {high:5.1f} Hz")
-    print(f"  Range totale: {cst.FREQ_RANGE[0]} - {cst.FREQ_RANGE[1]} Hz")
+    print(f"  Total range: {cst.FREQ_RANGE[0]} - {cst.FREQ_RANGE[1]} Hz")
 
     # Ratios
     print(f"\n{'RATIOS':^80}")
@@ -120,38 +121,38 @@ def print_settings_summary():
     for ratio_name, bands in cst.RATIOS.items():
         print(f"  {ratio_name.upper():5s}: {' / '.join(bands)}")
 
-    # Filtraggio
-    print(f"\n{'FILTRAGGIO':^80}")
+    # Filtering
+    print(f"\n{'FILTERING':^80}")
     print("-" * 80)
-    print(f"  Passa-alto: {cst.HIGHPASS_FREQ_HZ} Hz")
-    print(f"  Passa-basso: {cst.LOWPASS_FREQ_HZ} Hz")
+    print(f"  High-pass: {cst.HIGHPASS_FREQ_HZ} Hz")
+    print(f"  Low-pass: {cst.LOWPASS_FREQ_HZ} Hz")
     print(f"  Notch: {', '.join(map(str, cst.NOTCH_FREQ_HZ))} Hz")
-    # print(f"  Ordine Butterworth: {cst.BUTTER_ORDER}")
+    # print(f"  Butterworth order: {cst.BUTTER_ORDER}")
 
     # Preprocessing
     print(f"\n{'PREPROCESSING':^80}")
     print("-" * 80)
-    print(f"  Interpolazione epoche mancanti: {'SÌ' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
-    print("  Robust scaling (IQR baseline): SÌ")
-    print(f"  Smoothing dati: {'SÌ' if cst.SMOOTH_DATA else 'NO'}")
+    print(f"  Missing epoch interpolation: {'YES' if cst.INTERPOLATE_MISSING_EPOCHS else 'NO'}")
+    print("  Robust scaling (IQR baseline): YES")
+    print(f"  Data smoothing: {'YES' if cst.SMOOTH_DATA else 'NO'}")
     if cst.SMOOTH_DATA:
-        print(f"    → Metodo: {cst.FILTER_TYPE}")
-        print(f"    → Finestra: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epoche)")
+        print(f"    → Method: {cst.FILTER_TYPE}")
+        print(f"    → Window: {cst.FILTER_WINLEN_SEC} s ({cst.FILTER_WINLEN_EPOCH} epochs)")
 
     # Calculations
-    print(f"\n{'METODI DI CALCOLO':^80}")
+    print(f"\n{'COMPUTATION METHODS':^80}")
     print("-" * 80)
-    print(f"  Potenza relativa (vs assoluta): {'SÌ' if cst.GET_RELATIVE_POWER else 'NO'}")
-    print(f"  Ratios da media bande: {'SÌ' if cst.USE_BAND_AVG else 'NO'}")
-    print(f"  Variazione con STD (vs %): {'SÌ' if cst.USE_STD_FOR_VARIATION else 'NO'}")
-    print(f"  Variazione con LOG : {'SÌ' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
+    print(f"  Relative power (vs absolute): {'YES' if cst.GET_RELATIVE_POWER else 'NO'}")
+    print(f"  Ratios from averaged bands: {'YES' if cst.USE_BAND_AVG else 'NO'}")
+    print(f"  STD variation (vs %): {'YES' if cst.USE_STD_FOR_VARIATION else 'NO'}")
+    print(f"  LOG variation: {'YES' if cst.USE_LOG_FOR_VARIATION else 'NO'}")
 
     # Cognitive metrics
-    print(f"\n{'METRICHE COGNITIVE':^80}")
+    print(f"\n{'COGNITIVE METRICS':^80}")
     print("-" * 80)
     for _metric, config in cst.METRICS_CONFIG.items():
         print(f"  {config['label']}:")
-        print(f"    Bande: {', '.join(config['bands'])}")
+        print(f"    Bands: {', '.join(config['bands'])}")
         print(f"    Ratios: {', '.join(config['ratios'])}")
 
     print("\n" + "="*80 + "\n")
@@ -199,7 +200,7 @@ def main(raw_path_csv=None):
     """Main execution pipeline for EEG signal processing, feature extraction, and metric export."""
     global _PROGRESS_START
     _PROGRESS_START = time.perf_counter()
-    _progress("AVVIO", "lettura dei file di ingresso")
+    _progress("START", "reading the input files")
 
     # 1. Loading and Initial Preprocessing
     raw_path_csv, markers_path = load_files(raw_path_csv=raw_path_csv)
@@ -220,14 +221,14 @@ def main(raw_path_csv=None):
             raise FileNotFoundError(f"No *_intervalMarker.csv found in: {fld}")
         cur_markers_path = marker_candidates[0]
 
-        _progress("LETTURA", f"cartella {r_idx + 1}/{len(folders)}: lettura di {os.path.basename(cur_eeg)}")
+        _progress("READ", f"folder {r_idx + 1}/{len(folders)}: reading {os.path.basename(cur_eeg)}")
         cur_task_raw = processing.data_loader.DataManager.load_raw(cur_eeg)
         cur_markers = processing.data_loader.DataManager.load_markers(cur_markers_path)
         cur_pm_df_valid = processing.data_loader.DataManager.load_emotiv_context(cur_eeg)
         cur_cleaned_raw = processing.mne_processing.MNEProcessing.filter(cur_task_raw)
         cur_cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cur_cleaned_raw)
-        _progress("LETTURA", f"cartella {r_idx + 1}/{len(folders)}: filtri applicati, "
-                             f"{cur_cleaned_raw.times[-1]:.0f} s di segnale")
+        _progress("READ", f"folder {r_idx + 1}/{len(folders)}: filters applied, "
+                          f"{cur_cleaned_raw.times[-1]:.0f} s of signal")
 
         s_ts = float(cur_markers[0]['timestamp']) - float(cur_markers[0]['latency']) if cur_markers else 0.0
         cur_valid_markers = []
@@ -334,13 +335,13 @@ def main(raw_path_csv=None):
     primary_record_name = os.path.basename(records_data[0]['folder'])
     save_path = os.path.join("RESULTS", primary_record_name)
 
-    # SEPARATE_RECORD_PIPELINES=False non e` piu` supportato: la pipeline
-    # attuale epoca sempre il record completo e separa baseline e task solo
-    # alla fine. La costante resta come guardia di configurazione.
+    # SEPARATE_RECORD_PIPELINES=False is no longer supported: the current
+    # pipeline always epochs the whole record and splits baseline and tasks
+    # only at the end. The constant stays as a configuration guard.
     if not getattr(cst, 'SEPARATE_RECORD_PIPELINES', True):
         raise ValueError(
-            "SEPARATE_RECORD_PIPELINES=False non e' piu' supportato: la pipeline corrente "
-            "epoca sempre il record completo e splitta baseline/task solo alla fine."
+            "SEPARATE_RECORD_PIPELINES=False is no longer supported: the current pipeline "
+            "always epochs the whole record and splits baseline/tasks only at the end."
         )
 
     analysis_res_path = os.path.join(save_path, 'ANALYSIS_RES')
@@ -523,14 +524,15 @@ def main(raw_path_csv=None):
     import sys
     import traceback
 
-    # Le eccezioni sollevate dentro un thread non raggiungono il chiamante.
-    # Senza questo registro il processo usciva con codice 0 anche quando non
-    # aveva prodotto nulla, e chi lo lanciava leggeva OK.
+    # Exceptions raised inside a thread do not reach the caller. Without this
+    # registry the process would exit with code 0 even when it produced
+    # nothing, and the caller would read OK.
     thread_errors = []
 
     def _guarded(target):
-        """Avvolge il corpo di un thread e registra l'eccezione invece di perderla."""
+        """Wrap the body of a thread and record its exception instead of losing it."""
         def runner():
+            """Run ``target`` and store any exception in ``thread_errors``."""
             try:
                 target()
             except BaseException as exc:
@@ -542,6 +544,7 @@ def main(raw_path_csv=None):
         return runner
 
     def _run_full_record():
+        """Process every recording as one continuous FULL_RECORD (with its own settings)."""
         with temporary_processing_settings(**getattr(cst, "FULL_RECORD_SETTINGS", {})):
             print("\n==== Processing FULL_RECORD ====")
             if len(records_data) == 1:
@@ -582,13 +585,13 @@ def main(raw_path_csv=None):
                     }
                 }
 
-                _progress("FULL_RECORD", f"record {r_idx + 1}: epocatura del segnale"
-                                         f"{' con autoreject' if do_rej_full else ''}, puo` richiedere qualche minuto")
+                _progress("FULL_RECORD", f"record {r_idx + 1}: epoching the signal"
+                                         f"{' with autoreject' if do_rej_full else ''}, it may take a few minutes")
                 full_epochs = processing.mne_processing.MNEProcessing.epoch_data(
                     cur_cleaned_raw, cur_raw_path, full_info, do_reject=do_rej_full
                 )
-                _progress("FULL_RECORD", f"record {r_idx + 1}: {len(full_epochs)} epoche, "
-                                         f"calcolo di bande e ratio")
+                _progress("FULL_RECORD", f"record {r_idx + 1}: {len(full_epochs)} epochs, "
+                                         f"computing bands and ratios")
 
                 rec_valid_infos = [info for info in all_infos if info.get('rec_idx', 0) == r_idx]
 
@@ -650,11 +653,12 @@ def main(raw_path_csv=None):
                 )
                 metrics.save_processed_global(full_record_path, "full_record", full_metrics_processed)
                 metrics.save_norm_global(full_record_path, "full_record", full_metrics_processed)
-                _progress("FULL_RECORD", f"record {r_idx + 1}: salvato in "
+                _progress("FULL_RECORD", f"record {r_idx + 1}: saved in "
                                          f"{os.path.basename(full_record_path)}")
                 print(f"  FULL_RECORD saved: {os.path.basename(full_record_path)}")
 
     def _run_task_record():
+        """Process the recordings and split them into the TASK_RECORD segments (baseline and tasks)."""
         with temporary_processing_settings(**getattr(cst, "TASK_RECORD_SETTINGS", {})):
             print("\n==== Processing TASK_RECORD ====")
             records_task_epochs = []
@@ -688,13 +692,13 @@ def main(raw_path_csv=None):
                     }
                 }
 
-                _progress("TASK_RECORD", f"record {r_idx + 1}: epocatura del segnale"
-                                         f"{' con autoreject' if do_rej_task else ''}, puo` richiedere qualche minuto")
+                _progress("TASK_RECORD", f"record {r_idx + 1}: epoching the signal"
+                                         f"{' with autoreject' if do_rej_task else ''}, it may take a few minutes")
                 task_full_epochs = processing.mne_processing.MNEProcessing.epoch_data(
                     cur_cleaned_raw, cur_raw_path, task_full_info, do_reject=do_rej_task
                 )
-                _progress("TASK_RECORD", f"record {r_idx + 1}: {len(task_full_epochs)} epoche, "
-                                         f"calcolo di bande e ratio")
+                _progress("TASK_RECORD", f"record {r_idx + 1}: {len(task_full_epochs)} epochs, "
+                                         f"computing bands and ratios")
 
                 rec_valid_infos = [info for info in all_infos if info.get('rec_idx', 0) == r_idx]
                 bl_after_proc = getattr(cst, "BL_MEDIAN_AFTER_PROCESSING", False)
@@ -865,15 +869,15 @@ def main(raw_path_csv=None):
                     )
 
                 metrics.save_processed_global(task_record_path, name_seg, bucket['metrics'])
-                _progress("TASK_RECORD", f"segmento salvato: {name_seg}")
+                _progress("TASK_RECORD", f"segment saved: {name_seg}")
                 print(f"  TASK_RECORD split and saved: {name_seg}")
 
     def _run_eeg_processing():
-        # FULL_RECORD e TASK_RECORD girano uno dopo l'altro, non in parallelo.
-        # Ciascuno applica le proprie impostazioni modificando il modulo condiviso
-        # CONSTANTS (temporary_processing_settings): in parallelo il secondo
-        # sovrascriveva quelle del primo e FULL_RECORD girava con
-        # BL_MEDIAN_AFTER_PROCESSING e INTERPOLATE_MISSING_EPOCHS di TASK_RECORD.
+        """Run FULL_RECORD and then TASK_RECORD, one after the other."""
+        # FULL_RECORD and TASK_RECORD run one after the other, not in parallel.
+        # Each applies its own settings by modifying the shared CONSTANTS
+        # module (temporary_processing_settings): in parallel the second would
+        # overwrite the settings of the first.
         t_full = threading.Thread(target=_guarded(_run_full_record), name="Thread-FULL_RECORD")
         t_task = threading.Thread(target=_guarded(_run_task_record), name="Thread-TASK_RECORD")
         t_full.start()
@@ -882,62 +886,63 @@ def main(raw_path_csv=None):
         t_task.join()
 
     def _run_inference_worker():
+        """Run the TSception inference on the recording, without failing the analysis on error."""
         try:
             from network.inference import run_inference_on_record
             ckpt_dir = os.path.join("network", "weights", "final_weights")
             if not os.path.isdir(ckpt_dir):
                 ckpt_dir = os.path.join("network", "weights")
             if os.path.isdir(ckpt_dir):
-                print("\n[INFERENCE THREAD] Avvio inferenza TSCeption in background...")
+                print("\n[INFERENCE THREAD] Starting the TSception inference in the background...")
                 run_inference_on_record(
                     record_dir=records_data[0]['folder'],
                     checkpoint_dir=ckpt_dir,
                     non_interactive=True
                 )
-                print("[INFERENCE THREAD] Inferenza TSCeption completata.")
+                print("[INFERENCE THREAD] TSception inference completed.")
             else:
-                print(f"[INFERENCE THREAD] Cartella checkpoint non trovata: {ckpt_dir}")
+                print(f"[INFERENCE THREAD] Checkpoint folder not found: {ckpt_dir}")
         except Exception as exc:
-            # L'inferenza resta non bloccante: in ANALYSIS_MULTI e` una fase a
-            # se` stante, quindi un suo errore non deve far fallire l'analisi.
-            # Il traccia completo pero` va mostrato, non solo il messaggio.
-            print(f"[INFERENCE THREAD] Errore durante l'inferenza: {exc}", file=sys.stderr)
+            # The inference stays non-blocking: in ANALYSIS_MULTI it is a phase
+            # of its own, so an error here must not fail the analysis. The full
+            # traceback is shown, though, not only the message.
+            print(f"[INFERENCE THREAD] Error during the inference: {exc}", file=sys.stderr)
             traceback.print_exc()
 
     thread_eeg = threading.Thread(target=_guarded(_run_eeg_processing), name="Thread-EEG")
     thread_inf = threading.Thread(target=_guarded(_run_inference_worker), name="Thread-INFERENCE")
 
-    _progress("AVVIO", "parte l'elaborazione: FULL_RECORD e poi TASK_RECORD, "
-                       "con l'inferenza in parallelo")
+    _progress("START", "processing starts: FULL_RECORD and then TASK_RECORD, "
+                       "with the inference in parallel")
     thread_eeg.start()
     thread_inf.start()
 
-    # Attesa del completamento di entrambi i flussi
+    # Wait for both flows to finish
     thread_eeg.join()
     thread_inf.join()
 
-    # Un thread fallito non deve passare per un'esecuzione riuscita: l'errore
-    # viene stampato per intero e poi rilanciato, cosi` il processo esce con
-    # codice diverso da zero e chi lo ha lanciato vede FAIL invece di OK.
+    # A failed thread must not pass for a successful run: the error is printed
+    # in full and then re-raised, so the process exits with a non-zero code
+    # and the caller sees FAIL instead of OK.
     if thread_errors:
         for failed_name, _failed_exc, failed_trace in thread_errors:
-            print(f"\n[ERRORE] Il thread {failed_name} e' terminato con un'eccezione:", file=sys.stderr)
+            print(f"\n[ERROR] Thread {failed_name} ended with an exception:", file=sys.stderr)
             print(failed_trace, file=sys.stderr)
         first_name, first_exc, _first_trace = thread_errors[0]
         raise RuntimeError(
-            f"Elaborazione interrotta: {len(thread_errors)} thread terminati con errore. "
-            f"Primo errore nel thread {first_name}: {type(first_exc).__name__}: {first_exc}"
+            f"Processing aborted: {len(thread_errors)} thread(s) ended with an error. "
+            f"First error in thread {first_name}: {type(first_exc).__name__}: {first_exc}"
         ) from first_exc
 
-    # Sincronizzazione finale delle inferenze nei file di output
+    # Final merge of the inferences into the output files
     try:
         metrics.attach_inferences_to_results(save_path)
     except Exception as exc:
-        warning(f"aggancio delle inferenze ai risultati non riuscito: i file in "
-                f"ANALYSIS_RES restano senza le colonne di inferenza: {exc}")
+        warning(f"could not attach the inferences to the results: the files in "
+                f"ANALYSIS_RES stay without the inference columns: {exc}")
         traceback.print_exc()
 
-    _progress("FINE", "elaborazione completata")
+    _progress("END", "processing completed")
     print_settings_summary()
     return
 

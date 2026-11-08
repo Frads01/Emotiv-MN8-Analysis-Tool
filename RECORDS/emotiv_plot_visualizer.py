@@ -1,3 +1,8 @@
+"""Stand-alone Dash app to inspect a raw Emotiv recording, its markers, task results and inferences.
+
+Run it with ``python RECORDS/emotiv_plot_visualizer.py`` and open the address it prints.
+"""
+
 import os
 import tempfile
 import uuid
@@ -14,7 +19,7 @@ import modules.CONSTANTS as cst
 
 
 
-# ── Costanti ────────────────────────────────────────────────────────────────
+# ── Constants ────────────────────────────────────────────────────────────────
 MAX_DISPLAY_PTS = 5000
 
 UPLOAD_FOLDER_ROOT = os.path.join(tempfile.gettempdir(), "dash_uploads_app")
@@ -52,6 +57,7 @@ Y_AXIS_UNITS = {
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 def find_task_result_files(record_csv_name: str) -> dict:
+    """Find the behavioral results files (``*_results.csv``) of the recording, keyed by task."""
     if not record_csv_name:
         return {}
     import re
@@ -65,12 +71,12 @@ def find_task_result_files(record_csv_name: str) -> dict:
 
     target_dirs = []
 
-    # 1. Cartella del file caricato (se presente su disco locale)
+    # 1. Folder of the loaded file (if it is on the local disk)
     parent_dir = os.path.dirname(os.path.abspath(record_csv_name))
     if os.path.exists(parent_dir):
         target_dirs.append(parent_dir)
 
-    # 2. Cerca in RECORDS nella sotto-cartella del soggetto (es. Sub72__114522_26lug16)
+    # 2. Look in the subject's subfolder of RECORDS (e.g. Sub72__114522_26lug16)
     if sub_id and os.path.exists(records_dir):
         for item in os.listdir(records_dir):
             item_path = os.path.join(records_dir, item)
@@ -91,6 +97,7 @@ def find_task_result_files(record_csv_name: str) -> dict:
     return result_files
 
 def find_inference_files(record_csv_name: str) -> dict:
+    """Find the inference CSVs of the recording in RESULTS, keyed by dataset/model."""
     if not record_csv_name:
         return {}
     import re
@@ -147,6 +154,7 @@ def find_inference_files(record_csv_name: str) -> dict:
     return inf_files
 
 def apply_ssa_trend(y: np.ndarray, ssa_components: int = 3) -> np.ndarray:
+    """Trend of ``y`` reconstructed from its first SSA components (``y`` unchanged on failure)."""
     if len(y) < 3:
         return y
     try:
@@ -171,6 +179,7 @@ def apply_ssa_trend(y: np.ndarray, ssa_components: int = 3) -> np.ndarray:
         return y
 
 def csv_to_parquet_cache(csv_path: str, header_row: int, prefix: str) -> str:
+    """Convert an uploaded CSV to a cached Parquet file and return its path."""
     if not csv_path or not os.path.exists(csv_path):
         return None
 
@@ -185,6 +194,7 @@ def csv_to_parquet_cache(csv_path: str, header_row: int, prefix: str) -> str:
 
 
 def process_upload_to_cache(filenames, header_row, prefix):
+    """Wait (up to 5 s) for the uploaded file, then convert it to the Parquet cache; None on failure."""
     if not filenames:
         return None
 
@@ -203,11 +213,12 @@ def process_upload_to_cache(filenames, header_row, prefix):
     try:
         return csv_to_parquet_cache(file_path, header_row=header_row, prefix=prefix)
     except Exception as e:
-        print(f"--> ERRORE conversione [{prefix}]: {e}")
+        print(f"--> Conversion ERROR [{prefix}]: {e}")
         return None
 
 
 def downsample(df: pd.DataFrame, max_pts: int) -> pd.DataFrame:
+    """Keep one row every ``len(df) // max_pts`` so that at most about ``max_pts`` points are drawn."""
     n = len(df)
     if n <= max_pts:
         return df
@@ -216,6 +227,7 @@ def downsample(df: pd.DataFrame, max_pts: int) -> pd.DataFrame:
 
 
 def detect_config(df: pd.DataFrame) -> dict:
+    """Detect which EEG, power band, PM and quality columns the recording contains."""
     cols = set(df.columns)
     pm_raw = {k: f'PM.{v[0]}.Raw' for k, v in PM_METRICS.items() if f'PM.{v[0]}.Raw' in cols}
     pm_scaled = {k: f'PM.{v[0]}.Scaled' for k, v in PM_METRICS.items() if f'PM.{v[0]}.Scaled' in cols}
@@ -306,6 +318,7 @@ du.configure_upload(app, UPLOAD_FOLDER_ROOT, use_upload_id=False)
 
 
 def make_uploader(comp_id, text):
+    """Build a styled drag-and-drop CSV upload component."""
     return du.Upload(
         id=comp_id, text=text, filetypes=['csv'], max_file_size=4000, max_files=1,
         default_style={
@@ -324,7 +337,7 @@ app.layout = html.Div([
     dcc.Store(id='store-config', storage_type='session'),
     dcc.Store(id='keyboard-nav-store', storage_type='memory'),
 
-    # Barra superiore unificata: Data Upload + Controls sullo stesso livello
+    # Single top bar: data upload and controls on the same row
     html.Div([
         html.Div([
             html.H4('Data Upload', style={'margin': '0 0 8px 0'}),
@@ -337,7 +350,7 @@ app.layout = html.Div([
         html.Div([
             html.H4('Controls', style={'margin': '0 0 8px 0'}),
             html.Div([
-                # Dropdown Intervallo
+                # Interval dropdown
                 html.Div([
                     html.Label('Interval:', style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '4px',
                                                    'fontSize': '0.85em'}),
@@ -350,7 +363,7 @@ app.layout = html.Div([
                         style={'width': '280px'}
                     ),
                 ]),
-                # Dropdown Tipo Dato
+                # Data type dropdown
                 html.Div([
                     html.Label('Data Type:', style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '4px',
                                                     'fontSize': '0.85em'}),
@@ -363,7 +376,7 @@ app.layout = html.Div([
                         style={'width': '240px'}
                     ),
                 ]),
-                # Dropdown Canale (per Power Bands)
+                # Channel dropdown (for the power bands)
                 html.Div([
                     html.Label('Channel:', style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '4px',
                                                   'fontSize': '0.85em'}),
@@ -375,7 +388,7 @@ app.layout = html.Div([
                         style={'width': '120px'}
                     ),
                 ], id='channel-selector-wrap', style={'display': 'none'}),
-                # Dropdown Scala Asse Y (Limiti Comuni)
+                # Y-axis scale dropdown (common limits)
                 html.Div([
                     html.Label('Y-Scale:', style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '4px',
                                                   'fontSize': '0.85em'}),
@@ -392,7 +405,7 @@ app.layout = html.Div([
                         style={'width': '220px'}
                     ),
                 ]),
-                # Checkbox Task Events Overlay
+                # Task events overlay checkbox
                 html.Div([
                     dcc.Checklist(
                         id='toggle-task-events',
@@ -401,7 +414,7 @@ app.layout = html.Div([
                         style={'fontSize': '0.85em', 'fontWeight': 'bold', 'cursor': 'pointer'}
                     ),
                 ], style={'paddingTop': '18px'}),
-                # Checkbox Separa NextMind (Calibrazione / Vise)
+                # Split NextMind checkbox (calibration / Vise)
                 html.Div([
                     dcc.Checklist(
                         id='toggle-split-nextmind',
@@ -435,6 +448,7 @@ app.layout = html.Div([
 
 @du.callback(output=Output('store-record', 'data'), id='upload-record')
 def cache_record(filenames):
+    """Cache the uploaded recording CSV (header on the second line)."""
     res = process_upload_to_cache(filenames, header_row=1, prefix='record')
     raw_path = filenames[0] if isinstance(filenames, list) else filenames
     return {'parquet_path': res, 'original_name': raw_path}
@@ -442,6 +456,7 @@ def cache_record(filenames):
 
 @du.callback(output=Output('store-marker', 'data'), id='upload-marker')
 def cache_marker(filenames):
+    """Cache the uploaded interval marker CSV."""
     res = process_upload_to_cache(filenames, header_row=0, prefix='marker')
     raw_path = filenames[0] if isinstance(filenames, list) else filenames
     return {'parquet_path': res, 'original_name': raw_path}
@@ -449,6 +464,7 @@ def cache_marker(filenames):
 
 @app.callback(Output('store-config', 'data'), Input('store-record', 'data'))
 def compute_config(record_data):
+    """Build the plot configuration of the cached recording, including results and inference files."""
     if not record_data:
         return None
     if isinstance(record_data, dict):
@@ -468,6 +484,7 @@ def compute_config(record_data):
 
 @app.callback(Output('config-status', 'children'), Input('store-config', 'data'))
 def update_status(cfg):
+    """Status line with the channels and the number of results/inference files found."""
     if not cfg:
         return 'No record file loaded.'
     inf_count = len(cfg.get('inference_files', {}))
@@ -477,7 +494,7 @@ def update_status(cfg):
     return f"EEG Channels: {', '.join(cfg['eeg_channels'])}{inf_info}{task_info}"
 
 
-# Popola il Dropdown degli Intervalli dai Marker
+# Fill the interval dropdown from the markers
 @app.callback(
     Output('interval-selector', 'options'),
     Output('interval-selector', 'value'),
@@ -487,6 +504,7 @@ def update_status(cfg):
     State('interval-selector', 'value'),
 )
 def populate_interval_dropdown(marker_data, record_data, split_toggle, current_val):
+    """Fill the interval dropdown with the whole recording and the task intervals from the markers."""
     if not marker_data or not record_data:
         return [], None
 
@@ -525,7 +543,7 @@ def populate_interval_dropdown(marker_data, record_data, split_toggle, current_v
             continue
 
     if not do_split:
-        # Modalita unificata: mostra solo gli intervalli interi dei task dal file dei marker
+        # Unified mode: show only the whole task intervals from the marker file
         seen_nm = False
         for m_start, dur, m_type in marker_items:
             is_nm = ('nextmind' in m_type.lower() or 'calib' in m_type.lower() or 'vise' in m_type.lower())
@@ -552,7 +570,7 @@ def populate_interval_dropdown(marker_data, record_data, split_toggle, current_v
                 value = f"{m_start}:{m_start + dur}:{m_type}"
                 options.append({'label': label, 'value': value})
     else:
-        # Modalita separata per singolo trial / task
+        # Split mode: one entry per trial / task
         cal_count = 0
         vise_count = 0
         for m_start, dur, m_type in marker_items:
@@ -584,13 +602,14 @@ def populate_interval_dropdown(marker_data, record_data, split_toggle, current_v
     return options, selected_val
 
 
-# Popola il Dropdown dei Tipi di Dato
+# Fill the data type dropdown
 @app.callback(
     Output('plot-selector', 'options'),
     Output('plot-selector', 'value'),
     Input('store-config', 'data')
 )
 def update_data_type_dropdown(cfg):
+    """Fill the data type dropdown with the categories present in the recording."""
     if not cfg:
         return [], None
     opts = []
@@ -612,13 +631,14 @@ def update_data_type_dropdown(cfg):
     Input('store-config', 'data')
 )
 def update_channel_selector(selected_plot, cfg):
+    """Show the channel selector only for the power band plots."""
     if not cfg or selected_plot != 'bp' or not cfg['pow_channels']:
         return [], None, {'display': 'none'}
     chs = cfg['pow_channels']
     return [{'label': ch, 'value': ch} for ch in chs], chs[0], {'display': 'block'}
 
 
-# Aggiorna il Grafico
+# Update the plot
 @app.callback(
     Output('graph-output', 'figure'),
     Input('interval-selector', 'value'),
@@ -630,6 +650,7 @@ def update_channel_selector(selected_plot, cfg):
     Input('store-config', 'data'),
 )
 def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mode, toggle_events, record_data, cfg):
+    """Draw the selected data type over the selected interval, with task events and dirty epochs."""
     if not record_data or not cfg or not selected_plot or not selected_interval:
         return {'data': []}
 
@@ -688,7 +709,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
     if seg.empty:
         return {'data': [], 'layout': {'title': 'Nessun dato trovato per questo intervallo'}}
 
-    # Interpolazione e lisciamento per dati secondari a bassa frequenza
+    # Interpolation and smoothing of the low-rate secondary data
     if selected_plot not in ['eeg', 'inf']:
         seg[heads] = seg[heads].interpolate(method='linear').ffill().bfill()
         seg[heads] = seg[heads].rolling(window=15, min_periods=1, center=True).mean()
@@ -709,7 +730,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
 
     y_label = Y_AXIS_UNITS.get(selected_plot, 'Value')
 
-    # Impostazione mirata della scala dell'asse Y
+    # Y-axis scale setup
     extra_args = {}
     y_limits = compute_series_y_limits(df_full, heads, y_scale_mode or 'global_std3', selected_plot)
     if y_limits is not None:
@@ -741,7 +762,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
         hoverformat=tf
     )
 
-    # Overlay Eventi Task se opzione attiva
+    # Task events overlay, if enabled
     if 'show' in (toggle_events or []) and cfg.get('task_result_files'):
         for task_name, rpath in cfg['task_result_files'].items():
             if not os.path.exists(rpath):
@@ -749,7 +770,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
             try:
                 rdf = pd.read_csv(rpath)
                 
-                # Colonna inizio trial
+                # Trial start column
                 start_col = None
                 for candidate in ['onsetTime', 'effectiveOnsetTime', 'timestampUnix', 'timestamp', 'Timestamp']:
                     if candidate in rdf.columns:
@@ -759,7 +780,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                 if not start_col:
                     continue
 
-                # Colonna fine trial (opzionale)
+                # Trial end column (optional)
                 end_col = None
                 for candidate in ['responseTime', 'endTime', 'end']:
                     if candidate in rdf.columns:
@@ -770,7 +791,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                 if end_col:
                     rdf[end_col] = pd.to_numeric(rdf[end_col], errors='coerce')
 
-                # Filtra per l'intervallo selezionato
+                # Keep the selected interval only
                 rdf_seg = rdf[(rdf[start_col] >= start_e) & (rdf[start_col] <= end_e)].copy()
                 if rdf_seg.empty:
                     continue
@@ -820,7 +841,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
             except Exception as e:
                 print(f"--> Error parsing task results [{rpath}]: {e}")
 
-    # Evidenziazione epoche sporche (uVpp > 350 uV) tramite MNE filter e drop_log
+    # Highlight dirty epochs (uVpp > 350 uV) using an MNE filter and drop_log
     eeg_cols = [c for c in ['EEG.AF3', 'EEG.AF4', 'EEG.T7', 'EEG.T8', 'EEG.Pz'] if c in df_full.columns]
     if not eeg_cols:
         eeg_cols = [c for c in df_full.columns if c.startswith('EEG.') and not any(c.endswith(s) for s in ['.RawCq', '.Battery', '.BatteryPercent', '.Counter', '.Interpolated'])]
@@ -861,7 +882,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                         dirty_intervals.append((start_t, end_t))
 
             if dirty_intervals:
-                # Maschera booleana per i punti visualizzati in plot_df
+                # Boolean mask of the points shown in plot_df
                 ts_plot = plot_df['Timestamp'].to_numpy(dtype=float)
                 is_dirty_plot = np.zeros(len(ts_plot), dtype=bool)
                 for s_ts, e_ts in dirty_intervals:
@@ -871,7 +892,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
 
                 if is_dirty_plot.any():
                     existing_traces = list(fig.data)
-                    fig.data = ()  # Svuota le tracce attuali per riaggiungerle pulite/sporche in legame
+                    fig.data = ()  # Clear the current traces to add them back as linked clean/dirty pairs
 
                     for trace in existing_traces:
                         col_name = trace.name
@@ -883,7 +904,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                         y_clean = np.where(~is_dirty_plot, y_orig, np.nan)
                         y_dirty = np.where(is_dirty_plot, y_orig, np.nan)
 
-                        # Punti di giunzione fra segmenti puliti e sporchi per continuita visiva
+                        # Junction points between clean and dirty segments, for visual continuity
                         for i in range(1, len(is_dirty_plot)):
                             if is_dirty_plot[i] != is_dirty_plot[i - 1]:
                                 y_clean[i] = y_orig[i]
@@ -892,7 +913,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                         color = trace.line.color if (trace.line and trace.line.color) else None
                         line_shape = trace.line.shape if (trace.line and trace.line.shape) else 'linear'
 
-                        # Traccia pulita (linea solida, presente nel legend)
+                        # Clean trace (solid line, shown in the legend)
                         fig.add_trace(
                             go.Scatter(
                                 x=plot_df['time_dt'],
@@ -905,7 +926,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
                                 connectgaps=False
                             )
                         )
-                        # Traccia sporca (linea puntata, legata allo stesso legendgroup)
+                        # Dirty trace (dotted line, in the same legendgroup)
                         fig.add_trace(
                             go.Scatter(
                                 x=plot_df['time_dt'],
@@ -985,6 +1006,7 @@ app.clientside_callback(
     prevent_initial_call=True
 )
 def handle_keyboard_navigation(nav_data, int_options, int_val, plot_options, plot_val):
+    """Move through intervals (left/right) and data types (up/down) with the arrow keys."""
     if not nav_data or not isinstance(nav_data, dict):
         return dash.no_update, dash.no_update
 
@@ -995,7 +1017,7 @@ def handle_keyboard_navigation(nav_data, int_options, int_val, plot_options, plo
     new_int_val = dash.no_update
     new_plot_val = dash.no_update
 
-    # Destra / Sinistra -> Intervallo
+    # Right / Left -> interval
     if key in ['ArrowLeft', 'ArrowRight'] and int_options:
         int_values = [opt['value'] for opt in int_options if isinstance(opt, dict) and 'value' in opt]
         if int_values:
@@ -1006,7 +1028,7 @@ def handle_keyboard_navigation(nav_data, int_options, int_val, plot_options, plo
                 new_idx = min(len(int_values) - 1, curr_idx + 1)
             new_int_val = int_values[new_idx]
 
-    # Su / Giù -> Data Type
+    # Up / Down -> data type
     elif key in ['ArrowUp', 'ArrowDown'] and plot_options:
         plot_values = [opt['value'] for opt in plot_options if isinstance(opt, dict) and 'value' in opt]
         if plot_values:

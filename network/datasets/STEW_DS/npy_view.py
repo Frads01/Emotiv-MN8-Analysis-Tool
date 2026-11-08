@@ -1,3 +1,5 @@
+"""Development helper: inspect a .npy dataset file and plot its PSD."""
+
 from pathlib import Path
 
 import mne
@@ -10,38 +12,39 @@ from matplotlib import pyplot as plt
 
 
 def inspect_npy(file_path):
-    # Verifica esistenza file
+    """Print shape, dtype and basic statistics of a .npy file (per channel for 2-D arrays)."""
+    # Check that the file exists
     if not os.path.exists(file_path):
-        print(f"[ERRORE] Il file '{file_path}' non esiste.")
+        print(f"[ERROR] The file '{file_path}' does not exist.")
         return
 
     try:
-        # Caricamento
+        # Loading
         data = np.load(file_path)
 
         print("-" * 50)
         print(f"FILE: {file_path}")
         print("-" * 50)
 
-        # 1. Metadati Strutturali
-        print(f"Shape (Dimensioni): {data.shape}")
-        print(f"Data Type (Tipo):   {data.dtype}")
-        print(f"N. Dimensioni:      {data.ndim}")
-        print(f"Totale Elementi:    {data.size}")
+        # 1. Structural metadata
+        print(f"Shape:              {data.shape}")
+        print(f"Data type:          {data.dtype}")
+        print(f"Dimensions:         {data.ndim}")
+        print(f"Total elements:     {data.size}")
 
         print("-" * 30)
 
-        # 2. Statistiche di base (Utile per segnali EEG)
-        # Se i dati sono vuoti o non numerici, salta questo step
+        # 2. Basic statistics (useful for EEG signals)
+        # Skip this step if the data are empty or not numeric
         if data.size > 0 and np.issubdtype(data.dtype, np.number):
             print(f"Min Value:          {np.min(data):.4f}")
             print(f"Max Value:          {np.max(data):.4f}")
             print(f"Mean Value:         {np.mean(data):.4f}")
             print(f"Std Deviation:      {np.std(data):.4f}")
 
-            # Controllo specifici per il tuo caso (2, 3200)
+            # Specific check for the (2, 3200) case
             if data.ndim == 2:
-                print(f"\nInfo per Canale:")
+                print(f"\nPer-channel info:")
                 for i in range(data.shape[0]):
                     if data.shape[0] == 2 or i in [9, 24]:
                         row = data[i]
@@ -53,35 +56,35 @@ def inspect_npy(file_path):
         # plot_eeg_psd(data)
 
     except Exception as e:
-        print(f"[ERRORE] Impossibile leggere il file: {e}")
+        print(f"[ERROR] Could not read the file: {e}")
 
 
 def plot_eeg_psd(eeg_data):
     """
-    Calcola e plotta il Power Spectral Density dei canali 10 e 25 di dati EEG.
+    Compute and plot the power spectral density of channels 10 and 25 of EEG data.
 
     Parameters:
     -----------
     eeg_data : numpy.ndarray
-        Array con shape (n_canali, n_samples) contenente i dati EEG in µV
+        Array of shape (n_channels, n_samples) with the EEG data in µV
 
     Returns:
     --------
     fig : matplotlib.figure.Figure
-        Oggetto figura matplotlib
+        The matplotlib figure
     """
-    # Parametri predefiniti
+    # Default parameters
     channels = [10, 25]
     fs = 128  # Hz
     freq_max = 64  # Hz
 
-    # Seleziona i canali 10 e 25
+    # Select channels 10 and 25
     eeg_data_selected = eeg_data[channels, :]
     channel_labels = [f'Canale {ch}' for ch in channels]
 
     n_canali, n_samples = eeg_data_selected.shape
 
-    # Calcola il PSD per ogni canale usando il metodo di Welch
+    # PSD of each channel with Welch's method
     frequencies, psd_values = signal.welch(
         eeg_data_selected,
         fs=fs,
@@ -89,10 +92,10 @@ def plot_eeg_psd(eeg_data):
         scaling='density'
     )
 
-    # Crea il grafico
+    # Create the plot
     fig = plt.figure(figsize=(12, 8))
 
-    # Subplot 1: Tutti i canali insieme
+    # Subplot 1: all the channels together
     plt.subplot(2, 1, 1)
     for i in range(n_canali):
         plt.semilogy(frequencies, psd_values[i], label=channel_labels[i], alpha=0.7, linewidth=2)
@@ -104,7 +107,7 @@ def plot_eeg_psd(eeg_data):
     plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
     plt.grid(True)
 
-    # Subplot 2: Media dei canali con bande EEG
+    # Subplot 2: channel mean with the EEG bands
     plt.subplot(2, 1, 2)
     psd_mean = np.mean(psd_values, axis=0)
     psd_std = np.std(psd_values, axis=0)
@@ -113,7 +116,7 @@ def plot_eeg_psd(eeg_data):
     plt.fill_between(frequencies, psd_mean - psd_std, psd_mean + psd_std,
                      alpha=0.3, label='±1 SD')
 
-    # Bande EEG tipiche
+    # Typical EEG bands
     plt.axvspan(0.5, 4, alpha=0.2, color='red', label='Delta (0.5-4 Hz)')
     plt.axvspan(4, 8, alpha=0.2, color='orange', label='Theta (4-8 Hz)')
     plt.axvspan(8, 13, alpha=0.2, color='yellow', label='Alpha (8-13 Hz)')
@@ -133,9 +136,9 @@ def plot_eeg_psd(eeg_data):
 
 
 if __name__ == "__main__":
-    # # Configurazione argomenti da riga di comando
-    # parser = argparse.ArgumentParser(description="Ispeziona il contenuto di un file .npy")
-    # parser.add_argument("path", type=str, help="Percorso del file .npy da leggere")
+    # # Command-line arguments
+    # parser = argparse.ArgumentParser(description="Inspect the content of a .npy file")
+    # parser.add_argument("path", type=str, help="Path of the .npy file to read")
     #
     # args = parser.parse_args()
 

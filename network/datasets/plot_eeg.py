@@ -98,6 +98,7 @@ def load_stew_file(filepath):
     return eeg_data
 
 def main():
+    """Plot example EEG recordings of the training datasets for a visual comparison."""
     parser = argparse.ArgumentParser(description="Plot EEG signals from SAM40 and STEW datasets.")
     parser.add_argument('--sam40', type=str, help="MAT file or substring (e.g. sub_2) to plot from SAM40")
     parser.add_argument('--stew_hi', type=str, help="TXT file or substring (e.g. sub02_hi) to plot from STEW High MWL")

@@ -1,7 +1,9 @@
 """Neural network architecture for EEG classification (TSception).
 
-Le altre architetture (EEGDeformer, TSceptionIJCNN, Transformer) sono in
-LEGACY/removed_2026-11-06/network/networks_removed.py."""
+TSception (Ding et al., IEEE TAC 2022) is the only architecture used by the
+inference; the weights in ``network/weights/final_weights`` were trained with
+this definition, so it must not change.
+"""
 
 import torch
 import torch.nn as nn
@@ -11,6 +13,7 @@ import torch.nn as nn
 class TSception(nn.Module):
     """TSception architecture combining multi-scale temporal and spatial convolutions for EEG."""
     def conv_block(self, in_chan, out_chan, kernel, step, pool):
+        """Conv2d + LeakyReLU + average pooling along time."""
         return nn.Sequential(
             nn.Conv2d(in_channels=in_chan, out_channels=out_chan,
                       kernel_size=kernel, stride=step),
@@ -18,6 +21,17 @@ class TSception(nn.Module):
             nn.AvgPool2d(kernel_size=(1, pool), stride=(1, pool)))
 
     def __init__(self, num_classes, input_size, sampling_rate, num_T, num_S, hidden, dropout_rate):
+        """
+        Args:
+            num_classes: number of output classes.
+            input_size: input shape ``(1, n_channels, n_samples)``.
+            sampling_rate: sampling rate in Hz; sets the temporal kernels
+                (0.5, 0.25 and 0.125 s).
+            num_T: number of temporal filters per scale.
+            num_S: number of spatial filters.
+            hidden: size of the hidden fully connected layer.
+            dropout_rate: dropout before the output layer.
+        """
         super(TSception, self).__init__()
         self.inception_window = [0.5, 0.25, 0.125]
         self.pool = 8
@@ -39,6 +53,7 @@ class TSception(nn.Module):
         )
 
     def forward(self, x):
+        """Map a batch ``(batch, 1, n_channels, n_samples)`` to class logits."""
         y = self.Tception1(x)
         out = y
         y = self.Tception2(x)

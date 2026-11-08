@@ -1,3 +1,5 @@
+"""Cognitive metrics (load, stress, attention) from baseline-relative variations."""
+
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import lfilter
 from scipy.signal import lfilter_zi
@@ -10,6 +12,12 @@ from .. import CONSTANTS as cst
 
 
 class StdMetrics:
+    """Cognitive metrics built from the baseline-relative variations of a task.
+
+    Each metric of ``cst.METRICS_CONFIG`` collects the variations of its bands
+    and ratios, optionally smoothed over time with :meth:`_smooth_data`.
+    """
+
     def __init__(self, bl_bp_stats, bl_ratio_stats):
         """
         Initializes StdMetrics with baseline statistics.
@@ -22,7 +30,20 @@ class StdMetrics:
         self.baseline_ratio_stats = bl_ratio_stats
 
     def calculate_raw_metrics(self, task_vars, apply_smoothing=True):
-        """Computes raw (optionally smoothed) variations for all configured cognitive metrics."""
+        """Collect the (optionally smoothed) variations of every configured metric.
+
+        Smoothing is skipped when ``cst.BL_MEDIAN_AFTER_PROCESSING`` is set,
+        because the data were already smoothed upstream.
+
+        Args:
+            task_vars: per-epoch variations, as returned by
+                ``calculate_task_variations_from_baseline``.
+            apply_smoothing: set to False to keep the raw variations.
+
+        Returns:
+            dict: ``{metric_key: [epoch entry, ...]}``, each entry holding the
+            epoch metadata and ``'variations': {'bp': ..., 'ratio': ...}``.
+        """
         results = {}
 
         bl_after_proc = getattr(cst, "BL_MEDIAN_AFTER_PROCESSING", False)
@@ -73,7 +94,10 @@ class StdMetrics:
 
     def extract_variations(self, metric_data, bands_involved,
                            ratios_involved, task_vars):
-        """Extracts variations relevant to each metric from task variations."""
+        """Append to ``metric_data`` the variations of the given bands and ratios.
+
+        Channels whose value is ``None`` are left out.
+        """
         for epoch_vars in task_vars:
             bp_chans = list(epoch_vars['bp'].keys())
             ratio_chans = list(epoch_vars['ratio'].keys())
@@ -112,7 +136,10 @@ class StdMetrics:
             })
 
     def smooth_variations(self, metric_data, bands_involved, ratios_involved):
-        """Applies smoothing to variations across all channels."""
+        """Smooth in place, over time, the variations of every band, ratio and channel.
+
+        Does nothing unless ``cst.SMOOTH_DATA``.
+        """
         if cst.SMOOTH_DATA and len(metric_data) > 0:
             bp_chans = list(metric_data[0]['variations']['bp'][bands_involved[0]].keys()) if bands_involved else []
             ratio_chans = list(metric_data[0]['variations']['ratio'][ratios_involved[0]].keys()) if ratios_involved else []
@@ -149,7 +176,23 @@ class StdMetrics:
 
     @staticmethod
     def _smooth_data(data_series, window_size=None, smooth_mode=None):
-        """Applies temporal smoothing across a pandas Series."""
+        """Temporal smoothing of a series of per-epoch values.
+
+        ``cst.SMOOTH_TYPE`` selects a moving filter (``"filter"``) or Singular
+        Spectrum Analysis (``"ssa"``, keeping ``cst.SSA_DEGREE`` components).
+        For filters, ``smooth_mode`` is one of ``sma``, ``ema``, ``ewma``,
+        ``median``, ``savgol``, ``lowess`` or ``hampel``. Missing values are
+        interpolated before smoothing and set back to ``NaN`` afterwards.
+
+        Args:
+            data_series: pandas Series of values, one per epoch.
+            window_size: window length in epochs; defaults to
+                ``cst.FILTER_WINLEN_EPOCH``.
+            smooth_mode: filter type; defaults to ``cst.FILTER_TYPE``.
+
+        Returns:
+            pandas.Series: the smoothed values, same index as the input.
+        """
 
         if window_size is None:
             window_size = getattr(cst, "FILTER_WINLEN_EPOCH", 1)
@@ -253,7 +296,7 @@ class StdMetrics:
                 case _:
                     smoothed = data_to_smooth
 
-            # Converte l'output di numpy in Series per consentire l'uso di .loc
+            # Convert the numpy output to a Series so that .loc can be used
             if isinstance(smoothed, np.ndarray):
                 smoothed = pd.Series(smoothed, index=data_series.index)
         # Restore NaNs in originally unrecorded segments

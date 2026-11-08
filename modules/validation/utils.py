@@ -18,9 +18,9 @@ from tkinter import filedialog
 
 from .. import CONSTANTS as cst
 from ..logging_utils import warning
-# Le due funzioni di formattazione Excel stanno in xlsx_style.py, con un nome
-# senza underscore iniziale. Qui restano con il nome vecchio perche`
-# validation/__init__.py le ri-esporta e altri moduli le importano da qui.
+# The two Excel formatting functions live in xlsx_style.py, without the leading
+# underscore. They keep their old names here because validation/__init__.py
+# re-exports them and other modules import them from here.
 from . import xlsx_style
 
 _autofit_columns = xlsx_style.autofit_columns
@@ -192,7 +192,7 @@ def _resolve_results_root_dir(base_dir):
         _, meta = DataManager.get_subject_recording_folders(norm_base)
         primary_rec = meta.get('primary_rec')
     except Exception as e:
-        warning(f"risoluzione della cartella RESULTS del soggetto non riuscita: {e}")
+        warning(f"could not resolve the RESULTS folder of the subject: {e}")
 
     results_parent = os.path.join(os.getcwd(), 'RESULTS')
     if os.path.isdir(results_parent) and primary_rec:
@@ -359,11 +359,11 @@ def _calc_dtw(x, y):
         dist, _ = fastdtw(zx, zy, dist=lambda a, b: abs(a - b))
         return float(dist / len(zx))
     except Exception as e:
-        # Prima qui veniva restituita la distanza euclidea: un numero di
-        # un'altra misura finiva nella colonna del DTW senza che si vedesse.
-        # Meglio NaN, che si propaga alle medie e resta riconoscibile.
-        warning(f"calcolo DTW non riuscito: la colonna dtw_distance restera` "
-                f"NaN per questa coppia di serie: {e}")
+        # Return NaN rather than another distance: a value from a different
+        # measure would end up silently in the DTW column. NaN propagates to
+        # the means and stays recognizable.
+        warning(f"DTW computation failed: the dtw_distance column will be "
+                f"NaN for this pair of series: {e}")
         return float("nan")
 
 

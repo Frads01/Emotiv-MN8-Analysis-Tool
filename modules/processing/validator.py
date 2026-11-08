@@ -1,3 +1,5 @@
+"""Debug check that epoched data still matches the original EDF signal."""
+
 import numpy as np
 
 
@@ -9,7 +11,10 @@ def verify_signal_integrity(raw_edf_orig, epoch_data, epoch_idx, start_timestamp
     :param epoch_data: Processed epoch array
     :param epoch_idx: Index of the epoch to check
     :param start_timestamp: Reference start timestamp
-    :param info_seg: Segment metadata
+    :param info_seg: Segment metadata (``tmin_win`` / ``tmax_win`` of the window
+        used for the DC removal)
+
+    Prints the maximum absolute difference between the two signals.
     """
     # 1. Compute time offset in original EDF
     edf_start_time = raw_edf_orig.info['meas_date'].timestamp()

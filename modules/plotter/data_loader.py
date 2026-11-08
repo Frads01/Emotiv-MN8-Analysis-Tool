@@ -1,3 +1,5 @@
+"""Loading of the per-task metric files and behavioral results used by the plots."""
+
 import os
 import re
 import sys
@@ -9,8 +11,8 @@ import modules.CONSTANTS as cst
 from ..logging_utils import error
 
 
-# Ri-esportata per non cambiare l'interfaccia del modulo: il corpo sta in
-# results_paths.py, dove non e` piu` duplicato con metrics_plotter.py.
+# Re-exported to keep the module interface unchanged: the implementation lives
+# in results_paths.py, shared with metrics_plotter.py.
 from .results_paths import (  # noqa: E402,F401
     get_metric_components,
     resolve_results_session_dir,
@@ -24,9 +26,17 @@ class DataLoader:
     METRIC_DIR_RE = re.compile(r"^\d+_")
     @classmethod
     def _select_record_cli(cls) -> str:
+        """Ask on the terminal which recording of ``RECORDS/`` to open.
+
+        Secondary folders of split sessions are hidden (their primary folder
+        lists them). Entering 0 exits the program.
+
+        Returns:
+            str: path of the selected recording folder.
+        """
         records_dir = os.path.join(os.getcwd(), "RECORDS")
         if not os.path.isdir(records_dir):
-            raise ValueError(f"Cartella RECORDS non trovata: {records_dir}")
+            raise ValueError(f"RECORDS folder not found: {records_dir}")
 
         entries = sorted([
             d for d in os.listdir(records_dir)
@@ -34,7 +44,7 @@ class DataLoader:
         ])
 
         if not entries:
-            raise ValueError(f"Nessuna registrazione trovata in: {records_dir}")
+            raise ValueError(f"No recording found in: {records_dir}")
 
         from modules.processing.data_loader import DataManager
         notes = DataManager.parse_notes()
@@ -55,32 +65,49 @@ class DataLoader:
             else:
                 display_labels.append(entry)
 
-        print("\n--- SELEZIONE REGISTRAZIONE ---")
+        print("\n--- RECORDING SELECTION ---")
         for i, label in enumerate(display_labels, start=1):
             print(f"[{i}] {label}")
-        print("[0] Esci")
+        print("[0] Exit")
 
         while True:
-            choice = input("\nSeleziona una registrazione (numero): ").strip()
+            choice = input("\nSelect a recording (number): ").strip()
             if choice == "0":
-                print("Uscita dall'applicazione.")
+                print("Exiting the application.")
                 sys.exit(0)
             if choice.isdigit():
                 idx = int(choice)
                 if 1 <= idx <= len(filtered_entries):
                     selected = os.path.join(records_dir, filtered_entries[idx - 1])
                     return selected
-            print(f"Scelta non valida. Inserisci un numero tra 1 e {len(filtered_entries)} (oppure 0 per uscire).")
+            print(f"Invalid choice. Enter a number between 1 and {len(filtered_entries)} (or 0 to exit).")
 
     @classmethod
     def load_all(cls, records_base: str | None = None):
+        """Load every task of a recording with the metrics chosen by the validation.
+
+        Args:
+            records_base: recording folder in ``RECORDS/``; asked on the
+                terminal if not given.
+
+        Returns:
+            tuple: ``(tasks, records_base, selected_metrics, metric_labels)``.
+            ``tasks`` maps each task name to its metric frames, behavioral
+            results, start/end timestamps, label and dirty (low contact
+            quality) intervals, ordered with the baseline first and then by
+            protocol step.
+
+        Raises:
+            ValueError: if the folder, TASK_RECORD or the selected metrics
+                are missing.
+        """
         if not records_base:
             records_base = cls._select_record_cli()
 
         if not records_base:
             raise ValueError("Subject folder is required")
 
-        print(f"Cartella selezionata: {records_base}")
+        print(f"Selected folder: {records_base}")
 
         results_base = cls._resolve_results_session_dir(records_base)
         task_record_root = os.path.join(results_base, "TASK_RECORD", "ANALYSIS_RES")
@@ -141,11 +168,21 @@ class DataLoader:
         )
         return ordered, records_base, selected_metrics, metric_labels
 
-    # Corpo in results_paths.py: era identico a quello di ComparisonPlotter.
+    # Implementation in results_paths.py, shared with ComparisonPlotter.
     _resolve_results_session_dir = staticmethod(resolve_results_session_dir)
 
     @classmethod
     def _load_selected_metrics(cls, results_session_dir: str) -> tuple[list[str], dict[str, str]]:
+        """Read the EEG metrics selected by the global validation.
+
+        Uses the first selection file found by
+        :meth:`_find_validation_selection_file`, keeps only positively
+        correlated metrics and one winner per target domain.
+
+        Returns:
+            tuple: ``(metrics, labels)``, the list of metric names
+            (``band.*``/``ratio.*``) and a ``{metric: "TARGET - metric"}`` map.
+        """
         results_root = Path(results_session_dir).parent
         selection_file = cls._find_validation_selection_file(results_root)
         if selection_file is None:
@@ -197,6 +234,7 @@ class DataLoader:
 
     @staticmethod
     def _task_label(task_name: str) -> str:
+        """Human-readable task name: step prefix removed, title case."""
         if not task_name:
             return "Task"
         label = re.sub(r"^\d+_", "", str(task_name))
@@ -204,6 +242,7 @@ class DataLoader:
 
     @staticmethod
     def _clean_target_label(target_name: str) -> str:
+        """Map a validation target name to its display domain (e.g. ``STRESS``)."""
         tn = str(target_name).strip().lower()
         if "stew" in tn or "cognitive" in tn:
             return "COGNITIVE LOAD"
@@ -219,7 +258,7 @@ class DataLoader:
 
     @classmethod
     def _filter_positive_spearman(cls, df: pd.DataFrame, eps: float = 1e-6) -> pd.DataFrame:
-        """Filtra le metriche escludendo quelle con correlazione di Spearman negativa o nulla (<= 0.0)."""
+        """Drop the metrics whose correlation score is negative or zero (<= ``eps``)."""
         if df.empty:
             return df
 
@@ -251,6 +290,7 @@ class DataLoader:
 
     @classmethod
     def _find_validation_selection_file(cls, results_root: Path) -> Path | None:
+        """Return the first existing validation selection file, in order of preference."""
         candidates = [
             results_root / "validation" / "global.xlsx",
             results_root / "validation" / "GLOBAL_BEST.xlsx",
@@ -273,6 +313,12 @@ class DataLoader:
 
     @classmethod
     def _resolve_competing_target_rows(cls, candidate_rows: list) -> pd.Series:
+        """Pick the best of several candidate rows according to ``cst.EVALUATION_MODE``.
+
+        The rows are sorted by the configured criterion (Spearman, Euclidean,
+        cosine, DTW or a mean rank of several), with the other scores as
+        tie-breakers, and the first one is returned.
+        """
         if len(candidate_rows) <= 1:
             return candidate_rows[0]
 
@@ -349,16 +395,18 @@ class DataLoader:
 
     @classmethod
     def _filter_validation_best_rows(cls, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Seleziona le metriche vincenti per ciascun dominio:
-        - Cognitive Load (tsc.stew): metrica con rank 1.
-        - Stress (tsc.msd vs pm.stress): sceglie l'unica metrica vincente in base a EVALUATION_MODE.
-        - Attenzione (pm.attention vs pm.engagement): sceglie l'unica metrica vincente in base a EVALUATION_MODE.
+        """Select the winning metric of each domain:
+
+        - Cognitive load (tsc.stew): the metric ranked 1.
+        - Stress (tsc.msd vs pm.stress): a single winner chosen with
+          EVALUATION_MODE (``stress_combined`` wins if present).
+        - Attention (pm.attention vs pm.engagement): a single winner chosen
+          with EVALUATION_MODE.
         """
         if df.empty:
             return df
 
-        # Estrae preliminarmente le righe top-1 per ciascun target
+        # First extract the top-1 rows of each target
         top_df = pd.DataFrame()
         if "PRIMARY_Best_Metric_Selected" in df.columns:
             mask = df["PRIMARY_Best_Metric_Selected"].map(cls._as_bool)
@@ -408,6 +456,7 @@ class DataLoader:
 
     @staticmethod
     def _plot_metric_from_validation_value(raw_metric: str) -> str | None:
+        """Return the metric name if it is a ``band.*`` or ``ratio.*`` metric, else None."""
         parts = str(raw_metric).strip().split(".")
         if len(parts) < 2 or parts[0].lower() not in {"band", "ratio"}:
             return None
@@ -415,6 +464,7 @@ class DataLoader:
 
     @staticmethod
     def _as_bool(value) -> bool:
+        """Interpret booleans, numbers and strings such as ``"yes"``/``"1"`` as a bool."""
         if isinstance(value, str):
             return value.strip().lower() in {"true", "1", "yes", "y"}
         if pd.isna(value):
@@ -431,6 +481,7 @@ class DataLoader:
 
     @staticmethod
     def _slice_test_results_to_bound(df_test_res: pd.DataFrame | None, bound: tuple[float, float]) -> pd.DataFrame | None:
+        """Keep the behavioral results whose time falls inside ``bound`` (start, end)."""
         if df_test_res is None or df_test_res.empty:
             return df_test_res
 
@@ -454,6 +505,11 @@ class DataLoader:
         results_session_dir: str | None = None,
         task_name: str | None = None,
     ) -> dict:
+        """Load, for one task, the frame and columns of every selected metric.
+
+        Returns:
+            dict: ``{metric: {"df", "columns", "source"}}`` for the metrics found.
+        """
         loaded_frames = cls._load_task_metric_frames(Path(task_dir))
         metric_data = {}
         for metric in selected_metrics:
@@ -464,6 +520,7 @@ class DataLoader:
 
     @classmethod
     def _load_task_metric_frames(cls, root_dir: Path) -> list[tuple[Path, pd.DataFrame]]:
+        """Read the non-normalized, non-statistics metric CSVs of a task folder."""
         if not root_dir.is_dir():
             return []
 
@@ -499,6 +556,7 @@ class DataLoader:
 
     @classmethod
     def _component_columns(cls, frame: pd.DataFrame, metric: str) -> dict:
+        """Map each channel of a metric (primary and T7/T8) to its column in ``frame``."""
         base_metric, primary, secondaries = get_metric_components(metric)
         lookup = {str(col).lower(): col for col in frame.columns}
         columns = {}
@@ -518,6 +576,15 @@ class DataLoader:
 
     @classmethod
     def _load_task_results(cls, records_base: str, task_name: str):
+        """Load the behavioral results of a task from the recording folders.
+
+        For Stroop, SART and Arithmetic the last folder that has them wins.
+        For the other tasks the results of all the folders of the subject are
+        concatenated, skipping aborted NextMind sessions.
+
+        Raises:
+            RuntimeError: if the results of several folders cannot be merged.
+        """
         from modules.processing.data_loader import DataManager
         folders, _ = DataManager.get_subject_recording_folders(records_base)
         norm = cls._normalize_task_name(task_name)
@@ -562,28 +629,33 @@ class DataLoader:
         try:
             return pd.concat(dfs, ignore_index=True)
         except Exception as e:
-            # Prima qui veniva restituito solo ``dfs[-1]``, cioe` l'ultima
-            # cartella del soggetto. Per una sessione divisa in due (Sub123 =
-            # 123 + 124, Sub127 = 127 + 128) voleva dire disegnare mezza
-            # sessione senza dirlo. Meglio fermarsi.
-            error(f"unione dei risultati di {task_name} non riuscita su "
-                  f"{len(dfs)} cartelle del soggetto: {e}")
+            # Returning only one folder here would silently plot half of a
+            # split session (Sub123 = 123 + 124, Sub127 = 127 + 128).
+            # Better to stop.
+            error(f"could not merge the results of {task_name} from "
+                  f"{len(dfs)} folders of the subject: {e}")
             raise RuntimeError(
-                f"Impossibile unire i risultati di '{task_name}' provenienti da "
-                f"{len(dfs)} cartelle di registrazione. Un grafico costruito su "
-                f"una sola di esse mostrerebbe una parte della sessione senza "
-                f"segnalarlo, quindi l'elaborazione si ferma qui."
+                f"Cannot merge the results of '{task_name}' coming from "
+                f"{len(dfs)} recording folders. A plot built on only one of "
+                f"them would show part of the session without saying so, so "
+                f"the processing stops here."
             ) from e
 
     @staticmethod
     def _task_result_candidates(task_name: str) -> list[str]:
-        # La normalizzazione resta quella di questa classe: la docstring di
-        # results_paths.py spiega perche` le due versioni non si uniscono.
+        """File names that may hold the results of a task (see results_paths.py)."""
+        # The normalization stays the one of this class: the results_paths.py
+        # docstring explains why the two versions are not merged.
         return task_result_candidates(
             task_name, DataLoader._normalize_task_name(task_name))
 
     @staticmethod
     def _normalize_task_name(task_name: str | None) -> str:
+        """Canonical task token: lower case, no step prefix or trial suffix.
+
+        NextMind calibration and Vise Challenge variants map to
+        ``nextmind_calibration`` and ``vise_challenge``.
+        """
         if not task_name:
             return ""
         token = re.sub(r"[^a-z0-9]+", "_", str(task_name).strip().lower()).strip("_")
@@ -600,6 +672,7 @@ class DataLoader:
 
     @staticmethod
     def _task_start_timestamp(metric_data: dict) -> float:
+        """Earliest ``start_timestamp`` over the metric frames (``inf`` if none)."""
         starts = []
         for payload in metric_data.values():
             df = payload["df"]
@@ -611,6 +684,7 @@ class DataLoader:
 
     @staticmethod
     def _task_end_timestamp(metric_data: dict) -> float:
+        """Latest epoch end over the metric frames (``inf`` if none)."""
         ends = []
         for payload in metric_data.values():
             df = payload["df"]
@@ -634,6 +708,7 @@ class DataLoader:
 
     @classmethod
     def _load_raw_dirty_intervals(cls, records_base: str | None) -> list[tuple[float, float]]:
+        """Merged low-contact-quality intervals over all the folders of the subject."""
         if not records_base or not os.path.exists(records_base):
             return []
 
@@ -649,6 +724,11 @@ class DataLoader:
 
     @classmethod
     def _load_dirty_intervals_from_folder(cls, folder: str) -> list[tuple[float, float]]:
+        """Time intervals where the Emotiv ``EQ.OVERALL`` contact quality is low.
+
+        Reads the raw recording of the folder and returns the runs of samples
+        below ``cst.EQ_REJECT_THRESH`` as ``(start, end)`` timestamps.
+        """
         if not folder or not os.path.exists(folder):
             return []
         
@@ -713,6 +793,7 @@ class DataLoader:
 
     @staticmethod
     def _merge_intervals(intervals: list[tuple[float, float]], tolerance: float = 1.0) -> list[tuple[float, float]]:
+        """Merge intervals that overlap or are closer than ``tolerance`` seconds."""
         if not intervals:
             return []
         sorted_intervals = sorted(intervals, key=lambda x: x[0])

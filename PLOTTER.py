@@ -64,7 +64,7 @@ def main(y_range=None):
                     if len(mn.tabs()) > m_idx and mn.index(mn.select()) != m_idx:
                         mn.select(m_idx)
                 except Exception as e:
-                    debug(f"sincronizzazione delle schede non riuscita: {e}")
+                    debug(f"could not synchronize the tabs: {e}")
         finally:
             is_syncing[0] = False
 
@@ -76,7 +76,7 @@ def main(y_range=None):
         try:
             active_metric_index[0] = nb.index(nb.select())
         except Exception as e:
-            debug(f"lettura della scheda attiva non riuscita: {e}")
+            debug(f"could not read the active tab: {e}")
         _sync_all_tabs()
 
     notebook.bind("<<NotebookTabChanged>>", _sync_all_tabs)
@@ -87,7 +87,7 @@ def main(y_range=None):
         try:
             current_main_tab_idx = notebook.index(notebook.select())
         except Exception as e:
-            debug(f"lettura della scheda principale attiva non riuscita: {e}")
+            debug(f"could not read the active main tab: {e}")
 
         for tab_id in notebook.tabs():
             notebook.forget(tab_id)
@@ -195,7 +195,7 @@ def main(y_range=None):
             if len(notebook.tabs()) > current_main_tab_idx:
                 notebook.select(current_main_tab_idx)
         except Exception as e:
-            debug(f"ripristino della scheda selezionata non riuscito: {e}")
+            debug(f"could not restore the selected tab: {e}")
         _sync_all_tabs()
 
     chk_nextmind = ttk.Checkbutton(
@@ -231,14 +231,14 @@ def main(y_range=None):
         try:
             root.quit()
         except Exception as e:
-            debug(f"uscita dal ciclo di eventi Tk non riuscita: {e}")
+            debug(f"could not leave the Tk event loop: {e}")
 
     root.protocol("WM_DELETE_WINDOW", _on_close)
     root.mainloop()
     try:
         root.destroy()
     except Exception as e:
-        debug(f"distruzione della finestra non riuscita: {e}")
+        debug(f"could not destroy the window: {e}")
 
 
 if __name__ == "__main__":

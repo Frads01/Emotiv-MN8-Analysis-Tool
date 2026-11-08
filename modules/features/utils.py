@@ -1,20 +1,21 @@
+"""High-level feature extraction: band powers, ratios, statistics and variations per task."""
+
 import numpy as np
 
 from .. import CONSTANTS as cst
-# Rinominata: in questo modulo ``info`` e` gia` il nome del dizionario che
-# descrive il task, quindi la funzione di log non puo` chiamarsi allo stesso modo.
+# Renamed: in this module ``info`` is already the name of the dict that
+# describes the task, so the log function cannot use the same name.
 from ..logging_utils import info as log_info
 from .bandpowers import Bandpower
 from .indexes import Indexes
 from .variations import Variations
 
-#: Chiavi restituite da :func:`_get_stats`, nell'ordine in cui finiscono nelle
-#: colonne dei file di output.
+#: Keys returned by :func:`_get_stats`, in the order they appear in the
+#: columns of the output files.
 #:
-#: E` la sorgente unica di questo elenco. ``modules.metrics.utils`` lo importa
-#: per riconoscere quali colonne sono statistiche e rinominarle di conseguenza:
-#: cosi` aggiungere o togliere una statistica richiede una modifica in un solo
-#: punto.
+#: This is the single source of the list. ``modules.metrics.utils`` imports it
+#: to recognize which columns are statistics and rename them accordingly, so
+#: adding or removing a statistic takes a change in one place only.
 STAT_KEYS = (
     'mean', 'median', 'std', 'mad', 'mad_scaled',
     'q25', 'q75', 'iqr', 'min_val', 'max_val',
@@ -22,33 +23,32 @@ STAT_KEYS = (
 
 
 def _get_stats(data):
-    """Calcola le statistiche descrittive di una metrica su una serie di epoche.
+    """Descriptive statistics of a metric over a series of epochs.
 
-    Scarta i valori mancanti (``None`` e ``NaN``), poi calcola le dieci
-    statistiche elencate in :data:`STAT_KEYS`.
+    Missing values (``None`` and ``NaN``) are dropped, then the ten statistics
+    listed in :data:`STAT_KEYS` are computed.
 
-    Il dizionario restituito ha **sempre** le stesse dieci chiavi, anche quando
-    non resta nessun valore valido: in quel caso valgono tutte ``NaN``. Chi
-    riceve il risultato non deve quindi controllare quali chiavi esistono.
+    The returned dict **always** has the same ten keys, even when no valid
+    value is left: in that case they are all ``NaN``. Callers therefore never
+    need to check which keys exist.
 
     Args:
-        data: valori della metrica, uno per epoca. Puo` contenere ``None`` e
-            ``NaN``, che vengono ignorati.
+        data: metric values, one per epoch. May contain ``None`` and ``NaN``,
+            which are ignored.
 
     Returns:
-        dict: le dieci chiavi di :data:`STAT_KEYS`.
+        dict: the ten keys of :data:`STAT_KEYS`.
 
-            - ``std`` usa ``ddof=0``, cioe` la deviazione di popolazione, non
-              quella campionaria.
-            - ``mad`` e` la deviazione assoluta mediana: la mediana degli
-              scostamenti in valore assoluto dalla mediana. Resiste agli
-              outlier molto meglio della deviazione standard.
-            - ``mad_scaled`` e` ``mad * 1.4826``. Il fattore rende la MAD
-              confrontabile con una deviazione standard quando i dati sono
-              distribuiti normalmente, cosi` le due si possono sostituire a
-              vicenda come fattore di scala della baseline.
-            - ``iqr`` e` ``q75 - q25``, l'ampiezza entro cui cade la metà
-              centrale dei valori.
+            - ``std`` uses ``ddof=0``, i.e. the population deviation, not the
+              sample one.
+            - ``mad`` is the median absolute deviation: the median of the
+              absolute deviations from the median. Much more robust to
+              outliers than the standard deviation.
+            - ``mad_scaled`` is ``mad * 1.4826``. The factor makes the MAD
+              comparable to a standard deviation for normally distributed
+              data, so the two are interchangeable as the baseline scale.
+            - ``iqr`` is ``q75 - q25``, the range of the central half of the
+              values.
     """
     clean_data = [x for x in data if x is not None and not np.isnan(x)]
     if not clean_data:
@@ -76,7 +76,18 @@ def _get_stats(data):
 
 
 def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
-    """Linearly interpolates missing epoch values across channels and bands for dropped segments."""
+    """Fill the gaps left by dropped epochs with linearly interpolated values.
+
+    Missing epoch indices between the first and the last one are inserted, and
+    timestamps, ``tmin``/``tmax`` and every band (``data_type='bandpower'``) or
+    ratio (``data_type='ratios'``) value are interpolated. If ``pm_row_ctx`` is
+    given, ``csv_counter`` and ``csv_timestamp`` are re-mapped from the Emotiv
+    PM rows.
+
+    Returns:
+        list[dict]: one entry per epoch index, in order. The input list is
+        returned unchanged if it has no gaps.
+    """
     import pandas as pd
 
     if not data_list:
@@ -163,7 +174,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
                     e['csv_counter'] = int(counter_arr[row_idx])
                     e['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
 
-    # Interpola valori specifici
+    # Interpolate the band/ratio values
     if data_type == 'bandpower':
         for ch in chans_present:
             for band in bands_present:
@@ -196,6 +207,24 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
 
 
 def calculate_bp_only(epochs, info, pm_row_ctx=None):
+    """Compute the band powers of every epoch of a task.
+
+    Dropped epochs are either interpolated (``cst.INTERPOLATE_MISSING_EPOCHS``)
+    or re-inserted with ``NaN`` band powers, so the output always has one entry
+    per original epoch index.
+
+    Args:
+        epochs: ``mne.Epochs`` of the task.
+        info: task description; uses ``start_timestamp``, ``tmin``, ``label``
+            and optionally ``pm_row_ctx`` / ``ch_names``.
+        pm_row_ctx: optional ``{'row0', 'counter', 'timestamp'}`` used to map
+            each epoch to its Emotiv PM CSV row.
+
+    Returns:
+        list[dict]: per-epoch metadata (``epoch_idx``, timestamps, ``tmin``,
+        ``tmax``, optional ``csv_counter``/``csv_timestamp``) plus
+        ``'bandpower'``: ``{channel: {band: value}}``.
+    """
     bp = []
     pm_ctx = pm_row_ctx or info.get('pm_row_ctx')
     row0 = pm_ctx.get('row0') if pm_ctx else None
@@ -207,27 +236,26 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
     sfreq  = epochs.info['sfreq']
     kept_event_times = {}
 
-    # Su una registrazione intera questo ciclo gira su migliaia di epoche e
-    # dura decine di secondi. Senza un segnale periodico sembra bloccato.
-    # Il passo e` un decimo del totale, quindi al massimo dieci righe: il
-    # confronto con il resto del lavoro per epoca e` trascurabile.
+    # On a whole recording this loop runs over thousands of epochs and takes
+    # tens of seconds; without a periodic message it looks stuck. The step is a
+    # tenth of the total, so at most ten lines are printed.
     total_epochs = len(epochs)
     progress_step = max(1, total_epochs // 10)
     task_label = info.get('label', 'task')
 
-    # Dati di tutte le epoche, nello stesso ordine dell'iterazione su ``epochs``.
+    # Data of all the epochs, in the same order as iterating over ``epochs``.
     epoch_data = [epoch.squeeze(0) if epoch.ndim == 3 else epoch for epoch in epochs]
 
-    # Multitaper: PSD di tutte le epoche in una chiamata (~14x piu` veloce e identica
-    # bit per bit alla PSD per epoca). Welch resta per epoca: il detrend lineare di
-    # scipy su un blocco di epoche cambia l'ultima cifra dei risultati.
+    # Multitaper: PSD of all the epochs in one call (~14x faster and bit-for-bit
+    # identical to the per-epoch PSD). Welch stays per epoch: scipy's linear
+    # detrend on a block of epochs changes the last digit of the results.
     batched_psd = None
     if cst.PSD_ALGORITHM == "multitaper" and epoch_data:
         batched_psd = Bandpower.compute_psd(np.stack(epoch_data), sfreq)
 
     for i, data_2d in enumerate(epoch_data):
         if i and i % progress_step == 0:
-            log_info(f"{task_label}: bande calcolate su {i}/{total_epochs} epoche "
+            log_info(f"{task_label}: band powers computed for {i}/{total_epochs} epochs "
                      f"({100 * i // total_epochs}%)")
         event_time_sec = events[i, 0] / sfreq
         epoch_idx = int(epochs.selection[i])
@@ -320,7 +348,7 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
 
             bp = completed_bp
 
-    # Interpolazione epoche mancanti
+    # Interpolation of the missing epochs
     if cst.INTERPOLATE_MISSING_EPOCHS:
         bp = _interpolate_missing_epochs(bp, 'bandpower', pm_row_ctx)
 
@@ -328,21 +356,34 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
 
 
 def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
+    """Compute the cognitive ratios per epoch and the statistics of bands and ratios.
+
+    Args:
+        bp: output of :func:`calculate_bp_only`.
+        info: task description (unused, kept for a uniform signature).
+        pm_row_ctx: see :func:`calculate_bp_only`.
+
+    Returns:
+        tuple: ``(bp_stats, ratio, ratio_stats)`` where ``bp_stats`` is
+        ``{channel: {band: stats}}``, ``ratio`` the per-epoch ratios and
+        ``ratio_stats`` ``{channel: {ratio: stats | None}}``. ``stats`` is the
+        dict returned by :func:`_get_stats`.
+    """
     ratio = Indexes.calculate_task_indexes(bp)
 
-    # Interpolazione epoche mancanti
+    # Interpolation of the missing epochs
     if cst.INTERPOLATE_MISSING_EPOCHS:
         ratio = _interpolate_missing_epochs(ratio, 'ratios', pm_row_ctx)
 
 
-    # ---- Statistiche BP ----
+    # ---- Band power statistics ----
     chans_bp = list(bp[0]['bandpower'].keys())
     bp_stats = {ch: {} for ch in chans_bp}
     for ch in chans_bp:
         for b in bp[0]['bandpower'][ch].keys():
             bp_stats[ch][b] = _get_stats([e['bandpower'][ch][b] for e in bp])
 
-    # ---- Statistiche Ratio ----
+    # ---- Ratio statistics ----
     ratios_list = list(ratio[0]['ratios'].keys())
     sample_ratio = ratios_list[0]
     chans_ratio = list(ratio[0]['ratios'][sample_ratio].keys())
@@ -358,17 +399,30 @@ def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
 
 
 def calculate_task_data(epochs, info, pm_row_ctx=None):
-    """Computes bandpowers, ratios, and summary statistics across task epochs."""
+    """Compute band powers, ratios and summary statistics for a task.
+
+    Returns:
+        tuple: ``(bp, bp_stats, ratio, ratio_stats)``; see
+        :func:`calculate_bp_only` and :func:`calculate_ratios_and_stats`.
+    """
     bp = calculate_bp_only(epochs, info, pm_row_ctx)
-    log_info(f"{info.get('label', 'task')}: bande completate, calcolo di indici e statistiche")
+    log_info(f"{info.get('label', 'task')}: band powers done, computing indexes and statistics")
     bp_stats, ratio, ratio_stats = calculate_ratios_and_stats(bp, info, pm_row_ctx)
-    log_info(f"{info.get('label', 'task')}: indici e statistiche completati")
+    log_info(f"{info.get('label', 'task')}: indexes and statistics done")
     return bp, bp_stats, ratio, ratio_stats
 
 
 
 
 def is_epoch_in_valid_infos(epoch, valid_infos):
+    """Return True if the epoch window overlaps at least one valid task interval.
+
+    Args:
+        epoch: epoch dict with ``start_timestamp_rel`` or ``tmin`` (and
+            optionally ``tmax``).
+        valid_infos: list of dicts with ``tmin``/``tmax`` in seconds, or
+            ``None`` to accept every epoch.
+    """
     if valid_infos is None:
         return True
     w_start = epoch.get('start_timestamp_rel', epoch.get('tmin'))
@@ -388,9 +442,19 @@ def is_epoch_in_valid_infos(epoch, valid_infos):
 
 
 def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
-    """
-    Applies global percentile winsorization to raw bandpowers.
-    Limits are computed across sessions per band and channel.
+    """Clip the raw band powers to global percentile limits (winsorization).
+
+    Limits are computed per band and channel over all the tasks of the
+    session (``cst.WINSOR_LOWER_Q`` / ``cst.WINSOR_UPPER_Q``), using only the
+    epochs inside ``valid_infos`` if given. The ``avg`` channel is recomputed
+    from the clipped T7/T8 values. Does nothing unless ``cst.WINSORIZE``.
+
+    Args:
+        all_bp: ``{task_name: list of epoch dicts}``, modified in place.
+        valid_infos: see :func:`is_epoch_in_valid_infos`.
+
+    Returns:
+        dict: ``all_bp`` itself.
     """
     if not getattr(cst, "WINSORIZE", False):
         return all_bp
@@ -402,7 +466,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
     def _valid(v):
         return v is not None and not np.isnan(v)
 
-    # 1. Raccolta dati nel pool globale (canali reali, escludendo i cluster avg)
+    # 1. Collect the values in the global pool (real channels, 'avg' excluded)
     for _task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
             if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
@@ -415,11 +479,11 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
                     if _valid(val):
                         pool[(band, ch)].append(val)
 
-    # 2. Calcolo percentili
+    # 2. Percentile limits
     lq, uq = cst.WINSOR_LOWER_Q * 100, cst.WINSOR_UPPER_Q * 100
     limits = {k: np.percentile(v, [lq, uq]) for k, v in pool.items() if v}
 
-    # 3. Applicazione clipping e ricalcolo cluster
+    # 3. Clip and recompute the averaged channel
     for _task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
             bp_all_data = epoch.get('bandpower', {})
@@ -431,7 +495,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
                     if lim is not None and _valid(val):
                         ch_data[band] = float(np.clip(val, lim[0], lim[1]))
             
-            # Ricalcola cluster avg per MN8 (T7, T8)
+            # Recompute 'avg' for MN8 (T7, T8)
             if 'T7' in bp_all_data and 'T8' in bp_all_data:
                 for band in list(bp_all_data['T7'].keys()):
                     if band in bp_all_data['T8']:
@@ -447,6 +511,23 @@ def calculate_task_variations_from_baseline(baseline_bp_stats,
                                             task_bp,
                                             task_ratio,
                                             get_log_variation=None):
+    """Compute the per-epoch variations of a task with respect to the baseline.
+
+    Each band power and ratio is compared with the baseline center
+    (``cst.BASELINE_CENTER_STAT``) and scale (``cst.BASELINE_SCALE_STAT``)
+    through :meth:`Variations.calculate_variation`.
+
+    Args:
+        baseline_bp_stats: ``{channel: {band: stats}}`` of the baseline.
+        baseline_ratio_stats: ``{channel: {ratio: stats}}`` of the baseline.
+        task_bp: per-epoch band powers of the task.
+        task_ratio: per-epoch ratios of the task.
+        get_log_variation: overrides ``cst.USE_LOG_FOR_VARIATION``.
+
+    Returns:
+        tuple: ``(task_variations, task_variations_stats)``: the per-epoch
+        ``{'bp': ..., 'ratio': ...}`` variations and their statistics.
+    """
     task_variations = []
 
     bl_center_key = cst.BASELINE_CENTER_STAT

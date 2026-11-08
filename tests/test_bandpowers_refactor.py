@@ -1,13 +1,13 @@
 """
-Equivalenza della ``Bandpower`` rifattorizzata (2026-11-06) con la versione precedente.
+Equivalence of the refactored ``Bandpower`` (2026-11-06) with the previous version.
 
-Il refactoring calcola la PSD una sola volta per epoca (prima fino a tre volte),
-legge ``GET_RELATIVE_POWER`` / ``GET_LOG_POWER`` al momento della chiamata e
-permette di passare una PSD gia` calcolata su un blocco di epoche. I valori
-devono restare identici bit per bit: il confronto usa ``==``, non una tolleranza.
+The refactoring computes the PSD once per epoch (previously up to three
+times), reads ``GET_RELATIVE_POWER`` / ``GET_LOG_POWER`` at call time and
+accepts a PSD already computed on a block of epochs. The values must stay
+bit-for-bit identical: the comparison uses ``==``, not a tolerance.
 
-``_old_*`` sono copie testuali dell'implementazione precedente, tenute qui solo
-come riferimento.
+``_old_*`` are verbatim copies of the previous implementation, kept here only
+as a reference.
 """
 import itertools
 
@@ -79,7 +79,7 @@ def _old_task_bandpowers(data_2d, sfreq, get_relative, get_log):
 @pytest.fixture
 def epochs():
     rng = np.random.default_rng(0)
-    # 6 epoche da 4 s, 2 canali, ordine di grandezza EEG in volt
+    # 6 epochs of 4 s, 2 channels, EEG order of magnitude in volts
     return rng.standard_normal((6, 2, 512)) * 1e-5
 
 
@@ -104,9 +104,9 @@ def test_single_epoch_helper_identical_to_previous(epochs, algorithm):
 
 
 def test_batched_psd_identical_to_per_epoch(epochs, monkeypatch):
-    """Multitaper: la PSD su tutte le epoche insieme coincide bit per bit con quella per epoca.
+    """Multitaper: the PSD of all the epochs at once matches the per-epoch one bit for bit.
 
-    E` la condizione per cui ``calculate_bp_only`` la calcola in blocco.
+    This is what allows ``calculate_bp_only`` to compute it in a block.
     """
     monkeypatch.setattr(cst, "PSD_ALGORITHM", "multitaper")
     freqs, psds = Bandpower.compute_psd(epochs, SFREQ)
@@ -119,7 +119,7 @@ def test_batched_psd_identical_to_per_epoch(epochs, monkeypatch):
 
 
 def test_flags_read_at_call_time(epochs, monkeypatch):
-    """Con i default, i flag vengono letti da CONSTANTS a ogni chiamata."""
+    """With the defaults, the flags are read from CONSTANTS at every call."""
     monkeypatch.setattr(cst, "GET_RELATIVE_POWER", False)
     monkeypatch.setattr(cst, "GET_LOG_POWER", True)
     res = Bandpower.calculate_task_bandpowers(epochs[0], SFREQ)
@@ -130,9 +130,9 @@ def test_flags_read_at_call_time(epochs, monkeypatch):
 
 
 def test_welch_batched_psd_is_not_bit_identical(epochs, monkeypatch):
-    """Welch su un blocco differisce nell'ultima cifra (detrend lineare su piu` epoche):
-    per questo ``calculate_bp_only`` lo calcola per epoca. Se un giorno questo test
-    fallisse perche` diventano identici, si puo` estendere il calcolo in blocco a Welch."""
+    """Welch on a block differs in the last digit (linear detrend over several epochs):
+    this is why ``calculate_bp_only`` computes it per epoch. If one day this test
+    fails because they become identical, the block computation can be extended to Welch."""
     monkeypatch.setattr(cst, "PSD_ALGORITHM", "welch")
     _, psds = Bandpower.compute_psd(epochs, SFREQ)
     per_epoch = np.stack([Bandpower.compute_psd(ep, SFREQ)[1] for ep in epochs])
@@ -159,7 +159,7 @@ class _FakeEpochs:
 
 @pytest.mark.parametrize("alg", ["welch", "multitaper"])
 def test_calculate_bp_only_matches_per_epoch_bandpower(epochs, alg, monkeypatch):
-    """``calculate_bp_only`` (con o senza PSD in blocco) da` le stesse potenze del calcolo per epoca."""
+    """``calculate_bp_only`` (with or without the block PSD) gives the same powers as the per-epoch computation."""
     from modules.features.utils import calculate_bp_only
     monkeypatch.setattr(cst, "PSD_ALGORITHM", alg)
     info = {"start_timestamp": 0.0, "tmin": 0.0, "label": "test"}

@@ -1,3 +1,5 @@
+"""Loading of Emotiv recordings, interval markers and split-session mappings."""
+
 import os
 
 import mne
@@ -9,9 +11,22 @@ from .. import CONSTANTS as cst
 from ..logging_utils import warning
 
 class DataManager:
+    """Static helpers to read recordings, markers and ``RECORDS/notes.csv``."""
+
     @staticmethod
     def load_raw(filepath):
-        """Loads raw EEG recording from CSV or EDF and returns an MNE RawArray."""
+        """Load a raw EEG recording from an Emotiv CSV or an EDF file.
+
+        Only the MN8 channels (``cst.CHANS_MN8``) are kept. For CSV files the
+        values are converted from microvolts to volts and the measurement date
+        is read from the ``start timestamp`` in the header line.
+
+        Args:
+            filepath: path of the ``.csv`` or ``.edf`` file.
+
+        Returns:
+            mne.io.Raw: the recording with the ``standard_1005`` montage.
+        """
         if filepath.endswith('.csv'):
             df = pd.read_csv(filepath, skiprows=1)
             ch_names = list(cst.CHANS_MN8)
@@ -55,15 +70,26 @@ class DataManager:
 
     @staticmethod
     def load_markers(filepath):
-        """Loads interval marker definitions from CSV."""
+        """Load an ``*_intervalMarker.csv`` file as a list of dicts (one per row)."""
         markers = pandas.read_csv(filepath, header=0).to_dict(orient='records')
         return markers
 
     @staticmethod
     def load_emotiv_context(pm_csv_path):
-        """
-        Loads valid Emotiv PM track while preserving row order.
-        Maps PM.CognitiveStress and PM.Attention for MN8.
+        """Load the Emotiv performance-metrics (PM) track, keeping the row order.
+
+        Rows without a numeric ``EEG.Counter`` or ``Timestamp`` are dropped.
+        ``PM.CognitiveStress`` is also exposed as ``PM.Stress`` for MN8.
+
+        Args:
+            pm_csv_path: path of the ``*.pm.bp*.csv`` export.
+
+        Returns:
+            pandas.DataFrame: counter, timestamp, attention and stress columns
+            (raw and scaled), with a fresh integer index.
+
+        Raises:
+            ValueError: if required columns are missing or no row is valid.
         """
         pm_df = pd.read_csv(pm_csv_path, skiprows=1)
 
@@ -109,8 +135,13 @@ class DataManager:
 
     @staticmethod
     def parse_notes(notes_csv_path=None):
-        """
-        Parses notes.csv to extract subject-to-recordings mappings.
+        """Parse ``RECORDS/notes.csv`` into subject-to-recordings mappings.
+
+        Needed for split sessions, where one subject has two recording folders.
+        If no path is given, ``RECORDS/notes.csv`` is searched in the current
+        folder and in the project root. A missing or unreadable file gives
+        empty mappings.
+
         Returns:
             dict: {
                 'subject_map': {'123': ['123', '124'], ...},
@@ -164,8 +195,15 @@ class DataManager:
 
     @staticmethod
     def get_subject_recording_folders(record_dir_or_file, records_dir=None):
-        """
-        Resolves all associated recording folders for a given recording or subject.
+        """Resolve all the recording folders that belong to the same subject.
+
+        Always use this instead of listing ``RECORDS/`` directly, so that split
+        sessions (see :meth:`parse_notes`) are merged correctly.
+
+        Args:
+            record_dir_or_file: a recording folder, or a file inside it.
+            records_dir: the ``RECORDS`` folder; inferred if not given.
+
         Returns:
             list[str]: ordered list of folder paths [primary_dir, secondary_dir, ...]
             dict: metadata {'subject_id': ..., 'primary_rec': ..., 'all_recs': [...]}
@@ -214,13 +252,15 @@ class DataManager:
 
     @staticmethod
     def is_marker_valid(marker, raw_duration=None, session_start_ts=None, record_dir=None):
-        """
-        Validates interval marker according to strict rules:
+        """Validate an interval marker against strict rules:
         - duration > 0 and finite
         - latency >= 0 and finite
         - timestamp numeric and finite
         - latency <= 18000s (5h) and abs(timestamp - session_start_ts) <= 18000s
         - for ViseChallenge: reject if nextmind_results.csv contains 'Aborted' in completionStatus
+
+        Returns:
+            tuple[bool, str]: whether the marker is valid, and the reason.
         """
         try:
             dur = float(marker.get('duration', 0))
@@ -256,19 +296,18 @@ class DataManager:
                         if has_abort:
                             return False, "nextmind_results.csv contains Aborted status"
                 except Exception as e:
-                    warning(f"lettura dei risultati NextMind per la validazione del marker non riuscita: {e}")
+                    warning(f"could not read the NextMind results for marker validation: {e}")
 
         return True, "valid"
 
     @staticmethod
     def filter_and_select_subject_markers(records_markers):
-        """
-        Selects tasks according to cross-recording protocol:
+        """Select the tasks of a subject according to the cross-recording protocol:
         - Baseline: from primary recording (closed eyes preferred)
         - Stroop, SART, Arithmetic: exactly 1 per subject (last recorded and valid)
         - NextmindCalibration: all valid occurrences
         - ViseChallenge: exactly the last 2 valid occurrences
-        
+
         Args:
             records_markers: list of tuples (rec_idx, record_dir, list_of_valid_markers)
         Returns:
@@ -291,7 +330,7 @@ class DataManager:
         if not primary_baselines:
             primary_baselines = all_baselines
         if not primary_baselines:
-            raise ValueError("Nessuna baseline valida trovata nei marker della registrazione primaria.")
+            raise ValueError("No valid baseline found in the markers of the primary recording.")
 
         closed_candidates = [
             b for b in primary_baselines

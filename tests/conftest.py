@@ -1,59 +1,57 @@
 """
-Configurazione condivisa della suite di test.
-=============================================
+Shared configuration of the test suite.
+=======================================
 
-Fa tre cose, in questo ordine, prima che qualunque test importi il progetto:
+It does three things, in this order, before any test imports the project:
 
-1. Mette la radice del repository in ``sys.path``, cosi` ``import modules.*``
-   funziona anche lanciando ``pytest`` da una sottocartella.
+1. Puts the repository root in ``sys.path``, so ``import modules.*`` works
+   even when ``pytest`` is launched from a subfolder.
 
-2. Forza il backend matplotlib "Agg". Agg disegna su un buffer in memoria
-   invece che a schermo: serve perche` i test non devono aprire finestre.
+2. Forces the "Agg" matplotlib backend. Agg draws into an in-memory buffer
+   instead of the screen: the tests must not open windows.
 
-3. Solo se Tk non e` disponibile, installa degli stub minimi per ``tkinter`` e
-   per ``matplotlib.backends.backend_tkagg``.
+3. Only if Tk is not available, installs minimal stubs for ``tkinter`` and
+   ``matplotlib.backends.backend_tkagg``.
 
-Perche` il punto 3 serve ancora:
+Why point 3 is still needed:
 
-- ``modules.plotter`` importa ``backend_tkagg`` in ``summary_plotter.py``, e
-  ``modules.validation`` costruisce finestre Tkinter. Sono moduli di interfaccia:
-  la dipendenza da Tk e` legittima.
-- Gli entry point interattivi aprono selettori di file: ``MAIN.py`` a riga 1 e
-  ``modules/validation/utils.py`` importano ``tkinter`` direttamente.
+- ``modules.plotter`` imports ``backend_tkagg`` in ``summary_plotter.py``, and
+  ``modules.validation`` builds Tkinter windows. They are interface modules:
+  their dependency on Tk is legitimate.
+- The interactive entry points open file pickers: ``MAIN.py`` (line 1) and
+  ``modules/validation/utils.py`` import ``tkinter`` directly.
 
-Quello che **non** dipende piu` da Tk, dopo il refactoring, e` il nucleo di
-calcolo: ``modules.metrics``, ``modules.features`` e ``modules.processing`` si
-importano su una macchina senza interfaccia grafica. Prima non era cosi`:
-``modules.metrics`` tirava dentro tutto ``modules.plotter`` a causa di un solo
-import morto in ``std_metrics.py``.
+What **no longer** depends on Tk is the computation core: ``modules.metrics``,
+``modules.features`` and ``modules.processing`` can be imported on a machine
+without a graphical interface.
 
-Su una normale installazione desktop Tk c'e`, quindi gli stub non vengono mai
-attivati e i test girano sul codice vero. La funzione ``tk_shim_attivo`` dice in
-quale delle due modalita` si sta eseguendo.
+On a normal desktop installation Tk is there, so the stubs are never
+activated and the tests run on the real code. The function ``tk_shim_active``
+tells which of the two modes is in use.
 """
 
 import os
 import sys
 import types
 
-# --- 1. radice del repository in sys.path -----------------------------------
+# --- 1. repository root in sys.path -----------------------------------------
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 
-# --- 2. backend matplotlib non interattivo ----------------------------------
+# --- 2. non-interactive matplotlib backend ----------------------------------
 
-import matplotlib  # noqa: E402  (deve venire dopo la modifica di sys.path)
+import matplotlib  # noqa: E402  (must come after the sys.path change)
 
 matplotlib.use("Agg", force=True)
 
 
-# --- 3. stub Tk, solo se Tk manca davvero -----------------------------------
+# --- 3. Tk stubs, only if Tk is really missing ------------------------------
 
 def _tk_available():
-    """True se la libreria Tk compilata e` importabile su questa macchina."""
+    """True if the compiled Tk library can be imported on this machine."""
     try:
         import tkinter  # noqa: F401
         import _tkinter  # noqa: F401
@@ -63,11 +61,11 @@ def _tk_available():
 
 
 def _install_tk_stubs():
-    """Registra in sys.modules dei finti moduli Tk, sufficienti per l'import.
+    """Register fake Tk modules in sys.modules, enough for the imports to work.
 
-    Gli oggetti restituiti accettano qualunque attributo e qualunque chiamata.
-    Un test che provasse a disegnare davvero otterrebbe un oggetto inerte, non
-    un errore: per questo nessun test in questa suite costruisce interfacce.
+    The returned objects accept any attribute and any call. A test that
+    really tried to draw would get an inert object, not an error: this is why
+    no test in this suite builds interfaces.
     """
 
     class _Inert:
@@ -112,5 +110,5 @@ if TK_SHIM_ACTIVE:
 
 
 def tk_shim_active():
-    """True se la suite sta girando con gli stub Tk invece che con Tk vero."""
+    """True if the suite is running with the Tk stubs instead of the real Tk."""
     return TK_SHIM_ACTIVE

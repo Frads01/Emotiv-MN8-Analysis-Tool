@@ -39,12 +39,11 @@ def _rank_biserial(d):
 
 
 def _nd_if_missing(value, digits=2):
-    """Arrotonda il valore, oppure restituisce ``"N/D"`` se non c'e`.
+    """Round the value, or return ``"N/D"`` (not available) if it is missing.
 
-    Un test che non e` stato eseguito non deve comparire nel foglio come un
-    numero: ``p = 1`` si legge come "differenza non significativa", mentre la
-    verita` e` che il test non e` stato calcolato. Con ``"N/D"`` la differenza
-    si vede.
+    A test that was not run must not appear in the sheet as a number:
+    ``p = 1`` reads as "no significant difference", while in truth the test
+    was not computed. With ``"N/D"`` the difference is visible.
     """
     try:
         if value is None or (isinstance(value, float) and np.isnan(value)):
@@ -58,8 +57,9 @@ def _adjust_holm(p_raws):
     """
     Adjust p-values using Holm step-down procedure.
     """
-    # I test non eseguiti arrivano qui come NaN. Non entrano nella correzione,
-    # perche` altrimenti falserebbero il numero di confronti, e restano NaN.
+    # Tests that were not run arrive here as NaN. They are left out of the
+    # correction, otherwise they would distort the number of comparisons, and
+    # they stay NaN.
     valid_idx = [i for i, p in enumerate(p_raws) if p is not None and not np.isnan(p)]
     if len(valid_idx) != len(p_raws):
         adjusted_valid = _adjust_holm([p_raws[i] for i in valid_idx])
@@ -74,7 +74,7 @@ def _adjust_holm(p_raws):
             _, p_adj, _, _ = multipletests(p_raws, method='holm')
             return [float(p) for p in p_adj]
         except Exception as e:
-            warning(f"correzione di Holm sui p-value non riuscita, si usano i p-value grezzi: {e}")
+            warning(f"Holm correction of the p-values failed, using the raw p-values: {e}")
     m = len(p_raws)
     indexed = sorted(enumerate(p_raws), key=lambda x: x[1])
     adj = [0.0] * m
@@ -194,8 +194,8 @@ def run_global_evaluation():
             q_stat = float(stat_f)
             p_friedman = float(p_f)
         except Exception as e:
-            warning(f"test di Friedman non riuscito: nel foglio compariranno "
-                    f"N/D al posto di Q, p e W di Kendall: {e}")
+            warning(f"Friedman test failed: the sheet will show N/D instead "
+                    f"of Q, p and Kendall's W: {e}")
             q_stat = float("nan")
             p_friedman = float("nan")
 
@@ -244,15 +244,15 @@ def run_global_evaluation():
                     w_stat = float(res_w.statistic)
                     p_raw = float(res_w.pvalue)
                 except Exception as e_exact:
-                    debug(f"Wilcoxon esatto non applicabile, si passa "
-                          f"all'approssimazione normale: {e_exact}")
+                    debug(f"exact Wilcoxon not applicable, falling back "
+                          f"to the normal approximation: {e_exact}")
                     try:
                         res_w = wilcoxon(d, zero_method="wilcox", alternative="two-sided")
                         w_stat = float(res_w.statistic)
                         p_raw = float(res_w.pvalue)
                     except Exception as e:
-                        warning(f"test di Wilcoxon non riuscito: nel foglio compariranno "
-                                f"N/D al posto di W, p grezzo e p di Holm: {e}")
+                        warning(f"Wilcoxon test failed: the sheet will show N/D instead "
+                                f"of W, raw p and Holm p: {e}")
                         w_stat = float("nan")
                         p_raw = float("nan")
 
@@ -285,8 +285,8 @@ def run_global_evaluation():
             rec["p_holm"] = _nd_if_missing(p_h)
 
             if np.isnan(p_h):
-                # Senza p non si puo` dire se il concorrente e` vicino o
-                # lontano: scriverlo sarebbe inventare un esito.
+                # Without p it cannot be said whether the competitor is close
+                # or far: writing it would make up an outcome.
                 rec["final_status"] = "test non eseguito"
                 wilcoxon_rows.append({
                     "target": rec["target"],
