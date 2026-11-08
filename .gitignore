@@ -19,7 +19,7 @@ include/
 !/RECORDS/emotiv_plot_visualizer.py
 !/RECORDS/fix_records_calibration.py
 /RECORDS_EMOTIV_APP/
-/RESULTS/
+/RESULTS/*
 /network/datasets/
 /network/models/
 # Cartella unica del codice archiviato (vedi LEGACY/README.md).
@@ -267,3 +267,4 @@ __marimo__/
 !/network/weights/loso_results_tsception_stew.csv
 !/requirements.txt
 !/RECORDS/README.md
+!/RESULTS/README.md
