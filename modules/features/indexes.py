@@ -1,5 +1,6 @@
-from . import *
-from .bandpowers import Bandpower
+import numpy as np
+
+from .. import CONSTANTS as cst
 
 btr_wt = 1
 
@@ -143,4 +144,4 @@ class Indexes:
             }
             for epoch in bp_list
         ]
-
+

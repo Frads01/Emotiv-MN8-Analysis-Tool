@@ -1,4 +1,6 @@
-from . import *
+import numpy as np
+
+from .. import CONSTANTS as cst
 
 class Variations:
     """Calculates variations relative to baseline (ERD/ERS, log dB, or standardized z-score)."""

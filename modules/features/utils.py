@@ -1,46 +1,77 @@
-from . import *
+import numpy as np
+
+from .. import CONSTANTS as cst
+# Rinominata: in questo modulo ``info`` e` gia` il nome del dizionario che
+# descrive il task, quindi la funzione di log non puo` chiamarsi allo stesso modo.
+from ..logging_utils import info as log_info
+from .bandpowers import Bandpower
+from .indexes import Indexes
+from .variations import Variations
+
+#: Chiavi restituite da :func:`_get_stats`, nell'ordine in cui finiscono nelle
+#: colonne dei file di output.
+#:
+#: E` la sorgente unica di questo elenco. ``modules.metrics.utils`` lo importa
+#: per riconoscere quali colonne sono statistiche e rinominarle di conseguenza:
+#: cosi` aggiungere o togliere una statistica richiede una modifica in un solo
+#: punto.
+STAT_KEYS = (
+    'mean', 'median', 'std', 'mad', 'mad_scaled',
+    'q25', 'q75', 'iqr', 'min_val', 'max_val',
+)
+
 
 def _get_stats(data):
+    """Calcola le statistiche descrittive di una metrica su una serie di epoche.
+
+    Scarta i valori mancanti (``None`` e ``NaN``), poi calcola le dieci
+    statistiche elencate in :data:`STAT_KEYS`.
+
+    Il dizionario restituito ha **sempre** le stesse dieci chiavi, anche quando
+    non resta nessun valore valido: in quel caso valgono tutte ``NaN``. Chi
+    riceve il risultato non deve quindi controllare quali chiavi esistono.
+
+    Args:
+        data: valori della metrica, uno per epoca. Puo` contenere ``None`` e
+            ``NaN``, che vengono ignorati.
+
+    Returns:
+        dict: le dieci chiavi di :data:`STAT_KEYS`.
+
+            - ``std`` usa ``ddof=0``, cioe` la deviazione di popolazione, non
+              quella campionaria.
+            - ``mad`` e` la deviazione assoluta mediana: la mediana degli
+              scostamenti in valore assoluto dalla mediana. Resiste agli
+              outlier molto meglio della deviazione standard.
+            - ``mad_scaled`` e` ``mad * 1.4826``. Il fattore rende la MAD
+              confrontabile con una deviazione standard quando i dati sono
+              distribuiti normalmente, cosi` le due si possono sostituire a
+              vicenda come fattore di scala della baseline.
+            - ``iqr`` e` ``q75 - q25``, l'ampiezza entro cui cade la metà
+              centrale dei valori.
+    """
     clean_data = [x for x in data if x is not None and not np.isnan(x)]
     if not clean_data:
-        return {
-            'mean': np.nan, 'median': np.nan,
-            'std': np.nan, 'mad': np.nan, 'mad_scaled': np.nan,
-            'q25': np.nan, 'q75': np.nan, 'iqr': np.nan,
-            'min_val': np.nan, 'max_val': np.nan,
-        }
+        return {key: np.nan for key in STAT_KEYS}
 
-    arr    = np.array(clean_data)
+    arr = np.array(clean_data)
 
-    mean        = float(np.mean(arr))
-    median      = float(np.median(arr))
-    std         = float(np.std(arr))
-    mad         = float(np.median(np.abs(arr - median)))
-    mad_scaled  = mad * 1.4826
-    q25         = float(np.percentile(arr, 25))
-    q75         = float(np.percentile(arr, 75))
-    iqr         = q75 - q25
-    min_val     = float(np.min(arr))
-    max_val     = float(np.max(arr))
-
-    if len(arr) > 1:
-        x_time = np.arange(len(arr))
-        slope = float(np.polyfit(x_time, arr, 1)[0])
-    else:
-        slope = 0.0
+    median = float(np.median(arr))
+    mad = float(np.median(np.abs(arr - median)))
+    q25 = float(np.percentile(arr, 25))
+    q75 = float(np.percentile(arr, 75))
 
     return {
-        'mean':       mean,
+        'mean':       float(np.mean(arr)),
         'median':     median,
-        'std':        std,
+        'std':        float(np.std(arr)),
         'mad':        mad,
-        'mad_scaled': mad_scaled,   # robust standard deviation proxy
+        'mad_scaled': mad * 1.4826,
         'q25':        q25,
         'q75':        q75,
-        'iqr':        iqr,
-        'min_val':    min_val,
-        'max_val':    max_val,
-        'slope':      slope
+        'iqr':        q75 - q25,
+        'min_val':    float(np.min(arr)),
+        'max_val':    float(np.max(arr)),
     }
 
 
@@ -176,7 +207,28 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
     sfreq  = epochs.info['sfreq']
     kept_event_times = {}
 
-    for i, epoch in enumerate(epochs):
+    # Su una registrazione intera questo ciclo gira su migliaia di epoche e
+    # dura decine di secondi. Senza un segnale periodico sembra bloccato.
+    # Il passo e` un decimo del totale, quindi al massimo dieci righe: il
+    # confronto con il resto del lavoro per epoca e` trascurabile.
+    total_epochs = len(epochs)
+    progress_step = max(1, total_epochs // 10)
+    task_label = info.get('label', 'task')
+
+    # Dati di tutte le epoche, nello stesso ordine dell'iterazione su ``epochs``.
+    epoch_data = [epoch.squeeze(0) if epoch.ndim == 3 else epoch for epoch in epochs]
+
+    # Multitaper: PSD di tutte le epoche in una chiamata (~14x piu` veloce e identica
+    # bit per bit alla PSD per epoca). Welch resta per epoca: il detrend lineare di
+    # scipy su un blocco di epoche cambia l'ultima cifra dei risultati.
+    batched_psd = None
+    if cst.PSD_ALGORITHM == "multitaper" and epoch_data:
+        batched_psd = Bandpower.compute_psd(np.stack(epoch_data), sfreq)
+
+    for i, data_2d in enumerate(epoch_data):
+        if i and i % progress_step == 0:
+            log_info(f"{task_label}: bande calcolate su {i}/{total_epochs} epoche "
+                     f"({100 * i // total_epochs}%)")
         event_time_sec = events[i, 0] / sfreq
         epoch_idx = int(epochs.selection[i])
         kept_event_times[epoch_idx] = event_time_sec
@@ -195,10 +247,8 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
                 meta['csv_counter'] = int(counter_arr[row_idx])
                 meta['csv_timestamp'] = round(float(timestamp_arr[row_idx]), 6)
 
-        # Squeeze epoch data (n_channels, n_times)
-        data_2d = epoch.squeeze(0) if epoch.ndim == 3 else epoch
-
-        bp_all_data = Bandpower().calculate_task_bandpowers(data_2d, sfreq)
+        psd_i = None if batched_psd is None else (batched_psd[0], batched_psd[1][i])
+        bp_all_data = Bandpower().calculate_task_bandpowers(data_2d, sfreq, psd=psd_i)
 
         bp.append({
             **meta,
@@ -278,7 +328,6 @@ def calculate_bp_only(epochs, info, pm_row_ctx=None):
 
 
 def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
-    sfreq = info.get('sfreq', getattr(cst, 'SAMPLING_FREQ_HZ', 128.0))
     ratio = Indexes.calculate_task_indexes(bp)
 
     # Interpolazione epoche mancanti
@@ -311,7 +360,9 @@ def calculate_ratios_and_stats(bp, info, pm_row_ctx=None):
 def calculate_task_data(epochs, info, pm_row_ctx=None):
     """Computes bandpowers, ratios, and summary statistics across task epochs."""
     bp = calculate_bp_only(epochs, info, pm_row_ctx)
+    log_info(f"{info.get('label', 'task')}: bande completate, calcolo di indici e statistiche")
     bp_stats, ratio, ratio_stats = calculate_ratios_and_stats(bp, info, pm_row_ctx)
+    log_info(f"{info.get('label', 'task')}: indici e statistiche completati")
     return bp, bp_stats, ratio, ratio_stats
 
 
@@ -352,7 +403,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
         return v is not None and not np.isnan(v)
 
     # 1. Raccolta dati nel pool globale (canali reali, escludendo i cluster avg)
-    for task_name, bp_epochs in all_bp.items():
+    for _task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
             if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
                 continue
@@ -369,7 +420,7 @@ def global_winsorize_bands(all_bp: dict, valid_infos: list | None = None):
     limits = {k: np.percentile(v, [lq, uq]) for k, v in pool.items() if v}
 
     # 3. Applicazione clipping e ricalcolo cluster
-    for task_name, bp_epochs in all_bp.items():
+    for _task_name, bp_epochs in all_bp.items():
         for epoch in bp_epochs:
             bp_all_data = epoch.get('bandpower', {})
             real_chans = [ch for ch in bp_all_data.keys() if ch != 'avg']
