@@ -1,10 +1,25 @@
-from . import *
-from .utils import *
+import os
+
+from matplotlib import ticker
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from .utils import add_plot_tooltips
 import shutil
 import re
 import glob
 
 from .utils import _extend_step
+from ..logging_utils import debug, warning
+from .results_paths import (
+    confidence_color,
+    numeric_time,
+    resolve_results_session_dir,
+    result_kind,
+    task_result_candidates,
+    time_formatter,
+)
 
 
 class ComparisonPlotter:
@@ -45,21 +60,6 @@ class ComparisonPlotter:
         self._baseline_reference_stats = self._load_baseline_reference_stats()
         
 
-    def _scale_semantically(self, values, thresholds):
-        """Maps raw values into equidistant semantic intervals [0.0, 1.0] based on thresholds."""
-        if not thresholds or not isinstance(thresholds, dict):
-            return values
-            
-        items = sorted([(k, float(v)) for k, v in thresholds.items()], key=lambda x: x[1])
-        if not items:
-            return values
-            
-        xp = [it[1] for it in items]
-        fp = np.linspace(0.0, 1.0, len(items))
-        from scipy.interpolate import interp1d
-        f = interp1d(xp, fp, fill_value="extrapolate")
-        return f(values)
-
     def _metric_display_name(self, metric_key: str) -> str:
         mapping = {
             'bar': 'Stress',
@@ -71,22 +71,6 @@ class ComparisonPlotter:
         }
         return mapping.get(metric_key, metric_key.upper())
 
-    def _discretize_semantically(self, values, thresholds):
-        """
-        Discretizza i valori in livelli [0.0, 0.33, 0.66, 1.0] basandosi sulle soglie.
-        """
-        if not thresholds or not isinstance(thresholds, dict):
-            return values
-        items = sorted([(k, float(v)) for k, v in thresholds.items()], key=lambda x: x[1])
-        if not items:
-            return values
-        xp = [it[1] for it in items]
-        fp = np.linspace(0.0, 1.0, len(items))
-        d_vals = np.full_like(values, fp[0])
-        for val_threshold, level in zip(xp, fp):
-            d_vals[values >= val_threshold] = level
-        return d_vals
-
     def _capture_window_geometry(self, fig):
         if fig is None:
             return
@@ -95,8 +79,8 @@ class ComparisonPlotter:
             window = getattr(manager, 'window', None)
             if window is not None and hasattr(window, 'wm_geometry'):
                 self._last_window_geometry = window.wm_geometry()
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"lettura della geometria della finestra non riuscita: {e}")
 
     def _apply_window_geometry(self, fig):
         if fig is None or not self._last_window_geometry:
@@ -106,36 +90,21 @@ class ComparisonPlotter:
             window = getattr(manager, 'window', None)
             if window is not None and hasattr(window, 'wm_geometry'):
                 window.wm_geometry(self._last_window_geometry)
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"ripristino della geometria della finestra non riuscito: {e}")
 
     def _bind_window_geometry_tracking(self, fig):
         if fig is None:
             return
         try:
             fig.canvas.mpl_connect('close_event', lambda event: self._capture_window_geometry(event.canvas.figure))
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"aggancio del tracciamento della geometria non riuscito: {e}")
 
-    @staticmethod
-    def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
-        if not records_session_dir:
-            return records_session_dir
-
-        norm_path = os.path.normpath(records_session_dir)
-        drive, tail = os.path.splitdrive(norm_path)
-        has_root = tail.startswith(os.sep)
-        parts = [p for p in tail.split(os.sep) if p]
-
-        for i, part in enumerate(parts):
-            if part.lower() == 'records':
-                parts[i] = 'RESULTS'
-                mapped_tail = os.path.join(*parts) if parts else ''
-                if has_root:
-                    mapped_tail = (os.sep + mapped_tail) if mapped_tail else os.sep
-                return f"{drive}{mapped_tail}" if drive else mapped_tail
-
-        return records_session_dir
+    # I corpi delle cinque funzioni seguenti stanno in results_paths.py:
+    # erano duplicati in DataLoader e in MetricPlotter. Qui restano come metodi
+    # statici per non cambiare l'interfaccia della classe.
+    _resolve_results_session_dir = staticmethod(resolve_results_session_dir)
 
     @staticmethod
     def _resolve_records_session_dir(results_session_dir: str | None) -> str | None:
@@ -179,14 +148,6 @@ class ComparisonPlotter:
             return 'arithmetic'
         return token
 
-    @staticmethod
-    def _task_from_curve_metric(metric_key: str) -> str:
-        return {
-            'bar': 'stroop',
-            'ei': 'sart',
-            'tli': 'arithmetic',
-        }.get(metric_key, '')
-
     def _load_baseline_reference_stats(self):
         if not self.base_dir:
             return None
@@ -212,11 +173,15 @@ class ComparisonPlotter:
             # Carichiamo tutte le colonne che finiscono per .baseline_norm
             return {k: pd.to_numeric(v, errors='coerce') for k, v in row.items() if k.endswith('.baseline_norm')}
         except Exception as e:
-            print(f"[WARNING] Could not load baseline reference stats: {e}")
+            warning(f"Could not load baseline reference stats: {e}")
             return None
 
     def _get_baseline_value(self, key: str) -> float | None:
-        """Recupera il valore di baseline per una data chiave (es. 'ratio.load.tli.avg.baseline_norm')."""
+        """Recupera il valore di baseline per una chiave canonica.
+
+        La chiave ha la forma ``<prefisso>.<metrica>.<canale>.<dimensione>.<suffisso>``,
+        per esempio ``ratio.tli.avg.load.baseline_norm``.
+        """
         baseline_ref = self._baseline_reference_stats or {}
         value = baseline_ref.get(key)
         if value is None or not np.isfinite(float(value)):
@@ -270,7 +235,7 @@ class ComparisonPlotter:
 
         if path is None:
             if task_norm not in self._warned_missing_task_results:
-                print(f"[WARNING] Task results not found for: {task_norm}")
+                warning(f"Task results not found for: {task_norm}")
                 self._warned_missing_task_results.add(task_norm)
             self._task_result_cache[task_norm] = None
             return None
@@ -278,7 +243,7 @@ class ComparisonPlotter:
         try:
             df = pd.read_csv(path)
         except Exception as e:
-            print(f"[WARNING] Could not load task results {os.path.basename(path)}: {e}")
+            warning(f"Could not load task results {os.path.basename(path)}: {e}")
             df = None
 
         self._task_result_cache[task_norm] = df
@@ -286,13 +251,10 @@ class ComparisonPlotter:
 
     @staticmethod
     def _task_result_candidates(task_name: str) -> list[str]:
-        task_norm = ComparisonPlotter._normalize_task_name(task_name)
-        candidates = [f'{task_name}_results.csv', f'{task_norm}_results.csv']
-        if task_norm == 'nextmind_calibration':
-            candidates.append('nextmind_calibration_results.csv')
-        if task_norm in {'vise_challenge', 'nextmind'}:
-            candidates.append('nextmind_results.csv')
-        return list(dict.fromkeys(candidates))
+        # La normalizzazione resta quella di questa classe: la docstring di
+        # results_paths.py spiega perche` le due versioni non si uniscono.
+        return task_result_candidates(
+            task_name, ComparisonPlotter._normalize_task_name(task_name))
 
     def _get_task_marker_bounds(self, task_name: str | None):
         """Ritorna tutti gli intervalli (timestamp_start, timestamp_end) del task dai marker validati."""
@@ -320,8 +282,8 @@ class ComparisonPlotter:
                     if ok:
                         cur_valid.append(row.to_dict())
                 records_markers.append((r_idx, fld, cur_valid))
-            except Exception:
-                pass
+            except Exception as e:
+                warning(f"lettura del CSV della metrica per i confini del marker non riuscita: {e}")
 
         if not records_markers:
             return None
@@ -418,14 +380,7 @@ class ComparisonPlotter:
             start, end = sorted((float(onset), float(response)))
             ax.axvspan(start, end, alpha=0.1, color=color, zorder=0)
 
-    @staticmethod
-    def _result_kind(df):
-        columns = {str(col).lower() for col in df.columns}
-        if {'maxconfidencetime', 'maxconfidence'} & columns:
-            return 'nextmind_calibration'
-        if 'completionstatus' in columns:
-            return 'nextmind'
-        return 'standard'
+    _result_kind = staticmethod(result_kind)
 
     @staticmethod
     def _plot_nextmind_calibration_results(ax, df, t_global_start):
@@ -490,24 +445,9 @@ class ComparisonPlotter:
             start, end = sorted((float(onset), float(response)))
             ax.axvspan(start, end, alpha=0.1, color=color, zorder=0, label=legend_label)
 
-    @staticmethod
-    def _numeric_time(row, column, fallback=None):
-        value = pd.to_numeric(row.get(column), errors='coerce')
-        if np.isfinite(value):
-            return float(value)
-        if fallback is None:
-            return np.nan
-        return pd.to_numeric(row.get(fallback), errors='coerce')
+    _numeric_time = staticmethod(numeric_time)
 
-    @staticmethod
-    def _confidence_color(value):
-        confidence = pd.to_numeric(value, errors='coerce')
-        if not np.isfinite(confidence):
-            confidence = 0.0
-        confidence = float(np.clip(confidence, 0.0, 1.0))
-        red = np.asarray((1.0, 0.0, 0.0))
-        green = np.asarray((0.0, 0.7, 0.0))
-        return tuple(red + (green - red) * confidence)
+    _confidence_color = staticmethod(confidence_color)
 
     @staticmethod
     def _as_bool(value):
@@ -528,7 +468,9 @@ class ComparisonPlotter:
 
         try:
             df_marker = pd.read_csv(marker_files[0])
-        except Exception:
+        except Exception as e:
+            warning(f"lettura del file di marker {marker_files[0]} non riuscita, "
+                    f"le etichette dei task non vengono mostrate: {e}")
             return
 
         has_cal_label = False
@@ -593,35 +535,6 @@ class ComparisonPlotter:
             print(f"[plotter] Errore lettura file raw {raw_file}: {e}")
             return None
 
-    def _resolve_analysis_corr_dir(self):
-        if self.analysis_corr_dir and os.path.isdir(self.analysis_corr_dir):
-            return self.analysis_corr_dir
-
-        cwd_candidate = os.path.join(os.getcwd(), 'ANALYSIS_CORR')
-        if os.path.isdir(cwd_candidate):
-            return cwd_candidate
-
-        return None
-
-    def _load_comparison_csv(self, filename):
-        base_dir = self._resolve_analysis_corr_dir()
-        if not base_dir:
-            return None
-
-        fpath = os.path.join(base_dir, filename)
-        if not os.path.isfile(fpath):
-            return None
-
-        try:
-            return pd.read_csv(fpath)
-        except Exception as e:
-            print(f"[plotter] Errore lettura {filename}: {e}")
-            return None
-
-    @staticmethod
-    def _resolve_metric_col(df, preferred_col):
-        return preferred_col if preferred_col in df.columns else None
-
     @staticmethod
     def _curve_metric_from_filename(filename):
         fname = os.path.basename(filename).lower()
@@ -643,7 +556,9 @@ class ComparisonPlotter:
             try:
                 coeffs = np.polyfit(x, y, 4)
                 return np.polyval(coeffs, x)
-            except Exception:
+            except Exception as e:
+                warning(f"regressione di grado 4 non riuscita, viene disegnata la "
+                        f"curva grezza senza lisciatura: {e}")
                 return y
         elif method == "Singular Spectrum Analysis (SSA)":
             try:
@@ -674,7 +589,6 @@ class ComparisonPlotter:
         Synchronizes series using absolute UNIX timestamps and formats X axis as MM:SS.
         """
         import pandas as pd
-        import matplotlib.pyplot as plt
         import numpy as np
 
         if show_norm is None:
@@ -693,7 +607,9 @@ class ComparisonPlotter:
                 resolved_files.append(fp)
         eeg_norm_global_files = resolved_files
 
-        eeg_dfs = {}
+        # Accumulo in liste, un solo concat per metrica dopo il ciclo: concatenare
+        # a ogni giro ricopierebbe tutto il frame accumulato fino a quel punto.
+        eeg_frames = {}
         t0, t1 = None, None
         t_global_start = None
         task_name = task_name or "Task"
@@ -704,7 +620,7 @@ class ComparisonPlotter:
             try:
                 df = pd.read_csv(fpath)
             except Exception as e:
-                print(f"[plotter] Errore lettura EEG {os.path.basename(fpath)}: {e}")
+                warning(f"lettura del CSV EEG {os.path.basename(fpath)} non riuscita: {e}")
                 continue
 
             if df.empty or 'start_timestamp' not in df.columns:
@@ -730,10 +646,12 @@ class ComparisonPlotter:
             if not metric_key:
                 continue
 
-            if metric_key in eeg_dfs:
-                eeg_dfs[metric_key] = pd.concat([eeg_dfs[metric_key], df], ignore_index=True)
-            else:
-                eeg_dfs[metric_key] = df
+            eeg_frames.setdefault(metric_key, []).append(df)
+
+        eeg_dfs = {
+            mk: (frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True))
+            for mk, frames in eeg_frames.items()
+        }
 
         for mk in list(eeg_dfs.keys()):
             if not eeg_dfs[mk].empty and 'start_timestamp' in eeg_dfs[mk].columns:
@@ -753,7 +671,7 @@ class ComparisonPlotter:
                 t1 = cur_t1
 
         if not eeg_dfs or t0 is None or t_global_start is None:
-            print("[plotter] Nessun dato EEG valido trovato per il plot.")
+            warning("nessun dato EEG valido trovato per il grafico")
             return
 
         # Caricamento Rete (net_df) - Priorità alle serie tsc preprocessate nei frame EEG
@@ -793,13 +711,6 @@ class ComparisonPlotter:
         }
         selection = selected_series if isinstance(selected_series, dict) else selection_default
 
-        def _time_formatter(val, pos):
-            sign = "-" if val < 0 else ""
-            v = abs(val)
-            mins = int(v // 60)
-            secs = int(v % 60)
-            return f"{sign}{mins:02d}:{secs:02d}"
-
         if embedded_ax is not None and embedded_fig is not None:
             fig = embedded_fig
             ax = embedded_ax
@@ -809,7 +720,8 @@ class ComparisonPlotter:
                 try:
                     if plt.fignum_exists(self._last_curve_fig.number):
                         fig = self._last_curve_fig
-                except Exception:
+                except Exception as e:
+                    debug(f"figura precedente non riutilizzabile, ne viene creata una nuova: {e}")
                     fig = None
 
             if fig is None:
@@ -860,7 +772,9 @@ class ComparisonPlotter:
                             bl_val = None
                             if len(parts) >= 3:
                                 bl_suffix_key = "baseline_norm" if show_norm else "baseline"
-                                bl_key = f"ratio.{cat}.{parts[1]}.{parts[2]}.{bl_suffix_key}"
+                                # col e` gia` canonico (ratio.<indice>.<canale>):
+                                # la chiave aggiunge dimensione e suffisso.
+                                bl_key = f"{col}.{cat}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
@@ -893,7 +807,8 @@ class ComparisonPlotter:
                             bl_val = None
                             if len(parts) >= 3:
                                 bl_suffix_key = "baseline_norm" if show_norm else "baseline"
-                                bl_key = f"bp.{cat}.{parts[1]}.{parts[2]}.{bl_suffix_key}"
+                                # col e` gia` canonico (band.<banda>.<canale>).
+                                bl_key = f"{col}.{cat}.{bl_suffix_key}"
                                 bl_val = self._get_baseline_value(bl_key)
 
                             bl_suffix = f" (BL: {bl_val:.2f})" if bl_val is not None else ""
@@ -1174,7 +1089,7 @@ class ComparisonPlotter:
         ax.xaxis.set_major_locator(ticker.LinearLocator(numticks=5))
         
         ax.set_xlabel("Time (MM:SS)")
-        ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(time_formatter))
         current_task_norm = self._normalize_task_name(task_name)
         if current_task_norm == 'nextmind':
             self._plot_nextmind_marker_intervals(ax, t_global_start)
@@ -1206,108 +1121,3 @@ class ComparisonPlotter:
         else:
             embedded_fig.tight_layout()
         return cursor
-    @staticmethod
-    def _plot_text_center(ax, text, color='black'):
-        ax.text(0.5, 0.5, text, ha='center', va='center', transform=ax.transAxes,
-                color=color, fontsize=11)
-        ax.set_xticks([])
-        ax.set_yticks([])
-
-    def plot_correlations(self,
-                         emotiv_scaled_df=None,
-                         emotiv_raw_df=None,
-                         network_df=None,
-                         show=True):
-        """Dashboard confronti: Emotiv (scaled/raw) e inferenza di rete."""
-        if emotiv_scaled_df is None:
-            emotiv_scaled_df = self._load_comparison_csv('comparison_emotiv.csv')
-        if emotiv_raw_df is None:
-            emotiv_raw_df = self._load_comparison_csv('comparison_emotiv_raw.csv')
-        if network_df is None:
-            network_df = self._load_comparison_csv('comparison_network.csv')
-
-        fig, axes = plt.subplots(3, 1, figsize=(16, 14))
-
-        self._plot_metric_and_emotiv(
-            axes[0],
-            emotiv_scaled_df,
-            title='Metriche vs Emotiv Scaled (Pearson)',
-        )
-        self._plot_metric_and_emotiv(
-            axes[1],
-            emotiv_raw_df,
-            title='Metriche vs Emotiv Raw normalizzato [0,1] (Pearson)',
-        )
-        self._plot_metric_and_inference(
-            axes[2],
-            network_df,
-            title='Metriche vs Inference (AUC)',
-        )
-
-        fig.suptitle('Comparison Dashboard', fontsize=16)
-        plt.tight_layout(rect=[0, 0.02, 1, 0.96])
-
-        out_path = os.path.join(self.save_dir, 'comparison_dashboard.png')
-        plt.savefig(out_path, dpi=300)
-
-        if show:
-            plt.show()
-        else:
-            plt.close(fig)
-
-        return out_path
-
-    def _plot_metric_and_emotiv(self, ax, df, title):
-        if df is None or df.empty:
-            self._plot_text_center(ax, 'Nessun dato confronto Emotiv disponibile.')
-            ax.set_title(title)
-            return
-
-        required = {'Task', 'Metric', 'pearson_r'}
-        if not required.issubset(df.columns):
-            self._plot_text_center(ax, 'Formato CSV Emotiv non valido.')
-            ax.set_title(title)
-            return
-
-        grouped = (
-            df.groupby(['Task', 'Metric'], as_index=False)['pearson_r']
-            .mean()
-            .sort_values(['Task', 'Metric'])
-        )
-        grouped['TaskMetric'] = grouped['Task'].astype(str) + ' | ' + grouped['Metric'].astype(str)
-
-        colors = grouped['pearson_r'].apply(lambda v: '#2e7d32' if v >= 0 else '#c62828').tolist()
-        ax.bar(grouped['TaskMetric'], grouped['pearson_r'], color=colors, alpha=0.85)
-        ax.axhline(0.0, color='gray', linestyle='--', linewidth=1)
-        ax.set_title(title)
-        ax.set_ylabel('Mean Pearson r')
-        ax.grid(True, axis='y', alpha=0.25)
-        ax.tick_params(axis='x', labelrotation=30)
-
-    def _plot_metric_and_inference(self, ax, df, title):
-        if df is None or df.empty:
-            self._plot_text_center(ax, 'Nessun dato confronto rete disponibile.')
-            ax.set_title(title)
-            return
-
-        required = {'Task', 'Metric', 'AUC'}
-        if not required.issubset(df.columns):
-            self._plot_text_center(ax, 'Formato CSV rete non valido.')
-            ax.set_title(title)
-            return
-
-        grouped = (
-            df.groupby(['Task', 'Metric'], as_index=False)['AUC']
-            .mean()
-            .sort_values(['Task', 'Metric'])
-        )
-        grouped['TaskMetric'] = grouped['Task'].astype(str) + ' | ' + grouped['Metric'].astype(str)
-
-        colors = grouped['AUC'].apply(lambda v: '#1565c0' if v >= 0.5 else '#ef6c00').tolist()
-        ax.bar(grouped['TaskMetric'], grouped['AUC'], color=colors, alpha=0.85)
-        ax.axhline(0.5, color='gray', linestyle='--', linewidth=1, label='Chance (0.5)')
-        ax.set_title(title)
-        ax.set_ylabel('Mean AUC')
-        ax.grid(True, axis='y', alpha=0.25)
-        ax.tick_params(axis='x', labelrotation=30)
-        ax.legend(loc='upper right', fontsize='small')

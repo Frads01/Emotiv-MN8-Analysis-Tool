@@ -1,8 +1,10 @@
 import os
-import re
-from scipy.interpolate import make_interp_spline, CubicSpline
+from scipy.interpolate import make_interp_spline
 
-from . import *
+import numpy as np
+
+from .. import CONSTANTS as cst
+from ..logging_utils import debug
 
 def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
     """Saves metrics plot figure to specified directory."""
@@ -12,48 +14,6 @@ def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
     print(f"[plotter] Salvato grafico metrics: {filename}")
 
 
-def _annotate_stat(ax, stars, cohens_d, n_eff, label, y_frac=0.97):
-    """Compact statistical annotation: 'TLI avg: * | d=+0.62 (medium) | N=45'"""
-    if stars == "ns" and (cohens_d is None or (isinstance(cohens_d, float) and (np.isnan(cohens_d) or abs(cohens_d) < 0.2))):
-        return
-    d_label = ""
-    if cohens_d is not None and isinstance(cohens_d, float) and not np.isnan(cohens_d):
-        for thr, lbl in [(0.2,"negligible"),(0.5,"small"),(0.8,"medium"),(float("inf"),"large")]:
-            if abs(cohens_d) < thr:
-                d_label = lbl
-                break
-        d_label = f"d={cohens_d:+.2f} ({d_label})"
-    parts = [p for p in [stars, d_label, f"N={n_eff}"] if p]
-    text  = f"{label}: {chr(124).join(parts)}"
-    is_sig = stars != "ns"
-    ax.text(0.01, y_frac, text,
-            transform=ax.transAxes, fontsize=7.5, va="top", ha="left",
-            color="#c0392b" if is_sig else "#7f8c8d",
-            fontweight="bold" if is_sig else "normal",
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="white", alpha=0.75, edgecolor="none"),
-            zorder=5)
-
-
-def _setup_ax(ax, title, ylabel, xlabel='Time (s)', x_data=None, y_data=None):
-    ax.set_title(title)
-    ax.set_ylabel(ylabel)
-    ax.set_xlabel(xlabel)
-    ax.grid(True, alpha=0.3)
-    ax.legend()
-
-    if y_data is not None:
-        y_min, y_max = np.nanmin(y_data), np.nanmax(y_data)
-        y_range = y_max - y_min
-        margin = y_range * 0.2
-        ax.set_ylim(y_min - margin, y_max + margin)
-
-    if x_data is not None:
-        x_min, x_max = np.nanmin(x_data), np.nanmax(x_data)
-        x_range = x_max - x_min
-        margin = x_range * 0.2
-        ax.set_xlim(x_min - margin, x_max + margin)
-
-
 def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
     if interp and len(x) > 3:
         try:
@@ -61,7 +21,8 @@ def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTE
             xs = np.linspace(x.min(), x.max(), 300)
             ys = spline(xs)
             line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
-        except Exception:
+        except Exception as e:
+            debug(f"interpolazione spline non riuscita, viene disegnata la spezzata: {e}")
             line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
         return line
 
@@ -132,7 +93,36 @@ def _extend_step(x, y, dt=None):
 def clip_data_series(series_data, clip_enabled=None):
     """Clips series at zero when baseline clipping is enabled."""
     if clip_enabled is None:
-        clip_enabled = getattr(cst, "CLIP_PLOTTED_DATA", False)
+        clip_enabled = getattr(cst, "BASELINE_PLOT_CLIP", False)
     if clip_enabled:
         return np.maximum(series_data, 0.0)
     return series_data
+
+
+def close_tk_window(root):
+    """Chiude una finestra Tkinter senza far fallire la chiusura dell'applicazione.
+
+    Fa due cose in sequenza, ognuna protetta per conto suo: esce dal ciclo di
+    eventi con ``quit()`` e poi distrugge la finestra con ``destroy()``. Se la
+    prima non riesce si tenta comunque la seconda, perche` una finestra non
+    distrutta lascia il processo appeso.
+
+    I fallimenti vengono registrati con ``debug`` e non con ``warning``: a
+    questo punto l'utente ha gia` chiuso la finestra e un avviso sarebbe solo
+    rumore.
+
+    Era scritta due volte, identica, come metodo ``_on_close`` di
+    ``SummaryPlotsApp`` in summary_plotter.py e di
+    ``InteractiveCurveComparisonApp`` in validation/curve_comparison.py.
+
+    Args:
+        root: la finestra radice Tkinter.
+    """
+    try:
+        root.quit()
+    except Exception as e:
+        debug(f"uscita dal ciclo di eventi Tk non riuscita: {e}")
+    try:
+        root.destroy()
+    except Exception as e:
+        debug(f"distruzione della finestra non riuscita: {e}")

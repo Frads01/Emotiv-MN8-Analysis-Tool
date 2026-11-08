@@ -1,8 +1,6 @@
-from . import *
-from .utils import *
+from .. import CONSTANTS as cst
 import os
 import re
-import glob
 import warnings
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +11,64 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
+from ..logging_utils import debug, error, info, warning
+from .utils import close_tk_window
+
+
+def _safe_tight_layout(fig):
+    """Applica ``tight_layout`` senza far fallire l'esportazione.
+
+    Su alcune figure matplotlib non riesce a calcolare il layout e solleva
+    un'eccezione oppure emette un ``UserWarning``. In un export headless non
+    deve fermare nulla: la figura viene salvata comunque, col layout di
+    default, e il motivo finisce nei messaggi di debug.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        try:
+            fig.tight_layout()
+        except Exception as e:
+            debug(f"tight_layout non applicabile a questa figura: {e}")
+
+
+def _save_pdf(fig, path):
+    """Salva la figura come PDF vettoriale e restituisce il percorso scritto.
+
+    Raccoglie la coda ripetuta di ogni esportazione: layout, salvataggio e
+    riga di avanzamento a terminale.
+    """
+    _safe_tight_layout(fig)
+    fig.savefig(path, format="pdf", bbox_inches="tight")
+    print(f"  -> Saved {path.name}")
+    return path
+
+
+#: PDF dei task cognitivi: (vista, nome del file, dimensione in pollici).
+_TASKS_PDF = (
+    (0, "1_tasks_cognitive_variations.pdf", (8.5, 4.8)),
+    (1, "1_tasks_reaction_times.pdf", (7.0, 4.5)),
+    (2, "1_tasks_responses_accuracy.pdf", (8.5, 4.8)),
+)
+
+#: PDF della calibrazione. Vista ``None`` vuol dire che il disegno riceve la
+#: figura intera, perche` produce due riquadri affiancati invece di uno solo.
+_CALIB_PDF = (
+    (0, "2_calibration_cognitive_variations.pdf", (7.5, 4.8)),
+    (None, "2_calibration_performance.pdf", (10.0, 4.5)),
+    (3, "2_calibration_initial_vs_final_drift.pdf", (7.5, 4.8)),
+)
+
+#: PDF di ogni condizione visechallenge. Il nome del file viene preceduto dal
+#: prefisso ``3_visetask_<numero della condizione>_``. Stessa convenzione di
+#: ``_CALIB_PDF`` per la vista ``None``.
+_VISE_PDF = (
+    (0, "global_cognitive_variations.pdf", (7.5, 4.8)),
+    (None, "global_performance.pdf", (10.0, 4.5)),
+    (4, "action_cognitive_variations.pdf", (9.5, 4.8)),
+    (5, "action_selection_interval.pdf", (7.5, 4.5)),
+    (6, "assembly_phases_cognitive_differences.pdf", (9.5, 4.8)),
+    (7, "initial_vs_final_drift.pdf", (7.5, 4.8)),
+)
 
 
 class SummaryPlotter:
@@ -91,7 +147,8 @@ class SummaryPlotter:
                 return 0.0, 0.0
         try:
             return float(val), 0.0
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as e:
+            debug(f"valore non numerico nel foglio, letto come 0.0: {val!r} ({e})")
             return 0.0, 0.0
 
     @staticmethod
@@ -147,11 +204,13 @@ class SummaryPlotter:
         s = row["Std"] if "Std" in row else 0.0
         try:
             m_val = float(m) if pd.notna(m) else 0.0
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as e:
+            debug(f"media non numerica, letta come 0.0: {m!r} ({e})")
             m_val = 0.0
         try:
             s_val = float(s) if pd.notna(s) else 0.0
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as e:
+            debug(f"deviazione standard non numerica, letta come 0.0: {s!r} ({e})")
             s_val = 0.0
         return m_val, s_val
 
@@ -164,64 +223,6 @@ class SummaryPlotter:
         if m:
             return f"Vise Task {m.group(1)}"
         return cond_key.replace("visechallenge_", "Vise Task ").title()
-
-    @staticmethod
-    def _find_report_file(results_root, subj):
-        """
-        Locate variations.xlsx (or legacy variation_summary.xlsx / report.xlsx) for a given subject.
-        """
-        subj_dir = results_root / subj
-        p_var = subj_dir / "variations.xlsx"
-        if p_var.is_file():
-            return p_var
-        p_old_var = subj_dir / "variation_summary.xlsx"
-        if p_old_var.is_file():
-            return p_old_var
-        p_rep = subj_dir / "report.xlsx"
-        if p_rep.is_file():
-            return p_rep
-        return p_var
-
-    @staticmethod
-    def _extract_task_df(wb, task_name):
-        """
-        Extract the DataFrame for a given cognitive task from a subject workbook.
-        Supports both legacy individual sheets (e.g. 'stroop') and consolidated 'cognitive_task' sheet.
-        """
-        if task_name in wb.sheetnames:
-            return pd.DataFrame(list(wb[task_name].iter_rows(values_only=True))[1:], columns=["Metric", "Mean", "Std", "N"])
-        if "cognitive_task" in wb.sheetnames:
-            ws = wb["cognitive_task"]
-            rows = list(ws.iter_rows(values_only=True))
-            in_task = False
-            task_rows = []
-            for r in rows:
-                if not r or not any(r):
-                    continue
-                first_val = str(r[0]).strip() if r[0] is not None else ""
-                if first_val.lower().startswith("task:"):
-                    current_label = first_val.split(":", 1)[1].strip().lower()
-                    matches_task = (
-                        current_label == task_name.lower() or
-                        (task_name.lower() == "arithmetic" and "arith" in current_label) or
-                        (task_name.lower() in current_label) or
-                        (current_label in task_name.lower())
-                    )
-                    if matches_task:
-                        in_task = True
-                        task_rows = []
-                        continue
-                    else:
-                        if in_task:
-                            break
-                        in_task = False
-                elif in_task:
-                    if first_val == "Metric":
-                        continue
-                    task_rows.append(r[:4])
-            if task_rows:
-                return pd.DataFrame(task_rows, columns=["Metric", "Mean", "Std", "N"])
-        return None
 
     @staticmethod
     def load_summary_data(results_root=None, validation_dir=None):
@@ -245,10 +246,10 @@ class SummaryPlotter:
                 from modules.validation.variation_evaluation import build_global_report
                 build_global_report(results_root, summary_file)
             except Exception as e:
-                print(f"[WARNING] Could not generate variation_summary.xlsx: {e}")
+                warning(f"Could not generate variation_summary.xlsx: {e}")
 
         if not summary_file.is_file():
-            print(f"[ERROR] Summary file not found: {summary_file}")
+            error(f"Summary file not found: {summary_file}")
             return None
 
         ignore_recordings = getattr(cst, 'IGNORE_RECORDINGS', set())
@@ -270,8 +271,8 @@ class SummaryPlotter:
                 if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
                 if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
                 if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
-            except Exception:
-                pass
+            except Exception as e:
+                warning(f"lettura del foglio 'closest' del report globale non riuscita: {e}")
 
         wb = openpyxl.load_workbook(summary_file, data_only=True)
 
@@ -392,6 +393,147 @@ class SummaryPlotter:
         return summary_data
 
     @staticmethod
+    def _mean_std_series(container, keys, field):
+        """Due liste parallele: le medie e le deviazioni di una serie.
+
+        ``container[k][field]`` viene passato a :meth:`_get_mean_std` per ogni
+        ``k`` in ``keys``. Lo schema ``[m for m, s in ...], [s for m, s in ...]``
+        era scritto a mano una volta per ogni serie di ogni vista.
+        """
+        pairs = [SummaryPlotter._get_mean_std(container[k][field]) for k in keys]
+        return [m for m, s in pairs], [s for m, s in pairs]
+
+    @staticmethod
+    def _label_bars(ax, gruppi, text_pad, fmt, fontsize, signed):
+        """Scrive l'etichetta ``media ± deviazione`` sopra ogni barra.
+
+        Args:
+            ax: il riquadro su cui scrivere.
+            gruppi: lista di terne ``(barre, medie, deviazioni)``.
+            text_pad: distanza fra la cima della barra e il testo.
+            fmt: funzione che riceve media e deviazione e restituisce la stringa.
+            fontsize: corpo del carattere.
+            signed: se vero, le barre negative hanno l'etichetta sotto invece
+                che sopra. Le viste di conteggio non ne hanno bisogno perche`
+                i valori non sono mai negativi.
+        """
+        for b_list, m_list, s_list in gruppi:
+            for rect, val, sval in zip(b_list, m_list, s_list):
+                if signed and val < 0:
+                    y_pos, va = val - sval - text_pad, 'top'
+                else:
+                    y_pos, va = val + sval + text_pad, 'bottom'
+                ax.text(rect.get_x() + rect.get_width() / 2, y_pos,
+                        fmt(val, sval), ha='center', va=va,
+                        fontsize=fontsize, fontweight='bold')
+
+    @staticmethod
+    def _draw_cognitive_groups(ax, data, xlabels, series, xtick_fontsize=10):
+        """Tre serie di barre affiancate, una per biomarcatore cognitivo.
+
+        Lo stesso blocco serviva le variazioni per task, quelle per azione e le
+        differenze fra fasi di assemblaggio: cambiavano solo i dati, le
+        etichette dell'asse x e il corpo del carattere di quelle etichette.
+
+        Args:
+            ax: il riquadro su cui disegnare.
+            data: il dizionario di sintesi, serve per i nomi dei biomarcatori.
+            xlabels: un'etichetta per ogni gruppo di tre barre.
+            series: tre coppie ``(medie, deviazioni)`` nell'ordine CL, CS, AT,
+                ognuna con un valore per ogni etichetta.
+            xtick_fontsize: corpo delle etichette sull'asse x.
+        """
+        (cl_m, cl_s), (cs_m, cs_s), (at_m, at_s) = series
+        x = np.arange(len(xlabels))
+        w = 0.25
+
+        lbl_cl, lbl_cs, lbl_at = SummaryPlotter._cognitive_labels(data, newline=False)
+
+        b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
+        b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
+        b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+
+        all_vals = cl_m + cs_m + at_m
+        all_stds = cl_s + cs_s + at_s
+        y_min = min(0, np.nanmin(np.array(all_vals) - np.array(all_stds))) if all_vals else -10
+        y_max = max(0, np.nanmax(np.array(all_vals) + np.array(all_stds))) if all_vals else 10
+        y_range = max(1.0, y_max - y_min)
+
+        SummaryPlotter._label_bars(
+            ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)],
+            y_range * 0.04, lambda v, s: f"{v:+.2f} ± {s:.2f}%", 8, True)
+
+        pad_top = max(y_range * 0.45, 2.0)
+        pad_bottom = max(y_range * 0.15, 1.0)
+        ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
+        ax.set_xticks(x)
+        ax.set_xticklabels(xlabels, fontsize=xtick_fontsize, fontweight='bold')
+        ax.set_xlim(-0.6, len(xlabels) - 0.4)
+        ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+        ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+    @staticmethod
+    def _render_tasks_cognitive(ax, data, t_data, valid_tasks, task_labels):
+        """Vista 0: le variazioni dei tre biomarcatori cognitivi per ogni task."""
+        SummaryPlotter._draw_cognitive_groups(
+            ax, data, task_labels,
+            (SummaryPlotter._mean_std_series(t_data, valid_tasks, "cl"),
+             SummaryPlotter._mean_std_series(t_data, valid_tasks, "cs"),
+             SummaryPlotter._mean_std_series(t_data, valid_tasks, "at")),
+            xtick_fontsize=10)
+
+        return r"Cognitive Tasks - Cognitive Variations ($\mu \pm \sigma$)", "", "Variation (%)"
+
+    @staticmethod
+    def _render_tasks_reaction_times(ax, t_data, valid_tasks, task_labels):
+        """Vista 1: il tempo di reazione medio per ogni task."""
+        rt_m, rt_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "rt")
+
+        x = np.arange(len(valid_tasks))
+        w = 0.35
+        bars = ax.bar(x, rt_m, yerr=rt_s, width=w, capsize=4, color="#34495e", edgecolor="#1c2833", alpha=0.9)
+        y_max = max([m + s for m, s in zip(rt_m, rt_s)]) if rt_m else 2.0
+
+        SummaryPlotter._label_bars(
+            ax, [(bars, rt_m, rt_s)], y_max * 0.03,
+            lambda v, s: f"{v:.2f} ± {s:.2f} s", 9, False)
+
+        ax.set_ylim(0, y_max * 1.35)
+        ax.set_xticks(x)
+        ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
+
+        return r"Cognitive Tasks - Reaction Times ($\mu \pm \sigma$)", "", "Time (s)"
+
+    @staticmethod
+    def _render_tasks_accuracy(ax, t_data, valid_tasks, task_labels):
+        """Vista 2: risposte corrette, errate e scadute per ogni task."""
+        c_m, c_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "corr")
+        e_m, e_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "err")
+        to_m, to_s = SummaryPlotter._mean_std_series(t_data, valid_tasks, "timeout")
+
+        x = np.arange(len(valid_tasks))
+        w = 0.25
+        b1 = ax.bar(x - w, c_m, yerr=c_s, width=w, capsize=4, label="Correct", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+        b2 = ax.bar(x, e_m, yerr=e_s, width=w, capsize=4, label="Error", color="#c0392b", edgecolor="#78281f", alpha=0.9)
+        b3 = ax.bar(x + w, to_m, yerr=to_s, width=w, capsize=4, label="Timeout", color="#e67e22", edgecolor="#a04000", alpha=0.9)
+
+        all_high = [v + s for v, s in zip(c_m + e_m + to_m, c_s + e_s + to_s)]
+        y_max = max(all_high) if all_high and max(all_high) > 0 else 10.0
+
+        SummaryPlotter._label_bars(
+            ax, [(b1, c_m, c_s), (b2, e_m, e_s), (b3, to_m, to_s)],
+            y_max * 0.03, lambda v, s: f"{v:.1f} ± {s:.1f}", 8, False)
+
+        ax.set_ylim(0, y_max * 1.35)
+        ax.set_xticks(x)
+        ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
+        ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
+        ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+
+        return r"Cognitive Tasks - Response Accuracy ($\mu \pm \sigma$)", "", "Count"
+
+    @staticmethod
     def render_tasks_plot(ax, data, view_idx=0):
         """
         Render group-level summary bar plot for cognitive tasks onto given matplotlib Axes.
@@ -411,114 +553,15 @@ class SummaryPlotter:
             ax.text(0.5, 0.5, "Cognitive tasks data not available", ha='center', va='center')
             return "Cognitive Tasks", "", "Value"
 
-        cl_bm = data.get("biomarkers", {}).get("CL", "ratio.tli.avg")
-        cs_bm = data.get("biomarkers", {}).get("CS", "band.betah.avg")
-        at_bm = data.get("biomarkers", {}).get("AT", "ratio.ei.avg")
-
         if view_idx == 0:
-            cl_ms = [SummaryPlotter._get_mean_std(t_data[t]["cl"]) for t in valid_tasks]
-            cs_ms = [SummaryPlotter._get_mean_std(t_data[t]["cs"]) for t in valid_tasks]
-            at_ms = [SummaryPlotter._get_mean_std(t_data[t]["at"]) for t in valid_tasks]
-
-            cl_m, cl_s = [m for m, s in cl_ms], [s for m, s in cl_ms]
-            cs_m, cs_s = [m for m, s in cs_ms], [s for m, s in cs_ms]
-            at_m, at_s = [m for m, s in at_ms], [s for m, s in at_ms]
-
-            x = np.arange(len(valid_tasks))
-            w = 0.25
-
-            lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
-            lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
-            lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
-
-            b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
-            b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
-            b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
-
-            all_vals = cl_m + cs_m + at_m
-            all_stds = cl_s + cs_s + at_s
-            y_min = min(0, np.nanmin(np.array(all_vals) - np.array(all_stds))) if all_vals else -10
-            y_max = max(0, np.nanmax(np.array(all_vals) + np.array(all_stds))) if all_vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for b_list, m_list, s_list in [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)]:
-                for rect, val, sval in zip(b_list, m_list, s_list):
-                    if val >= 0:
-                        y_pos = val + sval + text_pad
-                        va = 'bottom'
-                    else:
-                        y_pos = val - sval - text_pad
-                        va = 'top'
-                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=8, fontweight='bold')
-
-            pad_top = max(y_range * 0.45, 2.0)
-            pad_bottom = max(y_range * 0.15, 1.0)
-            ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
-            ax.set_xticks(x)
-            ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
-            ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
-
-            def_title = r"Cognitive Tasks - Cognitive Variations ($\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Variation (%)"
-
+            def_title, def_xl, def_yl = SummaryPlotter._render_tasks_cognitive(
+                ax, data, t_data, valid_tasks, task_labels)
         elif view_idx == 1:
-            rt_ms = [SummaryPlotter._get_mean_std(t_data[t]["rt"]) for t in valid_tasks]
-            rt_m, rt_s = [m for m, s in rt_ms], [s for m, s in rt_ms]
-
-            x = np.arange(len(valid_tasks))
-            w = 0.35
-            bars = ax.bar(x, rt_m, yerr=rt_s, width=w, capsize=4, color="#34495e", edgecolor="#1c2833", alpha=0.9)
-            y_max = max([m + s for m, s in zip(rt_m, rt_s)]) if rt_m else 2.0
-            text_pad = y_max * 0.03
-
-            for rect, val, sval in zip(bars, rt_m, rt_s):
-                ax.text(rect.get_x() + rect.get_width() / 2, val + sval + text_pad, f"{val:.2f} ± {sval:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks(x)
-            ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
-            ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
-
-            def_title = r"Cognitive Tasks - Reaction Times ($\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Time (s)"
-
+            def_title, def_xl, def_yl = SummaryPlotter._render_tasks_reaction_times(
+                ax, t_data, valid_tasks, task_labels)
         else:
-            c_ms = [SummaryPlotter._get_mean_std(t_data[t]["corr"]) for t in valid_tasks]
-            e_ms = [SummaryPlotter._get_mean_std(t_data[t]["err"]) for t in valid_tasks]
-            to_ms = [SummaryPlotter._get_mean_std(t_data[t]["timeout"]) for t in valid_tasks]
-
-            c_m, c_s = [m for m, s in c_ms], [s for m, s in c_ms]
-            e_m, e_s = [m for m, s in e_ms], [s for m, s in e_ms]
-            to_m, to_s = [m for m, s in to_ms], [s for m, s in to_ms]
-
-            x = np.arange(len(valid_tasks))
-            w = 0.25
-            b1 = ax.bar(x - w, c_m, yerr=c_s, width=w, capsize=4, label="Correct", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
-            b2 = ax.bar(x, e_m, yerr=e_s, width=w, capsize=4, label="Error", color="#c0392b", edgecolor="#78281f", alpha=0.9)
-            b3 = ax.bar(x + w, to_m, yerr=to_s, width=w, capsize=4, label="Timeout", color="#e67e22", edgecolor="#a04000", alpha=0.9)
-
-            all_high = [v + s for v, s in zip(c_m + e_m + to_m, c_s + e_s + to_s)]
-            y_max = max(all_high) if all_high and max(all_high) > 0 else 10.0
-            text_pad = y_max * 0.03
-
-            for b_list, m_list, s_list in [(b1, c_m, c_s), (b2, e_m, e_s), (b3, to_m, to_s)]:
-                for rect, val, sval in zip(b_list, m_list, s_list):
-                    ax.text(rect.get_x() + rect.get_width() / 2, val + sval + text_pad, f"{val:.1f} ± {sval:.1f}", ha='center', va='bottom', fontsize=8, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks(x)
-            ax.set_xticklabels(task_labels, fontsize=10, fontweight='bold')
-            ax.set_xlim(-0.6, len(valid_tasks) - 0.4)
-            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
-
-            def_title = r"Cognitive Tasks - Response Accuracy ($\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Count"
+            def_title, def_xl, def_yl = SummaryPlotter._render_tasks_accuracy(
+                ax, t_data, valid_tasks, task_labels)
 
         ax.set_title(def_title, fontsize=11, fontweight="bold", pad=12)
         ax.set_xlabel(def_xl, fontsize=10, fontweight="bold")
@@ -526,6 +569,80 @@ class SummaryPlotter:
         ax.grid(axis='y', linestyle=':', alpha=0.6)
         ax.set_axisbelow(True)
         return def_title, def_xl, def_yl
+
+    @staticmethod
+    def _cognitive_biomarkers(data):
+        """I codici dei tre biomarcatori cognitivi, nell'ordine CL, CS, AT.
+
+        I valori arrivano da ``data["biomarkers"]``; se la chiave manca, o se
+        ``data`` e` vuoto, valgono i tre codici di default scritti qui. Erano
+        ripetuti identici in quattro punti del file.
+        """
+        bms = data.get("biomarkers", {}) if data else {}
+        return (bms.get("CL", "ratio.tli.avg"),
+                bms.get("CS", "band.betah.avg"),
+                bms.get("AT", "ratio.ei.avg"))
+
+    @staticmethod
+    def _cognitive_labels(data, newline=True):
+        """Le etichette da mettere sull'asse x per i tre biomarcatori cognitivi."""
+        cl_bm, cs_bm, at_bm = SummaryPlotter._cognitive_biomarkers(data)
+        return [
+            SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=newline),
+            SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=newline),
+            SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=newline)
+        ]
+
+    @staticmethod
+    def _draw_cognitive_triplet(ax, cats, vals, stds):
+        """Disegna le tre barre dei biomarcatori cognitivi con la loro deviazione.
+
+        Lo stesso blocco serviva piu` viste: tre barre affiancate, l'etichetta
+        ``media ± deviazione`` sopra la barra se il valore e` positivo e sotto
+        se e` negativo, i limiti dell'asse y ricavati dai valori piu` la
+        deviazione, e la linea tratteggiata dello zero.
+        """
+        colors = ["#2b5c8f", "#c0392b", "#27ae60"]
+        bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
+
+        y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
+        y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
+        y_range = max(1.0, y_max - y_min)
+        text_pad = y_range * 0.04
+
+        for rect, val, sval in zip(bars, vals, stds):
+            if val >= 0:
+                y_pos = val + sval + text_pad
+                va = 'bottom'
+            else:
+                y_pos = val - sval - text_pad
+                va = 'top'
+            ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
+
+        pad_axis = max(y_range * 0.22, 1.0)
+        ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
+        ax.set_xticks([0, 1, 2])
+        ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
+        ax.set_xlim(-0.6, 2.6)
+        ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
+
+    @staticmethod
+    def _draw_single_bar(ax, value, std, color, edgecolor, xlabel, text):
+        """Disegna una barra sola con la deviazione e l'etichetta sopra.
+
+        Serve le viste che riportano un unico numero di performance: il tempo
+        per raggiungere la confidenza massima, il conteggio dei trial riusciti,
+        e le viste equivalenti degli altri grafici.
+        """
+        bars = ax.bar([0], [value], yerr=[std], capsize=5, width=0.35, color=color, edgecolor=edgecolor, alpha=0.9)
+        y_max = max(value + std, 1.0)
+        text_pad = y_max * 0.03
+        ax.text(bars[0].get_x() + bars[0].get_width() / 2, value + std + text_pad, text, ha='center', va='bottom', fontsize=9, fontweight='bold')
+
+        ax.set_ylim(0, y_max * 1.35)
+        ax.set_xticks([0])
+        ax.set_xticklabels([xlabel], fontsize=9, fontweight='bold')
+        ax.set_xlim(-0.7, 0.7)
 
     @staticmethod
     def render_calib_plot(ax, data, view_idx=0):
@@ -536,63 +653,29 @@ class SummaryPlotter:
         ax.clear()
         c_data = data.get("calibration", {}) if data else {}
 
-        cl_bm = data.get("biomarkers", {}).get("CL", "ratio.tli.avg")
-        cs_bm = data.get("biomarkers", {}).get("CS", "band.betah.avg")
-        at_bm = data.get("biomarkers", {}).get("AT", "ratio.ei.avg")
+        if view_idx in (0, 3):
+            if view_idx == 0:
+                src = c_data
+                def_title = r"NextMind Calibration - Cognitive Variations ($\mu \pm \sigma$)"
+                def_yl = "Variation (%)"
+            else:
+                src = data.get("initial_vs_final", {}).get("calibration", {})
+                def_title = r"NextMind Calibration - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
+                def_yl = "Difference of Means (Δ%)"
 
-        if view_idx == 0:
-            cl_m, cl_s = SummaryPlotter._get_mean_std(c_data.get("cl"))
-            cs_m, cs_s = SummaryPlotter._get_mean_std(c_data.get("cs"))
-            at_m, at_s = SummaryPlotter._get_mean_std(c_data.get("at"))
-
-            cats = [
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
-            ]
-            vals = [cl_m, cs_m, at_m]
-            stds = [cl_s, cs_s, at_s]
-            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
-
-            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
-
-            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
-            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for rect, val, sval in zip(bars, vals, stds):
-                if val >= 0:
-                    y_pos = val + sval + text_pad
-                    va = 'bottom'
-                else:
-                    y_pos = val - sval - text_pad
-                    va = 'top'
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
-
-            pad_axis = max(y_range * 0.22, 1.0)
-            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
-            ax.set_xticks([0, 1, 2])
-            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, 2.6)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-
-            def_title = r"NextMind Calibration - Cognitive Variations ($\mu \pm \sigma$)"
+            cl_m, cl_s = SummaryPlotter._get_mean_std(src.get("cl"))
+            cs_m, cs_s = SummaryPlotter._get_mean_std(src.get("cs"))
+            at_m, at_s = SummaryPlotter._get_mean_std(src.get("at"))
+            SummaryPlotter._draw_cognitive_triplet(
+                ax, SummaryPlotter._cognitive_labels(data),
+                [cl_m, cs_m, at_m], [cl_s, cs_s, at_s])
             def_xl = ""
-            def_yl = "Variation (%)"
 
         elif view_idx == 1:
             t_m, t_s = SummaryPlotter._get_mean_std(c_data.get("time"))
-
-            bars = ax.bar([0], [t_m], yerr=[t_s], capsize=5, width=0.35, color="#8e44ad", edgecolor="#512e5f", alpha=0.9)
-            y_max = max(t_m + t_s, 1.0)
-            text_pad = y_max * 0.03
-            ax.text(bars[0].get_x() + bars[0].get_width() / 2, t_m + t_s + text_pad, f"{t_m:.2f} ± {t_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks([0])
-            ax.set_xticklabels(["Time to Max Confidence"], fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.7, 0.7)
+            SummaryPlotter._draw_single_bar(
+                ax, t_m, t_s, "#8e44ad", "#512e5f",
+                "Time to Max Confidence", f"{t_m:.2f} ± {t_s:.2f} s")
 
             def_title = r"NextMind Calibration - Time to Max Confidence ($\mu \pm \sigma$)"
             def_xl = ""
@@ -600,62 +683,13 @@ class SummaryPlotter:
 
         elif view_idx == 2:
             s_m, s_s = SummaryPlotter._get_mean_std(c_data.get("succ"))
-
-            bars = ax.bar([0], [s_m], yerr=[s_s], capsize=5, width=0.35, color="#2980b9", edgecolor="#1b4f72", alpha=0.9)
-            y_max = max(s_m + s_s, 1.0)
-            text_pad = y_max * 0.03
-            ax.text(bars[0].get_x() + bars[0].get_width() / 2, s_m + s_s + text_pad, f"{s_m:.1f} ± {s_s:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks([0])
-            ax.set_xticklabels(["Successful Trials"], fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.7, 0.7)
+            SummaryPlotter._draw_single_bar(
+                ax, s_m, s_s, "#2980b9", "#1b4f72",
+                "Successful Trials", f"{s_m:.1f} ± {s_s:.1f}")
 
             def_title = r"NextMind Calibration - Successful Trials ($\mu \pm \sigma$)"
             def_xl = ""
             def_yl = "Count"
-
-        elif view_idx == 3:
-            d_dict = data.get("initial_vs_final", {}).get("calibration", {})
-            cl_m, cl_s = SummaryPlotter._get_mean_std(d_dict.get("cl"))
-            cs_m, cs_s = SummaryPlotter._get_mean_std(d_dict.get("cs"))
-            at_m, at_s = SummaryPlotter._get_mean_std(d_dict.get("at"))
-
-            cats = [
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
-            ]
-            vals = [cl_m, cs_m, at_m]
-            stds = [cl_s, cs_s, at_s]
-            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
-
-            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
-
-            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
-            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for rect, val, sval in zip(bars, vals, stds):
-                if val >= 0:
-                    y_pos = val + sval + text_pad
-                    va = 'bottom'
-                else:
-                    y_pos = val - sval - text_pad
-                    va = 'top'
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
-
-            pad_axis = max(y_range * 0.22, 1.0)
-            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
-            ax.set_xticks([0, 1, 2])
-            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, 2.6)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-
-            def_title = r"NextMind Calibration - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Difference of Means (Δ%)"
 
         else:
             ax.text(0.5, 0.5, "View not supported", ha='center', va='center')
@@ -713,6 +747,99 @@ class SummaryPlotter:
         ax2.set_axisbelow(True)
 
     @staticmethod
+    def _render_vise_action_intervals(ax, c_dict, task_title):
+        """Vista 5: l'intervallo fra selezioni corrette, una barra per azione."""
+        act_names = list(c_dict["actions"].keys())
+        if not act_names:
+            ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
+            return f"{task_title} - Selection Interval per Action", "", "Value", False
+
+        int_m, int_s = SummaryPlotter._mean_std_series(c_dict["actions"], act_names, "int")
+
+        action_palette = ["#2980b9", "#8e44ad", "#d35400", "#16a085", "#2c3e50", "#e74c3c", "#f39c12"]
+        colors = [action_palette[i % len(action_palette)] for i in range(len(act_names))]
+
+        x = np.arange(len(act_names))
+        bars = ax.bar(x, int_m, yerr=int_s, width=0.35, capsize=5, color=colors, edgecolor="#1c2833", alpha=0.9)
+        all_high = [v + s for v, s in zip(int_m, int_s)]
+        y_max = max(all_high) if all_high and max(all_high) > 0 else 10.0
+
+        SummaryPlotter._label_bars(
+            ax, [(bars, int_m, int_s)], y_max * 0.03,
+            lambda v, s: f"{v:.2f} ± {s:.2f} s", 9, False)
+
+        ax.set_ylim(0, y_max * 1.35)
+        ax.set_xticks(x)
+        ax.set_xticklabels(act_names, fontsize=9, fontweight='bold')
+        ax.set_xlim(-0.6, len(act_names) - 0.4)
+
+        return (rf"{task_title} - Selection Interval per Action ($\mu \pm \sigma$)",
+                "", "Time (s)", True)
+
+    @staticmethod
+    def _assembly_phase_differences(actions):
+        """Le differenze cognitive fra fasi consecutive di assemblaggio.
+
+        Cerca le azioni per parola chiave (explode, left, center, right) e per
+        ogni passaggio fra due fasi presenti calcola, per i tre biomarcatori,
+        la differenza delle medie e la deviazione combinata come radice della
+        somma dei quadrati.
+
+        Returns:
+            tuple: le etichette dei passaggi validi, le tre liste di differenze
+            e le tre liste di deviazioni, nell'ordine CL, CS, AT.
+        """
+        def _find_act(kw):
+            for a in actions:
+                if kw.lower() in a.lower():
+                    return a
+            return None
+
+        transitions = [
+            (_find_act("explode"), _find_act("left"), "AssembleL - Explode"),
+            (_find_act("left"), _find_act("center"), "AssembleC - AssembleL"),
+            (_find_act("center"), _find_act("right"), "AssembleR - AssembleC"),
+        ]
+
+        valid_trans = []
+        cl_diffs, cs_diffs, at_diffs = [], [], []
+        cl_stds, cs_stds, at_stds = [], [], []
+
+        for a1, a2, lbl in transitions:
+            if a1 and a2 and a1 in actions and a2 in actions:
+                valid_trans.append(lbl)
+                for bm_k, m_list, s_list in [("cl", cl_diffs, cl_stds), ("cs", cs_diffs, cs_stds), ("at", at_diffs, at_stds)]:
+                    m1, s1 = SummaryPlotter._get_mean_std(actions[a1].get(bm_k))
+                    m2, s2 = SummaryPlotter._get_mean_std(actions[a2].get(bm_k))
+                    diff_m = m2 - m1
+                    diff_s = float(np.sqrt(s1**2 + s2**2)) if (not np.isnan(s1) and not np.isnan(s2)) else 0.0
+                    m_list.append(diff_m)
+                    s_list.append(diff_s)
+
+        return (valid_trans, (cl_diffs, cl_stds), (cs_diffs, cs_stds),
+                (at_diffs, at_stds))
+
+    @staticmethod
+    def _render_vise_phase_differences(ax, data, c_dict, task_title):
+        """Vista 6: quanto cambia il carico cognitivo fra una fase e la successiva."""
+        title = f"{task_title} - Assembly Phases Cognitive Differences"
+        actions = c_dict.get("actions", {})
+        if not actions:
+            ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
+            return title, "", "Value", False
+
+        valid_trans, cl, cs, at = SummaryPlotter._assembly_phase_differences(actions)
+        if not valid_trans:
+            ax.text(0.5, 0.5, "Incomplete assembly actions for phase differences", ha='center', va='center')
+            return title, "", "Value", False
+
+        SummaryPlotter._draw_cognitive_groups(ax, data, valid_trans, (cl, cs, at),
+                                              xtick_fontsize=9)
+
+        return (rf"{task_title} - Assembly Phase Cognitive Differences ($\Delta\mu \pm \sigma$)",
+                "", "Difference of Means (Δ%)", True)
+
+    @staticmethod
     def render_vise_plot(ax, data, cond_key, view_idx=0):
         """
         Render group-level summary bar plot for a Vise Task condition onto given matplotlib Axes.
@@ -727,51 +854,23 @@ class SummaryPlotter:
         task_title = SummaryPlotter._cond_display_name(cond_key)
         c_dict = data["visechallenge"][cond_key]
 
-        cl_bm = data.get("biomarkers", {}).get("CL", "ratio.tli.avg")
-        cs_bm = data.get("biomarkers", {}).get("CS", "band.betah.avg")
-        at_bm = data.get("biomarkers", {}).get("AT", "ratio.ei.avg")
+        if view_idx in (0, 7):
+            if view_idx == 0:
+                src = c_dict["global"]
+                def_title = rf"{task_title} - Global Cognitive Variations ($\mu \pm \sigma$)"
+                def_yl = "Variation (%)"
+            else:
+                src = data.get("initial_vs_final", {}).get(cond_key, {})
+                def_title = rf"{task_title} - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
+                def_yl = "Difference of Means (Δ%)"
 
-        if view_idx == 0:
-            g = c_dict["global"]
-            cl_m, cl_s = SummaryPlotter._get_mean_std(g.get("cl"))
-            cs_m, cs_s = SummaryPlotter._get_mean_std(g.get("cs"))
-            at_m, at_s = SummaryPlotter._get_mean_std(g.get("at"))
-
-            cats = [
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
-            ]
-            vals = [cl_m, cs_m, at_m]
-            stds = [cl_s, cs_s, at_s]
-            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
-
-            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
-
-            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
-            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for rect, val, sval in zip(bars, vals, stds):
-                if val >= 0:
-                    y_pos = val + sval + text_pad
-                    va = 'bottom'
-                else:
-                    y_pos = val - sval - text_pad
-                    va = 'top'
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
-
-            pad_axis = max(y_range * 0.22, 1.0)
-            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
-            ax.set_xticks([0, 1, 2])
-            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, 2.6)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-
-            def_title = rf"{task_title} - Global Cognitive Variations ($\mu \pm \sigma$)"
+            cl_m, cl_s = SummaryPlotter._get_mean_std(src.get("cl"))
+            cs_m, cs_s = SummaryPlotter._get_mean_std(src.get("cs"))
+            at_m, at_s = SummaryPlotter._get_mean_std(src.get("at"))
+            SummaryPlotter._draw_cognitive_triplet(
+                ax, SummaryPlotter._cognitive_labels(data),
+                [cl_m, cs_m, at_m], [cl_s, cs_s, at_s])
             def_xl = ""
-            def_yl = "Variation (%)"
 
         elif view_idx == 1:
             g = c_dict["global"]
@@ -797,39 +896,20 @@ class SummaryPlotter:
             def_xl = ""
             def_yl = "Count"
 
-        elif view_idx == 2:
+        elif view_idx in (2, 3):
             g = c_dict["global"]
-            d_m, d_s = SummaryPlotter._get_mean_std(g.get("dur"))
+            if view_idx == 2:
+                field, color, edge = "dur", "#34495e", "#1c2833"
+                tick_label, display_name = "Action Duration", "Action Duration"
+            else:
+                field, color, edge = "int", "#16a085", "#0e6251"
+                tick_label, display_name = "Selection Interval", "Selection Interval"
 
-            bars = ax.bar([0], [d_m], yerr=[d_s], capsize=5, width=0.35, color="#34495e", edgecolor="#1c2833", alpha=0.9)
-            y_max = max(d_m + d_s, 1.0)
-            text_pad = y_max * 0.03
-            ax.text(bars[0].get_x() + bars[0].get_width() / 2, d_m + d_s + text_pad, f"{d_m:.2f} ± {d_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
+            v_m, v_s = SummaryPlotter._get_mean_std(g.get(field))
+            SummaryPlotter._draw_single_bar(ax, v_m, v_s, color, edge, tick_label,
+                                            f"{v_m:.2f} ± {v_s:.2f} s")
 
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks([0])
-            ax.set_xticklabels(["Action Duration"], fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.7, 0.7)
-
-            def_title = rf"{task_title} - Action Duration ($\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Time (s)"
-
-        elif view_idx == 3:
-            g = c_dict["global"]
-            i_m, i_s = SummaryPlotter._get_mean_std(g.get("int"))
-
-            bars = ax.bar([0], [i_m], yerr=[i_s], capsize=5, width=0.35, color="#16a085", edgecolor="#0e6251", alpha=0.9)
-            y_max = max(i_m + i_s, 1.0)
-            text_pad = y_max * 0.03
-            ax.text(bars[0].get_x() + bars[0].get_width() / 2, i_m + i_s + text_pad, f"{i_m:.2f} ± {i_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks([0])
-            ax.set_xticklabels(["Selection Interval"], fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.7, 0.7)
-
-            def_title = rf"{task_title} - Selection Interval ($\mu \pm \sigma$)"
+            def_title = rf"{task_title} - {display_name} ($\mu \pm \sigma$)"
             def_xl = ""
             def_yl = "Time (s)"
 
@@ -839,209 +919,28 @@ class SummaryPlotter:
                 ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
                 return f"{task_title} - Cognitive Variations per Action", "", "Value"
 
-            cl_ms = [SummaryPlotter._get_mean_std(c_dict["actions"][a]["cl"]) for a in act_names]
-            cs_ms = [SummaryPlotter._get_mean_std(c_dict["actions"][a]["cs"]) for a in act_names]
-            at_ms = [SummaryPlotter._get_mean_std(c_dict["actions"][a]["at"]) for a in act_names]
-
-            cl_m, cl_s = [m for m, s in cl_ms], [s for m, s in cl_ms]
-            cs_m, cs_s = [m for m, s in cs_ms], [s for m, s in cs_ms]
-            at_m, at_s = [m for m, s in at_ms], [s for m, s in at_ms]
-
-            x = np.arange(len(act_names))
-            w = 0.25
-
-            lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
-            lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
-            lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
-
-            b1 = ax.bar(x - w, cl_m, yerr=cl_s, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
-            b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
-            b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
-
-            all_vals = cl_m + cs_m + at_m
-            all_stds = cl_s + cs_s + at_s
-            y_min = min(0, np.nanmin(np.array(all_vals) - np.array(all_stds))) if all_vals else -10
-            y_max = max(0, np.nanmax(np.array(all_vals) + np.array(all_stds))) if all_vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for b_list, m_list, s_list in [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)]:
-                for rect, val, sval in zip(b_list, m_list, s_list):
-                    if val >= 0:
-                        y_pos = val + sval + text_pad
-                        va = 'bottom'
-                    else:
-                        y_pos = val - sval - text_pad
-                        va = 'top'
-                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=8, fontweight='bold')
-
-            pad_top = max(y_range * 0.45, 2.0)
-            pad_bottom = max(y_range * 0.15, 1.0)
-            ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
-            ax.set_xticks(x)
-            ax.set_xticklabels(act_names, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, len(act_names) - 0.4)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+            SummaryPlotter._draw_cognitive_groups(
+                ax, data, act_names,
+                (SummaryPlotter._mean_std_series(c_dict["actions"], act_names, "cl"),
+                 SummaryPlotter._mean_std_series(c_dict["actions"], act_names, "cs"),
+                 SummaryPlotter._mean_std_series(c_dict["actions"], act_names, "at")),
+                xtick_fontsize=9)
 
             def_title = rf"{task_title} - Cognitive Variations per Action ($\mu \pm \sigma$)"
             def_xl = ""
             def_yl = "Variation (%)"
 
         elif view_idx == 5:
-            act_names = list(c_dict["actions"].keys())
-            if not act_names:
-                ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
-                return f"{task_title} - Selection Interval per Action", "", "Value"
-
-            int_ms = [SummaryPlotter._get_mean_std(c_dict["actions"][a]["int"]) for a in act_names]
-            int_m, int_s = [m for m, s in int_ms], [s for m, s in int_ms]
-
-            action_palette = ["#2980b9", "#8e44ad", "#d35400", "#16a085", "#2c3e50", "#e74c3c", "#f39c12"]
-            colors = [action_palette[i % len(action_palette)] for i in range(len(act_names))]
-
-            x = np.arange(len(act_names))
-            bars = ax.bar(x, int_m, yerr=int_s, width=0.35, capsize=5, color=colors, edgecolor="#1c2833", alpha=0.9)
-            all_high = [v + s for v, s in zip(int_m, int_s)]
-            y_max = max(all_high) if all_high and max(all_high) > 0 else 10.0
-            text_pad = y_max * 0.03
-
-            for rect, val, sval in zip(bars, int_m, int_s):
-                ax.text(rect.get_x() + rect.get_width() / 2, val + sval + text_pad, f"{val:.2f} ± {sval:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-            ax.set_ylim(0, y_max * 1.35)
-            ax.set_xticks(x)
-            ax.set_xticklabels(act_names, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, len(act_names) - 0.4)
-
-            def_title = rf"{task_title} - Selection Interval per Action ($\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Time (s)"
+            def_title, def_xl, def_yl, complete = \
+                SummaryPlotter._render_vise_action_intervals(ax, c_dict, task_title)
+            if not complete:
+                return def_title, def_xl, def_yl
 
         elif view_idx == 6:
-            actions = c_dict.get("actions", {})
-            if not actions:
-                ax.text(0.5, 0.5, "No actions found for this condition", ha='center', va='center')
-                return f"{task_title} - Assembly Phases Cognitive Differences", "", "Value"
-
-            def _find_act(kw):
-                for a in actions:
-                    if kw.lower() in a.lower():
-                        return a
-                return None
-
-            a_exp = _find_act("explode")
-            a_asl = _find_act("left")
-            a_asc = _find_act("center")
-            a_asr = _find_act("right")
-
-            transitions = [
-                (a_exp, a_asl, "AssembleL - Explode"),
-                (a_asl, a_asc, "AssembleC - AssembleL"),
-                (a_asc, a_asr, "AssembleR - AssembleC"),
-            ]
-
-            valid_trans = []
-            cl_diffs, cs_diffs, at_diffs = [], [], []
-            cl_stds, cs_stds, at_stds = [], [], []
-
-            for a1, a2, lbl in transitions:
-                if a1 and a2 and a1 in actions and a2 in actions:
-                    valid_trans.append(lbl)
-                    for bm_k, m_list, s_list in [("cl", cl_diffs, cl_stds), ("cs", cs_diffs, cs_stds), ("at", at_diffs, at_stds)]:
-                        m1, s1 = SummaryPlotter._get_mean_std(actions[a1].get(bm_k))
-                        m2, s2 = SummaryPlotter._get_mean_std(actions[a2].get(bm_k))
-                        diff_m = m2 - m1
-                        diff_s = float(np.sqrt(s1**2 + s2**2)) if (not np.isnan(s1) and not np.isnan(s2)) else 0.0
-                        m_list.append(diff_m)
-                        s_list.append(diff_s)
-
-            if not valid_trans:
-                ax.text(0.5, 0.5, "Incomplete assembly actions for phase differences", ha='center', va='center')
-                return f"{task_title} - Assembly Phases Cognitive Differences", "", "Value"
-
-            x = np.arange(len(valid_trans))
-            w = 0.25
-
-            lbl_cl = SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=False)
-            lbl_cs = SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=False)
-            lbl_at = SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=False)
-
-            b1 = ax.bar(x - w, cl_diffs, yerr=cl_stds, width=w, capsize=4, label=lbl_cl, color="#2b5c8f", edgecolor="#1a365d", alpha=0.9)
-            b2 = ax.bar(x, cs_diffs, yerr=cs_stds, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
-            b3 = ax.bar(x + w, at_diffs, yerr=at_stds, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
-
-            all_vals = cl_diffs + cs_diffs + at_diffs
-            all_stds = cl_stds + cs_stds + at_stds
-            y_min = min(0, np.nanmin(np.array(all_vals) - np.array(all_stds))) if all_vals else -10
-            y_max = max(0, np.nanmax(np.array(all_vals) + np.array(all_stds))) if all_vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for b_list, m_list, s_list in [(b1, cl_diffs, cl_stds), (b2, cs_diffs, cs_stds), (b3, at_diffs, at_stds)]:
-                for rect, val, sval in zip(b_list, m_list, s_list):
-                    if val >= 0:
-                        y_pos = val + sval + text_pad
-                        va = 'bottom'
-                    else:
-                        y_pos = val - sval - text_pad
-                        va = 'top'
-                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=8, fontweight='bold')
-
-            pad_top = max(y_range * 0.45, 2.0)
-            pad_bottom = max(y_range * 0.15, 1.0)
-            ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
-            ax.set_xticks(x)
-            ax.set_xticklabels(valid_trans, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, len(valid_trans) - 0.4)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
-
-            def_title = rf"{task_title} - Assembly Phase Cognitive Differences ($\Delta\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Difference of Means (Δ%)"
-
-        elif view_idx == 7:
-            d_dict = data.get("initial_vs_final", {}).get(cond_key, {})
-            cl_m, cl_s = SummaryPlotter._get_mean_std(d_dict.get("cl"))
-            cs_m, cs_s = SummaryPlotter._get_mean_std(d_dict.get("cs"))
-            at_m, at_s = SummaryPlotter._get_mean_std(d_dict.get("at"))
-
-            cats = [
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Load", cl_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", cs_bm, newline=True),
-                SummaryPlotter._get_cognitive_metric_label("Attention", at_bm, newline=True)
-            ]
-            vals = [cl_m, cs_m, at_m]
-            stds = [cl_s, cs_s, at_s]
-            colors = ["#2b5c8f", "#c0392b", "#27ae60"]
-
-            bars = ax.bar([0, 1, 2], vals, yerr=stds, capsize=5, width=0.35, color=colors, edgecolor="#1c2833", alpha=0.9)
-
-            y_min = min(0, np.nanmin(np.array(vals) - np.array(stds))) if vals else -10
-            y_max = max(0, np.nanmax(np.array(vals) + np.array(stds))) if vals else 10
-            y_range = max(1.0, y_max - y_min)
-            text_pad = y_range * 0.04
-
-            for rect, val, sval in zip(bars, vals, stds):
-                if val >= 0:
-                    y_pos = val + sval + text_pad
-                    va = 'bottom'
-                else:
-                    y_pos = val - sval - text_pad
-                    va = 'top'
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
-
-            pad_axis = max(y_range * 0.22, 1.0)
-            ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
-            ax.set_xticks([0, 1, 2])
-            ax.set_xticklabels(cats, fontsize=9, fontweight='bold')
-            ax.set_xlim(-0.6, 2.6)
-            ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
-
-            def_title = rf"{task_title} - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
-            def_xl = ""
-            def_yl = "Difference of Means (Δ%)"
+            def_title, def_xl, def_yl, complete = \
+                SummaryPlotter._render_vise_phase_differences(ax, data, c_dict, task_title)
+            if not complete:
+                return def_title, def_xl, def_yl
 
         else:
             ax.text(0.5, 0.5, "View not supported", ha='center', va='center')
@@ -1119,131 +1018,39 @@ class SummaryPlotter:
 
         data = SummaryPlotter.load_summary_data(results_root=results_root)
         if not data or not data["subjects"]:
-            print("[WARNING] No summary data available to export plots.")
+            warning("No summary data available to export plots.")
             return []
 
         saved_files = []
         print(f"\n[INFO] Exporting summary bar plots to PDF in: {output_dir}")
 
-        def _safe_tight_layout(f):
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)
-                try:
-                    f.tight_layout()
-                except Exception:
-                    pass
-
         # 1. Cognitive Tasks (Prefix: 1_tasks_)
-        task_views = [
-            (0, "1_tasks_cognitive_variations.pdf", (8.5, 4.8)),
-            (1, "1_tasks_reaction_times.pdf", (7.0, 4.5)),
-            (2, "1_tasks_responses_accuracy.pdf", (8.5, 4.8)),
-        ]
-        for v_idx, fname, fsize in task_views:
-            fig = Figure(figsize=fsize, dpi=150)
-            ax = fig.add_subplot(1, 1, 1)
-            SummaryPlotter.render_tasks_plot(ax, data, v_idx)
-            _safe_tight_layout(fig)
-            out_p = output_dir / fname
-            fig.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
+        for view_idx, fname, figsize in _TASKS_PDF:
+            fig = Figure(figsize=figsize, dpi=150)
+            SummaryPlotter.render_tasks_plot(fig.add_subplot(1, 1, 1), data, view_idx)
+            saved_files.append(_save_pdf(fig, output_dir / fname))
 
         # 2. Calibration (Prefix: 2_calibration_)
-        # 2.1 Cognitive variations
-        fig_cal_cog = Figure(figsize=(7.5, 4.8), dpi=150)
-        ax_cal_cog = fig_cal_cog.add_subplot(1, 1, 1)
-        SummaryPlotter.render_calib_plot(ax_cal_cog, data, 0)
-        _safe_tight_layout(fig_cal_cog)
-        out_p = output_dir / "2_calibration_cognitive_variations.pdf"
-        fig_cal_cog.savefig(out_p, format="pdf", bbox_inches="tight")
-        saved_files.append(out_p)
-        print(f"  -> Saved {out_p.name}")
-
-        # 2.2 Merged performance (time_to_maxconf and trials_maxconf as 2 subplots)
-        fig_cal_perf = Figure(figsize=(10.0, 4.5), dpi=150)
-        SummaryPlotter.render_calib_performance_plot(fig_cal_perf, data)
-        _safe_tight_layout(fig_cal_perf)
-        out_p = output_dir / "2_calibration_performance.pdf"
-        fig_cal_perf.savefig(out_p, format="pdf", bbox_inches="tight")
-        saved_files.append(out_p)
-        print(f"  -> Saved {out_p.name}")
-
-        # 2.3 Initial vs Final Drift
-        fig_cal_drift = Figure(figsize=(7.5, 4.8), dpi=150)
-        ax_cal_drift = fig_cal_drift.add_subplot(1, 1, 1)
-        SummaryPlotter.render_calib_plot(ax_cal_drift, data, 3)
-        _safe_tight_layout(fig_cal_drift)
-        out_p = output_dir / "2_calibration_initial_vs_final_drift.pdf"
-        fig_cal_drift.savefig(out_p, format="pdf", bbox_inches="tight")
-        saved_files.append(out_p)
-        print(f"  -> Saved {out_p.name}")
+        for view_idx, fname, figsize in _CALIB_PDF:
+            fig = Figure(figsize=figsize, dpi=150)
+            if view_idx is None:
+                SummaryPlotter.render_calib_performance_plot(fig, data)
+            else:
+                SummaryPlotter.render_calib_plot(fig.add_subplot(1, 1, 1), data, view_idx)
+            saved_files.append(_save_pdf(fig, output_dir / fname))
 
         # 3. Vise Task conditions (Prefix: 3_visetask_x_)
-        vise_conds = list(data["visechallenge"].keys())
-        for c_key in vise_conds:
+        for c_key in list(data["visechallenge"].keys()):
             m = re.match(r"^visechallenge_(\d+)$", c_key)
-            cond_num = m.group(1) if m else "1"
-            prefix = f"3_visetask_{cond_num}_"
-
-            # 3.1 Global Cognitive Variations
-            fig_g_cog = Figure(figsize=(7.5, 4.8), dpi=150)
-            ax_g_cog = fig_g_cog.add_subplot(1, 1, 1)
-            SummaryPlotter.render_vise_plot(ax_g_cog, data, c_key, 0)
-            _safe_tight_layout(fig_g_cog)
-            out_p = output_dir / f"{prefix}global_cognitive_variations.pdf"
-            fig_g_cog.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
-
-            # 3.2 Merged Global Performance (2 subplots: Durations & Intervals, Selections)
-            fig_g_perf = Figure(figsize=(10.0, 4.5), dpi=150)
-            SummaryPlotter.render_vise_global_performance_plot(fig_g_perf, data, c_key)
-            _safe_tight_layout(fig_g_perf)
-            out_p = output_dir / f"{prefix}global_performance.pdf"
-            fig_g_perf.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
-
-            # 3.3 Action Cognitive Variations
-            fig_a_cog = Figure(figsize=(9.5, 4.8), dpi=150)
-            ax_a_cog = fig_a_cog.add_subplot(1, 1, 1)
-            SummaryPlotter.render_vise_plot(ax_a_cog, data, c_key, 4)
-            _safe_tight_layout(fig_a_cog)
-            out_p = output_dir / f"{prefix}action_cognitive_variations.pdf"
-            fig_a_cog.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
-
-            # 3.4 Action Selection Interval
-            fig_a_int = Figure(figsize=(7.5, 4.5), dpi=150)
-            ax_a_int = fig_a_int.add_subplot(1, 1, 1)
-            SummaryPlotter.render_vise_plot(ax_a_int, data, c_key, 5)
-            _safe_tight_layout(fig_a_int)
-            out_p = output_dir / f"{prefix}action_selection_interval.pdf"
-            fig_a_int.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
-
-            # 3.5 Assembly Phases Cognitive Differences
-            fig_a_diff = Figure(figsize=(9.5, 4.8), dpi=150)
-            ax_a_diff = fig_a_diff.add_subplot(1, 1, 1)
-            SummaryPlotter.render_vise_plot(ax_a_diff, data, c_key, 6)
-            _safe_tight_layout(fig_a_diff)
-            out_p = output_dir / f"{prefix}assembly_phases_cognitive_differences.pdf"
-            fig_a_diff.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
-
-            # 3.6 Initial vs Final Drift
-            fig_v_drift = Figure(figsize=(7.5, 4.8), dpi=150)
-            ax_v_drift = fig_v_drift.add_subplot(1, 1, 1)
-            SummaryPlotter.render_vise_plot(ax_v_drift, data, c_key, 7)
-            _safe_tight_layout(fig_v_drift)
-            out_p = output_dir / f"{prefix}initial_vs_final_drift.pdf"
-            fig_v_drift.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            print(f"  -> Saved {out_p.name}")
+            prefix = f"3_visetask_{m.group(1) if m else '1'}_"
+            for view_idx, fname, figsize in _VISE_PDF:
+                fig = Figure(figsize=figsize, dpi=150)
+                if view_idx is None:
+                    SummaryPlotter.render_vise_global_performance_plot(fig, data, c_key)
+                else:
+                    SummaryPlotter.render_vise_plot(
+                        fig.add_subplot(1, 1, 1), data, c_key, view_idx)
+                saved_files.append(_save_pdf(fig, output_dir / (prefix + fname)))
 
         print(f"[OK] Successfully exported {len(saved_files)} summary plot PDFs to: {output_dir}\n")
         return saved_files
@@ -1265,16 +1072,16 @@ class SummaryPlotsApp:
         except Exception:
             try:
                 self.root.attributes('-zoomed', True)
-            except Exception:
-                pass
+            except Exception as e:
+                debug(f"ingrandimento della finestra non supportato dal gestore: {e}")
 
         try:
             self.root.attributes('-topmost', True)
             self.root.attributes('-topmost', False)
             self.root.lift()
             self.root.focus_force()
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"porta la finestra in primo piano non riuscito: {e}")
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -1295,14 +1102,8 @@ class SummaryPlotsApp:
         self._init_vise_tab()
 
     def _on_close(self):
-        try:
-            self.root.quit()
-        except Exception:
-            pass
-        try:
-            self.root.destroy()
-        except Exception:
-            pass
+        # Corpo in plotter/utils.py: era identico nelle due applicazioni Tk.
+        close_tk_window(self.root)
 
     # -------------------------------------------------------------------------
     # TAB 1: COGNITIVE TASKS
@@ -1585,7 +1386,7 @@ class SummaryPlotsApp:
                 else:
                     self.lbl_vise_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
             except Exception as e:
-                print(f"[ERROR] Unable to save PDF: {e}")
+                error(f"Unable to save PDF: {e}")
 
 
 class SubjectVariationsTab:
@@ -1702,8 +1503,8 @@ class SubjectVariationsTab:
                         else:
                             t_dict[bm_k] = {"drift": 0.0, "range": 0.0}
                     csv_metrics[fld.name.lower()] = t_dict
-                except Exception:
-                    pass
+                except Exception as e:
+                    warning(f"lettura del CSV delle variazioni del soggetto non riuscita: {e}")
 
         def _get_csv_metric(patterns):
             if isinstance(patterns, str):
@@ -1919,7 +1720,8 @@ class SubjectVariationsTab:
     def _render_current_active_tab(self):
         try:
             curr_idx = self.notebook.index(self.notebook.select())
-        except Exception:
+        except Exception as e:
+            debug(f"scheda attiva non leggibile, viene ridisegnata la prima: {e}")
             curr_idx = 0
 
         if curr_idx == 0:
@@ -2460,12 +2262,12 @@ def export_subject_variation_plots(results_base, output_dir, records_base=None, 
     try:
         tab = SubjectVariationsTab.build_headless(results_base, records_base=records_base)
     except Exception as exc:
-        print(f"[WARNING] Could not load per-subject plot data for {results_base.name}: {exc}")
+        warning(f"Could not load per-subject plot data for {results_base.name}: {exc}")
         return []
 
     saved_files = []
     if verbose:
-        print(f"[INFO] Exporting per-subject plots to PDF in: {output_dir}")
+        info(f"Exporting per-subject plots to PDF in: {output_dir}")
 
     for method_name, view_idx, fname, fsize in SUBJECT_PLOT_SPECS:
         draw = getattr(tab, method_name, None)
@@ -2478,12 +2280,7 @@ def export_subject_variation_plots(results_base, output_dir, records_base=None, 
                 draw(ax)
             else:
                 draw(ax, view_idx)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", UserWarning)
-                try:
-                    fig.tight_layout()
-                except Exception:
-                    pass
+            _safe_tight_layout(fig)
             out_p = output_dir / fname
             fig.savefig(out_p, format="pdf", bbox_inches="tight")
             saved_files.append(out_p)
@@ -2515,10 +2312,10 @@ def run_summary_plots(headless=False, output_dir=None):
     print("\n[INFO] Loading summary data for global plots...")
     data = SummaryPlotter.load_summary_data()
     if not data or not data["subjects"]:
-        print("[WARNING] No data available to generate summary plots.")
+        warning("No data available to generate summary plots.")
         return None
 
-    print(f"[INFO] Found {len(data['subjects'])} subjects. Launching graphical interface...")
+    info(f"Found {len(data['subjects'])} subjects. Launching graphical interface...")
     app = SummaryPlotsApp(data)
     app.root.mainloop()
     return None

@@ -4,38 +4,24 @@ import sys
 from pathlib import Path
 import pandas as pd
 import numpy as np
-import mne
 
 import modules.CONSTANTS as cst
-from . import *
-from .utils import *
+from ..logging_utils import error
 
 
-def get_metric_components(metric_str: str):
-    metric_str = str(metric_str).strip()
-    parts = metric_str.split('.')
-    if len(parts) >= 3:
-        primary = parts[-1]
-        base_metric = ".".join(parts[:-1])
-    else:
-        primary = "avg"
-        base_metric = metric_str
-
-    secondaries = ["T7", "T8"]
-
-    return base_metric, primary, secondaries
+# Ri-esportata per non cambiare l'interfaccia del modulo: il corpo sta in
+# results_paths.py, dove non e` piu` duplicato con metrics_plotter.py.
+from .results_paths import (  # noqa: E402,F401
+    get_metric_components,
+    resolve_results_session_dir,
+    task_result_candidates,
+)
 
 
 class DataLoader:
     """Loads selected EEG and PM metrics for task and recording plots."""
 
     METRIC_DIR_RE = re.compile(r"^\d+_")
-    VALIDATION_SELECTION_FILES = (
-        "coherence_global_best_metric_by_target.csv",
-        "coherence_global_metric_ranking.csv",
-        "coherence_metric_selection.csv",
-    )
-
     @classmethod
     def _select_record_cli(cls) -> str:
         records_dir = os.path.join(os.getcwd(), "RECORDS")
@@ -155,22 +141,8 @@ class DataLoader:
         )
         return ordered, records_base, selected_metrics, metric_labels
 
-    @staticmethod
-    def _resolve_results_session_dir(records_session_dir: str | None) -> str | None:
-        if not records_session_dir:
-            return records_session_dir
-        norm_path = os.path.normpath(records_session_dir)
-        drive, tail = os.path.splitdrive(norm_path)
-        has_root = tail.startswith(os.sep)
-        parts = [p for p in tail.split(os.sep) if p]
-        for i, part in enumerate(parts):
-            if part.lower() == "records":
-                parts[i] = "RESULTS"
-                mapped_tail = os.path.join(*parts) if parts else ""
-                if has_root:
-                    mapped_tail = os.sep + mapped_tail if mapped_tail else os.sep
-                return f"{drive}{mapped_tail}" if drive else mapped_tail
-        return records_session_dir
+    # Corpo in results_paths.py: era identico a quello di ComparisonPlotter.
+    _resolve_results_session_dir = staticmethod(resolve_results_session_dir)
 
     @classmethod
     def _load_selected_metrics(cls, results_session_dir: str) -> tuple[list[str], dict[str, str]]:
@@ -526,54 +498,6 @@ class DataLoader:
         return None
 
     @classmethod
-    def _task_marker_bounds(cls, records_base: str | None, task_name: str | None) -> list[tuple[float, float]]:
-        task_norm = cls._normalize_task_name(task_name)
-        if not records_base or not task_norm:
-            return []
-
-        from modules.processing.data_loader import DataManager
-        folders, _ = DataManager.get_subject_recording_folders(records_base)
-
-        bounds = []
-        for folder in folders:
-            marker_files = sorted(Path(folder).glob("*_intervalMarker.csv"))
-            if not marker_files:
-                continue
-
-            try:
-                markers = pd.read_csv(marker_files[0])
-            except Exception as exc:
-                print(f"Could not load marker file {marker_files[0]}: {exc}")
-                continue
-
-            for _, row in markers.iterrows():
-                marker_norm = cls._normalize_task_name(row.get("type"))
-                if marker_norm != task_norm:
-                    continue
-
-                start = pd.to_numeric(row.get("timestamp"), errors="coerce")
-                duration = pd.to_numeric(row.get("duration"), errors="coerce")
-                if not np.isfinite(start) or not np.isfinite(duration):
-                    continue
-                bounds.append((float(start), float(start + duration)))
-        return bounds
-
-    @staticmethod
-    def _slice_frame_to_bounds(frame: pd.DataFrame, bounds: list[tuple[float, float]]) -> pd.DataFrame:
-        if frame.empty or not bounds or "start_timestamp" not in frame.columns:
-            return frame
-
-        timestamps = pd.to_numeric(frame["start_timestamp"], errors="coerce")
-        mask = pd.Series(False, index=frame.index)
-        for start, end in bounds:
-            mask |= (timestamps >= start) & (timestamps <= end)
-
-        sliced = frame.loc[mask].copy()
-        if "epoch_idx" in sliced.columns:
-            sliced["epoch_idx"] = np.arange(len(sliced), dtype=int)
-        return sliced.reset_index(drop=True)
-
-    @classmethod
     def _component_columns(cls, frame: pd.DataFrame, metric: str) -> dict:
         base_metric, primary, secondaries = get_metric_components(metric)
         lookup = {str(col).lower(): col for col in frame.columns}
@@ -637,18 +561,26 @@ class DataLoader:
             return dfs[0]
         try:
             return pd.concat(dfs, ignore_index=True)
-        except Exception:
-            return dfs[-1]
+        except Exception as e:
+            # Prima qui veniva restituito solo ``dfs[-1]``, cioe` l'ultima
+            # cartella del soggetto. Per una sessione divisa in due (Sub123 =
+            # 123 + 124, Sub127 = 127 + 128) voleva dire disegnare mezza
+            # sessione senza dirlo. Meglio fermarsi.
+            error(f"unione dei risultati di {task_name} non riuscita su "
+                  f"{len(dfs)} cartelle del soggetto: {e}")
+            raise RuntimeError(
+                f"Impossibile unire i risultati di '{task_name}' provenienti da "
+                f"{len(dfs)} cartelle di registrazione. Un grafico costruito su "
+                f"una sola di esse mostrerebbe una parte della sessione senza "
+                f"segnalarlo, quindi l'elaborazione si ferma qui."
+            ) from e
 
     @staticmethod
     def _task_result_candidates(task_name: str) -> list[str]:
-        norm = DataLoader._normalize_task_name(task_name)
-        candidates = [f"{task_name}_results.csv", f"{norm}_results.csv"]
-        if norm == "nextmind_calibration":
-            candidates.append("nextmind_calibration_results.csv")
-        if norm in {"vise_challenge", "nextmind"}:
-            candidates.append("nextmind_results.csv")
-        return list(dict.fromkeys(candidates))
+        # La normalizzazione resta quella di questa classe: la docstring di
+        # results_paths.py spiega perche` le due versioni non si uniscono.
+        return task_result_candidates(
+            task_name, DataLoader._normalize_task_name(task_name))
 
     @staticmethod
     def _normalize_task_name(task_name: str | None) -> str:

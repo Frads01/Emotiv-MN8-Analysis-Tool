@@ -9,22 +9,18 @@ import numpy as np
 import pandas as pd
 
 import modules.CONSTANTS as cst
-from .utils import _extend_step, clip_data_series
+from .utils import _extend_step
+from ..logging_utils import debug, warning
 
 
-def get_metric_components(metric_str: str):
-    metric_str = str(metric_str).strip()
-    parts = metric_str.split('.')
-    if len(parts) >= 3:
-        primary = parts[-1]
-        base_metric = ".".join(parts[:-1])
-    else:
-        primary = "avg"
-        base_metric = metric_str
-
-    secondaries = ["T7", "T8"]
-
-    return base_metric, primary, secondaries
+# Ri-esportata per non cambiare l'interfaccia del modulo: il corpo sta in
+# results_paths.py, dove non e` piu` duplicato con data_loader.py.
+from .results_paths import (  # noqa: E402,F401
+    confidence_color,
+    get_metric_components,
+    numeric_time,
+    result_kind,
+)
 
 
 class MetricPlotter:
@@ -45,6 +41,10 @@ class MetricPlotter:
         "#D95F02",  # arancio/ruggine
         "#7570B3",  # indaco
     )
+    THRESHOLD_LABELS = {
+        3: ("Low", "Medium", "High"),
+        4: ("Low", "Normal", "Moderate", "High"),
+    }
 
     def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None, show_scaled=False):
         self.save_dir = save_dir
@@ -60,7 +60,7 @@ class MetricPlotter:
         else:
             self.results_base = None
         self._pm_df_cache = None
-        self.clip_plotted_data = getattr(cst, "CLIP_PLOTTED_DATA", False) if clip_plotted_data is None else bool(clip_plotted_data)
+        self.clip_plotted_data = getattr(cst, "BASELINE_PLOT_CLIP", False) if clip_plotted_data is None else bool(clip_plotted_data)
         self.show_scaled = bool(show_scaled)
         self.metric_colors = {
             metric: self.PALETTE[i % len(self.PALETTE)]
@@ -69,43 +69,6 @@ class MetricPlotter:
         self._threshold_cache = {}
         self._continuous_range_cache = {}
         os.makedirs(self.save_dir, exist_ok=True)
-
-    def plot_task(self, task_name, task_data, parent_frame=None):
-        n_metrics = len(self.selected_metrics)
-        fig, axes = plt.subplots(
-            n_metrics,
-            1,
-            figsize=(16, max(4.2 * n_metrics, 5)),
-            sharex=True,
-            squeeze=False,
-        )
-        axes = axes[:, 0]
-
-        for index, metric in enumerate(self.selected_metrics):
-            ax = axes[index]
-            payload = task_data["metrics"].get(metric)
-            if payload is None:
-                self._empty_axis(ax, metric)
-                continue
-
-            df = payload["df"]
-            x, t_global_start = self._time_axis(df)
-            self._plot_metric_components(
-                ax, x, payload, metric,
-                dirty_intervals=task_data.get("dirty_intervals"),
-                t_global_start=t_global_start,
-            )
-            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
-            self._format_axis(ax, show_x_label=(index == n_metrics - 1))
-            self._refresh_legend(ax)
-
-        fig.suptitle(self._task_label(task_name, task_data), fontsize=16, fontweight="bold")
-        fig.tight_layout(rect=(0, 0.02, 1, 0.97))
-        fig.subplots_adjust(hspace=0.22)
-
-        filename = f"{self._safe_name(task_name)}_selected_metrics.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
-        self._display_figure(fig, parent_frame)
 
     def plot_single_metric(self, task_name, task_data, metric, parent_frame=None):
         fig, ax = plt.subplots(figsize=(16, 5))
@@ -132,6 +95,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_metric(self, group_name, trial_tuples, metric, parent_frame=None):
@@ -156,7 +124,7 @@ class MetricPlotter:
         legend_handles = []
         legend_labels = []
 
-        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+        for idx, (_t_name, t_data, prefix) in enumerate(trial_tuples):
             ax = axes_flat[idx]
             sub_label = f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}"
             payload = t_data["metrics"].get(metric)
@@ -202,6 +170,11 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_metric(self, group_name, trial_tuples, metric, parent_frame=None, records_base=None):
@@ -247,6 +220,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     @staticmethod
@@ -258,7 +236,9 @@ class MetricPlotter:
             return
         try:
             markers = pd.read_csv(marker_files[0])
-        except Exception:
+        except Exception as e:
+            warning(f"lettura del file di marker {marker_files[0]} non riuscita, "
+                    f"le bande dei task non vengono disegnate: {e}")
             return
 
         has_cal_label = False
@@ -369,8 +349,8 @@ class MetricPlotter:
                             mask = np.isfinite(x_time) & np.isfinite(y_st)
                             if mask.any():
                                 stress_res = (x_time[mask], y_st[mask])
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        warning(f"lettura del CSV dello stress Emotiv non riuscita: {e}")
 
             if att_res is None:
                 att_files = [f for f in (task_path / "2_attention").glob("*.csv") if not f.stem.endswith("_norm") and "stats" not in f.stem.lower()]
@@ -385,8 +365,8 @@ class MetricPlotter:
                             mask = np.isfinite(x_time) & np.isfinite(y_at)
                             if mask.any():
                                 att_res = (x_time[mask], y_at[mask])
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        warning(f"lettura del CSV dell'attenzione Emotiv non riuscita: {e}")
 
         if stress_res is not None or att_res is not None:
             return stress_res, att_res, t_global_start
@@ -422,37 +402,6 @@ class MetricPlotter:
             att_res = (x_at, y_at)
 
         return stress_res, att_res, t_global_start
-
-    @staticmethod
-    def _match_inference_file(task_name: str, ds: str, inf_dir: str | Path) -> Path | None:
-        if not inf_dir or not os.path.isdir(inf_dir):
-            return None
-        candidates = list(Path(inf_dir).glob(f"*inference_results_{ds}_*.csv"))
-        clean = re.sub(r"^\d+_", "", str(task_name)).lower()
-        trial_m = re.search(r"(\d+)$", clean)
-        trial_num = trial_m.group(1) if trial_m else None
-
-        for c in candidates:
-            c_clean = c.stem.lower()
-            if "baseline" in clean and "baseline" in c_clean:
-                return c
-            if "stroop" in clean and "stroop" in c_clean:
-                return c
-            if "arithmetic" in clean and "arithmetic" in c_clean:
-                return c
-            if "sart" in clean and "sart" in c_clean:
-                return c
-            if "calibration" in clean and "calibration" in c_clean:
-                if trial_num and trial_num in c_clean:
-                    return c
-                elif not trial_num:
-                    return c
-            if ("vise" in clean or "challenge" in clean) and ("vise" in c_clean or "challenge" in c_clean):
-                if trial_num and trial_num in c_clean:
-                    return c
-                elif not trial_num:
-                    return c
-        return None
 
     def _load_inference_series_for_task(self, task_name: str, task_data: dict, ds: str):
         suffix = "scaled" if getattr(self, "show_scaled", False) else "smoothed"
@@ -506,8 +455,8 @@ class MetricPlotter:
                             valid = np.isfinite(x_time) & np.isfinite(y_series)
                             if valid.any():
                                 return x_time[valid], y_series[valid], t_global_start
-                except Exception:
-                    pass
+                except Exception as e:
+                    warning(f"lettura del CSV di inferenza per il task non riuscita: {e}")
 
         # 3. Controllo se presente nei file _norm.csv di FULL_RECORD
         df_norm = None
@@ -516,7 +465,9 @@ class MetricPlotter:
             if norm_candidates:
                 try:
                     df_norm = pd.read_csv(norm_candidates[0])
-                except Exception:
+                except Exception as e:
+                    warning(f"lettura di {norm_candidates[0]} non riuscita, la curva "
+                            f"normalizzata non viene disegnata: {e}")
                     df_norm = None
 
         if df_norm is not None and target_col in df_norm.columns and ref_df is not None and "start_timestamp" in ref_df.columns:
@@ -566,6 +517,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_pm_metrics.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_pm(self, group_name, trial_tuples, parent_frame=None):
@@ -585,7 +541,7 @@ class MetricPlotter:
         legend_handles = []
         legend_labels = []
 
-        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+        for idx, (_t_name, t_data, prefix) in enumerate(trial_tuples):
             ax = axes_flat[idx]
             sub_label = f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}"
             stress_data, att_data, t_global_start = self._slice_pm_for_task(t_data)
@@ -640,6 +596,11 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_pm_metrics.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_pm(self, group_name, trial_tuples, parent_frame=None, records_base=None):
@@ -689,6 +650,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_pm_metrics_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_single_inferences(self, task_name, task_data, parent_frame=None):
@@ -721,6 +687,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_inferences.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_multi_trial_inferences(self, group_name, trial_tuples, parent_frame=None):
@@ -795,6 +766,11 @@ class MetricPlotter:
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_inferences.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def plot_unified_nextmind_inferences(self, group_name, trial_tuples, parent_frame=None, records_base=None):
@@ -845,6 +821,11 @@ class MetricPlotter:
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_inferences_unified.png"
         fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        # Chiude la figura: plt.subplots la registra in un elenco globale di
+        # pyplot, quindi senza questa riga resta in memoria anche dopo il
+        # salvataggio. Con una figura per metrica per task si arriva in fretta
+        # alle venti figure aperte oltre cui Matplotlib avvisa.
+        plt.close(fig)
         self._display_figure(fig, parent_frame)
 
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
@@ -855,8 +836,8 @@ class MetricPlotter:
         base_metric, primary, secondaries = get_metric_components(metric)
         components_to_plot = secondaries + [primary]
 
-        thresholds = self._metric_thresholds(metric) if mode in {"threshold", "discrete"} else None
-        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "BASELINE_PLOT_CLIP", False))
+        thresholds = self._metric_thresholds(metric, clip_enabled) if mode in {"threshold", "discrete"} else None
 
         all_y_vals = []
         for component in components_to_plot:
@@ -865,19 +846,12 @@ class MetricPlotter:
                 continue
             y = pd.to_numeric(payload["df"][column], errors="coerce").to_numpy(dtype=float)
 
-            if mode == "threshold" and thresholds is not None:
-                y = self._semantic_scale(y, thresholds)
-                if clip_enabled:
-                    bl_val = float(self._semantic_scale(np.array([0.0]), thresholds)[0])
-                    y = np.maximum(y - bl_val, 0.0)
-            elif mode == "discrete" and thresholds is not None:
-                y = self._discrete_scale(y, thresholds)
-                if clip_enabled:
-                    bl_val = float(self._discrete_scale(np.array([0.0]), thresholds)[0])
-                    y = np.maximum(y - bl_val, 0.0)
-            else:
-                if clip_enabled:
-                    y = np.maximum(y, 0.0)
+            if thresholds is not None:
+                y = np.clip(y, thresholds[0], thresholds[-1])
+                if mode == "discrete":
+                    y = self._snap_to_thresholds(y, thresholds)
+            elif clip_enabled:
+                y = np.maximum(y, 0.0)
 
             all_y_vals.extend(y[np.isfinite(y)])
 
@@ -925,59 +899,32 @@ class MetricPlotter:
                         self._plot_smooth_line(ax, x_arr, y, **kwargs)
 
         # Baseline e assi
-        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
-
-        if mode in {"threshold", "discrete"} and thresholds is not None:
-            bl_val = float(
-                self._discrete_scale(np.array([0.0]), thresholds)[0]
-                if mode == "discrete"
-                else self._semantic_scale(np.array([0.0]), thresholds)[0]
-            )
-            if clip_enabled:
-                ax.axhline(
-                    0.0,
-                    color="gray",
-                    linestyle="--",
-                    linewidth=0.8,
-                    alpha=0.6,
-                    zorder=1,
-                    label="Baseline (0)",
-                )
-            else:
-                ax.axhline(
-                    bl_val,
-                    color="gray",
-                    linestyle="--",
-                    linewidth=0.8,
-                    alpha=0.6,
-                    zorder=1,
-                    label="Baseline (0)",
-                )
-            ax.set_ylim(-0.02, 1.02)
-            ax.set_yticks([0.0, 0.333, 0.667, 1.0])
-            ax.set_yticklabels(["Low", "Normal", "Moderate", "High"])
-            if mode != "threshold":
-                ax.set_ylabel("Level (Semantic)")
-            else:
-                ax.set_ylabel("")
+        ax.axhline(
+            0.0,
+            color="gray",
+            linestyle="--",
+            linewidth=0.8,
+            alpha=0.6,
+            zorder=1,
+            label="Baseline",
+        )
+        if getattr(cst, "USE_LOG_FOR_VARIATION", True):
+            unit_str = "dB"
+        elif getattr(cst, "USE_STD_FOR_VARIATION", False):
+            unit_str = "Z-score"
         else:
-            ax.axhline(
-                0.0,
-                color="gray",
-                linestyle="--",
-                linewidth=0.8,
-                alpha=0.6,
-                zorder=1,
-                label="Baseline",
-            )
-            if getattr(cst, "USE_LOG_FOR_VARIATION", True):
-                unit_str = "dB"
-            elif getattr(cst, "USE_STD_FOR_VARIATION", False):
-                unit_str = "Z-score"
-            else:
-                unit_str = "%"
-            ax.set_ylabel(f"Variation ({unit_str})")
+            unit_str = "%"
+        ax.set_ylabel(f"Variation ({unit_str})")
 
+        if thresholds is not None:
+            for value in thresholds:
+                ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
+            ax.set_yticks(thresholds)
+            ax.set_yticklabels(
+                [f"{label}\n{value:.2f}" for label, value in zip(self.THRESHOLD_LABELS[len(thresholds)], thresholds)]
+            )
+            y_min, y_max = float(thresholds[0]), float(thresholds[-1])
+        else:
             rng = self._metric_continuous_range(metric)
             if rng is not None:
                 y_min, y_max = rng
@@ -992,18 +939,18 @@ class MetricPlotter:
                 y_min = 0.0
                 y_max = max(y_max, 0.0)
 
-            span = max(y_max - y_min, 0.1)
-            padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)
-            ax.set_ylim(y_min - padding, y_max + padding)
+        span = max(y_max - y_min, 0.1)
+        padding = max(span * 0.08, 0.2 if unit_str == "dB" else 0.05)
+        ax.set_ylim(y_min - padding, y_max + padding)
 
     def _metric_continuous_range(self, metric):
-        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "CLIP_PLOTTED_DATA", False))
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "BASELINE_PLOT_CLIP", False))
         cache_key = (metric, clip_enabled)
         if hasattr(self, "_continuous_range_cache") and cache_key in self._continuous_range_cache:
             return self._continuous_range_cache[cache_key]
 
         values = []
-        for task_name, task_data in self.all_tasks_data.items():
+        for _task_name, task_data in self.all_tasks_data.items():
             payload = task_data.get("metrics", {}).get(metric)
             if payload is None:
                 continue
@@ -1030,77 +977,22 @@ class MetricPlotter:
         self._continuous_range_cache[cache_key] = (y_min, y_max)
         return y_min, y_max
 
-    def _metric_thresholds(self, metric):
-        if metric in self._threshold_cache:
-            return self._threshold_cache[metric]
+    def _metric_thresholds(self, metric, clip_baseline=False):
+        cache_key = (metric, bool(clip_baseline))
+        if cache_key in self._threshold_cache:
+            return self._threshold_cache[cache_key]
 
-        plot_norm = getattr(cst, "PLOT_NORM", "percentile").lower()
-
-        # Determina se la metrica è una potenza di banda o un ratio
-        is_band_or_ratio = str(metric).lower().startswith(("band.", "ratio."))
-        is_log_variation = getattr(cst, "USE_LOG_FOR_VARIATION", True)
-        is_percent_variation = is_band_or_ratio and not is_log_variation
-
-        if plot_norm == "mad":
-            mad_source = getattr(cst, "MAD_SOURCE", "baseline").lower()
-            values = []
-            for task_name, task_data in self.all_tasks_data.items():
-                is_bl = self._is_baseline(task_name)
-                norm_name = re.sub(r"^\d+_", "", str(task_name).lower())
-                valid_cog = getattr(cst, "VALIDATION_TASKS", ["stroop", "sart", "arithmetic"])
-                is_cog = is_bl or norm_name in valid_cog or any(t in norm_name for t in valid_cog)
-
-                if mad_source == "baseline" and not is_bl:
-                    continue
-                elif mad_source == "cognitive" and not is_cog:
-                    continue
-
-                payload = task_data["metrics"].get(metric)
-                if payload is None:
-                    continue
-                component = "avg" if "avg" in payload["columns"] else next(iter(payload["columns"]), None)
-                series = self._component_values(payload, component) if component else np.array([])
-                if series.size:
-                    values.extend(series[np.isfinite(series)].tolist())
-
-            data = np.asarray(values, dtype=float)
-            data = data[np.isfinite(data)]
-            if data.size == 0:
-                self._threshold_cache[metric] = None
-                return None
-
-            # Calcolo nello spazio logaritmico per scale asimmetriche (potenze/ratio in variazione %)
-            if is_percent_variation:
-                data_calc = 10.0 * np.log10(np.maximum(data + 100.0, 1e-6))
-            else:
-                data_calc = data
-
-            median_m = float(np.median(data_calc))
-            mad_val = float(np.median(np.abs(data_calc - median_m)))
-            s = max(1.4826 * mad_val, 1e-12)
-
-            points = [
-                median_m - 2.0 * s,
-                median_m - 1.0 * s,
-                median_m + 1.0 * s,
-                median_m + 2.0 * s,
-            ]
-
-            # Riconversione nella scala originale della metrica (uV^2 / variazione %)
-            if is_percent_variation:
-                points = [float(10.0 ** (p / 10.0) - 100.0) for p in points]
-
-            thresholds = np.asarray(points, dtype=float)
-            for index in range(1, len(thresholds)):
-                if thresholds[index] <= thresholds[index - 1]:
-                    thresholds[index] = thresholds[index - 1] + 1e-6
-            self._threshold_cache[metric] = thresholds
-            return thresholds
+        task_source = cst.THRESH_TASKS
+        if task_source not in {"all", "cognitive"}:
+            raise ValueError(f'THRESH_TASKS deve essere "all" o "cognitive", trovato {task_source!r}')
 
         values = []
         include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", True))
         for task_name, task_data in self.all_tasks_data.items():
-            if self._is_baseline(task_name) and not include_baseline:
+            if self._is_baseline(task_name):
+                if not include_baseline:
+                    continue
+            elif task_source == "cognitive" and not self._is_cognitive_task(task_name):
                 continue
             payload = task_data["metrics"].get(metric)
             if payload is None:
@@ -1108,70 +1000,44 @@ class MetricPlotter:
             component = "avg" if "avg" in payload["columns"] else next(iter(payload["columns"]), None)
             series = self._component_values(payload, component) if component else np.array([])
             if series.size:
-                values.extend(series[np.isfinite(series)].tolist())
+                values.extend(series.tolist())
 
-        data = np.asarray(values, dtype=float)
-        data = data[np.isfinite(data)]
-        if data.size < 4 or np.unique(data).size < 3:
-            self._threshold_cache[metric] = None
-            return None
-
-        # Calcolo nello spazio logaritmico per scale asimmetriche (potenze/ratio in variazione %)
-        if is_percent_variation:
-            data_calc = 10.0 * np.log10(np.maximum(data + 100.0, 1e-6))
-        else:
-            data_calc = data
-
-        thresh_mode = getattr(cst, "THRESH_MODE", "tertile").lower()
-        if thresh_mode == "kmeans":
-            from sklearn.cluster import KMeans
-
-            model = KMeans(n_clusters=4, random_state=42, n_init=10)
-            points = np.sort(model.fit(data_calc.reshape(-1, 1)).cluster_centers_.ravel())
-        elif thresh_mode == "quartile":
-            points = np.percentile(data_calc, [12.5, 37.5, 62.5, 87.5])
-        else:
-            points = np.percentile(data_calc, [0.0, 33.333, 66.667, 100.0])
-
-        # Riconversione nella scala originale della metrica (uV^2 / variazione %)
-        if is_percent_variation:
-            points = [float(10.0 ** (p / 10.0) - 100.0) for p in points]
-
-        thresholds = np.asarray(points, dtype=float)
-        for index in range(1, len(thresholds)):
-            if thresholds[index] <= thresholds[index - 1]:
-                thresholds[index] = thresholds[index - 1] + 1e-6
-        self._threshold_cache[metric] = thresholds
+        thresholds = self._compute_thresholds(np.asarray(values, dtype=float), clip_baseline)
+        self._threshold_cache[cache_key] = thresholds
         return thresholds
 
     @staticmethod
-    def _semantic_scale(values, thresholds):
-        if thresholds is None or len(thresholds) < 2:
-            return values
-        return np.interp(values, thresholds, np.linspace(0.0, 1.0, len(thresholds)))
+    def _compute_thresholds(data, clip_baseline=False):
+        """Calcola N_THRESH soglie equidistanti tra i valori di DOWNLIM e UPLIM.
+
+        La prima e l'ultima soglia sono anche i valori a cui clippare le curve.
+        Con ``clip_baseline`` la prima soglia e` la baseline (0). Restituisce
+        None se i dati non bastano o se i due estremi non sono distinti.
+        """
+        n_thresh = cst.N_THRESH
+        if n_thresh not in MetricPlotter.THRESHOLD_LABELS:
+            raise ValueError(f"N_THRESH deve essere 3 o 4, trovato {n_thresh}")
+        if not 0.0 <= cst.DOWNLIM < cst.UPLIM <= 100.0:
+            raise ValueError(f"Limiti percentili non validi: DOWNLIM={cst.DOWNLIM}, UPLIM={cst.UPLIM}")
+
+        data = data[np.isfinite(data)]
+        if data.size < n_thresh:
+            return None
+
+        low, high = np.percentile(data, [cst.DOWNLIM, cst.UPLIM])
+        if clip_baseline:
+            low = 0.0
+        if high <= low:
+            return None
+        return np.linspace(low, high, n_thresh)
 
     @staticmethod
-    def _discrete_scale(values, thresholds):
-        if thresholds is None or len(thresholds) < 2:
-            return values
-        plot_norm = getattr(cst, "PLOT_NORM", "percentile").lower()
-        thresh_mode = getattr(cst, "THRESH_MODE", "tertile").lower()
-        if (plot_norm == "mad" or thresh_mode in {"kmeans", "quartile"}) and len(thresholds) == 4:
-            bin_edges = [
-                (thresholds[0] + thresholds[1]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[1],
-                (thresholds[1] + thresholds[2]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[2],
-                (thresholds[2] + thresholds[3]) / 2.0 if thresh_mode in {"kmeans", "quartile"} and plot_norm != "mad" else thresholds[3],
-            ]
-            idx = np.digitize(values, bin_edges)
-            level_values = np.array([0.0, 0.333, 0.667, 1.0])
-            idx_clamped = np.clip(idx, 0, len(level_values) - 1)
-            return level_values[idx_clamped]
-
-        bin_edges = thresholds[1:-1]
-        idx = np.digitize(values, bin_edges)
-        level_values = np.linspace(0.0, 1.0, len(bin_edges) + 1)
-        idx_clamped = np.clip(idx, 0, len(level_values) - 1)
-        return level_values[idx_clamped]
+    def _snap_to_thresholds(values, thresholds):
+        """Porta ogni valore alla soglia piu` vicina, lasciando NaN i dati assenti."""
+        values = np.asarray(values, dtype=float)
+        midpoints = (thresholds[:-1] + thresholds[1:]) / 2.0
+        snapped = thresholds[np.digitize(values, midpoints)]
+        return np.where(np.isfinite(values), snapped, np.nan)
 
     @staticmethod
     def _component_values(payload, component):
@@ -1223,8 +1089,8 @@ class MetricPlotter:
                     ys = pchip(xs)
                     ax.plot(xs, ys, **kwargs)
                     return
-            except Exception:
-                pass
+            except Exception as e:
+                warning(f"interpolazione PCHIP non disponibile, si disegna la linea senza lisciatura: {e}")
 
         ax.plot(x, y, **kwargs)
 
@@ -1377,14 +1243,9 @@ class MetricPlotter:
             start, end = sorted((float(onset), float(response)))
             ax.axvspan(start, end, color=color, alpha=0.1, zorder=0)
 
-    @staticmethod
-    def _result_kind(df):
-        columns = {str(col).lower() for col in df.columns}
-        if {"maxconfidencetime", "maxconfidence"} & columns:
-            return "nextmind_calibration"
-        if "completionstatus" in columns:
-            return "nextmind"
-        return "standard"
+    # I corpi delle tre funzioni seguenti stanno in results_paths.py: erano
+    # identici a quelli di ComparisonPlotter, a meno delle virgolette.
+    _result_kind = staticmethod(result_kind)
 
     @staticmethod
     def _plot_nextmind_calibration_results(ax, df, t_global_start):
@@ -1440,7 +1301,8 @@ class MetricPlotter:
         if isinstance(raw_val, str):
             try:
                 return json.loads(raw_val)
-            except Exception:
+            except Exception as e:
+                debug(f"campo JSON non interpretabile, trattato come vuoto: {e}")
                 return []
         return []
 
@@ -1493,24 +1355,9 @@ class MetricPlotter:
 
         return changed_legend
 
-    @staticmethod
-    def _numeric_time(row, column, fallback=None):
-        value = pd.to_numeric(row.get(column), errors="coerce")
-        if np.isfinite(value):
-            return float(value)
-        if fallback is None:
-            return np.nan
-        return pd.to_numeric(row.get(fallback), errors="coerce")
+    _numeric_time = staticmethod(numeric_time)
 
-    @staticmethod
-    def _confidence_color(value):
-        confidence = pd.to_numeric(value, errors="coerce")
-        if not np.isfinite(confidence):
-            confidence = 0.0
-        confidence = float(np.clip(confidence, 0.0, 1.0))
-        red = np.asarray((1.0, 0.0, 0.0))
-        green = np.asarray((0.0, 0.7, 0.0))
-        return tuple(red + (green - red) * confidence)
+    _confidence_color = staticmethod(confidence_color)
 
     @staticmethod
     def _refresh_legend(ax):
@@ -1576,6 +1423,11 @@ class MetricPlotter:
             return False
         name = re.sub(r"^\d+_", "", str(task_name).lower())
         return name == "baseline" or name.startswith("baseline_")
+
+    @staticmethod
+    def _is_cognitive_task(task_name):
+        name = str(task_name).lower()
+        return any(task in name for task in cst.VALIDATION_TASKS)
 
     @staticmethod
     def _task_label(task_name, task_data=None):

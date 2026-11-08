@@ -7,6 +7,7 @@ from tkinter import ttk
 
 import modules.CONSTANTS as cst
 from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
+from modules.logging_utils import debug, warning
 
 
 def main(y_range=None):
@@ -41,7 +42,7 @@ def main(y_range=None):
     top_frame.pack(fill="x", padx=10, pady=(10, 0))
 
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
-    clip_baseline_var = tk.BooleanVar(value=getattr(cst, "CLIP_PLOTTED_DATA", False))
+    clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
 
     notebook = ttk.Notebook(root)
@@ -62,8 +63,8 @@ def main(y_range=None):
                 try:
                     if len(mn.tabs()) > m_idx and mn.index(mn.select()) != m_idx:
                         mn.select(m_idx)
-                except Exception:
-                    pass
+                except Exception as e:
+                    debug(f"sincronizzazione delle schede non riuscita: {e}")
         finally:
             is_syncing[0] = False
 
@@ -74,8 +75,8 @@ def main(y_range=None):
         nb = event.widget
         try:
             active_metric_index[0] = nb.index(nb.select())
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"lettura della scheda attiva non riuscita: {e}")
         _sync_all_tabs()
 
     notebook.bind("<<NotebookTabChanged>>", _sync_all_tabs)
@@ -85,8 +86,8 @@ def main(y_range=None):
         current_main_tab_idx = 0
         try:
             current_main_tab_idx = notebook.index(notebook.select())
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"lettura della scheda principale attiva non riuscita: {e}")
 
         for tab_id in notebook.tabs():
             notebook.forget(tab_id)
@@ -95,7 +96,7 @@ def main(y_range=None):
         single_nextmind = plot_nextmind_single_var.get()
         plotter.clip_plotted_data = clip_baseline_var.get()
         plotter.show_scaled = show_scaled_var.get()
-        cst.CLIP_PLOTTED_DATA = clip_baseline_var.get()
+        cst.BASELINE_PLOT_CLIP = clip_baseline_var.get()
         grouped_tasks = {}
         nextmind_tuples = []
 
@@ -188,13 +189,13 @@ def main(y_range=None):
                 metric_labels=metric_labels,
             )
         except Exception as e:
-            print(f"[WARNING] Could not initialize RIASSUNTO VARIAZIONI tab: {e}")
+            warning(f"Could not initialize RIASSUNTO VARIAZIONI tab: {e}")
 
         try:
             if len(notebook.tabs()) > current_main_tab_idx:
                 notebook.select(current_main_tab_idx)
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"ripristino della scheda selezionata non riuscito: {e}")
         _sync_all_tabs()
 
     chk_nextmind = ttk.Checkbutton(
@@ -229,15 +230,15 @@ def main(y_range=None):
         """Handle window close event and terminate Tkinter main loop."""
         try:
             root.quit()
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"uscita dal ciclo di eventi Tk non riuscita: {e}")
 
     root.protocol("WM_DELETE_WINDOW", _on_close)
     root.mainloop()
     try:
         root.destroy()
-    except Exception:
-        pass
+    except Exception as e:
+        debug(f"distruzione della finestra non riuscita: {e}")
 
 
 if __name__ == "__main__":
