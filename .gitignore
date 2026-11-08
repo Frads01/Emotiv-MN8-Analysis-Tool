@@ -22,8 +22,8 @@ include/
 /RESULTS/
 /network/datasets/
 /network/models/
-/modules/LEGACY/
-/modules/test/
+# Cartella unica del codice archiviato (vedi LEGACY/README.md).
+/LEGACY/
 
 # --- 3. REGOLE DI ACCESSO ---
 # !**/
@@ -255,8 +255,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-/legacy_insight
 /.agents
-/network/legacy
 /plots
 /plots/pdf
