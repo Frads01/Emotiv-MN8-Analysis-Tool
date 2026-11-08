@@ -31,13 +31,11 @@ from tkinter import filedialog, messagebox
 
 # Numerics
 import numpy as np
-from scipy.signal import resample_poly, welch
+from scipy.signal import resample_poly
 
 # PyTorch
 import torch
 import torch.nn as nn
-from einops import rearrange
-from einops.layers.torch import Rearrange
 
 # Pandas
 import pandas as pd
@@ -109,6 +107,7 @@ def configure_output():
 # Models
 
 from network.networks import TSception
+from modules.logging_utils import debug, error, info, warning
 
 # Model Factory
 
@@ -205,49 +204,6 @@ def sliding_window(data: np.ndarray, pad_last: bool = True) -> tuple[np.ndarray,
     return arr, mask
 
 
-def extract_features(windows: np.ndarray, fs: int = FS_ORIGINAL) -> np.ndarray:
-    """Extract bandpower, Hjorth parameters, and hemispheric asymmetry features."""
-    N, _, n_chan, T = windows.shape
-    n_bands = len(BANDS)
-    n_features = (n_chan * (n_bands + 2)) + n_bands
-    feats = np.zeros((N, n_features), dtype=np.float32)
-    nperseg = min(T, fs)
-
-    for i in range(N):
-        ch_powers = []
-        for ch in range(n_chan):
-            sig = windows[i, 0, ch, :]
-            freqs, psd = welch(sig, fs=fs, nperseg=nperseg)
-            total_power = np.sum(psd[(freqs >= 4) & (freqs <= 45)])
-            if total_power == 0:
-                total_power = 1.0
-
-            band_powers = []
-            for lo, hi in BANDS.values():
-                mask = (freqs >= lo) & (freqs < hi)
-                rel_power = np.sum(psd[mask]) / total_power
-                band_powers.append(rel_power)
-            ch_powers.append(band_powers)
-
-            dy  = np.diff(sig)
-            ddy = np.diff(dy)
-            var_y   = np.var(sig) or 1.0
-            var_dy  = np.var(dy)  or 1.0
-            var_ddy = np.var(ddy) or 1.0
-            mobility   = np.sqrt(var_dy / var_y)
-            complexity = np.sqrt(var_ddy / var_dy) / mobility
-
-            base_idx = ch * (n_bands + 2)
-            feats[i, base_idx:base_idx + n_bands] = np.log1p(band_powers)
-            feats[i, base_idx + n_bands]     = mobility
-            feats[i, base_idx + n_bands + 1] = complexity
-
-        offset = n_chan * (n_bands + 2)
-        for b in range(n_bands):
-            feats[i, offset + b] = (np.log1p(ch_powers[0][b]) -
-                                    np.log1p(ch_powers[1][b]))
-    return feats
-
 # EDF / CSV Loading
 
 def _resample_if_needed(data: np.ndarray, fs_in: float) -> np.ndarray:
@@ -299,7 +255,6 @@ def load_edf(path: str):
 
 def load_csv(path: str):
     """Load Emotiv CSV file for MN8 (T7, T8)."""
-    import pandas as pd
 
     df = pd.read_csv(path, header=1)
     cols_lower = {c.lower(): c for c in df.columns}
@@ -388,7 +343,9 @@ def _edf_start_unix(path: str):
                 meas_date = meas_date.replace(tzinfo=timezone.utc)
             return meas_date.timestamp()
         return None
-    except Exception:
+    except Exception as e:
+        warning(f"data di inizio registrazione non ricavabile dall'EDF: i tempi "
+                f"verranno allineati con un'altra fonte: {e}")
         return None
 
 
@@ -404,7 +361,8 @@ def _recording_start_unix_from_marker(marker_path: str):
         if not np.any(valid):
             return None
         return float(np.nanmedian(ts[valid] - lat[valid]))
-    except Exception:
+    except Exception as e:
+        warning(f"data di inizio registrazione non ricavabile da {marker_path}: {e}")
         return None
 
 
@@ -485,16 +443,6 @@ def load_valid_intervals(marker_path: str, eeg_path: str, total_samples: int, fs
     return tasks
 
 
-def extract_interval_segment(data: np.ndarray, start_sec: float, end_sec: float, fs: int = FS_ORIGINAL) -> np.ndarray:
-    """Extract temporal segment slice [start_sec, end_sec] from signal array."""
-    n_samples = data.shape[1]
-    i0 = max(0, int(round(start_sec * fs)))
-    i1 = min(n_samples, int(round(end_sec * fs)))
-    if i1 <= i0:
-        return np.empty((data.shape[0], 0), dtype=np.float32)
-    return data[:, i0:i1].astype(np.float32)
-
-
 def get_dataset_windows(dataset: str, device: str, data_full: np.ndarray,
                          ch_names_full: list, windows_global: np.ndarray,
                          mask_global: np.ndarray, cache: dict):
@@ -527,12 +475,6 @@ def _model_from_path(ckpt_path: str) -> str:
 def get_num_channels(device: str, dataset: str) -> int:
     """Return expected channel count for MN8 device (2 channels: T7, T8)."""
     return len(MN8_CHANNELS)
-
-
-def select_channels_for_dataset(data_full: np.ndarray, ch_names_full: list,
-                                 device: str, dataset: str):
-    """Return data and channels for MN8 (T7, T8)."""
-    return data_full, ch_names_full
 
 
 def load_pytorch_checkpoint(ckpt_path: str, device: str = 'mn8'):
@@ -605,34 +547,6 @@ def majority_vote(preds: np.ndarray) -> int:
     counts = np.bincount(preds)
     return int(np.argmax(counts))
 
-
-def print_result(meta: dict, preds: np.ndarray):
-    """Print formatted inference prediction summary and vote distribution."""
-    num_classes = meta['num_classes']
-    label_map = get_label_map(meta['dataset'], num_classes)
-
-    counts = np.bincount(preds, minlength=num_classes)
-    total  = len(preds)
-    vote   = majority_vote(preds)
-    label  = label_map.get(vote, str(vote))
-
-    border = "─" * 60
-    print(f"\n{border}")
-    print(f"  Modello  : {meta['model_name']}")
-    print(f"  Dataset  : {meta['dataset'].upper()}  "
-          f"({num_classes} classi)")
-    if meta['accuracy'] is not None:
-        acc_str = f"{meta['accuracy']:.3f}" if meta['accuracy'] is not None else "N/A"
-        f1_str = f"{meta['macro_f1']:.3f}" if meta['macro_f1'] is not None else "N/A"
-        print(f"  Acc training: {acc_str}   F1: {f1_str}")
-    print(f"  Finestre processate: {total}")
-    print(f"  Distribuzione voti:")
-    for cls_idx, cls_name in label_map.items():
-        bar = "█" * int(30 * counts[cls_idx] / max(total, 1))
-        print(f"    [{cls_idx}] {cls_name:<10} : {counts[cls_idx]:4d}  {bar}")
-    print(f"\n  ► Predizione finale (majority vote): "
-          f"[{vote}] {label.upper()}")
-    print(border)
 
 # Checkpoint Discovery
 
@@ -776,7 +690,9 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
                     sel_bl = None
                 non_bl = [t for t in raw_tasks if "baseline" not in str(t.get('task_label', '')).lower()]
                 valid_intervals = ([sel_bl] if sel_bl is not None else []) + non_bl
-            except Exception:
+            except Exception as e:
+                warning(f"selezione degli intervalli validi non riuscita, si "
+                        f"procede senza filtro sui task: {e}")
                 valid_intervals = None
 
     from collections import Counter
@@ -787,8 +703,8 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
         try:
             if int(task_idx) == 0:
                 is_glob = True
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as e:
+            debug(f"indice di task non numerico, confronto con 0 saltato: {e}")
         if not is_glob:
             t_lbl_raw = str(entry.get('task_label', f'task{task_idx}')).strip()
             t_lbl = re.sub(r'[^A-Za-z0-9_-]+', '_', t_lbl_raw).strip('_') or 'task'
@@ -807,8 +723,8 @@ def save_inference_csv(results, eeg_path, valid_intervals=None, full_record_subf
         try:
             if int(task_idx) == 0:
                 is_global = True
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as e:
+            debug(f"indice di task non numerico, confronto con 0 saltato: {e}")
 
         if is_global:
             out_dir = os.path.join(base_results_dir, full_record_subfolder, "INFERENCE")
@@ -975,7 +891,7 @@ def main(args=None, preloaded_models=None):
     if is_multi and os.path.isdir(os.path.join(base_results_dir, "FULL_RECORD")):
         import shutil
         shutil.rmtree(os.path.join(base_results_dir, "FULL_RECORD"))
-        print(f"  [CLEANUP] Rimossa cartella FULL_RECORD obsoleta per registrazione multi-part.")
+        print("  [CLEANUP] Rimossa cartella FULL_RECORD obsoleta per registrazione multi-part.")
 
     records_info = []
     records_markers = []
@@ -1046,7 +962,7 @@ def main(args=None, preloaded_models=None):
         if args.non_interactive:
             ds  = ds  or 'sam40'
             mod = mod or 'TSception'
-            print(f"[INFO] Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}")
+            info(f"Parametri non deducibili completamente: uso default automatici ds={ds}, model={mod}")
         else:
             ds, mod = ask_missing_params(ds, mod)
 
@@ -1114,7 +1030,8 @@ def main(args=None, preloaded_models=None):
 
         try:
             data, ch_names, device = load_signal(eeg_path)
-        except Exception as e:
+        except Exception as exc:
+            error(f"caricamento del segnale da {eeg_path} non riuscito: {exc}")
             traceback.print_exc(file=sys.__stdout__)
             return False
 
@@ -1125,7 +1042,8 @@ def main(args=None, preloaded_models=None):
         try:
             data_pre = filter_signal(data)
             data_pre = standardize_raw_data(data_pre)
-        except Exception as e:
+        except Exception as exc:
+            error(f"filtraggio o standardizzazione del segnale non riusciti: {exc}")
             traceback.print_exc(file=sys.__stdout__)
             return False
 
@@ -1147,7 +1065,7 @@ def main(args=None, preloaded_models=None):
 
             all_fold_probs = []
             last_meta = {}
-            for fold_idx, ckpt_path in enumerate(paths):
+            for _fold_idx, ckpt_path in enumerate(paths):
                 try:
                     if preloaded_models and ckpt_path in preloaded_models:
                         model, meta = preloaded_models[ckpt_path]
@@ -1338,8 +1256,9 @@ def main(args=None, preloaded_models=None):
 if __name__ == '__main__':
     try:
         main()
-    except SystemExit as e:
+    except SystemExit:
         raise
-    except Exception as e:
+    except Exception as exc:
+        error(f"esecuzione di inference.py interrotta: {exc}")
         traceback.print_exc(file=sys.__stdout__)
         sys.exit(1)

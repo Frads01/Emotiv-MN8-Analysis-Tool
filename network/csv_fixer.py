@@ -17,7 +17,7 @@ def recompute_from_json(json_path, avg="macro"):
     accs, f1s = [], []
     fold_accs, fold_f1s = {}, {}
 
-    for subj, d in sorted(state.items(), key=lambda x: x[1]["fold"]):
+    for _subj, d in sorted(state.items(), key=lambda x: x[1]["fold"]):
         fold_idx = d["fold"]
         pred = np.array(d["pred"])
         true = np.array(d["true"])
