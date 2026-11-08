@@ -224,7 +224,7 @@ Everything is written to `RESULTS/`:
 python tools/make_release.py
 ```
 
-Builds `python_eeg_analysis_<version>.zip` in `dist/` from the last commit, leaving out tests, dev tools, generated plots and the files listed in `.gitattributes` (`export-ignore`). Uncommitted changes are **not** included.
+Builds `python_eeg_analysis_<version>.zip` in `dist/` from the last commit, leaving out tests, dev tools and the other files listed in `.gitattributes` (`export-ignore`). Uncommitted changes are **not** included.
 
 ---
 
