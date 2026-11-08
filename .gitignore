@@ -17,7 +17,6 @@ include/
 # --- 2. BLOCCO CARTELLE SPECIFICHE PROGETTO ---
 /RECORDS/*
 !/RECORDS/emotiv_plot_visualizer.py
-!/RECORDS/fix_records_calibration.py
 /RECORDS_EMOTIV_APP/
 /RESULTS/*
 /network/datasets/
@@ -268,3 +267,8 @@ __marimo__/
 !/requirements.txt
 !/RECORDS/README.md
 !/RESULTS/README.md
+
+# --- DEVELOPMENT ONLY (kept on disk, not in the repository) ---
+/tests/
+/pytest.ini
+/RECORDS/fix_records_calibration.py

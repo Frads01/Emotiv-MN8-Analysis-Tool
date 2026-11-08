@@ -7,13 +7,6 @@
 /.gitattributes export-ignore
 /tools export-ignore
 
-# Tests
-/tests export-ignore
-/pytest.ini export-ignore
-
-# RECORDS: the release keeps only emotiv_plot_visualizer.py (+ README)
-/RECORDS/fix_records_calibration.py export-ignore
-
 # network: only inference, networks, final weights and official dataset scripts
 /network/csv_fixer.py export-ignore
 /network/edf2npy.py export-ignore
