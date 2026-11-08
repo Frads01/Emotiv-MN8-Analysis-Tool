@@ -73,8 +73,8 @@ Not needed to run the pipeline. The raw datasets are not included; the official 
 The two notebooks `network/tsception-msd.ipynb` and `network/tsception-stew.ipynb` train the models from those NPY files. They have the same structure (configuration, model, utilities, data loading, one fold, LOSO, run), and each section is explained in the notebook itself.
 
 - They were run on Kaggle (GPU, 12-hour sessions); an interrupted run resumes fold by fold. Locally, open them from the `network/` folder: the outputs go to `network/models/`, which git ignores.
-- The hyper-parameter grid starts with the configuration of the final weights (`num_T=15`, `num_S=6`, `hidden=32`, `dropout=0.5`); the other configurations that were tried are listed as comments.
-- `QUICK_TEST = True` runs 2 folds of 2 epochs, to check that everything works before a full run.
+- The hyper-parameter grid has 7 configurations, each with a full LOSO run; the final weights use `num_T=15`, `num_S=6`, `hidden=32`, `dropout=0.5` (marked in the notebook). Balanced class weights are used by default (`REC_WEIGHTING = False`).
+- `QUICK_TEST = True` runs 2 folds of 2 epochs with the final-weights configuration only, to check that everything works before a full run.
 - The resulting `.pt` files have the same names and contents as those in `final_weights`, and load directly in `network/inference.py`. To use new weights, copy the fold files into `network/weights/final_weights/TSception-<DATASET>/` and the results CSV into `network/weights/`.
 - Training also needs `scikit-learn`, which is not in `requirements.txt` because the pipeline does not use it.
 
