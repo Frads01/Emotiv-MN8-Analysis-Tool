@@ -1,0 +1,29 @@
+# File esclusi dallo zip creato da tools/make_release.py (git archive).
+# Restano nel repository, ma non finiscono nella versione condivisibile.
+
+# Configurazione git e strumenti di sviluppo
+/.gitignore export-ignore
+/.gitattributes export-ignore
+/.agents/** export-ignore
+/tools/** export-ignore
+
+# Test
+/tests/** export-ignore
+/pytest.ini export-ignore
+
+# Output generati (si rigenerano con VALIDATION.py)
+/plots/** export-ignore
+
+# RECORDS: nella release resta solo emotiv_plot_visualizer.py (+ README)
+/RECORDS/fix_records_calibration.py export-ignore
+
+# network: solo inferenza, reti, pesi finali e script ufficiali dei dataset
+/network/csv_fixer.py export-ignore
+/network/edf2npy.py export-ignore
+/network/*.ipynb export-ignore
+/network/datasets/SAM40_DS/** export-ignore
+/network/datasets/plot_eeg.py export-ignore
+/network/datasets/INSTRUCTIONS.md export-ignore
+/network/datasets/README_DATASETS.md export-ignore
+/network/datasets/STEW_DS/npy_view.py export-ignore
+/network/datasets/STEW_DS/EEG[[:space:]]data[[:space:]]summary.pdf export-ignore

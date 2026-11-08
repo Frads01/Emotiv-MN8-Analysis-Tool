@@ -258,3 +258,12 @@ __marimo__/
 /.agents
 /plots
 /plots/pdf
+
+# --- ECCEZIONI PER LA VERSIONE CONDIVISIBILE ---
+# I pesi finali e i risultati LOSO vanno nel repo nonostante le regole
+# *.pt e *.csv sopra. Solo final_weights: gli altri pesi restano esclusi.
+!/network/weights/final_weights/**/*.pt
+!/network/weights/loso_results_tsception_msd.csv
+!/network/weights/loso_results_tsception_stew.csv
+!/requirements.txt
+!/RECORDS/README.md

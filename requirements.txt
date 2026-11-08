@@ -1,0 +1,27 @@
+# Tested with Python 3.13.9 on Windows 11.
+# Install with:  pip install -r requirements.txt
+
+# Core pipeline (MAIN, ANALYSIS_*, VALIDATION, PLOTTER)
+numpy==2.4.3
+scipy==1.17.1
+pandas==2.3.3
+mne==1.11.0
+matplotlib==3.10.8
+mplcursors==0.7
+statsmodels==0.14.6
+fastdtw==0.3.4
+openpyxl==3.1.5
+python-slugify==8.0.4
+tqdm==4.67.3
+
+# Neural network inference (network/inference.py).
+# PyPI gives the CPU build on Windows, which is enough for inference.
+torch==2.10.0
+
+# MSD dataset conversion (network/datasets/MSD_DS/edf2npy.py)
+pyEDFlib==0.1.42
+
+# Raw-recording viewer (RECORDS/emotiv_plot_visualizer.py)
+dash==4.0.0
+dash-uploader==0.6.1
+plotly==6.6.0

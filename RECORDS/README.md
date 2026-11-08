@@ -1,0 +1,12 @@
+# RECORDS
+
+Put here the subject recordings, one folder per recording, named
+`Sub<ID>__<anything>` (for example `Sub76__035507_26lug16/`).
+
+Each folder contains the Emotiv export (`*.pm.bp.csv` or `.edf`), the
+`*_intervalMarker.csv` file and, optionally, the task logs
+(`game_info.csv`, `arithmetic_results.csv`, `sart_results.csv`,
+`stroop_results.csv`). See the main `README.md` for details.
+
+`emotiv_plot_visualizer.py` is a stand-alone Dash app to inspect a raw
+Emotiv CSV in the browser: `python RECORDS/emotiv_plot_visualizer.py`.
