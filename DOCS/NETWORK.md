@@ -16,6 +16,8 @@ network/
 │   │   ├── TSception-MSD/     # 20 LOSO folds
 │   │   └── TSception-STEW/    # 45 LOSO folds
 │   └── loso_results_tsception_{msd,stew}.csv
+├── tsception-msd.ipynb    # training notebook of TSception-MSD (not in the release zip)
+├── tsception-stew.ipynb   # training notebook of TSception-STEW (not in the release zip)
 └── datasets/              # official scripts to rebuild the training sets (see its README)
 ```
 
@@ -66,4 +68,14 @@ Not needed to run the pipeline. The raw datasets are not included; the official 
 - `network/datasets/MSD_DS/edf2npy.py`: MSD EDF files → `NPY/<category>/SXX.npy`;
 - `network/datasets/STEW_DS/dataset_gen.py`: STEW text files → `STEW_Bi_Full`, `STEW_Tri_Full`, `STEW_Full`.
 
-The training notebooks are not part of the shareable release.
+## Retraining the models
+
+The two notebooks `network/tsception-msd.ipynb` and `network/tsception-stew.ipynb` train the models from those NPY files. They have the same structure (configuration, model, utilities, data loading, one fold, LOSO, run), and each section is explained in the notebook itself.
+
+- They were run on Kaggle (GPU, 12-hour sessions); an interrupted run resumes fold by fold. Locally, open them from the `network/` folder: the outputs go to `network/models/`, which git ignores.
+- The hyper-parameter grid starts with the configuration of the final weights (`num_T=15`, `num_S=6`, `hidden=32`, `dropout=0.5`); the other configurations that were tried are listed as comments.
+- `QUICK_TEST = True` runs 2 folds of 2 epochs, to check that everything works before a full run.
+- The resulting `.pt` files have the same names and contents as those in `final_weights`, and load directly in `network/inference.py`. To use new weights, copy the fold files into `network/weights/final_weights/TSception-<DATASET>/` and the results CSV into `network/weights/`.
+- Training also needs `scikit-learn`, which is not in `requirements.txt` because the pipeline does not use it.
+
+The notebooks are not part of the shareable release.

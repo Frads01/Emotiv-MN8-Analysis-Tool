@@ -95,6 +95,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 │   ├── weights/
 │   │   ├── final_weights/   # Pre-trained LOSO checkpoints: TSception-MSD, TSception-STEW
 │   │   └── loso_results_tsception_{msd,stew}.csv   # Per-fold LOSO results
+│   ├── tsception-*.ipynb    # Training notebooks of the two models (see DOCS/NETWORK.md)
 │   └── datasets/            # Official scripts to rebuild the training sets (raw data not included)
 │       ├── MSD_DS/edf2npy.py
 │       └── STEW_DS/dataset_gen.py
@@ -224,7 +225,7 @@ Everything is written to `RESULTS/`:
 python tools/make_release.py
 ```
 
-Builds `python_eeg_analysis_<version>.zip` in `dist/` from the last commit, leaving out the development tools listed in `.gitattributes` (`export-ignore`). Uncommitted changes are **not** included.
+Builds `python_eeg_analysis_<version>.zip` in `tools/` from the last commit, leaving out the development tools listed in `.gitattributes` (`export-ignore`). Uncommitted changes are **not** included.
 
 ---
 

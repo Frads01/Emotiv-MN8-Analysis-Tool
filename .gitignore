@@ -272,3 +272,7 @@ __marimo__/
 /tests/
 /pytest.ini
 /RECORDS/fix_records_calibration.py
+/network/csv_fixer.py
+/network/edf2npy.py
+# Zips built by tools/make_release.py
+/tools/*.zip

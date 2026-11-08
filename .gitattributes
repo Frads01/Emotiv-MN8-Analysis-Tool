@@ -7,7 +7,5 @@
 /.gitattributes export-ignore
 /tools export-ignore
 
-# network: only inference, networks, final weights and official dataset scripts
-/network/csv_fixer.py export-ignore
-/network/edf2npy.py export-ignore
+# network: the training notebooks are not part of the release
 /network/*.ipynb export-ignore

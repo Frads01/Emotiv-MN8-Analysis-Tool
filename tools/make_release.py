@@ -38,7 +38,7 @@ def main():
     """Parse the arguments, run git archive and print a short report of the zip."""
     parser = argparse.ArgumentParser(description="Build the shareable zip of the project.")
     parser.add_argument("--ref", default="HEAD", help="Commit or tag to export (default: HEAD)")
-    parser.add_argument("--out", default=str(REPO_ROOT / "dist"), help="Destination folder")
+    parser.add_argument("--out", default=str(REPO_ROOT / "tools"), help="Destination folder (default: tools/)")
     args = parser.parse_args()
 
     if args.ref == "HEAD" and git("status", "--porcelain", "--untracked-files=no"):
