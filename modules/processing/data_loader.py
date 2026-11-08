@@ -1,5 +1,12 @@
-from . import *
-from .mne_processing import MNEProcessing
+import os
+
+import mne
+import numpy as np
+import pandas
+import pandas as pd
+
+from .. import CONSTANTS as cst
+from ..logging_utils import warning
 
 class DataManager:
     @staticmethod
@@ -99,49 +106,6 @@ class DataManager:
         pm_df_valid['EEG.Counter'] = pm_df_valid['EEG.Counter'].astype(int)
         pm_df_valid['Timestamp'] = pm_df_valid['Timestamp'].astype(float)
         return pm_df_valid.reset_index(drop=True)
-
-    @staticmethod
-    def build_segment_infos(raw, markers):
-        """Constructs temporal metadata and window boundaries for experimental task and baseline segments."""
-        infos = []
-
-        for idx, marker in enumerate(markers):
-            # Get marker info
-            marker_type = marker.get('type', '')
-            marker_value = marker.get('marker_value', '')
-            marker_id = marker.get('marker_id', '')
-
-            baseline_start_offset = baseline_end_offset = 0
-
-            tmin = float(marker['latency']) + baseline_start_offset
-            duration = float(marker['duration']) - (baseline_start_offset + baseline_end_offset)
-            start_timestamp = float(marker['timestamp']) + baseline_start_offset
-            tmax = tmin + duration
-
-            # Ensure times are within recording bounds
-            tmin_win = max(0.0, tmin - cst.EPOCH_SEC)
-            tmax_win = min(raw.times[-1], tmax)
-
-            if tmin >= tmax:
-                print(f"Skipping marker {marker_type}: invalid time range")
-                continue
-
-            infos.append({
-                'label': marker_type,
-                'value': marker_value,
-                'marker_id': marker_id,
-                'tmin': tmin,
-                'tmax': tmax,
-                'tmin_win': tmin_win,
-                'tmax_win': tmax_win,
-                'start_timestamp': start_timestamp,
-                'duration': duration
-            })
-
-            print(
-                f"Registered segment '{marker_type}' (value={marker_value}): {tmin:.2f}s - {tmax:.2f}s ({tmax - tmin:.2f}s duration)")
-
-        return infos
 
     @staticmethod
     def parse_notes(notes_csv_path=None):
@@ -291,8 +255,8 @@ class DataManager:
                         has_abort = df_nm['completionStatus'].astype(str).str.lower().str.contains('abort').any()
                         if has_abort:
                             return False, "nextmind_results.csv contains Aborted status"
-                except Exception:
-                    pass
+                except Exception as e:
+                    warning(f"lettura dei risultati NextMind per la validazione del marker non riuscita: {e}")
 
         return True, "valid"
 
@@ -314,7 +278,7 @@ class DataManager:
         all_baselines = []
         all_tasks = []
 
-        for rec_idx, record_dir, markers in records_markers:
+        for rec_idx, _record_dir, markers in records_markers:
             for m in markers:
                 m_type = str(m.get('type', ''))
                 if "baseline" in m_type.lower():

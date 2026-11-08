@@ -1,20 +1,29 @@
-import sys
-import os
-import mne
-import numpy as np
-import pandas
-import pandas as pd
-import pywt
-from scipy.fft import fft
-from scipy.signal import lfilter
-from .. import CONSTANTS as cst
+"""
+modules.processing
+==================
+Lettura delle registrazioni e condizionamento del segnale, a monte di tutto il
+resto.
+
+- :class:`DataManager` - trova le cartelle di una registrazione, legge i
+  marker e i file Emotiv, e risolve le **sessioni divise**: due soggetti hanno
+  la registrazione su due cartelle, mappate in ``RECORDS/notes.csv``. Per
+  questo le cartelle di ``RECORDS/`` non vanno mai lette una per una: va
+  sempre usata ``DataManager.get_subject_recording_folders()``, altrimenti un
+  soggetto risulta senza dati e un altro con metà.
+- :class:`MNEProcessing` - filtri notch e passabanda, rimozione della
+  componente continua, suddivisione in epoche sovrapposte.
+- ``verify_signal_integrity`` - controllo di integrita` del segnale.
+
+Questo file espone soltanto l'interfaccia pubblica del package. Non importa
+librerie per conto dei sottomoduli: ciascuno dichiara le proprie dipendenze.
+"""
 
 from .data_loader import DataManager
 from .mne_processing import MNEProcessing
-from .emotiv_processing import EmotivProcessing
 from .validator import verify_signal_integrity
 
-parent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-
-if parent_dir not in sys.path:
-    sys.path.append(parent_dir)
+__all__ = [
+    "DataManager",
+    "MNEProcessing",
+    "verify_signal_integrity",
+]
