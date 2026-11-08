@@ -10,6 +10,7 @@ Executes sequential phases:
 """
 
 import sys
+import traceback
 import os
 import gc
 import time
@@ -41,7 +42,8 @@ def _clean_run_main_with_details(eeg_file, verbose=False):
                 MAIN.main(raw_path_csv=eeg_file)
             return True, ""
         except Exception as e:
-            return False, f"{e} | Log: {buffer.getvalue()[-200:]}"
+            traceback.print_exc()
+            return False, f"{type(e).__name__}: {e} | Log: {buffer.getvalue()[-200:]}"
     return _orig_run_main_with_details(eeg_file, verbose=True)
 
 ANALYSIS_MULTI.run_main_with_details = _clean_run_main_with_details

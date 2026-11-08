@@ -35,6 +35,9 @@ USE_EMOTIV_BANDS = False
 
 # Abilita pipeline di elaborazione specifica per tracciati Emotiv.
 # Valori: bool (True, False)
+# NON LETTA dal codice (audit 2026-11-06). Resta perche` le costanti in maiuscolo
+# finiscono in analysis_settings.json e ANALYSIS_MULTI le confronta per decidere
+# se rielaborare un record: toglierla cambierebbe quel file.
 EMOTIV_PROCESSING = False
 
 # Frequenza di campionamento delle potenze di banda precalcolate di Emotiv (Hz).
@@ -47,7 +50,7 @@ EPOCH_SEC = 4.0
 
 # Passo temporale di avanzamento della finestra (stride) in secondi.
 # Valori: float > 0, tipicamente <= EPOCH_SEC (es. 0.5, 1.0, 2.0, 4.0)
-STEP_SEC = 0.5 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ
+STEP_SEC = 0.25 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ
 
 # Sovrapposizione temporale tra finestre consecutive (secondi).
 # Valori: float >= 0 (calcolato come EPOCH_SEC - STEP_SEC)
@@ -55,7 +58,15 @@ OVERLAP_SEC = EPOCH_SEC - STEP_SEC
 
 # Algoritmo di stima della densità spettrale di potenza (PSD).
 # Valori: "multitaper" | "welch"
-PSD_ALGORITHM = "multitaper"
+PSD_ALGORITHM = "welch"
+
+# Parametri Welch (usati se PSD_ALGORITHM == "welch"): blocchi da 1 s, overlap 50%,
+# Hann, detrend lineare per blocco, densità spettrale (scipy.signal.welch).
+WELCH_NPERSEG = 128
+WELCH_NOVERLAP = 64
+WELCH_WINDOW = "hann"
+WELCH_DETREND = "linear"
+WELCH_SCALING = "density"
 
 # Numero di campioni per epoca.
 # Valori: int > 0 (calcolato come int(SAMPLING_FREQ_HZ * EPOCH_SEC))
@@ -119,11 +130,6 @@ BANDS = {
 # Valori: tuple[float, float] (es. (4, 25))
 FREQ_RANGE = (4, 25)
 
-# Precomputed Emotiv bandpower column headers
-# Intestazioni delle colonne Emotiv per potenze di banda su T7 e T8.
-# Valori: list[str]
-pbt7_heads = ['POW.T7.Theta', 'POW.T7.Alpha', 'POW.T7.BetaL', 'POW.T7.BetaH']
-pbt8_heads = ['POW.T8.Theta', 'POW.T8.Alpha', 'POW.T8.BetaL', 'POW.T8.BetaH']
 
 
 # =============================================================================
@@ -209,6 +215,9 @@ NOTCH_FREQ_HZ = 50.0, 60.0
 
 # Coefficienti precalcolati del filtro IIR (numeratore "b", denominatore "a").
 # Valori: dict[str, np.ndarray]
+# NON LETTA dal codice (audit 2026-11-06). Resta perche` le costanti in maiuscolo
+# finiscono in analysis_settings.json e ANALYSIS_MULTI le confronta per decidere
+# se rielaborare un record: toglierla cambierebbe quel file.
 FILTER_COEFFS = {
     "b": np.array([0.96588528974407006000, -1.93177057948814010000, 0.96588528974407006000]),
     "a": np.array([1.00000000000000000000, -1.93060642721966810000, 0.93293473175661223000])
@@ -246,11 +255,14 @@ USE_STD_FOR_VARIATION = False
 
 # Limite di deviazioni standard per identificazione outlier o clipping.
 # Valori: float > 0 (es. 2.0, 2.5, 3.0)
+# NON LETTA dal codice (audit 2026-11-06). Resta perche` le costanti in maiuscolo
+# finiscono in analysis_settings.json e ANALYSIS_MULTI le confronta per decidere
+# se rielaborare un record: toglierla cambierebbe quel file.
 STD_LIM = 2.5
 
 # Calcolo della variazione logaritmica: ln(task) - ln(baseline).
 # Valori: bool (True, False)
-USE_LOG_FOR_VARIATION = True
+USE_LOG_FOR_VARIATION = False
 
 # Statistica di tendenza centrale della baseline per il calcolo delle variazioni.
 # Valori: 'median' | 'mean'
@@ -283,39 +295,35 @@ INCLUDE_BASELINE = True
 # Valori: bool (True, False)
 INTERPOLATE_GRAPHS = True
 
-# Metodo di calcolo delle soglie semantiche delle metriche.
-# Per scale asimmetriche (es. potenze/ratio in variazione %), le soglie vengono
-# calcolate nello spazio logaritmico (dB) e poi riconvertite per preservare lo scaling semantico.
-# Valori: "tertile" | "quartile" | "kmeans"
-#   - "tertile": suddivisione in terzili (0, 33.3%, 66.7%, 100%)
-#   - "quartile": suddivisione in quartili tramite centri [12.5%, 37.5%, 62.5%, 87.5%]
-#   - "kmeans": clustering k-means a 4 centri
-THRESH_MODE = "tertile"
+# Limiti percentili delle soglie nei plot delle metriche: i valori oltre questi
+# limiti vengono clippati al limite stesso.
+# Valori: float in [0, 100], con DOWNLIM < UPLIM
+UPLIM = 97.5
+DOWNLIM = 2.5
 
-# Metodo di calcolo delle soglie per i plot.
-# Per scale asimmetriche (es. potenze/ratio in variazione %), il MAD viene
-# calcolato nello spazio logaritmico (dB) e poi riconvertito nella scala originale.
-# Valori: "percentile" | "mad"
-#   - "percentile": soglie calcolate tramite THRESH_MODE
-#   - "mad": soglie calcolate tramite mediana +- 1 MAD / 2 MAD
-PLOT_NORM = "mad"
+# Numero di soglie equidistanti tra i valori di DOWNLIM e UPLIM, estremi inclusi.
+# Valori: 3 | 4
+#   - 3: Low, Medium, High
+#   - 4: Low, Normal, Moderate, High
+N_THRESH = 4
 
-# Origine dei dati per il calcolo del MAD quando PLOT_NORM == "mad".
-# Valori: "baseline" | "cognitive"
-#   - "baseline": calcola mediana e MAD solo sui dati di baseline
-#   - "cognitive": calcola mediana e MAD sui task cognitivi (Stroop, SART, Arithmetic)
-MAD_SOURCE = "baseline"
+# Task su cui calcolare limiti e soglie. La baseline dipende sempre da INCLUDE_BASELINE.
+# Valori: "all" | "cognitive"
+#   - "all": tutti i task (cognitivi e NextMind)
+#   - "cognitive": solo i task in VALIDATION_TASKS
+THRESH_TASKS = "all"
 
-# Modalità di scalatura dell'asse Y nei plot delle metriche.
+# Modalità dell'asse Y nei plot delle metriche. L'asse resta sempre nell'unità della metrica.
 # Valori: "threshold" | "continue" | "discrete"
-#   - "threshold": asse riscalato semanticamente per zone (Low, Normal, Medium, High)
-#   - "continue": asse continuo standard con valori continui raw/normalizzati
-#   - "discrete": asse mappato su livelli discreti interi
-Y_PLOT_RANGE = "continue"
+#   - "threshold": curve clippate ai limiti percentili, con le soglie etichettate sull'asse
+#   - "continue": curve non clippate ai limiti percentili, senza soglie
+#   - "discrete": come "threshold", con ogni valore portato alla soglia più vicina
+Y_PLOT_RANGE = "threshold"
 
-# Taglia i valori dei grafici inferiori a 0 (o al valore di baseline).
+# Baseline clipping: taglia i valori sotto la baseline, che nei plot delle variazioni vale 0.
+# Con "threshold" e "discrete" la prima soglia coincide con la baseline.
 # Valori: bool (True, False)
-CLIP_PLOTTED_DATA = False
+BASELINE_PLOT_CLIP = False
 
 # Abilita la winsorizzazione (capping degli outlier estremi su quantili).
 # Valori: bool (True, False)
@@ -354,7 +362,7 @@ SSA_DEGREE = 2
 
 # Lunghezza della finestra temporale di smoothing in secondi.
 # Valori: int | float > 0 (es. 3, 5, 10)
-FILTER_WINLEN_SEC = 5
+FILTER_WINLEN_SEC = 3
 
 # Lunghezza della finestra di smoothing espressa in numero di epoche.
 # Valori: int >= 1 (calcolato come int(FILTER_WINLEN_SEC / STEP_SEC))
@@ -399,14 +407,14 @@ FULL_RECORD_SETTINGS = {
 
     "INTERPOLATE_MISSING_EPOCHS": False,
     "USE_LOG_FOR_VARIATION": True,
-    "BL_MEDIAN_AFTER_PROCESSING": True,
+    "BL_MEDIAN_AFTER_PROCESSING": False,
 }
 
 # Parametri di elaborazione per le registrazioni segmentate per task (TASK_RECORD).
 # Valori: dict con chiavi corrispondenti ai parametri di epoca, filtro, rigetto e normalizzazione
 TASK_RECORD_SETTINGS = {
     "EPOCH_SEC": EPOCH_SEC,                 # 4s
-    "STEP_SEC": STEP_SEC,                   # 0.5s
+    "STEP_SEC": STEP_SEC,                   # 0.25s
     "DO_REJECT": DO_REJECT,                 # True
     "REJECT_VOLT_V": REJECT_VOLT_V,         # 200e-6
     "SMOOTH_DATA": SMOOTH_DATA,             # True
@@ -417,7 +425,7 @@ TASK_RECORD_SETTINGS = {
 
     "INTERPOLATE_MISSING_EPOCHS": True,
     "USE_LOG_FOR_VARIATION": False,
-    "BL_MEDIAN_AFTER_PROCESSING": False,
+    "BL_MEDIAN_AFTER_PROCESSING": True,
 }
 
 
@@ -426,7 +434,10 @@ TASK_RECORD_SETTINGS = {
 # =============================================================================
 
 # Canali delle metriche prestazionali (PM) di Emotiv da elaborare.
-# Valori: list[str] (es. ['PM.CognitiveStress', 'PM.Attention', 'PM.Engagement', ...])
+# Valori: list[str] (es. ['PM.CognitiveStress', 'PM.Attention'])
+# NON LETTA dal codice (audit 2026-11-06). Resta perche` le costanti in maiuscolo
+# finiscono in analysis_settings.json e ANALYSIS_MULTI le confronta per decidere
+# se rielaborare un record: toglierla cambierebbe quel file.
 PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 
 
@@ -434,37 +445,11 @@ PM_CHANNELS = ['PM.CognitiveStress', 'PM.Attention']
 # VISUALIZATION OPTIONS
 # =============================================================================
 
-# Genera grafici del segnale EEG raw.
-# Valori: bool (True, False)
-PLOT_RAW = False
-
-# Genera grafici della densità spettrale di potenza (PSD).
-# Valori: bool (True, False)
-PLOT_PSD = False
-
-# Genera grafici dell'andamento temporale delle potenze di banda.
-# Valori: bool (True, False)
-PLOT_BANDPOWERS = False
-
-# Genera grafici dell'andamento temporale degli indici cognitivi (ratio).
-# Valori: bool (True, False)
-PLOT_RATIO = False
-
-# Genera grafici delle variazioni rispetto alla baseline.
-# Valori: bool (True, False)
-PLOT_VARIATIONS = False
-
-# Genera matrici e grafici di correlazione tra metriche.
-# Valori: bool (True, False)
-PLOT_CORRELATION = False
 
 # Mostra tooltip interattivi con dettagli al passaggio del cursore nei grafici.
 # Valori: bool (True, False)
 PLOT_TOOLTIPS = False
 
-# Mostra i grafici di validazione e confronto con metriche di riferimento.
-# Valori: bool (True, False)
-PLOT_VALIDATION = False
 
 # Metrica di similarità/distanza usata per valutare e ordinare i candidati rispetto al target.
 # Valori: "cosine" | "spearman" | "euclidean" | "dtw" (o "dwt")
@@ -483,40 +468,33 @@ EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 # Valori: list[str] (es. ['REC_01', 'SUBJ_02'])
 IGNORE_RECORDINGS = []
 
-# Nomi colonna delle potenze di banda grezze (banda.canale).
+# Nomi colonna delle potenze di banda nei file *_bp.csv.
+# Forma canonica: band.<banda>.<canale>, con il canale in ultima posizione.
 # Valori: list[str]
 BP_METRICS_RAW = [
-    'theta.T7', 'theta.T8',
-    'alpha.T7', 'alpha.T8',
-    'betaL.T7', 'betaL.T8',
-    'betaH.T7', 'betaH.T8',
+    'band.theta.T7', 'band.theta.T8',
+    'band.alpha.T7', 'band.alpha.T8',
+    'band.betaL.T7', 'band.betaL.T8',
+    'band.betaH.T7', 'band.betaH.T8',
 ]
 
-# Nomi colonna dei ratio cognitivi grezzi mediati.
+# Nomi colonna dei ratio cognitivi mediati nei file *_ratio.csv.
+# Forma canonica: ratio.<indice>.<canale>.
 # Valori: list[str]
 RATIO_METRICS_RAW = [
-    'tli.avg', 'ei.avg', 'bar.avg',
+    'ratio.tli.avg', 'ratio.ei.avg', 'ratio.bar.avg',
 ]
 
-# Mappatura tra metrica di banda grezza e colonna della mediana nelle statistiche di baseline.
+# Mappatura tra metrica di banda e colonna della mediana nelle statistiche di baseline.
 # Valori: dict[str, str]
 BP_STATS_MEDIAN_COL = {
-    'theta.T7': 'theta.T7.median',
-    'theta.T8': 'theta.T8.median',
-    'alpha.T7': 'alpha.T7.median',
-    'alpha.T8': 'alpha.T8.median',
-    'betaL.T7': 'betaL.T7.median',
-    'betaL.T8': 'betaL.T8.median',
-    'betaH.T7': 'betaH.T7.median',
-    'betaH.T8': 'betaH.T8.median',
+    m: f'{m}.median' for m in BP_METRICS_RAW
 }
 
-# Mappatura tra metrica di ratio grezza e colonna della mediana nelle statistiche di baseline.
+# Mappatura tra metrica di ratio e colonna della mediana nelle statistiche di baseline.
 # Valori: dict[str, str]
 RATIO_STATS_MEDIAN_COL = {
-    'tli.avg': 'tli.avg.median',
-    'ei.avg':  'ei.avg.median',
-    'bar.avg': 'bar.avg.median',
+    m: f'{m}.median' for m in RATIO_METRICS_RAW
 }
 
 # Task cognitivi considerati nell'analisi di validazione.

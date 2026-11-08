@@ -3,23 +3,18 @@
 Executes sequential pipeline: MAIN.py -> network/inference.py -> VALIDATION.py (Mode 1 & 2).
 """
 
-import glob
 import os
 import subprocess
 import sys
 import tkinter as tk
 from tkinter import filedialog
+from modules.analysis_cli import ask_checkpoint_folder
+from modules.analysis_cli import find_first_pm_file as _find_first_pm_file
 
 # Default paths
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-
-
-def _find_first_pm_file(record_dir):
-    """Locate first .pm.bp*.csv file in the target directory."""
-    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
-    return matches[0] if matches else None
 
 
 def _run_with_details(cmd):
@@ -67,16 +62,12 @@ def _ask_record_dir():
 
 
 def _ask_checkpoint_dir():
-    """Prompt user with file dialog to select model weights directory."""
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    selected = filedialog.askdirectory(
-        title="Seleziona la cartella con i pesi/checkpoint",
-        initialdir=DEFAULT_CHECKPOINT_DIR if os.path.isdir(DEFAULT_CHECKPOINT_DIR) else os.getcwd(),
-    )
-    root.destroy()
-    return selected or None
+    """Chiede all'utente la cartella dei pesi dei modelli.
+
+    Il corpo sta in modules/analysis_cli.py: era scritto identico anche
+    nell'altro script di analisi.
+    """
+    return ask_checkpoint_folder(DEFAULT_CHECKPOINT_DIR)
 
 
 def run_main_with_details(eeg_file):

@@ -4,12 +4,9 @@ import glob
 import os
 import re
 import shutil
-import subprocess
-import sys
+import traceback
 import gc
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import tkinter as tk
-from tkinter import filedialog
 
 try:
     from tqdm import tqdm
@@ -21,6 +18,9 @@ RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 MAX_WORKERS = 1 #min(3, os.cpu_count() or 1)
+# Deve restare 1: MAIN.main modifica il modulo condiviso CONSTANTS
+# (temporary_processing_settings), quindi due registrazioni elaborate in parallelo
+# nello stesso processo si sovrascriverebbero le impostazioni.
 
 
 
@@ -51,69 +51,6 @@ def _list_records(records_dir):
     return records
 
 
-def _find_first_pm_file(record_dir):
-    """Locate first .pm.bp*.csv file in the target recording directory."""
-    matches = sorted(glob.glob(os.path.join(record_dir, "*.pm.bp*.csv")))
-    return matches[0] if matches else None
-
-
-def _run(cmd):
-    """Execute command silently, returning boolean success."""
-    return subprocess.run(
-        cmd,
-        check=False,
-        cwd=os.getcwd(),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode == 0
-
-
-def _run_with_details(cmd, verbose=False):
-    """Execute subprocess and return status with trailing output on failure."""
-    if verbose:
-        process = subprocess.Popen(
-            cmd,
-            cwd=os.getcwd(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            bufsize=1,
-        )
-        captured_lines = []
-        if process.stdout:
-            for line in process.stdout:
-                print(line, end="", flush=True)
-                captured_lines.append(line)
-        process.wait()
-
-        ok = process.returncode == 0
-        if ok:
-            return True, ""
-
-        clean_lines = [line.strip() for line in captured_lines if line.strip()]
-        stream_tail = " | ".join(clean_lines[-3:]) if clean_lines else "nessun dettaglio disponibile"
-        return False, f"rc={process.returncode}, output: {stream_tail}"
-    else:
-        completed = subprocess.run(
-            cmd,
-            check=False,
-            cwd=os.getcwd(),
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        ok = completed.returncode == 0
-        if ok:
-            return True, ""
-
-        stderr_lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
-        stdout_lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-        stream_tail = " | ".join((stderr_lines or stdout_lines)[-3:]) if (stderr_lines or stdout_lines) else "nessun dettaglio disponibile"
-        return False, f"rc={completed.returncode}, output: {stream_tail}"
-
-
 def _clean_results_dir(results_dir):
     """Purge and recreate results directory."""
     if os.path.isdir(results_dir):
@@ -123,29 +60,19 @@ def _clean_results_dir(results_dir):
 
 
 def _ask_checkpoint_dir():
-    """Prompt user with file dialog to select model weights directory."""
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    selected = filedialog.askdirectory(
-        title="Seleziona la cartella con i pesi/checkpoint",
-        initialdir=DEFAULT_CHECKPOINT_DIR if os.path.isdir(DEFAULT_CHECKPOINT_DIR) else os.getcwd(),
-    )
-    root.destroy()
-    return selected or None
+    """Chiede all'utente la cartella dei pesi dei modelli.
+
+    Il corpo sta in modules/analysis_cli.py: era scritto identico anche
+    nell'altro script di analisi.
+    """
+    return ask_checkpoint_folder(DEFAULT_CHECKPOINT_DIR)
 
 
 import MAIN
 from network.inference import preload_checkpoints, run_inference_on_record
-
-
-def run_main(eeg_file):
-    """Run preprocessing module on EEG recording file."""
-    try:
-        MAIN.main(raw_path_csv=eeg_file)
-        return True
-    except Exception:
-        return False
+from modules.logging_utils import error, warning
+from modules.analysis_cli import ask_checkpoint_folder
+from modules.analysis_cli import find_first_pm_file as _find_first_pm_file
 
 
 def run_main_with_details(eeg_file, verbose=False):
@@ -154,16 +81,9 @@ def run_main_with_details(eeg_file, verbose=False):
         MAIN.main(raw_path_csv=eeg_file)
         return True, ""
     except Exception as e:
-        return False, str(e)
-
-
-def run_inference(record_dir, checkpoint_dir, preloaded_models=None):
-    """Run neural inference on recording using preloaded model instances."""
-    try:
-        run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
-        return True
-    except Exception:
-        return False
+        error(f"preprocessing di {os.path.basename(eeg_file)} fallito: {type(e).__name__}: {e}")
+        error(traceback.format_exc())
+        return False, f"{type(e).__name__}: {e}"
 
 
 def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
@@ -172,12 +92,9 @@ def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None
         run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
         return True, ""
     except Exception as e:
-        return False, str(e)
-
-
-def run_validation(record_dir):
-    """Stub for recording validation phase."""
-    return True
+        error(f"inferenza su {os.path.basename(record_dir)} fallita: {type(e).__name__}: {e}")
+        error(traceback.format_exc())
+        return False, f"{type(e).__name__}: {e}"
 
 
 def run_validation_with_details(record_dir, verbose=False):
@@ -243,8 +160,8 @@ def save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status
         if os.path.isfile(legacy_txt):
             try:
                 os.remove(legacy_txt)
-            except OSError:
-                pass
+            except OSError as e:
+                warning(f"rimozione del vecchio settings.txt non riuscita: {e}")
 
         data = {
             "session": {
@@ -313,10 +230,12 @@ def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_m
                 json.dump(data, f, indent=2)
             try:
                 os.remove(settings_txt)
-            except OSError:
-                pass
+            except OSError as e:
+                warning(f"rimozione del settings.txt non aggiornato non riuscita: {e}")
             return True
-        except Exception:
+        except Exception as e:
+            warning(f"conversione del vecchio settings.txt di {rec_name} non riuscita, "
+                    f"il record verra` rielaborato: {e}")
             return False
 
     if not os.path.isfile(settings_json):
@@ -332,7 +251,9 @@ def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_m
         if current_manifest and saved.get("checkpoints") != current_manifest:
             return False
         return True
-    except Exception:
+    except Exception as e:
+        warning(f"lettura di settings.json per {rec_name} non riuscita, "
+                f"il record verra` rielaborato: {e}")
         return False
 
 
@@ -399,7 +320,7 @@ def main(force=False, checkpoint_dir=None):
         print(f"Totale: {len(report)} | OK: {len(report)} | PARTIAL: 0 | FAIL: 0 | SKIP: 0")
         return
 
-    print(f"[PRELOAD] Precaricamento modelli PyTorch in memoria...")
+    print("[PRELOAD] Precaricamento modelli PyTorch in memoria...")
     preloaded_models = preload_checkpoints(checkpoint_dir)
     print(f"[PRELOAD] {len(preloaded_models)} checkpoint caricati con successo.")
 
