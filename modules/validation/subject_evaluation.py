@@ -6,7 +6,6 @@ candidates and targets (Option 2). Generates RESULTS/validation/per_subject.xlsx
 """
 
 import os
-import sys
 import glob
 import re
 from pathlib import Path
@@ -14,17 +13,24 @@ import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
 import openpyxl
-from openpyxl.styles import PatternFill, Font, Border, Side
+from openpyxl.styles import PatternFill, Font, Side
 
 from .utils import (
-    BASE_DIR, RESULTS_DIR, VALIDATION_DIR, IGNORE_RECORDINGS,
-    BP_METRICS_RAW, RATIO_METRICS_RAW, TASKS, METRIC_EMOTIV_REF,
-    METRIC_NETWORK_REF, RATIO_METRIC_CFG, TASK_SHORT_LABELS,
-    EVALUATION_MODE, TARGET_CANDIDATES,
-    _get_recordings_root, _find, _find_analysis_res, _find_column, _align_metrics,
-    _merge_norm_dataframes, _calc_cosine, _calc_spearman,
-    _calc_euclidean, _calc_dtw, _autofit_columns
+    VALIDATION_DIR,
+    IGNORE_RECORDINGS,
+    EVALUATION_MODE,
+    TARGET_CANDIDATES,
+    _get_recordings_root,
+    _find_column,
+    _merge_norm_dataframes,
+    _calc_cosine,
+    _calc_spearman,
+    _calc_euclidean,
+    _calc_dtw,
+    _autofit_columns,
 )
+from ..logging_utils import error, warning
+from .xlsx_style import apply_border
 
 def _build_subject_legend_dataframe():
     """
@@ -190,7 +196,7 @@ def run_subject_evaluation():
     """
     results_root = _get_recordings_root()
     if not results_root.exists():
-        print(f"[ERROR] RESULTS directory not found at {results_root}")
+        error(f"RESULTS directory not found at {results_root}")
         return
 
     recordings = sorted([
@@ -199,7 +205,7 @@ def run_subject_evaluation():
     ])
 
     if not recordings:
-        print("[WARNING] No valid subject recordings found in RESULTS.")
+        warning("No valid subject recordings found in RESULTS.")
         return
 
     print("================================================================================")
@@ -316,7 +322,7 @@ def run_subject_evaluation():
             print(f"  Processed consolidated subject: {subj_id} (mean of {len(part_results)} parts, 19 pairs)")
 
     if not subject_tables:
-        print("[WARNING] No data processed for subjects.")
+        warning("No data processed for subjects.")
         return
 
     # Build summary_stats across subjects
@@ -412,27 +418,17 @@ def run_subject_evaluation():
 
     # Styling in openpyxl: 2-decimal formatting, uniform borders, target separators, and autofit
     try:
-        import openpyxl
-        from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
+        from openpyxl.styles import Alignment
         wb = openpyxl.load_workbook(out_xlsx)
         fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
         font = Font(bold=True)
         sep_side = Side(style="thin", color="000000")
 
-        def _apply_border(cell, top=None, bottom=None, left=None, right=None):
-            cur = cell.border
-            cell.border = Border(
-                top=top if top is not None else (cur.top if cur else None),
-                bottom=bottom if bottom is not None else (cur.bottom if cur else None),
-                left=left if left is not None else (cur.left if cur else None),
-                right=right if right is not None else (cur.right if cur else None),
-            )
-
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]
             if sheet_name == "legend":
                 for col_idx in range(1, ws.max_column + 1):
-                    _apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
+                    apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
                 _autofit_columns(ws, min_width=14, padding=3)
                 continue
 
@@ -456,7 +452,7 @@ def run_subject_evaluation():
 
             # 2. Header row bottom border
             for col_idx in range(1, ws.max_column + 1):
-                _apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
+                apply_border(ws.cell(row=1, column=col_idx), bottom=sep_side)
 
             # 3. Horizontal separators between target groups and table bottom
             for r in range(2, ws.max_row + 1):
@@ -464,7 +460,7 @@ def run_subject_evaluation():
                 next_target = ws.cell(row=r + 1, column=1).value if r < ws.max_row else None
                 if cur_target != next_target:
                     for col_idx in range(1, ws.max_column + 1):
-                        _apply_border(ws.cell(row=r, column=col_idx), bottom=sep_side)
+                        apply_border(ws.cell(row=r, column=col_idx), bottom=sep_side)
 
             # 4. Vertical separator borders and header highlights
             if sheet_name == "summary_stats":
@@ -473,21 +469,21 @@ def run_subject_evaluation():
                     ws.cell(row=1, column=col_idx).font = font
                 for col_idx in [2, 6, 10, 14, 18]:
                     for r in range(1, ws.max_row + 1):
-                        _apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
+                        apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
             else:
                 for col_idx in [3, 4]:
                     ws.cell(row=1, column=col_idx).fill = fill
                     ws.cell(row=1, column=col_idx).font = font
                 for col_idx in [2, 4, 6, 8, 10]:
                     for r in range(1, ws.max_row + 1):
-                        _apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
+                        apply_border(ws.cell(row=r, column=col_idx), right=sep_side)
 
             # 5. Autofit columns
             _autofit_columns(ws, min_width=14, padding=3)
 
         wb.save(out_xlsx)
     except Exception as exc:
-        print(f"[WARNING] openpyxl styling error in per_subject.xlsx: {exc}")
+        warning(f"openpyxl styling error in per_subject.xlsx: {exc}")
 
     print(f"\n[OK] File successfully generated: {out_xlsx}")
 

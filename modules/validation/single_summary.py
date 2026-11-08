@@ -43,14 +43,11 @@ from .utils import (
 )
 from .subject_evaluation import run_subject_evaluation
 from .global_evaluation import run_global_evaluation
-from .variation_evaluation import (
-    _build_subject_workbook,
-    build_global_report,
-    run_variation_evaluation,
-)
+from .variation_evaluation import _build_subject_workbook, build_global_report
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import parse_nextmind_settings
 from .subject_extremes import build_cohort_dataframe, DEFAULT_BIOMARKERS
+from ..logging_utils import debug, error, info, warning
 
 SINGLE_SUMMARY_DIRNAME = "SINGLE_SUMMARY"
 
@@ -182,8 +179,8 @@ def resolve_subject(token, results_root=None):
                     for d in entries:
                         if re.match(rf"^Sub{primary}(__|$)", d, re.IGNORECASE):
                             return d
-        except Exception:
-            pass
+        except Exception as e:
+            warning(f"lettura di RECORDS/notes.csv per risolvere il soggetto non riuscita: {e}")
 
     return None
 
@@ -254,7 +251,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 1. Global evaluation (B*, Wilcoxon, Friedman) -- needed by almost everything below
     if not paths["global"].is_file():
-        print(f"[INFO] {paths['global'].name} not found. Running global evaluation (option 3)...")
+        info(f"{paths['global'].name} not found. Running global evaluation (option 3)...")
         try:
             run_global_evaluation()
         except Exception as exc:
@@ -262,7 +259,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 2. Per-subject metric tables
     if not paths["per_subject"].is_file():
-        print(f"[INFO] {paths['per_subject'].name} not found. Running per-subject evaluation (option 2)...")
+        info(f"{paths['per_subject'].name} not found. Running per-subject evaluation (option 2)...")
         try:
             run_subject_evaluation()
         except Exception as exc:
@@ -270,7 +267,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 3. This subject's variation workbook (built on its own, not for the whole cohort)
     if not paths["variations"].is_file():
-        print(f"[INFO] {rec}/variations.xlsx not found. Building it for this subject...")
+        info(f"{rec}/variations.xlsx not found. Building it for this subject...")
         try:
             cl_bm, cs_bm, at_bm = _read_winning_biomarkers(paths["global"])
             biomarkers = list(dict.fromkeys([cl_bm, cs_bm, at_bm]))
@@ -286,7 +283,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 4. Group variation summary (needed for the cohort-deviation plot)
     if not paths["variation_summary"].is_file():
-        print(f"[INFO] {paths['variation_summary'].name} not found. Building group variation report (option 5)...")
+        info(f"{paths['variation_summary'].name} not found. Building group variation report (option 5)...")
         try:
             build_global_report(results_root, paths["variation_summary"])
         except Exception as exc:
@@ -294,7 +291,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 5. Questionnaires
     if not paths["forms_summary"].is_file():
-        print(f"[INFO] {paths['forms_summary'].name} not found. Running questionnaire summary (option 7)...")
+        info(f"{paths['forms_summary'].name} not found. Running questionnaire summary (option 7)...")
         try:
             run_questionnaire_summary(records_root=records_root, results_root=results_root)
         except Exception as exc:
@@ -436,7 +433,8 @@ def _fmt_value(value, unit="", fmt=".2f"):
         return "N/D"
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as e:
+        debug(f"valore non numerico, riportato come testo: {value!r} ({e})")
         return str(value)
     if fmt == ".0f":
         out = f"{int(round(v))}"
@@ -825,7 +823,7 @@ def _build_cohort_position_sheet(wb, df_cohort, rec):
 
     ws = wb.create_sheet("cohort_position")
     rows = []
-    for col, label, unit, fmt, high_first in COHORT_METRICS:
+    for col, label, unit, _fmt, high_first in COHORT_METRICS:
         if col not in df_cohort.columns:
             continue
         series = pd.to_numeric(df_cohort[col], errors="coerce")
@@ -1015,12 +1013,12 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
     """
     results_root = Path(results_root or _get_recordings_root())
     if not results_root.is_dir():
-        print(f"[ERROR] RESULTS directory not found at {results_root}")
+        error(f"RESULTS directory not found at {results_root}")
         return None
 
     rec = resolve_subject(subject, results_root)
     if not rec:
-        print(f"[ERROR] Subject '{subject}' not found in {results_root}.")
+        error(f"Subject '{subject}' not found in {results_root}.")
         available = ", ".join(s for s, _ in list_available_subjects(results_root))
         if available:
             print(f"        Available subjects: {available}")
@@ -1039,16 +1037,16 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
 
     out_dir = results_root / SINGLE_SUMMARY_DIRNAME / subj_short
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[INFO] Output directory: {out_dir}")
+    info(f"Output directory: {out_dir}")
 
     # 1. Make sure every source artefact exists
     paths = _ensure_sources(results_root, rec, records_root=records_root,
                             regenerate_missing=regenerate_missing)
     biomarkers = _read_winning_biomarkers(paths["global"])
-    print(f"[INFO] Winning biomarkers: CL={biomarkers[0]}, CS={biomarkers[1]}, AT={biomarkers[2]}")
+    info(f"Winning biomarkers: CL={biomarkers[0]}, CS={biomarkers[1]}, AT={biomarkers[2]}")
 
     # 2. Cohort table, shared with the extreme/outlier analysis
-    print("[INFO] Building cohort reference table...")
+    info("Building cohort reference table...")
     df_cohort, cohort_bms = build_cohort_dataframe(results_root, records_root, verbose=False)
     if df_cohort is not None and not df_cohort.empty:
         biomarkers = cohort_bms
@@ -1062,7 +1060,7 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
     _build_metrics_sheets(wb, paths, rec)
     copied = _build_variation_sheets(wb, paths)
     if copied:
-        print(f"[INFO] Copied variation sheets: {', '.join(copied)}")
+        info(f"Copied variation sheets: {', '.join(copied)}")
     _build_forms_sheet(wb, paths, subj_num, records_root=records_root)
     _build_nextmind_sheet(wb, paths, rec, records_root=records_root)
     _build_cohort_position_sheet(wb, df_cohort, rec)
@@ -1079,7 +1077,7 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
         out_txt.write_text(report, encoding="utf-8")
         print(f"[OK] Saved report: {out_txt}")
     else:
-        print("[WARNING] Cohort table unavailable: extremes_position.txt skipped.")
+        warning("Cohort table unavailable: extremes_position.txt skipped.")
 
     # 5. Per-subject plots
     if export_plots:
@@ -1091,7 +1089,7 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
                 records_base=rec_records_dir,
             )
         except Exception as exc:
-            print(f"[WARNING] Could not export per-subject plots: {exc}")
+            warning(f"Could not export per-subject plots: {exc}")
 
     print(f"\n[OK] Single subject summary completed for {rec} -> {out_dir}")
     return out_dir

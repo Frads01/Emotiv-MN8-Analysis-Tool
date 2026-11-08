@@ -6,26 +6,28 @@ for the statistical validation pipeline.
 """
 
 import os
-import sys
 import glob
 import re
 from pathlib import Path
-import warnings
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 from fastdtw import fastdtw
 import tkinter as tk
 from tkinter import filedialog
-import openpyxl
-from openpyxl.utils import get_column_letter
 
 from .. import CONSTANTS as cst
+from ..logging_utils import warning
+# Le due funzioni di formattazione Excel stanno in xlsx_style.py, con un nome
+# senza underscore iniziale. Qui restano con il nome vecchio perche`
+# validation/__init__.py le ri-esporta e altri moduli le importano da qui.
+from . import xlsx_style
+
+_autofit_columns = xlsx_style.autofit_columns
+_autofit_forms_sheet = xlsx_style.autofit_forms_sheet
 
 # Base directory paths
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-if str(BASE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASE_DIR))
 RESULTS_DIR = BASE_DIR / "RESULTS"
 VALIDATION_DIR = RESULTS_DIR / "validation"
 
@@ -93,7 +95,7 @@ def _select_folder(title="Select subject folder", initialdir=None):
         root.destroy()
         return os.path.abspath(folder) if folder else ""
     except Exception as e:
-        print(f"[WARNING] Error opening folder dialog: {e}")
+        warning(f"Error opening folder dialog: {e}")
         return ""
 
 
@@ -189,8 +191,8 @@ def _resolve_results_root_dir(base_dir):
     try:
         _, meta = DataManager.get_subject_recording_folders(norm_base)
         primary_rec = meta.get('primary_rec')
-    except Exception:
-        pass
+    except Exception as e:
+        warning(f"risoluzione della cartella RESULTS del soggetto non riuscita: {e}")
 
     results_parent = os.path.join(os.getcwd(), 'RESULTS')
     if os.path.isdir(results_parent) and primary_rec:
@@ -356,8 +358,13 @@ def _calc_dtw(x, y):
     try:
         dist, _ = fastdtw(zx, zy, dist=lambda a, b: abs(a - b))
         return float(dist / len(zx))
-    except Exception:
-        return float(np.linalg.norm(zx - zy) / np.sqrt(len(zx)))
+    except Exception as e:
+        # Prima qui veniva restituita la distanza euclidea: un numero di
+        # un'altra misura finiva nella colonna del DTW senza che si vedesse.
+        # Meglio NaN, che si propaga alle medie e resta riconoscibile.
+        warning(f"calcolo DTW non riuscito: la colonna dtw_distance restera` "
+                f"NaN per questa coppia di serie: {e}")
+        return float("nan")
 
 
 def _find_column(df, name):
@@ -371,35 +378,3 @@ def _find_column(df, name):
             return c
     return None
 
-
-def _autofit_columns(ws, min_width=14, padding=3):
-    """
-    Adjust worksheet column dimensions according to maximum text length.
-    Ensures numbers, formatted floats, and headers are fully visible.
-    """
-    for col in ws.columns:
-        col_letter = get_column_letter(col[0].column)
-        max_len = 0
-        for cell in col:
-            val = cell.value
-            if val is not None:
-                if isinstance(val, float):
-                    val_str = f"{val:.2f}"
-                else:
-                    val_str = str(val)
-                for line in val_str.split("\n"):
-                    max_len = max(max_len, len(line))
-        ws.column_dimensions[col_letter].width = max(max_len + padding, min_width)
-
-
-def _autofit_forms_sheet(ws):
-    """
-    Auto-adjust column widths in openpyxl worksheet for questionnaire summary layout.
-    """
-    for col in ws.columns:
-        max_len = 0
-        col_letter = get_column_letter(col[0].column)
-        for cell in col:
-            val_str = str(cell.value or "")
-            max_len = max(max_len, len(val_str))
-        ws.column_dimensions[col_letter].width = max(max_len + 4, 12)

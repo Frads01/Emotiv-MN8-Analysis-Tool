@@ -8,9 +8,6 @@ NASA-TLX, SUS, and GEQ.
 """
 
 import os
-import sys
-import glob
-import re
 import textwrap
 from pathlib import Path
 import numpy as np
@@ -18,80 +15,94 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
 import openpyxl
-from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-from openpyxl.utils import get_column_letter
+from openpyxl.styles import Font, Alignment, PatternFill
 
-from .utils import (
-    BASE_DIR, RESULTS_DIR, _autofit_forms_sheet
+from .utils import BASE_DIR, RESULTS_DIR
+from ..logging_utils import error, info, warning
+from .xlsx_style import autofit_forms_sheet
+
+#: Le quattro domande a risposta chiusa del questionario demografico, nello
+#: stesso ordine delle colonne del CSV (dalla quarta alla settima). La colonna
+#: vera viene agganciata a runtime da :func:`_demographics_questions`.
+_DEMO_QUESTIONS = (
+    {
+        "short_title": "Do you know what a Brain-Computer Interface (BCI) is?",
+        "options": ["Yes", "No"],
+        "letters": ["A", "B"]
+    },
+    {
+        "short_title": "Have you ever used a Brain-Computer Interface (BCI)?",
+        "options": ["Yes", "No"],
+        "letters": ["A", "B"]
+    },
+    {
+        "short_title": "Do you have any visual defects that require or might require the use of glasses?",
+        "options": ["Yes", "No"],
+        "letters": ["A", "B"]
+    },
+    {
+        "short_title": "How often do you wear in-ear headphones?",
+        "options": ["Never", "Rarely", "Occasionally", "Often", "Always"],
+        "letters": ["A", "B", "C", "D", "E"]
+    },
 )
 
-def _autofit_forms_sheet(ws):
+#: Le tre domande sì/no ripetute in italiano nei grafici singoli. Ogni voce
+#: porta il titolo e i due nomi di file con cui il PDF viene salvato.
+_DEMO_QUESTIONS_ITA = (
+    {
+        "title": "Sai cos'è una Brain-Computer Interface (BCI)?",
+        "file_tag": "1_conoscenza_bci",
+        "alt_tag": "demographics_q1_conoscenza_bci"
+    },
+    {
+        "title": "Hai mai utilizzato una Brain-Computer Interface (BCI)?",
+        "file_tag": "2_utilizzo_bci",
+        "alt_tag": "demographics_q2_utilizzo_bci"
+    },
+    {
+        "title": "Presenti difetti visivi che richiedono\no potrebbero richiedere l'uso di occhiali?",
+        "file_tag": "3_difetti_visivi",
+        "alt_tag": "demographics_q3_difetti_visivi"
+    },
+)
+
+#: Verde per il sì, rosso per il no, negli stessi toni degli altri grafici.
+_DEMO_BAR_COLORS = ["#27ae60", "#c0392b"]
+
+#: Le cinque lettere di opzione usate come intestazioni di colonna.
+_DEMO_LETTERS = ["A", "B", "C", "D", "E"]
+
+
+def _demographics_questions(q_cols):
+    """Unisce le domande fisse alle colonne del CSV che le contengono."""
+    return [dict(q, col=col) for q, col in zip(_DEMO_QUESTIONS, q_cols)]
+
+
+def _option_counts(df_demo, column, lowercase=False):
+    """Quante volte compare ogni risposta a una domanda, spazi esclusi."""
+    values = df_demo[column].astype(str).str.strip()
+    if lowercase:
+        values = values.str.lower()
+    return values.value_counts()
+
+
+def _row_per_letter(short_title, letters, per_letter):
+    """Una riga di foglio: il titolo, poi un valore per ognuna delle cinque lettere.
+
+    Le lettere che la domanda non usa restano celle vuote, come nel report
+    originale. ``per_letter`` riceve l'indice dell'opzione e restituisce il
+    valore da scrivere.
     """
-    Auto-adjust column widths in openpyxl worksheet for legible table layout.
-    """
-    for col in ws.columns:
-        max_len = 0
-        col_letter = get_column_letter(col[0].column)
-        for cell in col:
-            val_str = str(cell.value or "")
-            max_len = max(max_len, len(val_str))
-        ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
+    row = [short_title]
+    for opt in _DEMO_LETTERS:
+        row.append(per_letter(letters.index(opt)) if opt in letters else "")
+    return row
 
 
-def _process_demographics(forms_dir, wb, out_dir):
-    """
-    Process Demographics questionnaire: compute participant count, age stats,
-    multiple-choice contingency counts, correspondence table, and horizontal bar plots.
-    """
-    demo_file = forms_dir / "Cognitive State Analysis in XR Environments - Demographic Analysis [ENG].csv"
-    if not demo_file.is_file():
-        candidates = list(forms_dir.glob("*Demographic*.csv"))
-        demo_file = candidates[0] if candidates else None
-
-    if not demo_file or not demo_file.is_file():
-        print("[ERROR] Demographics CSV file not found in RECORDS/forms/")
-        return
-
-    df_demo = pd.read_csv(demo_file)
-    q_cols = list(df_demo.columns[3:7])
-
-    age_series = pd.to_numeric(df_demo['Age'], errors='coerce')
-    invalid_ages = df_demo[age_series.isna()]
-    if not invalid_ages.empty:
-        for _, r in invalid_ages.iterrows():
-            print(f"[WARNING] Invalid age value in {demo_file.name} for subject {r.get('ID Tester')}: {r.get('Age')}")
-
-    age_mean = float(age_series.mean())
-    age_std = float(age_series.std(ddof=1))
-    n_participants = len(df_demo)
-
-    questions_config = [
-        {
-            "col": q_cols[0],
-            "short_title": "Do you know what a Brain-Computer Interface (BCI) is?",
-            "options": ["Yes", "No"],
-            "letters": ["A", "B"]
-        },
-        {
-            "col": q_cols[1],
-            "short_title": "Have you ever used a Brain-Computer Interface (BCI)?",
-            "options": ["Yes", "No"],
-            "letters": ["A", "B"]
-        },
-        {
-            "col": q_cols[2],
-            "short_title": "Do you have any visual defects that require or might require the use of glasses?",
-            "options": ["Yes", "No"],
-            "letters": ["A", "B"]
-        },
-        {
-            "col": q_cols[3],
-            "short_title": "How often do you wear in-ear headphones?",
-            "options": ["Never", "Rarely", "Occasionally", "Often", "Always"],
-            "letters": ["A", "B", "C", "D", "E"]
-        }
-    ]
-
+def _demographics_sheet(wb, df_demo, questions_config, n_participants,
+                        age_mean, age_std):
+    """Scrive il foglio ``demographics``: conteggi e tabella di corrispondenza."""
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
     sub_header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
@@ -109,30 +120,17 @@ def _process_demographics(forms_dir, wb, out_dir):
     headers_mc = ["Question", "A", "B", "C", "D", "E"]
     ws_demo.append(headers_mc)
     for q in questions_config:
-        counts = df_demo[q["col"]].astype(str).str.strip().value_counts()
-        row = [q["short_title"]]
-        for opt in ["A", "B", "C", "D", "E"]:
-            if opt in q["letters"]:
-                opt_idx = q["letters"].index(opt)
-                opt_text = q["options"][opt_idx]
-                cnt = int(counts.get(opt_text, 0))
-                row.append(cnt)
-            else:
-                row.append("")
-        ws_demo.append(row)
+        counts = _option_counts(df_demo, q["col"])
+        ws_demo.append(_row_per_letter(
+            q["short_title"], q["letters"],
+            lambda i, q=q, counts=counts: int(counts.get(q["options"][i], 0))))
 
     ws_demo.append([])
     ws_demo.append(["Correspondence Table: Option Letters to Response Text"])
     ws_demo.append(["Question", "Option A", "Option B", "Option C", "Option D", "Option E"])
     for q in questions_config:
-        row = [q["short_title"]]
-        for opt in ["A", "B", "C", "D", "E"]:
-            if opt in q["letters"]:
-                opt_idx = q["letters"].index(opt)
-                row.append(q["options"][opt_idx])
-            else:
-                row.append("")
-        ws_demo.append(row)
+        ws_demo.append(_row_per_letter(
+            q["short_title"], q["letters"], lambda i, q=q: q["options"][i]))
 
     ws_demo["A1"].font = bold_font
     ws_demo["A2"].font = bold_font
@@ -151,15 +149,17 @@ def _process_demographics(forms_dir, wb, out_dir):
         cell.alignment = center_align
     ws_demo["A12"].alignment = left_align
 
-    _autofit_forms_sheet(ws_demo)
+    autofit_forms_sheet(ws_demo)
 
-    # Plot: demographics_summary.pdf
+
+def _plot_demographics_grid(df_demo, questions_config, out_dir):
+    """Il PDF riassuntivo in inglese: quattro grafici a barre orizzontali."""
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
     axes = axes.flatten()
 
     for idx, q in enumerate(questions_config):
         ax = axes[idx]
-        counts = df_demo[q["col"]].astype(str).str.strip().value_counts()
+        counts = _option_counts(df_demo, q["col"])
         opts = q["options"]
         vals = [int(counts.get(opt, 0)) for opt in opts]
 
@@ -186,41 +186,26 @@ def _process_demographics(forms_dir, wb, out_dir):
     plt.close(fig)
     print(f"[OK] Saved {pdf_path}")
 
-    # Dedicated output directories for individual plots inside plots/pdf
+
+def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
+    """I PDF in italiano: uno per domanda piu` il riassunto a tre riquadri.
+
+    Ogni grafico singolo viene scritto in tre cartelle (``RESULTS/plots/pdf``,
+    ``plots/pdf`` nella radice del progetto e ``out_dir``) e con due nomi
+    diversi, perche` la tesi li cita in entrambe le forme.
+    """
     plots_pdf_dir = out_dir.parent / "plots" / "pdf"
     plots_pdf_dir.mkdir(parents=True, exist_ok=True)
     root_plots_pdf_dir = BASE_DIR / "plots" / "pdf"
     root_plots_pdf_dir.mkdir(parents=True, exist_ok=True)
 
-    # 3 Demographic Questions configuration (Italian translation and coherent colors)
-    color_si = "#27ae60"  # Coherent Green
-    color_no = "#c0392b"  # Coherent Red
-    bar_colors = [color_si, color_no]
-
-    questions_ita = [
-        {
-            "col": q_cols[0],
-            "title": "Sai cos'è una Brain-Computer Interface (BCI)?",
-            "file_tag": "1_conoscenza_bci",
-            "alt_tag": "demographics_q1_conoscenza_bci"
-        },
-        {
-            "col": q_cols[1],
-            "title": "Hai mai utilizzato una Brain-Computer Interface (BCI)?",
-            "file_tag": "2_utilizzo_bci",
-            "alt_tag": "demographics_q2_utilizzo_bci"
-        },
-        {
-            "col": q_cols[2],
-            "title": "Presenti difetti visivi che richiedono\no potrebbero richiedere l'uso di occhiali?",
-            "file_tag": "3_difetti_visivi",
-            "alt_tag": "demographics_q3_difetti_visivi"
-        }
-    ]
+    bar_colors = _DEMO_BAR_COLORS
+    questions_ita = [dict(q, col=col)
+                     for q, col in zip(_DEMO_QUESTIONS_ITA, q_cols)]
 
     # 1. Generate 1 individual plot per question, saved inside plots/pdf/
     for q in questions_ita:
-        counts = df_demo[q["col"]].astype(str).str.strip().str.lower().value_counts()
+        counts = _option_counts(df_demo, q["col"], lowercase=True)
         v_yes = int(counts.get("yes", 0))
         v_no = int(counts.get("no", 0))
         vals = [v_yes, v_no]
@@ -259,7 +244,7 @@ def _process_demographics(forms_dir, wb, out_dir):
     fig_ita, axes_ita = plt.subplots(1, 3, figsize=(9.2, 3.2), sharey=True)
     all_vals = []
     for q in questions_ita:
-        counts = df_demo[q["col"]].astype(str).str.strip().str.lower().value_counts()
+        counts = _option_counts(df_demo, q["col"], lowercase=True)
         all_vals.append([int(counts.get("yes", 0)), int(counts.get("no", 0))])
 
     max_v = max(max(v) for v in all_vals) if all_vals else n_participants
@@ -301,54 +286,96 @@ def _process_demographics(forms_dir, wb, out_dir):
     print(f"[OK] Saved {pdf_ita_path}")
 
 
-
-def _process_nasatlx(forms_dir, wb, out_dir):
+def _process_demographics(forms_dir, wb, out_dir):
     """
-    Process NASA Task Load Index: invert Performance scale (1=Poor -> 10=Excellent),
-    verify 15 comparison tallies, compute weighted subscales and overall scores,
-    and generate stacked bar and boxplot summary PDF charts.
+    Process Demographics questionnaire: compute participant count, age stats,
+    multiple-choice contingency counts, correspondence table, and horizontal bar plots.
     """
-    nasa_file = forms_dir / "NASA Task Load Index (NASA-TLX) [ENG].csv"
-    if not nasa_file.is_file():
-        candidates = list(forms_dir.glob("*NASA*.csv"))
-        nasa_file = candidates[0] if candidates else None
+    demo_file = forms_dir / "Cognitive State Analysis in XR Environments - Demographic Analysis [ENG].csv"
+    if not demo_file.is_file():
+        candidates = list(forms_dir.glob("*Demographic*.csv"))
+        demo_file = candidates[0] if candidates else None
 
-    if not nasa_file or not nasa_file.is_file():
-        print("[ERROR] NASA-TLX CSV file not found in RECORDS/forms/")
+    if not demo_file or not demo_file.is_file():
+        error("Demographics CSV file not found in RECORDS/forms/")
         return
 
-    df_nasa = pd.read_csv(nasa_file)
-    subscales = ['Mental Demand', 'Physical Demand', 'Temporal Demand', 'Performance', 'Effort', 'Frustration']
-    comp_cols = [c for c in df_nasa.columns if c.startswith('Comparison')]
+    df_demo = pd.read_csv(demo_file)
+    q_cols = list(df_demo.columns[3:7])
 
-    print("[INFO] NASA-TLX Performance scale is inverted (1=Poor, 10=Excellent). Inverting score as (11 - x) * 10.")
+    age_series = pd.to_numeric(df_demo['Age'], errors='coerce')
+    invalid_ages = df_demo[age_series.isna()]
+    if not invalid_ages.empty:
+        for _, r in invalid_ages.iterrows():
+            warning(f"Invalid age value in {demo_file.name} for subject {r.get('ID Tester')}: {r.get('Age')}")
 
+    age_mean = float(age_series.mean())
+    age_std = float(age_series.std(ddof=1))
+    n_participants = len(df_demo)
+    questions_config = _demographics_questions(q_cols)
+
+    _demographics_sheet(wb, df_demo, questions_config, n_participants,
+                        age_mean, age_std)
+    _plot_demographics_grid(df_demo, questions_config, out_dir)
+    _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir)
+
+
+
+#: Le sei sottoscale del NASA-TLX, nell'ordine in cui compaiono nel CSV e in
+#: tutti i report.
+_NASA_SUBSCALES = ['Mental Demand', 'Physical Demand', 'Temporal Demand',
+                   'Performance', 'Effort', 'Frustration']
+
+#: Il colore di ogni sottoscala nel grafico a barre impilate.
+_NASA_COLORS = {
+    'Mental Demand': '#377eb8',
+    'Physical Demand': '#ff7f00',
+    'Temporal Demand': '#4daf4a',
+    'Performance': '#984ea3',
+    'Effort': '#e41a1c',
+    'Frustration': '#a65628'
+}
+
+#: Il questionario confronta le sottoscale a coppie: sei sottoscale danno
+#: quindici confronti, e i conteggi di ogni soggetto devono sommare a quindici.
+_NASA_COMPARISONS = 15
+
+
+def _nasatlx_subject_results(df_nasa, comp_cols, file_name):
+    """Per ogni soggetto: valutazioni, conteggi, pesi e punteggio complessivo.
+
+    La scala ``Performance`` del questionario e` invertita (1 = scarso,
+    10 = eccellente), quindi viene riportata alle altre come ``(11 - x) * 10``.
+    Una valutazione mancante o fuori dall'intervallo 1-10 diventa 1.0 e produce
+    un avviso. Un soggetto i cui confronti non sommano a quindici produce un
+    avviso ma viene comunque incluso, come prima.
+    """
     subject_results = []
     for _, row in df_nasa.iterrows():
         sub_id = str(row['ID Tester'])
-        tallies = {s: 0 for s in subscales}
+        tallies = {s: 0 for s in _NASA_SUBSCALES}
         for c in comp_cols:
             val = str(row[c]).strip()
             if val in tallies:
                 tallies[val] += 1
 
         sum_tally = sum(tallies.values())
-        if sum_tally != 15:
-            print(f"[WARNING] NASA-TLX tallies in {nasa_file.name} for subject {sub_id} sum to {sum_tally} != 15!")
+        if sum_tally != _NASA_COMPARISONS:
+            warning(f"NASA-TLX tallies in {file_name} for subject {sub_id} sum to {sum_tally} != 15!")
 
         ratings = {}
-        for s in subscales:
+        for s in _NASA_SUBSCALES:
             v = pd.to_numeric(row[s], errors='coerce')
             if pd.isna(v) or v < 1 or v > 10:
-                print(f"[WARNING] Invalid NASA-TLX rating in {nasa_file.name} for subject {sub_id}, subscale {s}: {row[s]}")
+                warning(f"Invalid NASA-TLX rating in {file_name} for subject {sub_id}, subscale {s}: {row[s]}")
                 v = 1.0
             if s == 'Performance':
                 ratings[s] = (11.0 - float(v)) * 10.0
             else:
                 ratings[s] = float(v) * 10.0
 
-        weights = {s: tallies[s] / 15.0 for s in subscales}
-        overall = sum(ratings[s] * weights[s] for s in subscales)
+        weights = {s: tallies[s] / float(_NASA_COMPARISONS) for s in _NASA_SUBSCALES}
+        overall = sum(ratings[s] * weights[s] for s in _NASA_SUBSCALES)
 
         subject_results.append({
             "Subject": sub_id,
@@ -357,24 +384,30 @@ def _process_nasatlx(forms_dir, wb, out_dir):
             "Weights": weights,
             "Overall": overall
         })
+    return subject_results
 
+
+def _nasatlx_summary_rows(subject_results):
+    """La media di coorte di ogni sottoscala, col conteggio e il peso totali."""
     n_subs = len(subject_results)
     summary_rows = []
-    for s in subscales:
+    for s in _NASA_SUBSCALES:
         mean_rating = np.mean([sr["Ratings"][s] for sr in subject_results])
         total_tally = sum([sr["Tallies"][s] for sr in subject_results])
-        overall_weight = total_tally / (15.0 * n_subs) if n_subs > 0 else 0.0
+        overall_weight = (total_tally / (float(_NASA_COMPARISONS) * n_subs)
+                          if n_subs > 0 else 0.0)
         summary_rows.append({
             "Subscale": s,
             "Mean Rating": mean_rating,
             "Total Tally": total_tally,
             "Overall Weight": overall_weight
         })
+    return summary_rows
 
-    all_overalls = [sr["Overall"] for sr in subject_results]
-    overall_mean = float(np.mean(all_overalls))
-    overall_std = float(np.std(all_overalls, ddof=1)) if len(all_overalls) > 1 else 0.0
 
+def _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std):
+    """Scrive il foglio ``nasatlx``: il riassunto di coorte e un blocco per soggetto."""
+    subscales = _NASA_SUBSCALES
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
     sub_header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
@@ -421,21 +454,18 @@ def _process_nasatlx(forms_dir, wb, out_dir):
             ws_nasa.cell(row=r_idx, column=1).font = bold_font
             ws_nasa.cell(row=r_idx, column=2).font = bold_font
 
-    _autofit_forms_sheet(ws_nasa)
+    autofit_forms_sheet(ws_nasa)
 
-    # Plot 1: nasatlx_stacked.pdf
+
+def _plot_nasatlx_stacked(subject_results, out_dir):
+    """Il PDF a barre impilate: il peso di ogni sottoscala, soggetto per soggetto."""
+    subscales = _NASA_SUBSCALES
+    n_subs = len(subject_results)
     fig, ax = plt.subplots(figsize=(11, 7.5))
     y_positions = list(range(n_subs)) + [n_subs + 0.6]
     y_labels = [f"Sub {sr['Subject']}" for sr in subject_results] + [f"Overall (N={n_subs})"]
 
-    subscale_colors = {
-        'Mental Demand': '#377eb8',
-        'Physical Demand': '#ff7f00',
-        'Temporal Demand': '#4daf4a',
-        'Performance': '#984ea3',
-        'Effort': '#e41a1c',
-        'Frustration': '#a65628'
-    }
+    subscale_colors = _NASA_COLORS
 
     matrix_pct = np.zeros((len(y_labels), 6))
     matrix_raw = np.zeros((len(y_labels), 6))
@@ -509,7 +539,15 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     plt.close(fig)
     print(f"[OK] Saved {pdf_path}")
 
-    # Plot 2: nasatlx_boxplot.pdf
+
+def _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir):
+    """Il PDF a scatole: come si distribuiscono le valutazioni fra i soggetti.
+
+    Sopra ogni scatola i singoli punti vengono sparpagliati con un piccolo
+    scostamento casuale, per non sovrapporli quando due soggetti danno lo
+    stesso voto.
+    """
+    subscales = _NASA_SUBSCALES
     fig, ax = plt.subplots(figsize=(10, 6))
     box_data = [[sr["Ratings"][s] for sr in subject_results] for s in subscales]
     box_data.append(all_overalls)
@@ -549,6 +587,38 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     print(f"[OK] Saved {pdf_path}")
 
 
+def _process_nasatlx(forms_dir, wb, out_dir):
+    """
+    Process NASA Task Load Index: invert Performance scale (1=Poor -> 10=Excellent),
+    verify 15 comparison tallies, compute weighted subscales and overall scores,
+    and generate stacked bar and boxplot summary PDF charts.
+    """
+    nasa_file = forms_dir / "NASA Task Load Index (NASA-TLX) [ENG].csv"
+    if not nasa_file.is_file():
+        candidates = list(forms_dir.glob("*NASA*.csv"))
+        nasa_file = candidates[0] if candidates else None
+
+    if not nasa_file or not nasa_file.is_file():
+        error("NASA-TLX CSV file not found in RECORDS/forms/")
+        return
+
+    df_nasa = pd.read_csv(nasa_file)
+    comp_cols = [c for c in df_nasa.columns if c.startswith('Comparison')]
+
+    info("NASA-TLX Performance scale is inverted (1=Poor, 10=Excellent). Inverting score as (11 - x) * 10.")
+
+    subject_results = _nasatlx_subject_results(df_nasa, comp_cols, nasa_file.name)
+    summary_rows = _nasatlx_summary_rows(subject_results)
+
+    all_overalls = [sr["Overall"] for sr in subject_results]
+    overall_mean = float(np.mean(all_overalls))
+    overall_std = float(np.std(all_overalls, ddof=1)) if len(all_overalls) > 1 else 0.0
+
+    _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std)
+    _plot_nasatlx_stacked(subject_results, out_dir)
+    _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir)
+
+
 def _process_sus(forms_dir, wb, out_dir):
     """
     Process System Usability Scale (SUS): compute positive, negative, and overall scores,
@@ -560,13 +630,13 @@ def _process_sus(forms_dir, wb, out_dir):
         sus_file = candidates[0] if candidates else None
 
     if not sus_file or not sus_file.is_file():
-        print("[ERROR] SUS CSV file not found in RECORDS/forms/")
+        error("SUS CSV file not found in RECORDS/forms/")
         return
 
     df_sus = pd.read_csv(sus_file)
     item_cols = [c for c in df_sus.columns if c not in ['Informazioni cronologiche', 'ID Tester']]
     if len(item_cols) != 10:
-        print(f"[WARNING] Expected 10 items in SUS ({sus_file.name}), found {len(item_cols)}")
+        warning(f"Expected 10 items in SUS ({sus_file.name}), found {len(item_cols)}")
 
     def get_sus_rating(score):
         if score >= 84.1:
@@ -586,7 +656,7 @@ def _process_sus(forms_dir, wb, out_dir):
         for col in item_cols:
             v = pd.to_numeric(row[col], errors='coerce')
             if pd.isna(v) or v < 1 or v > 5:
-                print(f"[WARNING] Invalid SUS item value in {sus_file.name} for subject {sub_id}, item {col}: {row[col]}")
+                warning(f"Invalid SUS item value in {sus_file.name} for subject {sub_id}, item {col}: {row[col]}")
 
         pos_score = sum(int(row[item_cols[i]]) - 1 for i in range(0, 10, 2))
         neg_score = sum(5 - int(row[item_cols[i]]) for i in range(1, 10, 2))
@@ -633,7 +703,7 @@ def _process_sus(forms_dir, wb, out_dir):
         if c >= 4:
             cell.alignment = center_align
 
-    _autofit_forms_sheet(ws_sus)
+    autofit_forms_sheet(ws_sus)
 
     # Plot: sus_summary.pdf
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -681,13 +751,13 @@ def _process_geq(forms_dir, wb, out_dir):
         geq_file = candidates[0] if candidates else None
 
     if not geq_file or not geq_file.is_file():
-        print("[INFO] Optional GEQ questionnaire file not found in RECORDS/forms/. Skipping geq sheet.")
+        info("Optional GEQ questionnaire file not found in RECORDS/forms/. Skipping geq sheet.")
         return
 
     df_geq = pd.read_csv(geq_file)
     item_cols = [c for c in df_geq.columns if c not in ['Informazioni cronologiche', 'ID Tester']]
     if len(item_cols) != 33:
-        print(f"[WARNING] Expected 33 items in GEQ Core Module ({geq_file.name}), found {len(item_cols)}")
+        warning(f"Expected 33 items in GEQ Core Module ({geq_file.name}), found {len(item_cols)}")
 
     geq_components = {
         "Competence": [2, 10, 15, 17, 21],
@@ -704,7 +774,7 @@ def _process_geq(forms_dir, wb, out_dir):
         for c in item_cols:
             v = pd.to_numeric(r[c], errors='coerce')
             if pd.isna(v) or v < 0 or v > 4:
-                print(f"[WARNING] Invalid GEQ item value in {geq_file.name} for subject {sub_id}, item {c}: {r[c]}")
+                warning(f"Invalid GEQ item value in {geq_file.name} for subject {sub_id}, item {c}: {r[c]}")
 
     geq_results = []
     for _, row in df_geq.iterrows():
@@ -750,7 +820,7 @@ def _process_geq(forms_dir, wb, out_dir):
         if c > 1:
             cell.alignment = center_align
 
-    _autofit_forms_sheet(ws_geq)
+    autofit_forms_sheet(ws_geq)
 
     # Plot: geq_summary.pdf
     fig, ax = plt.subplots(figsize=(11, 6))
@@ -805,8 +875,8 @@ def run_questionnaire_summary(records_root=None, results_root=None):
     out_dir.mkdir(parents=True, exist_ok=True)
     out_excel = out_dir / "forms_summary.xlsx"
 
-    print(f"[INFO] Source forms directory: {forms_dir}")
-    print(f"[INFO] Output forms directory: {out_dir}")
+    info(f"Source forms directory: {forms_dir}")
+    info(f"Output forms directory: {out_dir}")
 
     wb = openpyxl.Workbook()
 
@@ -821,6 +891,6 @@ def run_questionnaire_summary(records_root=None, results_root=None):
 
     wb.save(out_excel)
     print(f"\n[OK] Excel summary successfully saved to: {out_excel} (sheets: {wb.sheetnames})")
-    print(f"[OK] Questionnaire processing and PDF plot generation completed.\n")
+    print("[OK] Questionnaire processing and PDF plot generation completed.\n")
 
 

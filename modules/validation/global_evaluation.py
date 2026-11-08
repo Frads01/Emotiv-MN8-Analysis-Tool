@@ -6,27 +6,21 @@ Friedman omnibus tests, and Wilcoxon signed-rank paired tests with Holm correcti
 (Option 3). Generates RESULTS/validation/global.xlsx.
 """
 
-import os
-import sys
-import glob
-import re
-from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy.stats import wilcoxon, binomtest, skew, friedmanchisquare, rankdata
 import openpyxl
-from openpyxl.styles import Border, Side, Font, PatternFill
+from openpyxl.styles import Side, Font, PatternFill
 
 try:
     from statsmodels.stats.multitest import multipletests
 except ImportError:
     multipletests = None
 
-from .utils import (
-    BASE_DIR, RESULTS_DIR, VALIDATION_DIR, TARGET_CANDIDATES, EVALUATION_MODE,
-    _find_column, _autofit_columns
-)
+from .utils import VALIDATION_DIR, TARGET_CANDIDATES, EVALUATION_MODE, _autofit_columns
 from .subject_evaluation import run_subject_evaluation
+from ..logging_utils import debug, error, info, warning
+from .xlsx_style import apply_border
 
 
 def _rank_biserial(d):
@@ -44,18 +38,43 @@ def _rank_biserial(d):
     return float((w_plus - w_minus) / total) if total > 0 else 0.0
 
 
+def _nd_if_missing(value, digits=2):
+    """Arrotonda il valore, oppure restituisce ``"N/D"`` se non c'e`.
+
+    Un test che non e` stato eseguito non deve comparire nel foglio come un
+    numero: ``p = 1`` si legge come "differenza non significativa", mentre la
+    verita` e` che il test non e` stato calcolato. Con ``"N/D"`` la differenza
+    si vede.
+    """
+    try:
+        if value is None or (isinstance(value, float) and np.isnan(value)):
+            return "N/D"
+        return round(float(value), digits)
+    except (TypeError, ValueError):
+        return "N/D"
+
+
 def _adjust_holm(p_raws):
     """
     Adjust p-values using Holm step-down procedure.
     """
+    # I test non eseguiti arrivano qui come NaN. Non entrano nella correzione,
+    # perche` altrimenti falserebbero il numero di confronti, e restano NaN.
+    valid_idx = [i for i, p in enumerate(p_raws) if p is not None and not np.isnan(p)]
+    if len(valid_idx) != len(p_raws):
+        adjusted_valid = _adjust_holm([p_raws[i] for i in valid_idx])
+        out = [float("nan")] * len(p_raws)
+        for pos, orig_idx in enumerate(valid_idx):
+            out[orig_idx] = adjusted_valid[pos]
+        return out
     if len(p_raws) <= 1:
         return [float(p) for p in p_raws]
     if multipletests is not None:
         try:
             _, p_adj, _, _ = multipletests(p_raws, method='holm')
             return [float(p) for p in p_adj]
-        except Exception:
-            pass
+        except Exception as e:
+            warning(f"correzione di Holm sui p-value non riuscita, si usano i p-value grezzi: {e}")
     m = len(p_raws)
     indexed = sorted(enumerate(p_raws), key=lambda x: x[1])
     adj = [0.0] * m
@@ -94,11 +113,11 @@ def run_global_evaluation():
     """
     per_subj_xlsx = VALIDATION_DIR / "per_subject.xlsx"
     if not per_subj_xlsx.is_file():
-        print(f"[INFO] {per_subj_xlsx} not found. Running per-subject evaluation...")
+        info(f"{per_subj_xlsx} not found. Running per-subject evaluation...")
         run_subject_evaluation()
 
     if not per_subj_xlsx.is_file():
-        print(f"[ERROR] Unable to find or generate {per_subj_xlsx}.")
+        error(f"Unable to find or generate {per_subj_xlsx}.")
         return
 
     print("================================================================================")
@@ -130,7 +149,6 @@ def run_global_evaluation():
     for tg_info in TARGET_CANDIDATES:
         target_name = tg_info["target"]
         candidates = tg_info["candidates"]
-        is_derived = tg_info["derived"]
         k = len(candidates)
 
         df_target_sum = df_summary[df_summary["target"] == target_name]
@@ -175,9 +193,11 @@ def run_global_evaluation():
             stat_f, p_f = friedmanchisquare(*rank_matrix)
             q_stat = float(stat_f)
             p_friedman = float(p_f)
-        except Exception:
-            q_stat = 0.0
-            p_friedman = 1.0
+        except Exception as e:
+            warning(f"test di Friedman non riuscito: nel foglio compariranno "
+                    f"N/D al posto di Q, p e W di Kendall: {e}")
+            q_stat = float("nan")
+            p_friedman = float("nan")
 
         df_f = k - 1
         denom_w = n_subjects * (k - 1)
@@ -189,10 +209,10 @@ def run_global_evaluation():
                 "candidate": c["candidate"],
                 "global_mean_rank": round(c["global_mean_rank"], 2),
                 "is_b_star_rank": bool(c["candidate"] == b_star["candidate"]),
-                "q": round(q_stat, 2),
+                "q": _nd_if_missing(q_stat),
                 "df": int(df_f),
-                "p_friedman": round(p_friedman, 2),
-                "kendall_w": round(kendall_w, 2),
+                "p_friedman": _nd_if_missing(p_friedman),
+                "kendall_w": _nd_if_missing(kendall_w),
             })
 
         # Wilcoxon tests: B* vs competitors
@@ -203,7 +223,7 @@ def run_global_evaluation():
         for comp in competitors:
             d = b_star["cos_array"] - comp["cos_array"]
             n_nonzero = int(np.sum(d != 0))
-            n_zeri = int(np.sum(d == 0))
+            n_zeros = int(np.sum(d == 0))
             n_better = int(np.sum(d > 0))
             med_d = float(np.median(d)) if len(d) > 0 else 0.0
             g1 = float(skew(d)) if len(d) > 2 else 0.0
@@ -223,14 +243,18 @@ def run_global_evaluation():
                     res_w = wilcoxon(d, zero_method="wilcox", method="exact", alternative="two-sided")
                     w_stat = float(res_w.statistic)
                     p_raw = float(res_w.pvalue)
-                except Exception:
+                except Exception as e_exact:
+                    debug(f"Wilcoxon esatto non applicabile, si passa "
+                          f"all'approssimazione normale: {e_exact}")
                     try:
                         res_w = wilcoxon(d, zero_method="wilcox", alternative="two-sided")
                         w_stat = float(res_w.statistic)
                         p_raw = float(res_w.pvalue)
-                    except Exception:
-                        w_stat = 0.0
-                        p_raw = 1.0
+                    except Exception as e:
+                        warning(f"test di Wilcoxon non riuscito: nel foglio compariranno "
+                                f"N/D al posto di W, p grezzo e p di Holm: {e}")
+                        w_stat = float("nan")
+                        p_raw = float("nan")
 
             p_raw_list.append(p_raw)
             target_wilcoxon_records.append({
@@ -242,9 +266,9 @@ def run_global_evaluation():
                 "mean_competitor": round(comp["mean_cosine"], 2),
                 "median_d": round(med_d, 2),
                 "n_b_star_better": int(n_better),
-                "n_zeri": int(n_zeri),
-                "w": round(w_stat, 2),
-                "p_raw": round(p_raw, 2),
+                "n_zeri": int(n_zeros),
+                "w": _nd_if_missing(w_stat),
+                "p_raw": _nd_if_missing(p_raw),
                 "rank_biserial_r": round(r_rb, 2),
                 "g1": round(g1, 2),
                 "p_sign": round(p_sign, 2),
@@ -258,7 +282,31 @@ def run_global_evaluation():
 
         for idx, rec in enumerate(target_wilcoxon_records):
             p_h = p_holm_list[idx]
-            rec["p_holm"] = round(p_h, 2)
+            rec["p_holm"] = _nd_if_missing(p_h)
+
+            if np.isnan(p_h):
+                # Senza p non si puo` dire se il concorrente e` vicino o
+                # lontano: scriverlo sarebbe inventare un esito.
+                rec["final_status"] = "test non eseguito"
+                wilcoxon_rows.append({
+                    "target": rec["target"],
+                    "b_star": rec["b_star"],
+                    "competitor": rec["competitor"],
+                    "n": rec["n"],
+                    "mean_b_star": rec["mean_b_star"],
+                    "mean_competitor": rec["mean_competitor"],
+                    "median_d": rec["median_d"],
+                    "n_b_star_better": rec["n_b_star_better"],
+                    "n_zeri": rec["n_zeri"],
+                    "w": rec["w"],
+                    "p_raw": rec["p_raw"],
+                    "p_holm": rec["p_holm"],
+                    "final_status": rec["final_status"],
+                    "": "",
+                    "g1": rec["g1"],
+                    "p_sign": rec["p_sign"],
+                })
+                continue
 
             if rec["competitor"] == second["candidate"]:
                 p_holm_vs_second = p_h
@@ -334,19 +382,9 @@ def run_global_evaluation():
 
     # Styling in openpyxl: 2 decimals, uniform thin black borders, target separators, and autofit
     try:
-        import openpyxl
-        from openpyxl.styles import Border, Side, Font, PatternFill, Alignment
+        from openpyxl.styles import Alignment
         wb = openpyxl.load_workbook(out_xlsx)
         sep_side = Side(style="thin", color="000000")
-
-        def _apply_border(cell, top=None, bottom=None, left=None, right=None):
-            cur = cell.border
-            cell.border = Border(
-                top=top if top is not None else (cur.top if cur else None),
-                bottom=bottom if bottom is not None else (cur.bottom if cur else None),
-                left=left if left is not None else (cur.left if cur else None),
-                right=right if right is not None else (cur.right if cur else None),
-            )
 
         # 1. Sheet closest
         if "closest" in wb.sheetnames:
@@ -371,10 +409,10 @@ def run_global_evaluation():
                             cell.alignment = Alignment(horizontal="left", vertical="center")
 
             for col_idx in range(1, ws_cl.max_column + 1):
-                _apply_border(ws_cl.cell(row=1, column=col_idx), bottom=sep_side)
-                _apply_border(ws_cl.cell(row=ws_cl.max_row, column=col_idx), bottom=sep_side)
+                apply_border(ws_cl.cell(row=1, column=col_idx), bottom=sep_side)
+                apply_border(ws_cl.cell(row=ws_cl.max_row, column=col_idx), bottom=sep_side)
             for r in range(1, ws_cl.max_row + 1):
-                _apply_border(ws_cl.cell(row=r, column=6), right=sep_side)
+                apply_border(ws_cl.cell(row=r, column=6), right=sep_side)
             _autofit_columns(ws_cl, min_width=14, padding=3)
 
         # 2. Sheet wilcoxon
@@ -400,7 +438,7 @@ def run_global_evaluation():
                             cell.alignment = Alignment(horizontal="left", vertical="center")
 
             for col_idx in range(1, ws_w.max_column + 1):
-                _apply_border(ws_w.cell(row=1, column=col_idx), bottom=sep_side)
+                apply_border(ws_w.cell(row=1, column=col_idx), bottom=sep_side)
 
             # Target group horizontal separators
             for r in range(2, main_rows_count + 1):
@@ -408,11 +446,11 @@ def run_global_evaluation():
                 next_target = ws_w.cell(row=r + 1, column=1).value if r < main_rows_count else None
                 if cur_target != next_target:
                     for col_idx in range(1, ws_w.max_column + 1):
-                        _apply_border(ws_w.cell(row=r, column=col_idx), bottom=sep_side)
+                        apply_border(ws_w.cell(row=r, column=col_idx), bottom=sep_side)
 
             for r in range(1, main_rows_count + 1):
-                _apply_border(ws_w.cell(row=r, column=6), right=sep_side)
-                _apply_border(ws_w.cell(row=r, column=14), right=sep_side)
+                apply_border(ws_w.cell(row=r, column=6), right=sep_side)
+                apply_border(ws_w.cell(row=r, column=14), right=sep_side)
 
             # Sub-table under main table
             start_row = main_rows_count + 2
@@ -425,7 +463,7 @@ def run_global_evaluation():
                 cell.font = hdr_font
                 cell.fill = hdr_fill
                 cell.alignment = Alignment(horizontal="center", vertical="center")
-                _apply_border(cell, bottom=sep_side)
+                apply_border(cell, bottom=sep_side)
 
             for r_offset, r_data in enumerate(closest_summary_rows, start=1):
                 sub_r = start_row + r_offset
@@ -443,7 +481,7 @@ def run_global_evaluation():
                         cell.alignment = Alignment(horizontal="left", vertical="center")
                 if r_offset == len(closest_summary_rows):
                     for c_idx in range(1, len(sub_headers) + 1):
-                        _apply_border(ws_w.cell(row=sub_r, column=c_idx), bottom=sep_side)
+                        apply_border(ws_w.cell(row=sub_r, column=c_idx), bottom=sep_side)
 
             _autofit_columns(ws_w, min_width=14, padding=3)
 
@@ -470,17 +508,17 @@ def run_global_evaluation():
                             cell.alignment = Alignment(horizontal="left", vertical="center")
 
             for col_idx in range(1, ws_f.max_column + 1):
-                _apply_border(ws_f.cell(row=1, column=col_idx), bottom=sep_side)
+                apply_border(ws_f.cell(row=1, column=col_idx), bottom=sep_side)
 
             for r in range(2, ws_f.max_row + 1):
                 cur_target = ws_f.cell(row=r, column=1).value
                 next_target = ws_f.cell(row=r + 1, column=1).value if r < ws_f.max_row else None
                 if cur_target != next_target:
                     for col_idx in range(1, ws_f.max_column + 1):
-                        _apply_border(ws_f.cell(row=r, column=col_idx), bottom=sep_side)
+                        apply_border(ws_f.cell(row=r, column=col_idx), bottom=sep_side)
 
             for r in range(1, ws_f.max_row + 1):
-                _apply_border(ws_f.cell(row=r, column=4), right=sep_side)
+                apply_border(ws_f.cell(row=r, column=4), right=sep_side)
 
             _autofit_columns(ws_f, min_width=14, padding=3)
 
@@ -488,12 +526,12 @@ def run_global_evaluation():
         if "legend" in wb.sheetnames:
             ws_leg = wb["legend"]
             for col_idx in range(1, ws_leg.max_column + 1):
-                _apply_border(ws_leg.cell(row=1, column=col_idx), bottom=sep_side)
+                apply_border(ws_leg.cell(row=1, column=col_idx), bottom=sep_side)
             _autofit_columns(ws_leg, min_width=14, padding=3)
 
         wb.save(out_xlsx)
     except Exception as exc:
-        print(f"[WARNING] openpyxl styling error in global.xlsx: {exc}")
+        warning(f"openpyxl styling error in global.xlsx: {exc}")
 
     print(f"\n[OK] Global evaluation completed and saved to: {out_xlsx}")
 

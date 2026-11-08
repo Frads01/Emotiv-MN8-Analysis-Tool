@@ -17,17 +17,15 @@ consumed by the single-subject summary (Option 10).
 """
 
 import os
-import sys
 from pathlib import Path
 from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from .utils import (
-    BASE_DIR, RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
-)
+from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
 from .variation_evaluation import _parse_delimited_blocks, run_variation_evaluation
 from modules.processing.data_loader import DataManager
+from ..logging_utils import debug, info, warning
 
 
 def _format_extreme_subjects(df, col, ascending=True, unit="", fmt=".2f"):
@@ -105,7 +103,8 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
                 val1 = row[1] if len(row) > 1 and pd.notna(row[1]) else np.nan
                 try:
                     v_num = float(val1)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError) as e:
+                    debug(f"valore non numerico per {v_key}, letto come NaN: {val1!r} ({e})")
                     v_num = np.nan
 
                 if v_key == "reactiontime":
@@ -131,7 +130,8 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
                 val1 = row[val_col] if pd.notna(row[val_col]) else np.nan
                 try:
                     v_num = float(val1)
-                except (ValueError, TypeError):
+                except (ValueError, TypeError) as e:
+                    debug(f"valore non numerico per {k}, letto come NaN: {val1!r} ({e})")
                     v_num = np.nan
                 if k == "reactiontime" and np.isnan(res[t]["rt"]):
                     res[t]["rt"] = v_num
@@ -148,6 +148,199 @@ def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
 
 
 DEFAULT_BIOMARKERS = ("ratio.tli.avg", "band.betah.avg", "ratio.ei.avg")
+
+
+def _metric_value(df, metric_name):
+    """Il valore di una metrica in un foglio di ``variations.xlsx``, o NaN.
+
+    Ogni foglio ha il nome della metrica nella prima colonna e il valore nella
+    seconda. Il confronto ignora spazi e maiuscole. Lo stesso schema era
+    riscritto a mano una dozzina di volte dentro ``build_cohort_dataframe``.
+    """
+    m_col, val_col = df.columns[0], df.columns[1]
+    rows = df[df[m_col].astype(str).str.strip().str.lower() == str(metric_name).lower()]
+    if rows.empty or pd.isna(rows.iloc[0][val_col]):
+        return np.nan
+    return float(rows.iloc[0][val_col])
+
+
+def _metric_int(df, metric_name, default=0):
+    """Come :func:`_metric_value` ma per un conteggio, con un valore di ripiego."""
+    value = _metric_value(df, metric_name)
+    return default if pd.isna(value) else int(value)
+
+
+def _resolve_winning_biomarkers(results_root):
+    """I tre biomarcatori vincenti letti dal foglio ``closest`` di global.xlsx.
+
+    Se il file manca, o la lettura non riesce, restano i tre di default. Una
+    riga assente lascia al suo posto il default corrispondente.
+    """
+    global_file = results_root / "validation" / "global.xlsx"
+    cl_bm, cs_bm, at_bm = DEFAULT_BIOMARKERS
+    if not global_file.is_file():
+        return cl_bm, cs_bm, at_bm
+    try:
+        df_closest = pd.read_excel(global_file, sheet_name="closest")
+        b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
+        cl_row = df_closest[df_closest["target"] == "tsc.stew"]
+        cs_row = df_closest[df_closest["target"] == "stress_combined"]
+        at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
+        if not cl_row.empty:
+            cl_bm = str(cl_row[b_col].iloc[0]).strip()
+        if not cs_row.empty:
+            cs_bm = str(cs_row[b_col].iloc[0]).strip()
+        if not at_row.empty:
+            at_bm = str(at_row[b_col].iloc[0]).strip()
+    except Exception as e:
+        warning(f"Could not read global.xlsx: {e}")
+    return cl_bm, cs_bm, at_bm
+
+
+def _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm):
+    """Durate, errori e variazioni cognitive dei fogli ``visechallenge_*``.
+
+    La durata totale di un task vale quattro volte la durata di una singola
+    azione, perche` l'assemblaggio del morsetto si compone di quattro azioni.
+
+    Returns:
+        dict: le medie di durata ed errori, il dettaglio per foglio e le tre
+        liste di variazioni cognitive dei soli task di assemblaggio.
+    """
+    vise_sheets = sorted([s for s in xls.sheet_names if s.startswith("visechallenge_")])
+    task_durs, action_durs, task_errs, vise_details = [], [], [], []
+    vise_cl, vise_cs, vise_at = [], [], []
+
+    for vs in vise_sheets:
+        df_v = pd.read_excel(xls, sheet_name=vs)
+
+        e_val = _metric_int(df_v, "wrong_selections")
+        task_errs.append(e_val)
+
+        act_d = _metric_value(df_v, "action_duration")
+        if pd.notna(act_d):
+            action_durs.append(act_d)
+            tot_d = act_d * 4.0
+            task_durs.append(tot_d)
+        else:
+            act_d, tot_d = np.nan, np.nan
+
+        v_cl_val = _metric_value(df_v, cl_bm)
+        v_cs_val = _metric_value(df_v, cs_bm)
+        v_at_val = _metric_value(df_v, at_bm)
+
+        for value, bucket in ((v_cl_val, vise_cl), (v_cs_val, vise_cs),
+                                (v_at_val, vise_at)):
+            if pd.notna(value):
+                bucket.append(value)
+
+        vise_details.append({
+            "sheet": vs,
+            "task_duration": tot_d,
+            "action_duration": act_d,
+            "errors": e_val,
+            "cl": v_cl_val,
+            "cs": v_cs_val,
+            "at": v_at_val,
+        })
+
+    return {
+        "mean_task_duration": float(np.mean(task_durs)) if task_durs else np.nan,
+        "mean_action_duration": float(np.mean(action_durs)) if action_durs else np.nan,
+        "total_errors": sum(task_errs) if task_errs else 0,
+        "mean_errors": float(np.mean(task_errs)) if task_errs else 0.0,
+        "vise_details": vise_details,
+        "vise_cl": float(np.mean(vise_cl)) if vise_cl else np.nan,
+        "vise_cs": float(np.mean(vise_cs)) if vise_cs else np.nan,
+        "vise_at": float(np.mean(vise_at)) if vise_at else np.nan,
+    }
+
+
+def _overall_cognitive_variations(xls, cl_bm, cs_bm, at_bm):
+    """Le variazioni cognitive medie su tutti i task, baseline esclusa.
+
+    Il foglio ``cognitive_task`` contiene piu` righe per lo stesso biomarcatore
+    (una per test), quindi vanno raccolte tutte; i fogli di calibrazione e di
+    assemblaggio ne hanno una sola, quindi si prende la prima.
+
+    Returns:
+        tuple: le tre medie, nell'ordine CL, CS, AT.
+    """
+    all_cl, all_cs, all_at = [], [], []
+    for s in xls.sheet_names:
+        if s == "baseline":
+            continue
+        df_s = pd.read_excel(xls, sheet_name=s)
+
+        if s == "cognitive_task":
+            m_col, val_col = df_s.columns[0], df_s.columns[1]
+            for _, row in df_s.iterrows():
+                k = str(row[m_col]).strip().lower()
+                if k == cl_bm.lower() and pd.notna(row[val_col]):
+                    all_cl.append(float(row[val_col]))
+                elif k == cs_bm.lower() and pd.notna(row[val_col]):
+                    all_cs.append(float(row[val_col]))
+                elif k == at_bm.lower() and pd.notna(row[val_col]):
+                    all_at.append(float(row[val_col]))
+        elif s.startswith("calibration_") or s.startswith("visechallenge_"):
+            for metric, bucket in ((cl_bm, all_cl), (cs_bm, all_cs),
+                                     (at_bm, all_at)):
+                value = _metric_value(df_s, metric)
+                if pd.notna(value):
+                    bucket.append(value)
+
+    return (float(np.mean(all_cl)) if all_cl else np.nan,
+            float(np.mean(all_cs)) if all_cs else np.nan,
+            float(np.mean(all_at)) if all_at else np.nan)
+
+
+def _last_calibration_stats(xls, folders):
+    """Nome, successi e confidenza media dell'ultima calibrazione del soggetto.
+
+    I blocchi vengono presi dai CSV di calibrazione di tutte le cartelle di
+    registrazione associate, cosi` le sessioni divise contano come una. Se non
+    c'e` nessun CSV si ripiega sul foglio di calibrazione piu` recente dentro
+    ``variations.xlsx``, dal quale si ricava il solo conteggio dei successi.
+    """
+    all_cal_blocks = []
+    for fld in folders:
+        cal_csv = Path(fld) / "nextmind_calibration_results.csv"
+        if cal_csv.is_file():
+            try:
+                blks = _parse_delimited_blocks(cal_csv)
+                for b in blks:
+                    if "maxConfidence" in b.columns:
+                        all_cal_blocks.append((Path(fld).name, b))
+            except Exception as e:
+                warning(f"lettura dei blocchi di calibrazione non riuscita: {e}")
+
+    cal_sheets = sorted([s for s in xls.sheet_names if s.startswith("calibration_")])
+    last_cal_name = (f"calibration_{len(all_cal_blocks)}" if all_cal_blocks
+                     else (cal_sheets[-1] if cal_sheets else None))
+    last_cal_succ = np.nan
+    last_cal_mean_conf = np.nan
+
+    if all_cal_blocks:
+        _, last_blk = all_cal_blocks[-1]
+        c_vals = pd.to_numeric(last_blk["maxConfidence"], errors="coerce")
+        last_cal_mean_conf = float(c_vals.mean())
+        last_cal_succ = int((c_vals >= 0.999).sum())
+    elif last_cal_name and last_cal_name in xls.sheet_names:
+        df_c = pd.read_excel(xls, sheet_name=last_cal_name)
+        succ_r = df_c[df_c.iloc[:, 0].astype(str).str.strip().str.lower() == "maxconfidence_success_count"]
+        if not succ_r.empty and pd.notna(succ_r.iloc[0, 1]):
+            last_cal_succ = int(float(succ_r.iloc[0, 1]))
+
+    return last_cal_name, last_cal_succ, last_cal_mean_conf
+
+
+def _flatten_cognitive_metrics(cog_metrics):
+    """Appiattisce le metriche dei test in colonne ``<task>_<metrica>``."""
+    flat = {}
+    for task_code, _ in _STANDARD_TASKS:
+        for field in ("rt", "err", "cl", "cs", "at"):
+            flat[f"{task_code}_{field}"] = cog_metrics[task_code][field]
+    return flat
 
 
 def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
@@ -177,39 +370,23 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
     ])
 
     if not recordings:
-        print("[WARNING] No valid subject recordings found in RESULTS.")
+        warning("No valid subject recordings found in RESULTS.")
         return None, DEFAULT_BIOMARKERS
 
     # Check if variations.xlsx is present for recordings; if missing, generate it
     missing_vars = [r for r in recordings if not (results_root / r / "variations.xlsx").is_file()]
     if missing_vars:
-        print(f"[INFO] variations.xlsx missing for {len(missing_vars)} subject(s). Generating variations...")
+        info(f"variations.xlsx missing for {len(missing_vars)} subject(s). Generating variations...")
         try:
             run_variation_evaluation()
         except Exception as e:
-            print(f"[WARNING] Could not run variation evaluation: {e}")
+            warning(f"Could not run variation evaluation: {e}")
 
     # Determine winning biomarkers from global.xlsx (closest sheet)
-    global_file = results_root / "validation" / "global.xlsx"
-    cl_bm, cs_bm, at_bm = DEFAULT_BIOMARKERS
-    if global_file.is_file():
-        try:
-            df_closest = pd.read_excel(global_file, sheet_name="closest")
-            b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
-            cl_row = df_closest[df_closest["target"] == "tsc.stew"]
-            cs_row = df_closest[df_closest["target"] == "stress_combined"]
-            at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
-            if not cl_row.empty:
-                cl_bm = str(cl_row[b_col].iloc[0]).strip()
-            if not cs_row.empty:
-                cs_bm = str(cs_row[b_col].iloc[0]).strip()
-            if not at_row.empty:
-                at_bm = str(at_row[b_col].iloc[0]).strip()
-        except Exception as e:
-            print(f"[WARNING] Could not read global.xlsx: {e}")
+    cl_bm, cs_bm, at_bm = _resolve_winning_biomarkers(results_root)
 
     if verbose:
-        print(f"[INFO] Analyzed biomarkers: Cognitive Load = {cl_bm}, Cognitive Stress = {cs_bm}, Attention = {at_bm}")
+        info(f"Analyzed biomarkers: Cognitive Load = {cl_bm}, Cognitive Stress = {cs_bm}, Attention = {at_bm}")
 
     subjects_data = []
 
@@ -230,207 +407,123 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
         display_name = f"{rec}{split_tag}"
 
         # 1 & 2: Assembly duration and errors
-        vise_sheets = sorted([s for s in xls.sheet_names if s.startswith("visechallenge_")])
-        task_durs = []
-        action_durs = []
-        task_errs = []
-        vise_details = []
-
-        vise_cl = []
-        vise_cs = []
-        vise_at = []
-
-        for vs in vise_sheets:
-            df_v = pd.read_excel(xls, sheet_name=vs)
-            m_col = df_v.columns[0]
-            val_col = df_v.columns[1]
-
-            w_r = df_v[df_v[m_col].astype(str).str.strip().str.lower() == "wrong_selections"]
-            e_val = int(float(w_r.iloc[0][val_col])) if (not w_r.empty and pd.notna(w_r.iloc[0][val_col])) else 0
-            task_errs.append(e_val)
-
-            d_r = df_v[df_v[m_col].astype(str).str.strip().str.lower() == "action_duration"]
-            if not d_r.empty and pd.notna(d_r.iloc[0][val_col]):
-                act_d = float(d_r.iloc[0][val_col])
-                action_durs.append(act_d)
-                tot_d = act_d * 4.0
-                task_durs.append(tot_d)
-            else:
-                act_d, tot_d = np.nan, np.nan
-
-            cl_r = df_v[df_v[m_col].astype(str).str.strip().str.lower() == cl_bm.lower()]
-            cs_r = df_v[df_v[m_col].astype(str).str.strip().str.lower() == cs_bm.lower()]
-            at_r = df_v[df_v[m_col].astype(str).str.strip().str.lower() == at_bm.lower()]
-
-            v_cl_val = float(cl_r.iloc[0][val_col]) if (not cl_r.empty and pd.notna(cl_r.iloc[0][val_col])) else np.nan
-            v_cs_val = float(cs_r.iloc[0][val_col]) if (not cs_r.empty and pd.notna(cs_r.iloc[0][val_col])) else np.nan
-            v_at_val = float(at_r.iloc[0][val_col]) if (not at_r.empty and pd.notna(at_r.iloc[0][val_col])) else np.nan
-
-            if pd.notna(v_cl_val):
-                vise_cl.append(v_cl_val)
-            if pd.notna(v_cs_val):
-                vise_cs.append(v_cs_val)
-            if pd.notna(v_at_val):
-                vise_at.append(v_at_val)
-
-            vise_details.append({
-                "sheet": vs,
-                "task_duration": tot_d,
-                "action_duration": act_d,
-                "errors": e_val,
-                "cl": v_cl_val,
-                "cs": v_cs_val,
-                "at": v_at_val,
-            })
-
-        mean_task_duration = float(np.mean(task_durs)) if task_durs else np.nan
-        mean_action_duration = float(np.mean(action_durs)) if action_durs else np.nan
-        total_errors = sum(task_errs) if task_errs else 0
-        mean_errors = float(np.mean(task_errs)) if task_errs else 0.0
+        vise = _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm)
 
         # Overall cognitive variations (across all tasks except baseline)
-        all_cl, all_cs, all_at = [], [], []
-        for s in xls.sheet_names:
-            if s == "baseline":
-                continue
-            df_s = pd.read_excel(xls, sheet_name=s)
-            m_col = df_s.columns[0]
-            val_col = df_s.columns[1]
-
-            if s == "cognitive_task":
-                for _, row in df_s.iterrows():
-                    k = str(row[m_col]).strip().lower()
-                    if k == cl_bm.lower() and pd.notna(row[val_col]):
-                        all_cl.append(float(row[val_col]))
-                    elif k == cs_bm.lower() and pd.notna(row[val_col]):
-                        all_cs.append(float(row[val_col]))
-                    elif k == at_bm.lower() and pd.notna(row[val_col]):
-                        all_at.append(float(row[val_col]))
-            elif s.startswith("calibration_"):
-                cl_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == cl_bm.lower()]
-                cs_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == cs_bm.lower()]
-                at_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == at_bm.lower()]
-                if not cl_r.empty and pd.notna(cl_r.iloc[0][val_col]):
-                    all_cl.append(float(cl_r.iloc[0][val_col]))
-                if not cs_r.empty and pd.notna(cs_r.iloc[0][val_col]):
-                    all_cs.append(float(cs_r.iloc[0][val_col]))
-                if not at_r.empty and pd.notna(at_r.iloc[0][val_col]):
-                    all_at.append(float(at_r.iloc[0][val_col]))
-            elif s.startswith("visechallenge_"):
-                # Global metrics (first row matching biomarker)
-                cl_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == cl_bm.lower()]
-                cs_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == cs_bm.lower()]
-                at_r = df_s[df_s[m_col].astype(str).str.strip().str.lower() == at_bm.lower()]
-                if not cl_r.empty and pd.notna(cl_r.iloc[0][val_col]):
-                    all_cl.append(float(cl_r.iloc[0][val_col]))
-                if not cs_r.empty and pd.notna(cs_r.iloc[0][val_col]):
-                    all_cs.append(float(cs_r.iloc[0][val_col]))
-                if not at_r.empty and pd.notna(at_r.iloc[0][val_col]):
-                    all_at.append(float(at_r.iloc[0][val_col]))
+        mean_o_cl, mean_o_cs, mean_o_at = _overall_cognitive_variations(
+            xls, cl_bm, cs_bm, at_bm)
 
         # 3. Last calibration maxConfidence across all associated recording folders
-        all_cal_blocks = []
-        for fld in folders:
-            cal_csv = Path(fld) / "nextmind_calibration_results.csv"
-            if cal_csv.is_file():
-                try:
-                    blks = _parse_delimited_blocks(cal_csv)
-                    for b in blks:
-                        if "maxConfidence" in b.columns:
-                            all_cal_blocks.append((Path(fld).name, b))
-                except Exception:
-                    pass
-
-        cal_sheets = sorted([s for s in xls.sheet_names if s.startswith("calibration_")])
-        last_cal_name = f"calibration_{len(all_cal_blocks)}" if all_cal_blocks else (cal_sheets[-1] if cal_sheets else None)
-        last_cal_succ = np.nan
-        last_cal_mean_conf = np.nan
-
-        if all_cal_blocks:
-            last_fld, last_blk = all_cal_blocks[-1]
-            c_vals = pd.to_numeric(last_blk["maxConfidence"], errors="coerce")
-            last_cal_mean_conf = float(c_vals.mean())
-            last_cal_succ = int((c_vals >= 0.999).sum())
-        elif last_cal_name and last_cal_name in xls.sheet_names:
-            df_c = pd.read_excel(xls, sheet_name=last_cal_name)
-            succ_r = df_c[df_c.iloc[:, 0].astype(str).str.strip().str.lower() == "maxconfidence_success_count"]
-            if not succ_r.empty and pd.notna(succ_r.iloc[0, 1]):
-                last_cal_succ = int(float(succ_r.iloc[0, 1]))
-
-        mean_v_cl = float(np.mean(vise_cl)) if vise_cl else np.nan
-        mean_v_cs = float(np.mean(vise_cs)) if vise_cs else np.nan
-        mean_v_at = float(np.mean(vise_at)) if vise_at else np.nan
-
-        mean_o_cl = float(np.mean(all_cl)) if all_cl else np.nan
-        mean_o_cs = float(np.mean(all_cs)) if all_cs else np.nan
-        mean_o_at = float(np.mean(all_at)) if all_at else np.nan
+        last_cal_name, last_cal_succ, last_cal_mean_conf = \
+            _last_calibration_stats(xls, folders)
 
         # Standard cognitive tasks metrics (SART, Stroop, Arithmetic)
         cog_metrics = _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm)
 
-        subjects_data.append({
+        # L'ordine delle chiavi decide l'ordine delle colonne del DataFrame:
+        # va tenuto quello originale.
+        row = {
             "subject": rec,
             "display": display_name,
             "is_split": is_split,
             "all_recs": all_recs,
-            "mean_task_duration": mean_task_duration,
-            "mean_action_duration": mean_action_duration,
-            "total_errors": total_errors,
-            "mean_errors": mean_errors,
-            "vise_details": vise_details,
+            "mean_task_duration": vise["mean_task_duration"],
+            "mean_action_duration": vise["mean_action_duration"],
+            "total_errors": vise["total_errors"],
+            "mean_errors": vise["mean_errors"],
+            "vise_details": vise["vise_details"],
             "last_cal_name": last_cal_name,
             "last_cal_succ": last_cal_succ,
             "last_cal_mean_conf": last_cal_mean_conf,
-            "vise_cl": mean_v_cl,
-            "vise_cs": mean_v_cs,
-            "vise_at": mean_v_at,
+            "vise_cl": vise["vise_cl"],
+            "vise_cs": vise["vise_cs"],
+            "vise_at": vise["vise_at"],
             "overall_cl": mean_o_cl,
             "overall_cs": mean_o_cs,
             "overall_at": mean_o_at,
-            "sart_rt": cog_metrics["sart"]["rt"],
-            "sart_err": cog_metrics["sart"]["err"],
-            "sart_cl": cog_metrics["sart"]["cl"],
-            "sart_cs": cog_metrics["sart"]["cs"],
-            "sart_at": cog_metrics["sart"]["at"],
-            "stroop_rt": cog_metrics["stroop"]["rt"],
-            "stroop_err": cog_metrics["stroop"]["err"],
-            "stroop_cl": cog_metrics["stroop"]["cl"],
-            "stroop_cs": cog_metrics["stroop"]["cs"],
-            "stroop_at": cog_metrics["stroop"]["at"],
-            "arithmetic_rt": cog_metrics["arithmetic"]["rt"],
-            "arithmetic_err": cog_metrics["arithmetic"]["err"],
-            "arithmetic_cl": cog_metrics["arithmetic"]["cl"],
-            "arithmetic_cs": cog_metrics["arithmetic"]["cs"],
-            "arithmetic_at": cog_metrics["arithmetic"]["at"],
-        })
+        }
+        row.update(_flatten_cognitive_metrics(cog_metrics))
+        subjects_data.append(row)
 
     if not subjects_data:
-        print("[WARNING] No subjects could be processed.")
+        warning("No subjects could be processed.")
         return None, (cl_bm, cs_bm, at_bm)
 
     return pd.DataFrame(subjects_data), (cl_bm, cs_bm, at_bm)
 
 
-def run_subject_extremes_summary(results_root=None, records_root=None):
-    """
-    Main entrypoint for Option 9: identify outlier subjects across task duration,
-    assembly errors, calibration performance, cognitive variations, and standard
-    cognitive tests (Stroop, SART, Arithmetic: RT, errors, and cognitive variations).
-    Saves a formatted report to RESULTS/subject_extremes_summary.txt.
-    """
-    results_root = Path(results_root or _get_recordings_root())
-    if not results_root.is_dir():
-        results_root = Path(RESULTS_DIR)
 
-    df_cohort, (cl_bm, cs_bm, at_bm) = build_cohort_dataframe(results_root, records_root, verbose=True)
-    if df_cohort is None or df_cohort.empty:
-        return
+#: Formattatori di cella usati dalle tabelle comparative.
+#: Ricevono un valore non nullo e restituiscono la stringa da stampare.
+_PERCENT = lambda v: f"{v:+.2f}%"   # noqa: E731
+_SECONDS = lambda v: f"{v:.2f}"         # noqa: E731
+_INTEGER = lambda v: f"{int(v)}"         # noqa: E731
 
-    # =========================================================================
-    # BUILD REPORT STRING
-    # =========================================================================
+
+def _append_comparison_table(lines, df_cohort, title, columns,
+                             row_width, indent="   "):
+    """Aggiunge al report una tabella con una riga per soggetto.
+
+    Lo schema era ripetuto sette volte quasi identico dentro
+    ``run_subject_extremes_summary``: titolo, riga di intestazione con la
+    colonna del soggetto larga 40, riga di trattini, e una riga per soggetto
+    con i valori formattati oppure ``N/D`` se mancanti.
+
+    Args:
+        lines: la lista di righe del report, modificata sul posto.
+        df_cohort: il DataFrame della coorte. Serve la colonna ``display`` con
+            il nome del soggetto, piu` le colonne indicate in ``columns``.
+        title: la riga di titolo, senza rientro.
+        columns: lista di quadruple ``(intestazione, nome_colonna, larghezza,
+            render)``. ``render`` e` una funzione che riceve il valore e
+            restituisce la stringa; viene chiamata solo sui valori non nulli.
+        row_width: quanti trattini mettere nella riga separatrice. Non viene
+            calcolato dalle larghezze perche` nel report originale i valori
+            erano scelti a mano e diversi da tabella a tabella.
+        indent: gli spazi davanti a ogni riga, tre o sei.
+    """
+    lines.append(f"{indent}{title}")
+    headers = " ".join(f"{h:<{w}}" for h, _, w, _ in columns)
+    lines.append(f"{indent}{'Soggetto':<40} {headers}")
+    lines.append(indent + "-" * row_width)
+    for _, r in df_cohort.iterrows():
+        cells = " ".join(
+            f"{(render(r[col]) if pd.notna(r[col]) else 'N/D'):<{w}}"
+            for _, col, w, render in columns)
+        lines.append(f"{indent}{r['display']:<40} {cells}")
+
+#: I tre test cognitivi standard: il codice usato nei nomi di colonna e il
+#: nome con cui compaiono nel report.
+_STANDARD_TASKS = (("sart", "SART"), ("stroop", "Stroop"),
+                   ("arithmetic", "Arithmetic"))
+
+
+def _append_min_max_per_task(lines, df_cohort, suffix, unit, fmt, indent="   "):
+    """Per ognuno dei tre test standard scrive il soggetto minimo e il massimo.
+
+    Lo stesso ciclo serviva cinque sezioni del report: tempi di risposta,
+    errori e le tre variazioni cognitive.
+
+    Args:
+        lines: la lista di righe del report, modificata sul posto.
+        df_cohort: la tabella di coorte.
+        suffix: il suffisso del nome di colonna, per esempio ``"rt"`` per
+            ``sart_rt``, ``stroop_rt`` e ``arithmetic_rt``.
+        unit: l'unita` da scrivere accanto al valore.
+        fmt: il formato del numero.
+        indent: tre spazi nelle sezioni 5 e 6, sei nelle sottosezioni di 7.
+    """
+    for task_code, task_title in _STANDARD_TASKS:
+        col = f"{task_code}_{suffix}"
+        min_str = _format_extreme_subjects(df_cohort, col, ascending=True, unit=unit, fmt=fmt)
+        max_str = _format_extreme_subjects(df_cohort, col, ascending=False, unit=unit, fmt=fmt)
+        lines.append(f"{indent}* {task_title:<10} - Minimo : {min_str}")
+        lines.append(f"{indent}  {' ' * 10} - Massimo: {max_str}")
+
+
+def _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm):
+    """L'intestazione del report: data, cartella, soggetti e biomarcatori."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    lines = []
     lines.append("=" * 80)
     lines.append("        REPORT SOGGETTI ESTREMI / OUTLIER - ANALISI SPERIMENTALE")
     lines.append("=" * 80)
@@ -446,9 +539,15 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
     lines.append("-" * 80)
     lines.append("")
 
-    # -------------------------------------------------------------------------
-    # 1. TEMPO MEDIO DI COMPLETAMENTO TASK DI ASSEMBLAGGIO PIÙ ALTO
-    # -------------------------------------------------------------------------
+
+def _section_task_duration(lines, df_cohort):
+    """Sezione 1: chi ha impiegato piu` tempo a completare l'assemblaggio.
+
+    Returns:
+        dict: ``subjects`` coi nomi dei soggetti eletti e ``value`` col tempo,
+        oppure entrambi vuoti se la metrica non e` disponibile. Serve al quadro
+        di sintesi in fondo al report.
+    """
     lines.append("1. TEMPO MEDIO DI COMPLETAMENTO TASK DI ASSEMBLAGGIO PIÙ ALTO")
     lines.append("   (Vise Challenge - assemblaggio del morsetto)")
     lines.append("-" * 80)
@@ -457,9 +556,12 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         by="mean_task_duration", ascending=False
     )
 
+    elected = {"subjects": None, "value": None}
     if not df_valid_time.empty:
         top_time_val = df_valid_time["mean_task_duration"].max()
         top_time_subs = df_valid_time[df_valid_time["mean_task_duration"] == top_time_val]
+        elected = {"subjects": top_time_subs["display"].tolist(),
+                  "value": top_time_val}
 
         for _, r in top_time_subs.iterrows():
             lines.append(f"   * SOGGETTO ELETTO : {r['display']}")
@@ -479,10 +581,15 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         lines.append("   [Dati non disponibili per questa metrica]")
     lines.append("")
     lines.append("")
+    return elected
 
-    # -------------------------------------------------------------------------
-    # 2. MAGGIOR NUMERO DI ERRORI COMMESSI DURANTE TASK DI ASSEMBLAGGIO
-    # -------------------------------------------------------------------------
+
+def _section_assembly_errors(lines, df_cohort):
+    """Sezione 2: chi ha commesso piu` errori durante l'assemblaggio.
+
+    Returns:
+        dict: ``subjects`` e ``max`` per il quadro di sintesi.
+    """
     lines.append("2. MAGGIOR NUMERO DI ERRORI COMMESSI DURANTE TASK DI ASSEMBLAGGIO")
     lines.append("   (Somma degli errori 'wrong_selections' nei Vise Challenge)")
     lines.append("-" * 80)
@@ -507,10 +614,15 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         lines.append(f"   {rank:<4} {r['display']:<40} {r['total_errors']:<16} {r['mean_errors']:<16.2f}")
     lines.append("")
     lines.append("")
+    return {"subjects": top_err_subs["display"].tolist(), "max": max_err_val}
 
-    # -------------------------------------------------------------------------
-    # 3. NUMERO PIÙ BASSO DI MAXCONFIDENCE RAGGIUNTA DURANTE L'ULTIMA CALIBRAZIONE
-    # -------------------------------------------------------------------------
+
+def _section_calibration(lines, df_cohort):
+    """Sezione 3: chi ha raggiunto la confidenza massima meno volte.
+
+    Returns:
+        dict: ``subjects``, ``min_succ`` e ``conf`` per il quadro di sintesi.
+    """
     lines.append("3. NUMERO PIÙ BASSO DI MAXCONFIDENCE RAGGIUNTA DURANTE L'ULTIMA CALIBRAZIONE")
     lines.append("   (Conteggio di trial a target 'maxConfidence >= 0.999' nell'ultima sessione)")
     lines.append("-" * 80)
@@ -519,9 +631,13 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         by=["last_cal_succ", "last_cal_mean_conf"], ascending=[True, True]
     )
 
+    elected = {"subjects": None, "min_succ": None, "conf": None}
     if not df_valid_cal.empty:
         min_succ_val = df_valid_cal["last_cal_succ"].min()
         min_succ_subs = df_valid_cal[df_valid_cal["last_cal_succ"] == min_succ_val]
+        elected = {"subjects": min_succ_subs["display"].tolist(),
+                  "min_succ": min_succ_val,
+                  "conf": min_succ_subs.iloc[0]["last_cal_mean_conf"]}
 
         for _, r in min_succ_subs.iterrows():
             conf_str = f"{r['last_cal_mean_conf']:.4f}" if pd.notna(r['last_cal_mean_conf']) else "N/D"
@@ -541,212 +657,160 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
         lines.append("   [Dati non disponibili per questa metrica]")
     lines.append("")
     lines.append("")
+    return elected
 
-    # -------------------------------------------------------------------------
-    # 4. VARIAZIONI MEDIE DI CARICO COGNITIVO, STRESS E ATTENZIONE PIÙ ALTE
-    # -------------------------------------------------------------------------
+
+def _top_by(df_cohort, column):
+    """Il soggetto col valore piu` alto in una colonna, o None se e` tutta vuota."""
+    sorted_rows = df_cohort.dropna(subset=[column]).sort_values(by=column, ascending=False)
+    return sorted_rows.iloc[0] if not sorted_rows.empty else None
+
+
+def _append_cognitive_peaks(lines, df_cohort, prefix, cl_bm, cs_bm, at_bm):
+    """Le tre righe col soggetto di picco per CL, CS e AT.
+
+    ``prefix`` e` ``"vise"`` per il solo assemblaggio o ``"overall"`` per la
+    media su tutti i task. Restituisce le tre righe della tabella di coorte
+    corrispondenti, che servono al quadro di sintesi.
+    """
+    top = {code: _top_by(df_cohort, f"{prefix}_{code}")
+           for code in ("cl", "cs", "at")}
+    descriptions = (
+        ("cl", f"Carico Cognitivo (CL - {cl_bm}) più alto "),
+        ("cs", f"Stress Cognitivo (CS - {cs_bm}) più alto "),
+        ("at", f"Attenzione       (AT - {at_bm}) più alta "),
+    )
+    for code, text in descriptions:
+        row = top[code]
+        if row is not None:
+            lines.append(f"      - {text}: {row['display']} -> {row[f'{prefix}_{code}']:+.2f}%")
+    return top
+
+
+def _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm):
+    """Sezione 4: le variazioni cognitive medie piu` alte.
+
+    Returns:
+        dict: le tre righe di picco dell'assemblaggio, per il quadro di sintesi.
+    """
     lines.append("4. VARIAZIONI MEDIE DI CARICO COGNITIVO, STRESS E ATTENZIONE PIÙ ALTE")
     lines.append("   (Valori percentuali medi rispetto alla baseline)")
     lines.append("-" * 80)
 
     # 4.A Vise Challenge (Assemblaggio)
     lines.append("   A) TASK DI ASSEMBLAGGIO (Vise Challenge):")
-
-    df_v_cl = df_cohort.dropna(subset=["vise_cl"]).sort_values(by="vise_cl", ascending=False)
-    df_v_cs = df_cohort.dropna(subset=["vise_cs"]).sort_values(by="vise_cs", ascending=False)
-    df_v_at = df_cohort.dropna(subset=["vise_at"]).sort_values(by="vise_at", ascending=False)
-
-    top_v_cl = df_v_cl.iloc[0] if not df_v_cl.empty else None
-    top_v_cs = df_v_cs.iloc[0] if not df_v_cs.empty else None
-    top_v_at = df_v_at.iloc[0] if not df_v_at.empty else None
-
-    if top_v_cl is not None:
-        lines.append(f"      - Carico Cognitivo (CL - {cl_bm}) più alto : {top_v_cl['display']} -> {top_v_cl['vise_cl']:+.2f}%")
-    if top_v_cs is not None:
-        lines.append(f"      - Stress Cognitivo (CS - {cs_bm}) più alto : {top_v_cs['display']} -> {top_v_cs['vise_cs']:+.2f}%")
-    if top_v_at is not None:
-        lines.append(f"      - Attenzione       (AT - {at_bm}) più alta : {top_v_at['display']} -> {top_v_at['vise_at']:+.2f}%")
+    vise_peaks = _append_cognitive_peaks(lines, df_cohort, "vise", cl_bm, cs_bm, at_bm)
 
     lines.append("")
-    lines.append("      Tabella comparativa Vise Challenge (% rispetto a baseline):")
-    lines.append(f"      {'Soggetto':<40} {'CL (Δ%)':<14} {'CS (Δ%)':<14} {'AT (Δ%)':<14}")
-    lines.append("      " + "-" * 78)
-    for _, r in df_cohort.iterrows():
-        s_cl = f"{r['vise_cl']:+.2f}%" if pd.notna(r['vise_cl']) else "N/D"
-        s_cs = f"{r['vise_cs']:+.2f}%" if pd.notna(r['vise_cs']) else "N/D"
-        s_at = f"{r['vise_at']:+.2f}%" if pd.notna(r['vise_at']) else "N/D"
-        lines.append(f"      {r['display']:<40} {s_cl:<14} {s_cs:<14} {s_at:<14}")
+    _append_comparison_table(
+        lines, df_cohort, "Tabella comparativa Vise Challenge (% rispetto a baseline):",
+        [("CL (Δ%)", "vise_cl", 14, _PERCENT),
+         ("CS (Δ%)", "vise_cs", 14, _PERCENT),
+         ("AT (Δ%)", "vise_at", 14, _PERCENT)], 78, indent="      ")
 
     lines.append("")
 
     # 4.B Overall (Tutti i task)
     lines.append("   B) OVERALL (Media complessiva su tutti i task sperimentali):")
-
-    df_o_cl = df_cohort.dropna(subset=["overall_cl"]).sort_values(by="overall_cl", ascending=False)
-    df_o_cs = df_cohort.dropna(subset=["overall_cs"]).sort_values(by="overall_cs", ascending=False)
-    df_o_at = df_cohort.dropna(subset=["overall_at"]).sort_values(by="overall_at", ascending=False)
-
-    top_o_cl = df_o_cl.iloc[0] if not df_o_cl.empty else None
-    top_o_cs = df_o_cs.iloc[0] if not df_o_cs.empty else None
-    top_o_at = df_o_at.iloc[0] if not df_o_at.empty else None
-
-    if top_o_cl is not None:
-        lines.append(f"      - Carico Cognitivo (CL - {cl_bm}) più alto : {top_o_cl['display']} -> {top_o_cl['overall_cl']:+.2f}%")
-    if top_o_cs is not None:
-        lines.append(f"      - Stress Cognitivo (CS - {cs_bm}) più alto : {top_o_cs['display']} -> {top_o_cs['overall_cs']:+.2f}%")
-    if top_o_at is not None:
-        lines.append(f"      - Attenzione       (AT - {at_bm}) più alta : {top_o_at['display']} -> {top_o_at['overall_at']:+.2f}%")
+    _append_cognitive_peaks(lines, df_cohort, "overall", cl_bm, cs_bm, at_bm)
 
     lines.append("")
-    lines.append("      Tabella comparativa Overall (% rispetto a baseline):")
-    lines.append(f"      {'Soggetto':<40} {'CL (Δ%)':<14} {'CS (Δ%)':<14} {'AT (Δ%)':<14}")
-    lines.append("      " + "-" * 78)
-    for _, r in df_cohort.iterrows():
-        s_cl = f"{r['overall_cl']:+.2f}%" if pd.notna(r['overall_cl']) else "N/D"
-        s_cs = f"{r['overall_cs']:+.2f}%" if pd.notna(r['overall_cs']) else "N/D"
-        s_at = f"{r['overall_at']:+.2f}%" if pd.notna(r['overall_at']) else "N/D"
-        lines.append(f"      {r['display']:<40} {s_cl:<14} {s_cs:<14} {s_at:<14}")
+    _append_comparison_table(
+        lines, df_cohort, "Tabella comparativa Overall (% rispetto a baseline):",
+        [("CL (Δ%)", "overall_cl", 14, _PERCENT),
+         ("CS (Δ%)", "overall_cs", 14, _PERCENT),
+         ("AT (Δ%)", "overall_at", 14, _PERCENT)], 78, indent="      ")
 
     lines.append("")
     lines.append("")
+    return vise_peaks
 
-    # -------------------------------------------------------------------------
-    # 5. TEST COGNITIVI STANDARD: TEMPI DI RISPOSTA (MINIMO E MASSIMO)
-    # -------------------------------------------------------------------------
+
+def _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm):
+    """Sezioni 5, 6 e 7: tempi di risposta, errori e variazioni dei tre test."""
     lines.append("5. TEST COGNITIVI STANDARD: TEMPI DI RISPOSTA (MINIMO E MASSIMO)")
     lines.append("   (Tempi medi di reazione in secondi per SART, Stroop, Arithmetic)")
     lines.append("-" * 80)
-    for task_code, task_title in [("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic")]:
-        c_rt = f"{task_code}_rt"
-        min_str = _format_extreme_subjects(df_cohort, c_rt, ascending=True, unit="s", fmt=".2f")
-        max_str = _format_extreme_subjects(df_cohort, c_rt, ascending=False, unit="s", fmt=".2f")
-        lines.append(f"   * {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"     {' ' * 10} - Massimo: {max_str}")
+    _append_min_max_per_task(lines, df_cohort, "rt", "s", ".2f")
     lines.append("")
-    lines.append("   Tabella comparativa Tempi di Risposta (s):")
-    lines.append(f"   {'Soggetto':<40} {'SART (s)':<14} {'Stroop (s)':<14} {'Arithmetic (s)':<16}")
-    lines.append("   " + "-" * 84)
-    for _, r in df_cohort.iterrows():
-        s_sart = f"{r['sart_rt']:.2f}" if pd.notna(r['sart_rt']) else "N/D"
-        s_strp = f"{r['stroop_rt']:.2f}" if pd.notna(r['stroop_rt']) else "N/D"
-        s_arith = f"{r['arithmetic_rt']:.2f}" if pd.notna(r['arithmetic_rt']) else "N/D"
-        lines.append(f"   {r['display']:<40} {s_sart:<14} {s_strp:<14} {s_arith:<16}")
+    _append_comparison_table(
+        lines, df_cohort, "Tabella comparativa Tempi di Risposta (s):",
+        [("SART (s)", "sart_rt", 14, _SECONDS),
+         ("Stroop (s)", "stroop_rt", 14, _SECONDS),
+         ("Arithmetic (s)", "arithmetic_rt", 16, _SECONDS)], 84)
     lines.append("")
     lines.append("")
 
-    # -------------------------------------------------------------------------
-    # 6. TEST COGNITIVI STANDARD: ERRORI COMMESSI (MINIMO E MASSIMO)
-    # -------------------------------------------------------------------------
     lines.append("6. TEST COGNITIVI STANDARD: ERRORI COMMESSI (MINIMO E MASSIMO)")
     lines.append("   (Numero totale di risposte errate in SART, Stroop, Arithmetic)")
     lines.append("-" * 80)
-    for task_code, task_title in [("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic")]:
-        c_err = f"{task_code}_err"
-        min_str = _format_extreme_subjects(df_cohort, c_err, ascending=True, unit="err", fmt="d")
-        max_str = _format_extreme_subjects(df_cohort, c_err, ascending=False, unit="err", fmt="d")
-        lines.append(f"   * {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"     {' ' * 10} - Massimo: {max_str}")
+    _append_min_max_per_task(lines, df_cohort, "err", "err", "d")
     lines.append("")
-    lines.append("   Tabella comparativa Errori commessi:")
-    lines.append(f"   {'Soggetto':<40} {'SART':<14} {'Stroop':<14} {'Arithmetic':<16}")
-    lines.append("   " + "-" * 84)
-    for _, r in df_cohort.iterrows():
-        s_sart = f"{int(r['sart_err'])}" if pd.notna(r['sart_err']) else "N/D"
-        s_strp = f"{int(r['stroop_err'])}" if pd.notna(r['stroop_err']) else "N/D"
-        s_arith = f"{int(r['arithmetic_err'])}" if pd.notna(r['arithmetic_err']) else "N/D"
-        lines.append(f"   {r['display']:<40} {s_sart:<14} {s_strp:<14} {s_arith:<16}")
+    _append_comparison_table(
+        lines, df_cohort, "Tabella comparativa Errori commessi:",
+        [("SART", "sart_err", 14, _INTEGER),
+         ("Stroop", "stroop_err", 14, _INTEGER),
+         ("Arithmetic", "arithmetic_err", 16, _INTEGER)], 84)
     lines.append("")
     lines.append("")
 
-    # -------------------------------------------------------------------------
-    # 7. TEST COGNITIVI STANDARD: VALORI COGNITIVI MEDI (MINIMO E MASSIMO)
-    # -------------------------------------------------------------------------
     lines.append("7. TEST COGNITIVI STANDARD: VALORI COGNITIVI MEDI (MINIMO E MASSIMO)")
     lines.append("   (Variazioni percentuali medie rispetto alla baseline per CL, CS, AT)")
     lines.append("-" * 80)
 
-    # 7.A Carico Cognitivo
-    lines.append(f"   A) CARICO COGNITIVO (CL - {cl_bm}):")
-    for task_code, task_title in [("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic")]:
-        c_cl = f"{task_code}_cl"
-        min_str = _format_extreme_subjects(df_cohort, c_cl, ascending=True, unit="%", fmt="+.2f")
-        max_str = _format_extreme_subjects(df_cohort, c_cl, ascending=False, unit="%", fmt="+.2f")
-        lines.append(f"      * {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"        {' ' * 10} - Massimo: {max_str}")
-    lines.append("")
-    lines.append("      Tabella comparativa Carico Cognitivo (CL Δ%):")
-    lines.append(f"      {'Soggetto':<40} {'SART (Δ%)':<14} {'Stroop (Δ%)':<14} {'Arithmetic (Δ%)':<16}")
-    lines.append("      " + "-" * 84)
-    for _, r in df_cohort.iterrows():
-        s_sart = f"{r['sart_cl']:+.2f}%" if pd.notna(r['sart_cl']) else "N/D"
-        s_strp = f"{r['stroop_cl']:+.2f}%" if pd.notna(r['stroop_cl']) else "N/D"
-        s_arith = f"{r['arithmetic_cl']:+.2f}%" if pd.notna(r['arithmetic_cl']) else "N/D"
-        lines.append(f"      {r['display']:<40} {s_sart:<14} {s_strp:<14} {s_arith:<16}")
-    lines.append("")
-
-    # 7.B Stress Cognitivo
-    lines.append(f"   B) STRESS COGNITIVO (CS - {cs_bm}):")
-    for task_code, task_title in [("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic")]:
-        c_cs = f"{task_code}_cs"
-        min_str = _format_extreme_subjects(df_cohort, c_cs, ascending=True, unit="%", fmt="+.2f")
-        max_str = _format_extreme_subjects(df_cohort, c_cs, ascending=False, unit="%", fmt="+.2f")
-        lines.append(f"      * {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"        {' ' * 10} - Massimo: {max_str}")
-    lines.append("")
-    lines.append("      Tabella comparativa Stress Cognitivo (CS Δ%):")
-    lines.append(f"      {'Soggetto':<40} {'SART (Δ%)':<14} {'Stroop (Δ%)':<14} {'Arithmetic (Δ%)':<16}")
-    lines.append("      " + "-" * 84)
-    for _, r in df_cohort.iterrows():
-        s_sart = f"{r['sart_cs']:+.2f}%" if pd.notna(r['sart_cs']) else "N/D"
-        s_strp = f"{r['stroop_cs']:+.2f}%" if pd.notna(r['stroop_cs']) else "N/D"
-        s_arith = f"{r['arithmetic_cs']:+.2f}%" if pd.notna(r['arithmetic_cs']) else "N/D"
-        lines.append(f"      {r['display']:<40} {s_sart:<14} {s_strp:<14} {s_arith:<16}")
+    subsections = (
+        ("A", f"CARICO COGNITIVO (CL - {cl_bm})", "cl",
+         "Tabella comparativa Carico Cognitivo (CL Δ%)"),
+        ("B", f"STRESS COGNITIVO (CS - {cs_bm})", "cs",
+         "Tabella comparativa Stress Cognitivo (CS Δ%)"),
+        ("C", f"ATTENZIONE (AT - {at_bm})", "at",
+         "Tabella comparativa Attenzione (AT Δ%)"),
+    )
+    for letter, heading, suffix, table_title in subsections:
+        lines.append(f"   {letter}) {heading}:")
+        _append_min_max_per_task(lines, df_cohort, suffix, "%", "+.2f",
+                                 indent="      ")
+        lines.append("")
+        _append_comparison_table(
+            lines, df_cohort, f"{table_title}:",
+            [("SART (Δ%)", f"sart_{suffix}", 14, _PERCENT),
+             ("Stroop (Δ%)", f"stroop_{suffix}", 14, _PERCENT),
+             ("Arithmetic (Δ%)", f"arithmetic_{suffix}", 16, _PERCENT)], 84,
+            indent="      ")
+        lines.append("")
     lines.append("")
 
-    # 7.C Attenzione
-    lines.append(f"   C) ATTENZIONE (AT - {at_bm}):")
-    for task_code, task_title in [("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic")]:
-        c_at = f"{task_code}_at"
-        min_str = _format_extreme_subjects(df_cohort, c_at, ascending=True, unit="%", fmt="+.2f")
-        max_str = _format_extreme_subjects(df_cohort, c_at, ascending=False, unit="%", fmt="+.2f")
-        lines.append(f"      * {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"        {' ' * 10} - Massimo: {max_str}")
-    lines.append("")
-    lines.append("      Tabella comparativa Attenzione (AT Δ%):")
-    lines.append(f"      {'Soggetto':<40} {'SART (Δ%)':<14} {'Stroop (Δ%)':<14} {'Arithmetic (Δ%)':<16}")
-    lines.append("      " + "-" * 84)
-    for _, r in df_cohort.iterrows():
-        s_sart = f"{r['sart_at']:+.2f}%" if pd.notna(r['sart_at']) else "N/D"
-        s_strp = f"{r['stroop_at']:+.2f}%" if pd.notna(r['stroop_at']) else "N/D"
-        s_arith = f"{r['arithmetic_at']:+.2f}%" if pd.notna(r['arithmetic_at']) else "N/D"
-        lines.append(f"      {r['display']:<40} {s_sart:<14} {s_strp:<14} {s_arith:<16}")
-    lines.append("")
-    lines.append("")
 
+def _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
+                              vise_peaks):
+    """Il quadro di sintesi finale, che ripete in breve i soggetti eletti."""
     lines.append("=" * 80)
     lines.append("                       QUADRO DI SINTESI DEI SOGGETTI OUTLIER")
     lines.append("=" * 80)
-    s_top_time = ", ".join(top_time_subs['display'].tolist()) if not top_time_subs.empty else "N/D"
-    t_val_str = f"{top_time_val:.2f} s" if not df_valid_time.empty else "N/D"
+    s_top_time = ", ".join(durations["subjects"]) if durations["subjects"] else "N/D"
+    t_val_str = f"{durations['value']:.2f} s" if durations["value"] is not None else "N/D"
     lines.append(f"1. Tempo medio completamento assemblaggio più alto : {s_top_time} ({t_val_str})")
 
-    if max_err_val > 0:
-        tied_names = ", ".join(top_err_subs["display"].tolist())
-        lines.append(f"2. Maggior numero di errori in assemblaggio        : {tied_names} ({max_err_val} err)")
+    if errors["max"] > 0:
+        tied_names = ", ".join(errors["subjects"])
+        lines.append(f"2. Maggior numero di errori in assemblaggio        : {tied_names} ({errors['max']} err)")
     else:
         lines.append("2. Maggior numero di errori in assemblaggio        : Nessun errore registrato (0)")
 
-    s_min_succ = ", ".join(min_succ_subs['display'].tolist()) if not min_succ_subs.empty else "N/D"
-    s_succ_str = f"{int(min_succ_val)}/12 successi (conf. {min_succ_subs.iloc[0]['last_cal_mean_conf']:.4f})" if not df_valid_cal.empty else "N/D"
+    s_min_succ = ", ".join(calibration["subjects"]) if calibration["subjects"] else "N/D"
+    s_succ_str = (f"{int(calibration['min_succ'])}/12 successi (conf. {calibration['conf']:.4f})"
+                  if calibration["subjects"] else "N/D")
     lines.append(f"3. Minor confidenza / successi in calibrazione    : {s_min_succ} ({s_succ_str})")
 
-    v_cl_str = f"{top_v_cl['display']} ({top_v_cl['vise_cl']:+.2f}%)" if top_v_cl is not None else "N/D"
-    v_cs_str = f"{top_v_cs['display']} ({top_v_cs['vise_cs']:+.2f}%)" if top_v_cs is not None else "N/D"
-    v_at_str = f"{top_v_at['display']} ({top_v_at['vise_at']:+.2f}%)" if top_v_at is not None else "N/D"
+    def _peak(code):
+        row = vise_peaks[code]
+        return (f"{row['display']} ({row[f'vise_{code}']:+.2f}%)"
+                if row is not None else "N/D")
+
     lines.append("4. Picchi cognitivi in assemblaggio (Vise)")
-    lines.append(f"   - Carico Cognitivo (CL) più alto                : {v_cl_str}")
-    lines.append(f"   - Stress Cognitivo (CS) più alto                : {v_cs_str}")
-    lines.append(f"   - Attenzione       (AT) più alta                : {v_at_str}")
+    lines.append(f"   - Carico Cognitivo (CL) più alto                : {_peak('cl')}")
+    lines.append(f"   - Stress Cognitivo (CS) più alto                : {_peak('cs')}")
+    lines.append(f"   - Attenzione       (AT) più alta                : {_peak('at')}")
 
     # 5. Tempi di risposta test cognitivi
     lines.append("5. Test cognitivi standard: Tempi di risposta")
@@ -775,6 +839,32 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
     lines.append(f"     * Stroop    : Min = {_format_summary_item(df_cohort, 'stroop_at', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_at', False, '%', '+.2f')}")
     lines.append(f"     * Arithmetic: Min = {_format_summary_item(df_cohort, 'arithmetic_at', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_at', False, '%', '+.2f')}")
     lines.append("=" * 80)
+
+
+def run_subject_extremes_summary(results_root=None, records_root=None):
+    """
+    Main entrypoint for Option 9: identify outlier subjects across task duration,
+    assembly errors, calibration performance, cognitive variations, and standard
+    cognitive tests (Stroop, SART, Arithmetic: RT, errors, and cognitive variations).
+    Saves a formatted report to RESULTS/subject_extremes_summary.txt.
+    """
+    results_root = Path(results_root or _get_recordings_root())
+    if not results_root.is_dir():
+        results_root = Path(RESULTS_DIR)
+
+    df_cohort, (cl_bm, cs_bm, at_bm) = build_cohort_dataframe(results_root, records_root, verbose=True)
+    if df_cohort is None or df_cohort.empty:
+        return
+
+    lines = []
+    _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm)
+    durations = _section_task_duration(lines, df_cohort)
+    errors = _section_assembly_errors(lines, df_cohort)
+    calibration = _section_calibration(lines, df_cohort)
+    vise_peaks = _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm)
+    _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm)
+    _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
+                              vise_peaks)
 
     report_text = "\n".join(lines)
 

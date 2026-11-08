@@ -7,27 +7,33 @@ Metrics, and neural network predictions across experimental tasks.
 """
 
 import os
-import sys
 import glob
 import re
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 import matplotlib.ticker as ticker
-import matplotlib.patches as mpatches
-from matplotlib.lines import Line2D
+from scipy.stats import pearsonr, spearmanr
+from fastdtw import fastdtw
 
 from modules.plotter.comparison_plotter import ComparisonPlotter
+from modules.plotter.results_paths import time_formatter
 from .. import CONSTANTS as cst
 from .utils import (
-    BASE_DIR, RESULTS_DIR, ALL_TASKS_ORDERED,
-    _resolve_results_root_dir, _find_subject_records_dir, _select_folder
+    ALL_TASKS_ORDERED,
+    _resolve_results_root_dir,
+    _find_subject_records_dir,
+    _select_folder,
 )
+from ..logging_utils import debug, warning
+from modules.plotter.utils import close_tk_window
+
+# Era duplicata identica in ComparisonPlotter: ora c'è una sola implementazione.
+_curve_metric_from_filename = ComparisonPlotter._curve_metric_from_filename
 
 def _get_active_files_for_scale(eeg_files, show_norm=True):
     """
@@ -100,8 +106,8 @@ def _collect_task_plot_payloads(base_dir, show_norm=True):
                 if ok:
                     cur_valid.append(row.to_dict())
             records_markers.append((r_idx, fld, cur_valid))
-        except Exception:
-            pass
+        except Exception as e:
+            warning(f"lettura del CSV della metrica per il timestamp iniziale non riuscita: {e}")
 
     n_calib = 0
     n_vise = 0
@@ -201,21 +207,6 @@ def _collect_task_plot_payloads(base_dir, show_norm=True):
     return results_session, task_payloads
 
 
-def _curve_metric_from_filename(filename):
-    """
-    Map metric file name substring to corresponding canonical biomarker token.
-    """
-    fname = os.path.basename(filename).lower()
-    if 'load' in fname:   return 'tli'
-    if 'stress' in fname: return 'bar'
-    if 'attention' in fname: return 'ei'
-    return None
-
-
-
-import tkinter as tk
-from tkinter import ttk
-
 class InteractiveCurveComparisonApp:
     """
     Interactive Tkinter application for multi-modal EEG, Emotiv, and TSception curve inspection.
@@ -243,15 +234,15 @@ class InteractiveCurveComparisonApp:
         except Exception:
             try:
                 self.root.attributes('-zoomed', True)
-            except Exception:
-                pass
+            except Exception as e:
+                debug(f"ingrandimento della finestra non supportato dal gestore: {e}")
         try:
             self.root.attributes('-topmost', True)
             self.root.attributes('-topmost', False)
             self.root.lift()
             self.root.focus_force()
-        except Exception:
-            pass
+        except Exception as e:
+            debug(f"porta la finestra in primo piano non riuscito: {e}")
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
             
@@ -323,7 +314,8 @@ class InteractiveCurveComparisonApp:
                             task_info['pm_fields'][col] = mk
                         elif col_str.startswith('tsc.') and (col_str.endswith('.scaled') or col_str.endswith('.smoothed') or col_str.endswith('.raw')):
                             task_info['network'][col] = mk
-                except Exception: pass
+                except Exception as e:
+                    warning(f"lettura dell'intestazione del CSV per la mappa delle metriche non riuscita: {e}")
             
             if network_paths:
                 if network_paths.get('sam40'): task_info['network']['sam40'] = 'bar'
@@ -412,7 +404,7 @@ class InteractiveCurveComparisonApp:
                 metric_desc = "(Load)" if parts[1] == 'stew' else "(Stress)"
                 label = f"{ds_name} {kind} {metric_desc}"
             else:
-                label = f"SAM40 (Stress)" if net_key == 'sam40' else f"MSD (Stress)" if net_key == 'msd' else f"STEW (Load)" if net_key == 'stew' else net_key.upper()
+                label = "SAM40 (Stress)" if net_key == 'sam40' else "MSD (Stress)" if net_key == 'msd' else "STEW (Load)" if net_key == 'stew' else net_key.upper()
             self._add_checkbox(task, lf_inf, label, net_key, 'network', mk, indent=False)
             
         lf_eq = tk.LabelFrame(left_panel, text="EEG QUALITY", padx=5, pady=5)
@@ -489,8 +481,6 @@ class InteractiveCurveComparisonApp:
         self.ssa_labels[task] = ssa_label
         self.ssa_sliders[task] = ssa_slider
         
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
-        from matplotlib.figure import Figure
         
         fig = Figure(figsize=(10, 5))
         fig.subplots_adjust(left=0.08, right=0.88, bottom=0.15, top=0.9)
@@ -609,13 +599,11 @@ class InteractiveCurveComparisonApp:
                             t_max = df['start_timestamp'].max()
                             if pd.notna(t_min) and pd.notna(t_max) and t_max > t_min:
                                 return 0, (t_max - t_min)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        warning(f"lettura del CSV per i limiti dell'asse dei tempi non riuscita: {e}")
         return t0, t1
 
     def _apply_common_x_skeleton(self, task, ax):
-        import matplotlib.ticker as ticker
-        import numpy as np
         
         t0, t1 = self._get_task_x_limits(task)
         duration = t1 - t0
@@ -625,20 +613,12 @@ class InteractiveCurveComparisonApp:
         ax.set_xlim(t0 - pad, t1 + pad)
         ax.xaxis.set_major_locator(ticker.LinearLocator(numticks=5))
         
-        def _time_formatter(val, pos):
-            sign = "-" if val < 0 else ""
-            v = abs(val)
-            mins = int(v // 60)
-            secs = int(v % 60)
-            return f"{sign}{mins:02d}:{secs:02d}"
-            
-        ax.xaxis.set_major_formatter(ticker.FuncFormatter(_time_formatter))
+        ax.xaxis.set_major_formatter(ticker.FuncFormatter(time_formatter))
         ax.set_xlabel("Time (MM:SS)")
         ax.set_title(f"{task.upper()}")
         ax.grid(True, alpha=0.2, axis='x')
 
     def _apply_common_y_skeleton(self, ax, show_norm=True):
-        import numpy as np
         if show_norm:
             ax.set_ylim(-0.1, 1.1)
             ax.set_yticks(np.linspace(0.0, 1.0, 6))
@@ -810,8 +790,8 @@ class InteractiveCurveComparisonApp:
         if task in self.cursors_map and self.cursors_map[task] is not None:
             try:
                 self.cursors_map[task].remove()
-            except Exception:
-                pass
+            except Exception as e:
+                debug(f"rimozione del cursore del grafico precedente non riuscita: {e}")
             self.cursors_map[task] = None
             
         ax.clear()
@@ -878,10 +858,14 @@ class InteractiveCurveComparisonApp:
                 if not df.empty and 'start_timestamp' in df.columns and 'start_timestamp_rel' in df.columns:
                     t_global_start = (df['start_timestamp'] - df['start_timestamp_rel']).iloc[0]
                     break
-            except Exception:
-                pass
+            except Exception as e:
+                warning(f"lettura del CSV della metrica non riuscita: {e}")
 
         series_data = []
+        # Mappa metrica -> DataFrame del relativo file, costruita dentro il
+        # ciclo e consumata dopo, nel blocco delle predizioni di rete, che
+        # ricava le colonne tsc.* dai file delle metriche.
+        eeg_frames = {}
         try:
             for fpath in eeg_files:
                 mk = _curve_metric_from_filename(fpath)
@@ -889,7 +873,9 @@ class InteractiveCurveComparisonApp:
                 df = pd.read_csv(fpath)
                 df = self._filter_by_task_bounds(df, 'start_timestamp', task_bounds)
                 if df.empty or 'start_timestamp' not in df.columns: continue
-                
+
+                eeg_frames.setdefault(mk, []).append(df)
+
                 sel = selection.get(mk, {})
                 for col in sel.get('ratios', []):
                     if col in df.columns:
@@ -983,6 +969,12 @@ class InteractiveCurveComparisonApp:
                                         'data': eq_df
                                     })
                         
+            # Un solo concat per metrica, fuori dal ciclo di lettura.
+            eeg_dfs = {
+                mk: (frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True))
+                for mk, frames in eeg_frames.items()
+            }
+
             if network_paths:
                 prob_class_1_val = self.prob_class_1_vars[task].get() if task in self.prob_class_1_vars else False
                 for ds, mk_ref in [('stew', 'tli'), ('sam40', 'bar'), ('msd', 'bar')]:
@@ -1057,6 +1049,7 @@ class InteractiveCurveComparisonApp:
                             series_data.append({'name': f"NN {ds.upper()}", 
                                                 'data': pd.DataFrame(net_cols)})
         except Exception as e:
+            warning(f"caricamento dei dati per il task {task} non riuscito: {e}")
             self._set_metrics_text(task, f"Error loading data: {e}")
             return
 
@@ -1101,7 +1094,7 @@ class InteractiveCurveComparisonApp:
                                tolerance=1.0, direction='nearest').dropna()
         
         if len(merged) < 5:
-            debug_log += f"\n[METRICS COMPARISON]\nToo few overlapping points (<5) to compute metrics.\n"
+            debug_log += "\n[METRICS COMPARISON]\nToo few overlapping points (<5) to compute metrics.\n"
             self._set_metrics_text(task, debug_log)
             return
             
@@ -1128,6 +1121,7 @@ class InteractiveCurveComparisonApp:
             debug_log += res_text
             self._set_metrics_text(task, debug_log)
         except Exception as e:
+            warning(f"calcolo delle metriche di confronto per il task {task} non riuscito: {e}")
             debug_log += f"\n[METRICS COMPARISON]\nCalculation error: {e}\n"
             self._set_metrics_text(task, debug_log)
 
@@ -1313,14 +1307,8 @@ class InteractiveCurveComparisonApp:
         txt_widget.config(state="disabled")
 
     def _on_close(self):
-        try:
-            self.root.quit()
-        except Exception:
-            pass
-        try:
-            self.root.destroy()
-        except Exception:
-            pass
+        # Corpo in plotter/utils.py: era identico nelle due applicazioni Tk.
+        close_tk_window(self.root)
 
 
 def run_plot_curve_comparison(base_dir=None, show_norm=True):
@@ -1349,8 +1337,10 @@ def run_plot_curve_comparison(base_dir=None, show_norm=True):
                 idx_ch = int(sub_ch) - 1
                 if 0 <= idx_ch < len(subdirs):
                     norm_b = os.path.join(norm_b, subdirs[idx_ch])
+                else:
+                    warning(f"scelta {sub_ch} fuori intervallo, si usa la cartella radice")
             except ValueError:
-                pass
+                warning(f"scelta '{sub_ch}' non e' un numero, si usa la cartella radice")
 
     results_session = _resolve_results_root_dir(norm_b)
     target_dir = results_session or norm_b

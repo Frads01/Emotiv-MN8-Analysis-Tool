@@ -46,21 +46,9 @@ from modules.validation import (
     run_subject_extremes_summary,
     run_single_subject_summary,
     list_available_subjects,
-    run_coherence_evaluation,
-    run_global_metric_ranking,
-    _find_subject_records_dir,
-    _build_subject_workbook,
-    build_global_report,
     _select_folder,
-    _get_recordings_root,
-    _resolve_results_root_dir,
     BASE_DIR,
-    RESULTS_DIR,
-    VALIDATION_DIR,
     IGNORE_RECORDINGS,
-    TASKS,
-    TARGET_CANDIDATES,
-    EVALUATION_MODE,
 )
 
 
@@ -130,23 +118,23 @@ def main():
             print("  0 -- Exit\n")
 
         if args.mode:
-            scelta = args.mode.strip().lower()
+            choice = args.mode.strip().lower()
             args.mode = None
         else:
             if args.non_interactive:
                 break
-            scelta = input("Choose operation [default 1]: ").strip().lower() or "1"
+            choice = input("Choose operation [default 1]: ").strip().lower() or "1"
 
-        scelta = mode_alias.get(scelta, scelta)
-        if scelta == '0':
+        choice = mode_alias.get(choice, choice)
+        if choice == '0':
             print("Exiting...")
             break
 
-        if scelta not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10'):
+        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10'):
             print("Invalid choice.")
             continue
 
-        if scelta == '1':
+        if choice == '1':
             if args.non_interactive:
                 print("  [SKIP] Option 1 not supported in --non-interactive")
                 break
@@ -167,7 +155,7 @@ def main():
                 print("\n[OPTION 1] Show comparison curves")
                 if sessions:
                     print("Available sessions:")
-                    for idx, (s_name, s_path) in enumerate(sessions, 1):
+                    for idx, (s_name, _s_path) in enumerate(sessions, 1):
                         print(f"  {idx:>2} -- {s_name}")
                     print("  ---")
                     print("   s -- Browse folder (File Explorer / GUI)")
@@ -205,27 +193,27 @@ def main():
             show_norm = True if args.show_norm is None else args.show_norm
             run_plot_curve_comparison(base_dir, show_norm=show_norm)
 
-        elif scelta == '2':
+        elif choice == '2':
             run_subject_evaluation()
-        elif scelta == '3':
+        elif choice == '3':
             run_global_evaluation()
-        elif scelta == '4':
+        elif choice == '4':
             run_subject_evaluation()
             run_global_evaluation()
-        elif scelta == '5':
+        elif choice == '5':
             run_variation_evaluation()
-        elif scelta == '6':
+        elif choice == '6':
             if args.non_interactive:
                 export_all_summary_plots()
             else:
                 run_summary_plots()
-        elif scelta == '7':
+        elif choice == '7':
             run_questionnaire_summary()
-        elif scelta == '8':
+        elif choice == '8':
             run_nextmind_settings_summary()
-        elif scelta == '9':
+        elif choice == '9':
             run_subject_extremes_summary()
-        elif scelta == '10':
+        elif choice == '10':
             subject_token = args.subject
             args.subject = None
 
@@ -241,7 +229,7 @@ def main():
                     continue
 
                 print("Available subjects:")
-                for idx, (s_short, s_folder) in enumerate(subjects, 1):
+                for idx, (_s_short, s_folder) in enumerate(subjects, 1):
                     print(f"  {idx:>2} -- {s_folder}")
                 print("  ---")
                 print("   0 -- Cancel and return to menu\n")

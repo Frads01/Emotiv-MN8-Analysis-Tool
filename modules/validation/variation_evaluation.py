@@ -7,8 +7,6 @@ group-level variation_summary.xlsx.
 """
 
 import os
-import sys
-import glob
 import re
 import json
 from pathlib import Path
@@ -16,14 +14,19 @@ import numpy as np
 import pandas as pd
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
 
 from .utils import (
-    BASE_DIR, RESULTS_DIR, VALIDATION_DIR, IGNORE_RECORDINGS, TASKS,
-    TASK_SHORT_LABELS, _get_recordings_root, _find_subject_records_dir,
-    _find, _autofit_columns
+    BASE_DIR,
+    VALIDATION_DIR,
+    IGNORE_RECORDINGS,
+    TASK_SHORT_LABELS,
+    _get_recordings_root,
 )
 from .global_evaluation import run_global_evaluation
+from ..logging_utils import error, info, warning
+# La variante locale saltava la colonna D e usava larghezza minima 16:
+# ora sono due parametri della funzione condivisa.
+from .xlsx_style import autofit_columns
 
 def _find_subject_records_dir(rec, results_root):
     """
@@ -178,7 +181,9 @@ def _parse_vise_action_triggers(onset_time, raw_json, error_count):
             m, s, n = np.nan, np.nan, 0
 
         return corr_cnt, wrong_cnt, m, s, n, discrete_intervals
-    except Exception:
+    except Exception as e:
+        warning(f"selectionTriggers non interpretabile: l'azione viene contata "
+                f"con zero selezioni corrette e intervalli vuoti: {e}")
         return 0, err, np.nan, np.nan, 0, []
 
 
@@ -245,7 +250,6 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
     Column D stores N (hidden from view). Applies 2 decimal places to numeric values and draws
     a horizontal separator before sep_before_metric if specified.
     """
-    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
     row = start_row
     font_bold = Font(name="Calibri", size=11, bold=True)
@@ -350,33 +354,10 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
     return row
 
 
-def _autofit_columns(ws):
-    """
-    Adjust worksheet column dimensions according to maximum text length.
-    """
-    from openpyxl.utils import get_column_letter
-    for col in ws.columns:
-        col_letter = get_column_letter(col[0].column)
-        if col_letter == "D":
-            continue
-        max_len = 0
-        for cell in col:
-            val = cell.value
-            if val is not None:
-                if isinstance(val, float):
-                    val_str = f"{val:.2f}"
-                else:
-                    val_str = str(val)
-                for line in val_str.split("\n"):
-                    max_len = max(max_len, len(line))
-        ws.column_dimensions[col_letter].width = max(max_len + 3, 16)
-
-
 def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biomarkers):
     """
     Build multi-sheet openpyxl Workbook containing task-level summaries, calibration and assembly metrics.
     """
-    import openpyxl
 
     wb = openpyxl.Workbook()
     default_sheet = wb.active
@@ -397,8 +378,8 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
             if im_files:
                 try:
                     im_dfs.append(pd.read_csv(im_files[0]))
-                except Exception:
-                    pass
+                except Exception as e:
+                    warning(f"lettura del CSV delle metriche intermedie non riuscita: {e}")
         if im_dfs:
             df_im = pd.concat(im_dfs, ignore_index=True)
 
@@ -417,7 +398,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
         df_summary = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start, t_end)
         ws = wb.create_sheet(title="baseline")
         _append_table_to_sheet(ws, 1, df_summary)
-        _autofit_columns(ws)
+        autofit_columns(ws, min_width=16, skip={"D"})
 
     # 2. Standard cognitive tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
     ws_cog = wb.create_sheet(title="cognitive_task")
@@ -456,8 +437,8 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                         to_cnt = int((df_b["isTimeout"].astype(str).str.lower() == "true").sum()) if "isTimeout" in df_b.columns else 0
                         err_cnt = int(((df_b["isCorrect"].astype(str).str.lower() == "false") & (df_b["isTimeout"].astype(str).str.lower() == "false")).sum()) if ("isCorrect" in df_b.columns and "isTimeout" in df_b.columns) else 0
                         break
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        warning(f"lettura del CSV comportamentale non riuscita: {e}")
 
         extra_rows = pd.DataFrame([
             {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
@@ -474,7 +455,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
         )
         curr_row_cog += 1  # 1 empty row between task tables
 
-    _autofit_columns(ws_cog)
+    autofit_columns(ws_cog)
 
     # 3. Nextmind Calibration
     cal_blocks = []
@@ -526,7 +507,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
 
             ws = wb.create_sheet(title=sheet_title)
             _append_table_to_sheet(ws, 1, df_cal, sep_before_metric="diff_onset_maxconf_sec")
-            _autofit_columns(ws)
+            autofit_columns(ws, min_width=16, skip={"D"})
 
     # 4. Nextmind Vise Challenge
     vise_blocks = []
@@ -539,8 +520,8 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                     if "completionStatus" in df_v.columns:
                         if df_v["completionStatus"].astype(str).str.lower().str.contains("abort").any():
                             continue
-                except Exception:
-                    pass
+                except Exception as e:
+                    warning(f"lettura del CSV del vise challenge non riuscita: {e}")
                 vise_blocks.extend(_parse_delimited_blocks(vise_file))
 
     if vise_blocks:
@@ -655,7 +636,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 )
                 curr_row += 1  # 1 empty row between Action tables
 
-            _autofit_columns(ws)
+            autofit_columns(ws, min_width=16, skip={"D"})
 
     return wb
 
@@ -666,7 +647,6 @@ def build_global_report(results_root, out_file):
     using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
     Single 'calibration' sheet aggregates only the last calibration session per subject.
     """
-    import openpyxl
 
     recordings = sorted([
         d for d in results_root.iterdir()
@@ -842,7 +822,7 @@ def build_global_report(results_root, out_file):
         parsed_subjects.append(subj_data)
 
     if not parsed_subjects:
-        print("[WARNING] No variations.xlsx or variation_summary.xlsx found to generate group variation summary.")
+        warning("No variations.xlsx or variation_summary.xlsx found to generate group variation summary.")
         return
 
     wb_out = openpyxl.Workbook()
@@ -872,7 +852,7 @@ def build_global_report(results_root, out_file):
             rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
         _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg))
-        _autofit_columns(ws)
+        autofit_columns(ws, min_width=16, skip={"D"})
 
     # 2. Cognitive Tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
     ws_cog = wb_out.create_sheet(title="cognitive_task")
@@ -908,7 +888,7 @@ def build_global_report(results_root, out_file):
         )
         curr_row_cog += 1
 
-    _autofit_columns(ws_cog)
+    autofit_columns(ws_cog)
 
     # 3. Calibration (Single sheet 'calibration' aggregating ONLY the last calibration per subject)
     cal_data_by_sub = {}
@@ -941,7 +921,7 @@ def build_global_report(results_root, out_file):
             rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
 
         _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg), sep_before_metric="diff_onset_maxconf_sec")
-        _autofit_columns(ws)
+        autofit_columns(ws, min_width=16, skip={"D"})
 
     # 4. ViseChallenge conditions
     all_vise_conditions = []
@@ -1020,7 +1000,7 @@ def build_global_report(results_root, out_file):
             )
             curr_row += 1  # 1 empty row between Action tables
 
-        _autofit_columns(ws)
+        autofit_columns(ws, min_width=16, skip={"D"})
 
     # 5. Initial vs Final Drift (First 15% vs Last 15%)
     # Computed on already calculated variations for last calibration and vise challenges
@@ -1036,8 +1016,8 @@ def build_global_report(results_root, out_file):
             if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
             if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
             if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
-        except Exception:
-            pass
+        except Exception as e:
+            warning(f"lettura del foglio 'closest' del report globale non riuscita: {e}")
 
     target_bms = [cl_bm, cs_bm, at_bm]
     target_tasks = [
@@ -1086,7 +1066,7 @@ def build_global_report(results_root, out_file):
                         drift_records[t_k][bm]["inits"].append(m_i)
                         drift_records[t_k][bm]["finals"].append(m_f)
             except Exception as e:
-                print(f"[WARNING] Could not process drift for {subj_dir.name} ({t_k}): {e}")
+                warning(f"Could not process drift for {subj_dir.name} ({t_k}): {e}")
 
     ws_drift = wb_out.create_sheet(title="initial_vs_final")
     curr_row_drift = 1
@@ -1121,7 +1101,7 @@ def build_global_report(results_root, out_file):
         )
         curr_row_drift += 1
 
-    _autofit_columns(ws_drift)
+    autofit_columns(ws_drift)
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     wb_out.save(out_file)
@@ -1145,16 +1125,16 @@ def run_variation_evaluation():
     ])
 
     if not recordings:
-        print("[WARNING] No valid subject recordings found.")
+        warning("No valid subject recordings found.")
         return
 
     global_file = VALIDATION_DIR / "global.xlsx"
     if not global_file.is_file():
-        print(f"[INFO] {global_file} not found. Running global evaluation...")
+        info(f"{global_file} not found. Running global evaluation...")
         run_global_evaluation()
 
     if not global_file.is_file():
-        print(f"[ERROR] Unable to find or generate {global_file}.")
+        error(f"Unable to find or generate {global_file}.")
         return
 
     try:
@@ -1180,10 +1160,10 @@ def run_variation_evaluation():
             ]["competitor"].astype(str).str.strip().tolist()
         ))
 
-        print(f"[INFO] Winning biomarkers (closest / B*): CL={cl_b_star}, CS={cs_b_star}, AT={at_b_star} -> {closest_biomarkers}")
-        print(f"[INFO] Closest group competitor biomarkers: {closest_group_biomarkers}")
+        info(f"Winning biomarkers (closest / B*): CL={cl_b_star}, CS={cs_b_star}, AT={at_b_star} -> {closest_biomarkers}")
+        info(f"Closest group competitor biomarkers: {closest_group_biomarkers}")
     except Exception as exc:
-        print(f"[ERROR] Error reading metrics from global.xlsx: {exc}")
+        error(f"Error reading metrics from global.xlsx: {exc}")
         return
 
     for subj in recordings:

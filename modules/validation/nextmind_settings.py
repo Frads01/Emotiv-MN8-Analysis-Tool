@@ -14,9 +14,9 @@ from pathlib import Path
 import pandas as pd
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
-from openpyxl.utils import get_column_letter
 
 from .utils import BASE_DIR, RESULTS_DIR, _autofit_forms_sheet
+from ..logging_utils import warning
 
 
 def parse_nextmind_settings(records_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -115,19 +115,6 @@ def parse_nextmind_settings(records_dir: Path) -> tuple[pd.DataFrame, pd.DataFra
     return df_subjects, df_frequencies
 
 
-def save_nextmind_settings_csv(out_csv_path: Path, df_subjects: pd.DataFrame, df_frequencies: pd.DataFrame):
-    """
-    Saves the NextMind settings summary and frequency distributions to a single structured CSV.
-    """
-    out_csv_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_csv_path, "w", encoding="utf-8", newline="") as f:
-        f.write("# NEXTMIND SUBJECT SETTINGS\n")
-        df_subjects.to_csv(f, index=False, float_format='%.3f')
-        f.write("\n# NEXTMIND PARAMETER FREQUENCIES\n")
-        df_frequencies.to_csv(f, index=False, float_format='%.3f')
-    print(f"  [CSV] Saved NextMind settings to: {out_csv_path}")
-
-
 def save_nextmind_settings_to_excel(
     excel_path: Path,
     df_subjects: pd.DataFrame,
@@ -153,7 +140,6 @@ def save_nextmind_settings_to_excel(
     font_title = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
     font_hdr = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     font_body = Font(name="Calibri", size=10)
-    font_bold = Font(name="Calibri", size=10, bold=True)
     fill_navy = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
     fill_dark_blue = PatternFill(start_color="2C3E50", end_color="2C3E50", fill_type="solid")
     fill_zebra = PatternFill(start_color="F2F5F9", end_color="F2F5F9", fill_type="solid")
@@ -251,7 +237,7 @@ def run_nextmind_settings_summary(records_dir: Path = None, results_dir: Path = 
     df_subjects, df_frequencies = parse_nextmind_settings(records_dir)
 
     if df_subjects.empty:
-        print("[WARNING] No NextMind settings found in subject directories.")
+        warning("No NextMind settings found in subject directories.")
         return
 
     print(f"Successfully processed {len(df_subjects)} subject setting records.")
@@ -275,7 +261,7 @@ def run_nextmind_settings_summary(records_dir: Path = None, results_dir: Path = 
             current_param = p
         print(f"  {row['Value']}: {row['Count']} ({row['Percentage (%)']}%)")
 
-    print(f"\n[OK] NextMind settings summary completed.")
+    print("\n[OK] NextMind settings summary completed.")
 
 
 if __name__ == "__main__":
