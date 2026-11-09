@@ -991,9 +991,7 @@ class MetricPlotter:
             for value in thresholds:
                 ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
             ax.set_yticks(thresholds)
-            ax.set_yticklabels(
-                [f"{label}\n{value:.2f}" for label, value in zip(self.THRESHOLD_LABELS[len(thresholds)], thresholds)]
-            )
+            ax.set_yticklabels(self.THRESHOLD_LABELS[len(thresholds)])
             y_min, y_max = float(thresholds[0]), float(thresholds[-1])
         else:
             rng = self._metric_continuous_range(metric)
@@ -1050,41 +1048,54 @@ class MetricPlotter:
         return y_min, y_max
 
     def _metric_thresholds(self, metric, clip_baseline=False):
+        """Thresholds of a metric over this plotter's tasks, cached per metric and clipping."""
+        cache_key = (metric, bool(clip_baseline))
+        if cache_key not in self._threshold_cache:
+            self._threshold_cache[cache_key] = self.thresholds_from_tasks(self.all_tasks_data, metric, clip_baseline)
+        return self._threshold_cache[cache_key]
+
+    @staticmethod
+    def thresholds_from_tasks(all_tasks_data, metric, clip_baseline=False):
         """Thresholds of a metric, computed over the tasks chosen by ``cst.THRESH_TASKS``.
 
-        ``"all"`` uses every task, ``"cognitive"`` only ``cst.VALIDATION_TASKS``;
-        the baseline is included if ``cst.INCLUDE_BASELINE``. Cached per metric.
+        ``all_tasks_data`` has the shape built by ``DataLoader``:
+        ``{task_name: {"metrics": {metric: payload}}}``. ``"all"`` uses every
+        task, ``"cognitive"`` only ``cst.VALIDATION_TASKS``; the baseline is
+        included if ``cst.INCLUDE_BASELINE``. Shared by the metric plots and
+        the subject bar plots, so both show the same thresholds.
 
         Raises:
             ValueError: if ``cst.THRESH_TASKS`` is not ``"all"`` or ``"cognitive"``.
         """
-        cache_key = (metric, bool(clip_baseline))
-        if cache_key in self._threshold_cache:
-            return self._threshold_cache[cache_key]
-
         task_source = cst.THRESH_TASKS
         if task_source not in {"all", "cognitive"}:
             raise ValueError(f'THRESH_TASKS must be "all" or "cognitive", got {task_source!r}')
 
         values = []
         include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", True))
-        for task_name, task_data in self.all_tasks_data.items():
-            if self._is_baseline(task_name):
+        for task_name, task_data in all_tasks_data.items():
+            if MetricPlotter._is_baseline(task_name):
                 if not include_baseline:
                     continue
-            elif task_source == "cognitive" and not self._is_cognitive_task(task_name):
+            elif task_source == "cognitive" and not MetricPlotter._is_cognitive_task(task_name):
                 continue
             payload = task_data["metrics"].get(metric)
             if payload is None:
                 continue
             component = "avg" if "avg" in payload["columns"] else next(iter(payload["columns"]), None)
-            series = self._component_values(payload, component) if component else np.array([])
+            series = MetricPlotter._component_values(payload, component) if component else np.array([])
             if series.size:
                 values.extend(series.tolist())
 
-        thresholds = self._compute_thresholds(np.asarray(values, dtype=float), clip_baseline)
-        self._threshold_cache[cache_key] = thresholds
-        return thresholds
+        return MetricPlotter._compute_thresholds(np.asarray(values, dtype=float), clip_baseline)
+
+    @classmethod
+    def threshold_level(cls, value, thresholds):
+        """Label of the threshold nearest to ``value`` (clipped to the limits), or None."""
+        if thresholds is None or not np.isfinite(value):
+            return None
+        snapped = cls._snap_to_thresholds(np.clip([value], thresholds[0], thresholds[-1]), thresholds)[0]
+        return cls.THRESHOLD_LABELS[len(thresholds)][int(np.flatnonzero(thresholds == snapped)[0])]
 
     @staticmethod
     def _compute_thresholds(data, clip_baseline=False):

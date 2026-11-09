@@ -1634,6 +1634,7 @@ class SubjectVariationsTab:
                     "wrong": SummaryPlotter._extract_metric_ms(df_glob, ["wrong_selections", "wrong_selections_sum"]),
                 }
 
+        res["thresholds"] = self._load_thresholds(ar_dir, bm_dict)
         return res
 
     def _init_cog_tab(self):
@@ -1817,8 +1818,67 @@ class SubjectVariationsTab:
         self._current_views["dev"] = 0
 
     @staticmethod
-    def _format_bars_with_err(ax, b_lists, unit="%", fmt=None):
-        """Label ``(bars, means, stds)`` groups with ``mean ± std`` and fit the Y limits."""
+    def _load_thresholds(ar_dir, bm_dict):
+        """Thresholds of CL, CS and AT, computed exactly as in the metric plots.
+
+        Reads the same task CSVs as ``DataLoader`` and passes them to
+        ``MetricPlotter.thresholds_from_tasks``. A metric without enough data
+        gets None and its bars are drawn without thresholds.
+        """
+        from .data_loader import DataLoader
+        from .metrics_plotter import MetricPlotter
+
+        tasks = {}
+        if ar_dir.is_dir():
+            for fld in ar_dir.iterdir():
+                if fld.is_dir():
+                    metric_data = DataLoader._load_task_metrics(str(fld), list(bm_dict.values()))
+                    if metric_data:
+                        tasks[fld.name] = {"metrics": metric_data}
+        clip_baseline = bool(getattr(cst, "BASELINE_PLOT_CLIP", False))
+        return {key: MetricPlotter.thresholds_from_tasks(tasks, bm, clip_baseline) for key, bm in bm_dict.items()}
+
+    def _format_bars_with_thresholds(self, ax, groups):
+        """Label ``(bars, means, stds, key)`` groups and mark the thresholds of each metric.
+
+        Every bar gets a short line at each threshold of its metric, in the
+        bar's edge color, and its label adds the level of the mean (the
+        nearest threshold). The Y limits grow to show all the thresholds.
+        """
+        from .metrics_plotter import MetricPlotter
+
+        thresholds = self.data.get("thresholds", {})
+        levels = [
+            [MetricPlotter.threshold_level(float(m), thresholds.get(key)) if pd.notna(m) else None for m in means]
+            for _, means, _, key in groups
+        ]
+        self._format_bars_with_err(ax, [(bars, means, stds) for bars, means, stds, _ in groups], unit="%", levels=levels)
+
+        marked = []
+        for bars, _, _, key in groups:
+            th = thresholds.get(key)
+            if th is None:
+                continue
+            marked.extend(th)
+            for rect in bars:
+                x0 = rect.get_x()
+                ax.hlines(th, x0, x0 + rect.get_width(), colors=[rect.get_edgecolor()],
+                          linewidth=1.6, alpha=0.9, zorder=4)
+        if marked:
+            y_lo, y_hi = ax.get_ylim()
+            low = min(y_lo, min(marked))
+            high = max(y_hi, max(marked))
+            span = high - low
+            # Room above the highest line, so the legend does not cover it.
+            ax.set_ylim(low - 0.03 * span, high + 0.22 * span)
+
+    @staticmethod
+    def _format_bars_with_err(ax, b_lists, unit="%", fmt=None, levels=None):
+        """Label ``(bars, means, stds)`` groups with ``mean ± std`` and fit the Y limits.
+
+        ``levels``, if given, holds one list of threshold labels per group, written
+        under the value of each bar (None skips a bar).
+        """
         all_vals = []
         all_stds = []
         for b_list, m_list, s_list in b_lists:
@@ -1830,8 +1890,9 @@ class SubjectVariationsTab:
         y_max = max(0.0, float(np.nanmax(np.array(all_vals) + np.array(all_stds))))
         y_range = max(1.0, y_max - y_min)
         text_pad = y_range * 0.04
-        for b_list, m_list, s_list in b_lists:
-            for rect, val, sval in zip(b_list, m_list, s_list):
+        for g_idx, (b_list, m_list, s_list) in enumerate(b_lists):
+            g_levels = levels[g_idx] if levels else [None] * len(m_list)
+            for rect, val, sval, level in zip(b_list, m_list, s_list, g_levels):
                 if pd.isna(val):
                     continue
                 sval_clean = 0.0 if pd.isna(sval) else float(sval)
@@ -1843,6 +1904,8 @@ class SubjectVariationsTab:
                     y_pos = val - sval_clean - text_pad
                     va = 'top'
                 label = fmt.format(val=val, sval=sval_clean) if fmt else f"{val:+.2f} ± {sval_clean:.2f}{unit}"
+                if level:
+                    label = f"{label}\n{level}"
                 ax.text(rect.get_x() + rect.get_width() / 2, y_pos, label, ha='center', va=va, fontsize=8, fontweight='bold')
         pad_top = max(y_range * 0.40, 2.0)
         pad_bottom = max(y_range * 0.15, 1.0)
@@ -1922,7 +1985,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
             ax.set_title(r"Task Cognitivi - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
@@ -2020,7 +2083,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
             ax.set_title(r"NextMind Calibrazione - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
@@ -2111,7 +2174,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
+            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
             ax.set_title(r"Vise Challenge - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
