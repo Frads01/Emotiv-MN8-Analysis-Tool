@@ -32,7 +32,7 @@ LOSO results of the selected configuration (from `loso_results_tsception_*.csv`)
 | Model | Folds | Window accuracy | Window balanced acc. | Window F1 | Recording accuracy | Recording F1 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | MSD | 20 | 0.719 | 0.584 | 0.560 | 0.730 | 0.613 |
-| STEW | 45 | 0.698 | 0.698 | 0.698 | 0.778 | 0.778 |
+| STEW | 45 | 0.704 | 0.704 | 0.704 | 0.778 | 0.778 |
 
 The CSV files also contain the other hyper-parameter combinations that were tried and the per-fold scores.
 
