@@ -116,7 +116,7 @@ BASELINE_TYPE = "closed"
 # EEG frequency bands (Hz).
 # Values: dict[str, tuple[float, float]], with (fmin, fmax) tuples in [0.5, 50.0]
 BANDS = {
-    'theta': (4, 7),
+    'theta': (4, 8),
     'alpha': (8, 12),
     'betaL': (12, 16),
     'betaH': (16, 25),

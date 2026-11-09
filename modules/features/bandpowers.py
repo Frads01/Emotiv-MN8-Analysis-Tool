@@ -57,7 +57,10 @@ class Bandpower:
 
         result = {}
         for b_name, (fmin, fmax) in cst.BANDS.items():
-            idx = (freqs >= fmin) & (freqs < fmax)  # upper edge excluded: no bin shared by adjacent bands
+            # Closed interval [fmin, fmax]: Simpson integrates the area between the first and the
+            # last selected bin, so the edge bin must be included or the strip from the last bin
+            # to fmax would belong to no band. Adjacent bands share only the edge point, not area.
+            idx = (freqs >= fmin) & (freqs <= fmax)
             bp = simpson(psds[:, idx], x=freqs[idx], axis=-1) * 1e12  # V² -> µV²
 
             if relative:
