@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 import modules.CONSTANTS as cst
-from .utils import _extend_step
+from .utils import _extend_step, plot_smooth_line
 from ..logging_utils import debug, warning
 
 
@@ -541,12 +541,12 @@ class MetricPlotter:
         has_data = False
         if stress_data is not None and len(stress_data[0]):
             x_st, y_st = stress_data
-            self._plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
             has_data = True
 
         if att_data is not None and len(att_data[0]):
             x_at, y_at = att_data
-            self._plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -603,12 +603,12 @@ class MetricPlotter:
             has_data = False
             if stress_data is not None and len(stress_data[0]):
                 x_st, y_st = stress_data
-                self._plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
                 has_data = True
 
             if att_data is not None and len(att_data[0]):
                 x_at, y_at = att_data
-                self._plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
                 has_data = True
 
             if not has_data:
@@ -680,14 +680,14 @@ class MetricPlotter:
             x_st = np.concatenate(all_x_st)
             y_st = np.concatenate(all_y_st)
             idx_sort = np.argsort(x_st)
-            self._plot_smooth_line(ax, x_st[idx_sort], y_st[idx_sort], color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_st[idx_sort], y_st[idx_sort], color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
             has_data = True
 
         if all_x_at:
             x_at = np.concatenate(all_x_at)
             y_at = np.concatenate(all_y_at)
             idx_sort = np.argsort(x_at)
-            self._plot_smooth_line(ax, x_at[idx_sort], y_at[idx_sort], color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_at[idx_sort], y_at[idx_sort], color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -721,11 +721,11 @@ class MetricPlotter:
 
         has_data = False
         if x_msd is not None and len(x_msd):
-            self._plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
             has_data = True
 
         if x_stew is not None and len(x_stew):
-            self._plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -783,11 +783,11 @@ class MetricPlotter:
 
             has_data = False
             if x_msd is not None and len(x_msd):
-                self._plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
                 has_data = True
 
             if x_stew is not None and len(x_stew):
-                self._plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
                 has_data = True
 
             if not has_data:
@@ -860,14 +860,14 @@ class MetricPlotter:
             x_msd = np.concatenate(all_x_msd)
             y_msd = np.concatenate(all_y_msd)
             idx_sort = np.argsort(x_msd)
-            self._plot_smooth_line(ax, x_msd[idx_sort], y_msd[idx_sort], color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_msd[idx_sort], y_msd[idx_sort], color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
             has_data = True
 
         if all_x_stew:
             x_stew = np.concatenate(all_x_stew)
             y_stew = np.concatenate(all_y_stew)
             idx_sort = np.argsort(x_stew)
-            self._plot_smooth_line(ax, x_stew[idx_sort], y_stew[idx_sort], color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_stew[idx_sort], y_stew[idx_sort], color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -955,7 +955,7 @@ class MetricPlotter:
                         x_plot, y_plot = _extend_step(x_arr, y)
                         ax.step(x_plot, y_plot, where="post", **kwargs)
                     else:
-                        self._plot_smooth_line(ax, x_arr, y, **kwargs)
+                        plot_smooth_line(ax, x_arr, y, **kwargs)
             else:
                 if dirty_intervals:
                     self._plot_segmented_secondary_curve(
@@ -967,7 +967,7 @@ class MetricPlotter:
                         x_plot, y_plot_step = _extend_step(x_arr, y)
                         ax.step(x_plot, y_plot_step, where="post", **kwargs)
                     else:
-                        self._plot_smooth_line(ax, x_arr, y, **kwargs)
+                        plot_smooth_line(ax, x_arr, y, **kwargs)
 
         # Baseline and axes
         ax.axhline(
@@ -1158,35 +1158,6 @@ class MetricPlotter:
         return np.arange(len(df), dtype=float), None
 
     @staticmethod
-    def _plot_smooth_line(ax, x, y, **kwargs):
-        """Plot a line, smoothed with PCHIP interpolation if ``cst.INTERPOLATE_GRAPHS``."""
-        x = np.asarray(x, dtype=float)
-        y = np.asarray(y, dtype=float)
-        valid = np.isfinite(x) & np.isfinite(y)
-        if not np.any(valid):
-            return
-
-        x_val = x[valid]
-        y_val = y[valid]
-
-        if getattr(cst, "INTERPOLATE_GRAPHS", True) and len(x_val) >= 4:
-            try:
-                from scipy.interpolate import PchipInterpolator
-
-                dx = np.diff(x_val)
-                if np.all(dx > 0):
-                    pchip = PchipInterpolator(x_val, y_val)
-                    num_pts = max(len(x_val) * 8, 300)
-                    xs = np.linspace(x_val[0], x_val[-1], num_pts)
-                    ys = pchip(xs)
-                    ax.plot(xs, ys, **kwargs)
-                    return
-            except Exception as e:
-                warning(f"PCHIP interpolation not available, drawing the line without smoothing: {e}")
-
-        ax.plot(x, y, **kwargs)
-
-    @staticmethod
     def _plot_segmented_primary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
         """Draw the main curve in segments, fading the parts inside low-quality intervals."""
         x_arr = np.asarray(x, dtype=float)
@@ -1197,7 +1168,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(x_arr, y_arr)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
-                MetricPlotter._plot_smooth_line(ax, x_arr, y_arr, **kwargs)
+                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
             return
 
         rel_dirty = []
@@ -1240,7 +1211,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(seg_x, seg_y)
                 ax.step(x_plot, y_plot, where="post", **seg_kwargs)
             else:
-                MetricPlotter._plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
+                plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
 
     @staticmethod
     def _plot_segmented_secondary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
@@ -1256,7 +1227,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(x_arr, y_arr)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
-                MetricPlotter._plot_smooth_line(ax, x_arr, y_arr, **kwargs)
+                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
             return
 
         reject_thresh = float(getattr(cst, "EQ_REJECT_THRESH", 50.0))
@@ -1265,7 +1236,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(x_arr, y_arr)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
-                MetricPlotter._plot_smooth_line(ax, x_arr, y_arr, **kwargs)
+                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
             return
 
         rel_dirty = []
@@ -1307,7 +1278,7 @@ class MetricPlotter:
                 x_plot, y_plot = _extend_step(seg_x, seg_y)
                 ax.step(x_plot, y_plot, where="post", **seg_kwargs)
             else:
-                MetricPlotter._plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
+                plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
 
 
     @staticmethod

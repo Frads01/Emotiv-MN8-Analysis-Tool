@@ -36,7 +36,7 @@ from .utils import (
     add_plot_tooltips,
     close_tk_window,
     clip_data_series,
-    plot_line,
+    plot_smooth_line,
     save_metrics_plot,
 )
 
@@ -50,7 +50,7 @@ __all__ = [
     "add_plot_tooltips",
     "close_tk_window",
     "clip_data_series",
-    "plot_line",
+    "plot_smooth_line",
     "run_summary_plots",
     "save_metrics_plot",
 ]

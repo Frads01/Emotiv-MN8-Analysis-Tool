@@ -1,12 +1,12 @@
 """Shared plotting helpers: saving, line drawing, tooltips, axis labels, Tk shutdown."""
 
 import os
-from scipy.interpolate import make_interp_spline
+from scipy.interpolate import PchipInterpolator
 
 import numpy as np
 
 from .. import CONSTANTS as cst
-from ..logging_utils import debug
+from ..logging_utils import debug, warning
 
 def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
     """Save a Matplotlib figure into ``save_dir`` (created if needed)."""
@@ -16,27 +16,39 @@ def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
     print(f"[plotter] Saved metrics plot: {filename}")
 
 
-def plot_line(ax, x, y, label, color=None, style='-', alpha=1.0, interp=cst.INTERPOLATE_GRAPHS):
-    """Plot a line, optionally smoothed with a quadratic spline.
+def plot_smooth_line(ax, x, y, interp=None, **kwargs):
+    """Disegna una curva, lisciata con PCHIP se ``interp`` (default ``cst.INTERPOLATE_GRAPHS``).
 
-    With ``interp`` and more than three points the curve is drawn through a
-    300-point spline; if the spline fails, the plain polyline is drawn.
+    E` l'unica funzione di lisciatura grafica dei plotter: tocca solo il
+    disegno, non i dati. PCHIP passa per tutti i punti senza superarne i
+    massimi e i minimi locali, quindi non inventa picchi. Servono almeno
+    quattro punti validi e ascisse strettamente crescenti; altrimenti la
+    curva viene disegnata spezzata, con i NaN lasciati come buchi.
 
     Returns:
-        matplotlib.lines.Line2D: the drawn line.
+        matplotlib.lines.Line2D | None: la linea disegnata, None se non
+        c'e` nessun punto valido.
     """
-    if interp and len(x) > 3:
-        try:
-            spline = make_interp_spline(x, y, k=2)
-            xs = np.linspace(x.min(), x.max(), 300)
-            ys = spline(xs)
-            line, = ax.plot(xs, ys, label=label, color=color, linestyle=style, alpha=alpha)
-        except Exception as e:
-            debug(f"spline interpolation failed, drawing the plain polyline: {e}")
-            line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
-        return line
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    valid = np.isfinite(x) & np.isfinite(y)
+    if not np.any(valid):
+        return None
 
-    line, = ax.plot(x, y, label=label, color=color, linestyle=style, alpha=alpha)
+    if interp is None:
+        interp = getattr(cst, "INTERPOLATE_GRAPHS", True)
+
+    x_val = x[valid]
+    y_val = y[valid]
+    if interp and len(x_val) >= 4 and np.all(np.diff(x_val) > 0):
+        try:
+            xs = np.linspace(x_val[0], x_val[-1], max(len(x_val) * 8, 300))
+            line, = ax.plot(xs, PchipInterpolator(x_val, y_val)(xs), **kwargs)
+            return line
+        except Exception as e:
+            warning(f"interpolazione PCHIP non riuscita, si disegna la linea senza lisciatura: {e}")
+
+    line, = ax.plot(x, y, **kwargs)
     return line
 
 # ---------------------------------------------------------------------------

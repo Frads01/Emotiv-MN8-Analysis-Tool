@@ -12,7 +12,7 @@ import shutil
 import re
 import glob
 
-from .utils import _extend_step
+from .utils import _extend_step, plot_smooth_line
 from ..logging_utils import debug, warning
 from .results_paths import (
     confidence_color,
@@ -869,9 +869,9 @@ class ComparisonPlotter:
                             y_vals = eeg_y[mask]
                             if trend_method:
                                 y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
-                            line, = ax.plot(x_vals, y_vals, linewidth=1.5, label=f'EEG {col}{bl_suffix}')
+                            line = plot_smooth_line(ax, x_vals, y_vals, linewidth=1.5, label=f'EEG {col}{bl_suffix}')
                             if show_original_bg and trend_method and trend_method != "Originale":
-                                ax.plot(x_vals, eeg_y[mask], linestyle='-', linewidth=0.8, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
+                                plot_smooth_line(ax, x_vals, eeg_y[mask], linestyle='-', linewidth=0.8, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
                             lines_for_tooltips.append(line)
                             all_x.append(x_vals); plotted += 1
                             
@@ -903,9 +903,9 @@ class ComparisonPlotter:
                             y_vals = band_y[mask]
                             if trend_method:
                                 y_vals = self._apply_trend(x_vals, y_vals, trend_method, ssa_components=ssa_components)
-                            line, = ax.plot(x_vals, y_vals, linewidth=1.0, alpha=0.8, label=f'EEG {col}{bl_suffix}')
+                            line = plot_smooth_line(ax, x_vals, y_vals, linewidth=1.0, alpha=0.8, label=f'EEG {col}{bl_suffix}')
                             if show_original_bg and trend_method and trend_method != "Originale":
-                                ax.plot(x_vals, band_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
+                                plot_smooth_line(ax, x_vals, band_y[mask], linestyle='-', linewidth=0.5, alpha=0.4, color=line.get_color(), zorder=line.get_zorder()-1, label='_nolegend_')
                             lines_for_tooltips.append(line)
                             all_x.append(x_vals); plotted += 1
                             
@@ -992,7 +992,7 @@ class ComparisonPlotter:
                             col_clean = actual_col.lower()
                             color = '#1f77b4' if 'stew' in col_clean else '#ff7f0e'
                             ls = '-' if col_clean.endswith('.scaled') else ('--' if col_clean.endswith('.smoothed') else ':')
-                            line, = ax.plot(x_vals, y_vals, linestyle=ls, linewidth=1.5, alpha=0.85, label=f'TSC {actual_col}', color=color)
+                            line = plot_smooth_line(ax, x_vals, y_vals, linestyle=ls, linewidth=1.5, alpha=0.85, label=f'TSC {actual_col}', color=color)
                             lines_for_tooltips.append(line)
                             all_x.append(x_vals)
                             plotted += 1
@@ -1118,7 +1118,7 @@ class ComparisonPlotter:
                                         if mask_finite.any():
                                             xv = x_vals[mask_finite]
                                             yv = y_vals[mask_finite]
-                                            line, = ax.plot(xv, yv,
+                                            line = plot_smooth_line(ax, xv, yv,
                                                             linestyle='--', linewidth=1.0,
                                                             alpha=0.7, label=f'EEG {col}')
                                             lines_for_tooltips.append(line)
