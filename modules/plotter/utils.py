@@ -17,17 +17,17 @@ def save_metrics_plot(fig, save_dir, filename, dpi=300, bbox_inches='tight'):
 
 
 def plot_smooth_line(ax, x, y, interp=None, **kwargs):
-    """Disegna una curva, lisciata con PCHIP se ``interp`` (default ``cst.INTERPOLATE_GRAPHS``).
+    """Draw a curve, smoothed with PCHIP if ``interp`` (default ``cst.INTERPOLATE_GRAPHS``).
 
-    E` l'unica funzione di lisciatura grafica dei plotter: tocca solo il
-    disegno, non i dati. PCHIP passa per tutti i punti senza superarne i
-    massimi e i minimi locali, quindi non inventa picchi. Servono almeno
-    quattro punti validi e ascisse strettamente crescenti; altrimenti la
-    curva viene disegnata spezzata, con i NaN lasciati come buchi.
+    It is the only graphical smoothing function of the plotters: it affects
+    only the drawing, not the data. PCHIP goes through every point without
+    overshooting the local maxima and minima, so it does not invent peaks.
+    It needs at least four valid points and strictly increasing X values;
+    otherwise the plain polyline is drawn, with NaNs left as gaps.
 
     Returns:
-        matplotlib.lines.Line2D | None: la linea disegnata, None se non
-        c'e` nessun punto valido.
+        matplotlib.lines.Line2D | None: the drawn line, or None if there is
+        no valid point.
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -46,7 +46,7 @@ def plot_smooth_line(ax, x, y, interp=None, **kwargs):
             line, = ax.plot(xs, PchipInterpolator(x_val, y_val)(xs), **kwargs)
             return line
         except Exception as e:
-            warning(f"interpolazione PCHIP non riuscita, si disegna la linea senza lisciatura: {e}")
+            warning(f"PCHIP interpolation failed, drawing the line without smoothing: {e}")
 
     line, = ax.plot(x, y, **kwargs)
     return line
