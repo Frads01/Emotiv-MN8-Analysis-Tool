@@ -89,7 +89,7 @@ The TSception inference (see [NETWORK.md](NETWORK.md)) runs in parallel, on its 
 
 Then:
 
-1. **Smoothing** (`SMOOTH_DATA`): a moving median of `FILTER_WINLEN_SEC` (3 s) by default; other filters and SSA are available (`SMOOTH_TYPE`, `FILTER_TYPE`). In TASK_RECORD each task is smoothed on its own, padded with the neighboring samples so that the task edges are not distorted.
+1. **Smoothing** (`SMOOTH_DATA`): a moving median of `FILTER_WINLEN_SEC` (5 s) by default; other filters and SSA are available (`SMOOTH_TYPE`, `FILTER_TYPE`). In TASK_RECORD each task is smoothed on its own, padded with the neighboring samples so that the task edges are not distorted.
 2. **Global normalization** (`global_normalization`): every band/ratio is mapped to [0, 1] with the min/max of all the tasks of the subject (`NORM_TYPE`, `minmax` by default). The normalized values are saved in the `*_norm` files.
 3. **Baseline reference** (`normalize_baseline_reference`): where the baseline falls in that [0, 1] range, saved in `baseline_reference/baseline_reference_norm.csv` and drawn as a reference line in the plots.
 4. **External references**: the Emotiv indexes (`pm.stress`, `pm.attention`) and the TSception predictions (`tsc.stew`, `tsc.msd`) are interpolated on the epoch timestamps and stored in three versions: `raw`, `smoothed` (same smoothing as the EEG) and `scaled` (min-max over the valid tasks).
@@ -135,7 +135,7 @@ Every constant is documented in the file itself; these are the ones you are most
 | | `USE_STD_FOR_VARIATION`, `USE_LOG_FOR_VARIATION` | False / False | variation formula (overridden per flow) |
 | | `GET_RELATIVE_POWER`, `GET_LOG_POWER` | False / False | relative or log band power |
 | Outliers | `WINSORIZE`, `WINSOR_LOWER_Q`, `WINSOR_UPPER_Q` | False, 0.10, 0.90 | percentile clipping |
-| Smoothing | `SMOOTH_DATA`, `SMOOTH_TYPE`, `FILTER_TYPE`, `FILTER_WINLEN_SEC` | True, filter, median, 3 | temporal smoothing |
+| Smoothing | `SMOOTH_DATA`, `SMOOTH_TYPE`, `FILTER_TYPE`, `FILTER_WINLEN_SEC` | True, filter, median, 5 | temporal smoothing |
 | Normalization | `NORM_TYPE`, `INCLUDE_BASELINE` | minmax, True | [0, 1] mapping and whether the baseline enters the range |
 | Plots | `Y_PLOT_RANGE`, `N_THRESH`, `UPLIM`/`DOWNLIM` | threshold, 4, 97.5/2.5 | Y axis of the metric plots |
 | Validation | `EVALUATION_MODE` | `"cosine"` | primary similarity measure (see [VALIDATION.md](VALIDATION.md)) |
