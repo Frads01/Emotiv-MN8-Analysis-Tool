@@ -360,7 +360,7 @@ SSA_DEGREE = 2
 
 # Length of the smoothing window, in seconds.
 # Values: int | float > 0 (e.g. 3, 5, 10)
-FILTER_WINLEN_SEC = 3
+FILTER_WINLEN_SEC = 5
 
 # Length of the smoothing window, in epochs.
 # Values: int >= 1 (computed as int(FILTER_WINLEN_SEC / STEP_SEC))
