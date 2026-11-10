@@ -20,7 +20,7 @@ Every module, class and public function has a docstring (Google style). The pack
 
 - `modules/processing`: reading the recordings, split sessions, filtering and epoching.
 - `modules/features`: band powers, cognitive ratios, statistics and baseline variations.
-- `modules/metrics`: cognitive metrics, global winsorization/normalization, Emotiv PM and TSception alignment, export.
+- `modules/metrics`: cognitive metrics, global normalization, Emotiv PM and TSception alignment, export.
 - `modules/plotter`: plots and Tkinter windows used by `PLOTTER.py` and `VALIDATION.py`.
 - `modules/validation`: the ten options of `VALIDATION.py`.
 

@@ -67,8 +67,6 @@ The TSception inference (see [NETWORK.md](NETWORK.md)) runs in parallel, on its 
 
 **Statistics.** For every band and ratio, the ten statistics of `STAT_KEYS` (mean, median, std, MAD, scaled MAD, quartiles, IQR, min, max) are computed over the epochs of each task.
 
-**Extreme values.** With `WINSORIZE`, the band powers are clipped to the `WINSOR_LOWER_Q`–`WINSOR_UPPER_Q` percentiles computed over all the tasks of the session.
-
 **Baseline variations** (`Variations.calculate_variation`). Each value is compared with the baseline center (`BASELINE_CENTER_STAT`, median) and scale (`BASELINE_SCALE_STAT`, IQR):
 
 | Setting | Formula |
@@ -134,7 +132,6 @@ Every constant is documented in the file itself; these are the ones you are most
 | Variations | `BASELINE_CENTER_STAT` / `BASELINE_SCALE_STAT` | median / iqr | baseline statistics |
 | | `USE_STD_FOR_VARIATION`, `USE_LOG_FOR_VARIATION` | False / False | variation formula (overridden per flow) |
 | | `GET_RELATIVE_POWER`, `GET_LOG_POWER` | False / False | relative or log band power |
-| Outliers | `WINSORIZE`, `WINSOR_LOWER_Q`, `WINSOR_UPPER_Q` | False, 0.10, 0.90 | percentile clipping |
 | Smoothing | `SMOOTH_DATA`, `SMOOTH_TYPE`, `FILTER_TYPE`, `FILTER_WINLEN_SEC` | True, filter, median, 5 | temporal smoothing |
 | Normalization | `NORM_TYPE`, `INCLUDE_BASELINE` | minmax, True | [0, 1] mapping and whether the baseline enters the range |
 | Plots | `Y_PLOT_RANGE`, `N_THRESH`, `UPLIM`/`DOWNLIM` | threshold, 4, 97.5/2.5 | Y axis of the metric plots |

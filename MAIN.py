@@ -595,15 +595,9 @@ def main(raw_path_csv=None):
 
                 rec_valid_infos = [info for info in all_infos if info.get('rec_idx', 0) == r_idx]
 
-                if getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
-                    full_bp = features.calculate_bp_only(full_epochs, full_info)
-                    all_bp_full = features.global_winsorize_bands({"full": full_bp}, valid_infos=rec_valid_infos)
-                    full_bp = all_bp_full["full"]
-                    full_bp_stats, full_ratio, full_ratio_stats = features.calculate_ratios_and_stats(full_bp, full_info)
-                else:
-                    full_bp, full_bp_stats, full_ratio, full_ratio_stats = features.calculate_task_data(
-                        full_epochs, full_info
-                    )
+                full_bp, full_bp_stats, full_ratio, full_ratio_stats = features.calculate_task_data(
+                    full_epochs, full_info
+                )
 
                 if r_idx == 0:
                     bl_stats_bp = split_epochs_list(full_bp, bl_stats_info)
@@ -705,9 +699,6 @@ def main(raw_path_csv=None):
 
                 if bl_after_proc:
                     task_full_bp = features.calculate_bp_only(task_full_epochs, task_full_info)
-                    if getattr(cst, "WINSORIZE", False):
-                        all_bp_task = features.global_winsorize_bands({"full": task_full_bp}, valid_infos=rec_valid_infos)
-                        task_full_bp = all_bp_task["full"]
                     task_full_bp_stats, task_full_ratio, task_full_ratio_stats = features.calculate_ratios_and_stats(
                         task_full_bp, task_full_info
                     )
@@ -717,14 +708,6 @@ def main(raw_path_csv=None):
                             ratio_list=task_full_ratio,
                             valid_infos=rec_valid_infos
                         )
-                elif getattr(cst, "WINSORIZE", False) and getattr(cst, "WINSOR_ON_BANDS", True):
-                    task_full_bp = features.calculate_bp_only(task_full_epochs, task_full_info)
-                    all_bp_task = {"full": task_full_bp}
-                    all_bp_task = features.global_winsorize_bands(all_bp_task, valid_infos=rec_valid_infos)
-                    task_full_bp = all_bp_task["full"]
-                    task_full_bp_stats, task_full_ratio, task_full_ratio_stats = features.calculate_ratios_and_stats(
-                        task_full_bp, task_full_info
-                    )
                 else:
                     task_full_bp, task_full_bp_stats, task_full_ratio, task_full_ratio_stats = features.calculate_task_data(
                         task_full_epochs, task_full_info
@@ -770,7 +753,6 @@ def main(raw_path_csv=None):
                     ratios_by_metric=ratios_by_metric,
                     baseline_metrics=None,
                     valid_infos=rec_valid_infos,
-                    skip_winsorize=bl_after_proc,
                 )
                 rec_epoch_data['vars'] = task_full_vars
                 rec_epoch_data['metrics_processed'] = all_task_metrics_full_source["full"]

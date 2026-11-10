@@ -98,11 +98,11 @@ EQ_REJECT_THRESH = 50.0
 # RANGE: [0s, 180s]
 # Seconds to discard at the start of the baseline recording.
 # Values: int | float >= 0 (e.g. 0, 5, 10)
-BASELINE_START_OFFSET = 0
+BASELINE_START_OFFSET = 25
 
 # Seconds to discard at the end of the baseline recording.
 # Values: int | float >= 0 (e.g. 0, 5, 10)
-BASELINE_END_OFFSET = 0
+BASELINE_END_OFFSET = 5
 
 # Baseline condition used for normalization and variations.
 # Values: "closed" (eyes closed) | "open" (eyes open)
@@ -323,22 +323,6 @@ Y_PLOT_RANGE = "threshold"
 # Values: bool (True, False)
 BASELINE_PLOT_CLIP = False
 
-# Enables winsorization (capping of the extreme outliers at quantiles).
-# Values: bool (True, False)
-WINSORIZE       = False
-
-# If True, winsorization is applied to the single bands as well as to the ratios.
-# Values: bool (True, False)
-WINSOR_ON_BANDS = False
-
-# Lower winsorization quantile.
-# Values: float in [0.0, 0.5) (e.g. 0.00, 0.05, 0.10)
-WINSOR_LOWER_Q  = 0.10
-
-# Upper winsorization quantile.
-# Values: float in (0.5, 1.0] (e.g. 0.90, 0.95, 1.00)
-WINSOR_UPPER_Q  = 0.90
-
 
 # =============================================================================
 # SMOOTHING PARAMETERS
@@ -401,7 +385,6 @@ FULL_RECORD_SETTINGS = {
     "SMOOTH_TYPE": SMOOTH_TYPE,
     "FILTER_WINLEN_SEC": FILTER_WINLEN_SEC,
     "FILTER_TYPE": FILTER_TYPE,
-    "WINSORIZE": WINSORIZE,
 
     "INTERPOLATE_MISSING_EPOCHS": False,
     "USE_LOG_FOR_VARIATION": True,
@@ -419,7 +402,6 @@ TASK_RECORD_SETTINGS = {
     "SMOOTH_TYPE": SMOOTH_TYPE,
     "FILTER_WINLEN_SEC": FILTER_WINLEN_SEC,
     "FILTER_TYPE": FILTER_TYPE,
-    "WINSORIZE": WINSORIZE,
 
     "INTERPOLATE_MISSING_EPOCHS": True,
     "USE_LOG_FOR_VARIATION": False,
@@ -464,7 +446,7 @@ EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 
 # Recordings (folder/file names) excluded from the validation.
 # Values: list[str] (e.g. ['REC_01', 'SUBJ_02'])
-IGNORE_RECORDINGS = []
+IGNORE_RECORDINGS = ["Sub149"]
 
 # Column names of the band powers in the *_bp.csv files.
 # Canonical form: band.<band>.<channel>, with the channel in the last position.

@@ -671,108 +671,6 @@ def save_task_results(save_path, name_task,
         save_data_to_file(save_path, f"{name_task}/variations", var_name, data, "csv")
 
 
-def global_winsorization(
-        all_task_metrics: dict,
-        bands_by_metric: dict,
-        ratios_by_metric: dict,
-        valid_infos: list | None = None,
-) -> dict:
-    """Global winsorization of the variations of all the metrics, in place.
-
-    Percentile limits are computed on a global pool per band/ratio (and
-    channel, unless ``cst.POOL_CHANNELS_BY_BAND``), with the same pooling logic
-    as the normalization. Baseline tasks enter the pool only if
-    ``cst.INCLUDE_BASELINE``. Skipped when winsorization is disabled, when log
-    powers are used, or when it is already applied to the raw bands
-    (``cst.WINSOR_ON_BANDS``).
-
-    Args:
-        all_task_metrics: ``{task_name: {metric_key: [epoch, ...]}}``.
-        bands_by_metric: ``{metric_key: [band, ...]}``.
-        ratios_by_metric: ``{metric_key: [ratio, ...]}``.
-        valid_infos: if given, only epochs inside these intervals feed the pool.
-
-    Returns:
-        dict: ``all_task_metrics`` itself.
-    """
-    if not getattr(cst, "WINSORIZE", False) or cst.GET_LOG_POWER or getattr(cst, "WINSOR_ON_BANDS", True):
-        return all_task_metrics
-
-    from collections import defaultdict
-    pool = defaultdict(list)
-
-    def _get_pool_key(metric_key, kind, name, ch):
-        if kind == "bp" and getattr(cst, "POOL_CHANNELS_BY_BAND", False):
-            return ("bp", name)
-        return (metric_key, kind, name, ch)
-
-    def _is_baseline_name(name):
-        name = re.sub(r"^\d+_", "", str(name))
-        return name == "baseline" or name.startswith("baseline_")
-
-    include_baseline = bool(getattr(cst, "INCLUDE_BASELINE", False))
-    chosen_baseline = "baseline_closed"
-
-    # 1. Collect the values in the global pool
-    for task_name, t_metrics in all_task_metrics.items():
-        if _is_baseline_name(task_name):
-            if not include_baseline:
-                continue
-            if re.sub(r"^\d+_", "", str(task_name)) not in {"baseline", chosen_baseline}:
-                continue
-        for metric_key, bands in bands_by_metric.items():
-            ratios = ratios_by_metric.get(metric_key, [])
-            metric_data = t_metrics.get(metric_key, [])
-            for epoch in metric_data:
-                if valid_infos is not None and not is_epoch_in_valid_infos(epoch, valid_infos):
-                    continue
-                var = epoch.get("variations", {})
-
-                # EEG
-                for band in bands:
-                    bp = var.get("bp", {}).get(band, {})
-                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
-                        if _valid(bp.get(ch)):
-                            pool[_get_pool_key(metric_key, "bp", band, ch)].append(bp[ch])
-                for ratio in ratios:
-                    rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
-                        if _valid(rt.get(ch)):
-                            pool[_get_pool_key(metric_key, "ratio", ratio, ch)].append(rt[ch])
-
-
-
-    # 2. Percentile limits
-    lq, uq = cst.WINSOR_LOWER_Q * 100, cst.WINSOR_UPPER_Q * 100
-    limits = {k: np.percentile(v, [lq, uq]) for k, v in pool.items() if v}
-
-    # 3. Clip to the percentile limits
-    for _, t_metrics in all_task_metrics.items():
-        for metric_key, bands in bands_by_metric.items():
-            ratios = ratios_by_metric.get(metric_key, [])
-            metric_data = t_metrics.get(metric_key, [])
-            for epoch in metric_data:
-                var = epoch.get("variations", {})
-
-                # EEG
-                for band in bands:
-                    bp = var.get("bp", {}).get(band, {})
-                    for ch in [c for c in bp.keys() if not str(c).endswith('_norm')]:
-                        lim = limits.get(_get_pool_key(metric_key, "bp", band, ch))
-                        if lim is not None and _valid(bp.get(ch)):
-                            bp[ch] = float(np.clip(bp[ch], lim[0], lim[1]))
-                for ratio in ratios:
-                    rt = var.get("ratio", {}).get(ratio, {})
-                    for ch in [c for c in rt.keys() if not str(c).endswith('_norm')]:
-                        lim = limits.get(_get_pool_key(metric_key, "ratio", ratio, ch))
-                        if lim is not None and _valid(rt.get(ch)):
-                            rt[ch] = float(np.clip(rt[ch], lim[0], lim[1]))
-
-
-
-    return all_task_metrics
-
-
 def smooth_raw_features(bp_list=None, ratio_list=None, valid_infos=None):
     """Temporal smoothing of the raw band powers and ratios, per valid segment.
 
@@ -861,28 +759,16 @@ def apply_global_processing_pipeline(
         ratios_by_metric: dict,
         baseline_metrics: dict | None = None,
         valid_infos: list | None = None,
-        skip_winsorize: bool = False,
 ):
     """
-    Executes global processing pipeline:
-    1. Winsorization
-    2. Global Normalization
+    Executes global processing pipeline: global normalization.
 
     Smoothing is not done here: the metrics arrive already smoothed once, by
     ``StdMetrics.calculate_raw_metrics`` (FULL_RECORD) or by
     ``smooth_raw_features`` on the raw bands (TASK_RECORD).
     """
 
-    # 1. Winsorization
-    if getattr(cst, "WINSORIZE", False) and not skip_winsorize:
-        all_task_metrics = global_winsorization(
-            all_task_metrics=all_task_metrics,
-            bands_by_metric=bands_by_metric,
-            ratios_by_metric=ratios_by_metric,
-            valid_infos=valid_infos,
-        )
-
-    # 2. Normalization
+    # Normalization
     all_task_metrics, global_ranges = global_normalization(
         all_task_metrics=all_task_metrics,
         bands_by_metric=bands_by_metric,

@@ -1257,14 +1257,6 @@ class InteractiveCurveComparisonApp:
         
         hl_text += f"ALPHA_WEIGHTS         : {cst.ALPHA_WEIGHTS}\n"
         
-        winsor_info = f"{cst.WINSORIZE}"
-        if cst.WINSORIZE:
-            winsor_info += f" (Lower Q: {cst.WINSOR_LOWER_Q}, Upper Q: {cst.WINSOR_UPPER_Q})"
-            if getattr(cst, "WINSOR_ON_BANDS", True):
-                winsor_info += " [ON BANDS]"
-            else:
-                winsor_info += " [ON VARIATIONS]"
-        hl_text += f"WINSORIZE             : {winsor_info}\n"
         hl_text += f"USE_BAND_AVG          : {cst.USE_BAND_AVG}\n"
         hl_text += f"FREQ_RANGE            : {cst.FREQ_RANGE} Hz\n"
         hl_text += f"BANDS                 : {cst.BANDS}\n"
@@ -1302,9 +1294,6 @@ class InteractiveCurveComparisonApp:
                 "Include Baseline": cst.INCLUDE_BASELINE,
                 "Use Band Avg":     cst.USE_BAND_AVG,
                 "Relative Power":   cst.GET_RELATIVE_POWER,
-                "Winsorize":        cst.WINSORIZE,
-                "Winsor Limits":    f"[{cst.WINSOR_LOWER_Q}, {cst.WINSOR_UPPER_Q}]" if cst.WINSORIZE else "OFF",
-                "Winsor On Bands":  getattr(cst, "WINSOR_ON_BANDS", True),
             },
             "SMOOTHING": {
                 "Enabled": cst.SMOOTH_DATA,

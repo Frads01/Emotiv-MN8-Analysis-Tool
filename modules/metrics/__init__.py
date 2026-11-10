@@ -18,9 +18,8 @@ It does three things:
    ``ratio.<index>.<channel>``.
 
 In between sit the global processing steps, i.e. those that look at all the
-tasks together instead of one at a time: ``global_winsorization``,
-``global_normalization`` and their orchestrator
-``apply_global_processing_pipeline``.
+tasks together instead of one at a time: ``global_normalization`` and its
+orchestrator ``apply_global_processing_pipeline``.
 
 This file only exposes the public interface of the package. It does not import
 libraries on behalf of the submodules: each one declares its own dependencies.
@@ -37,7 +36,6 @@ from .utils import (
     filter_metric_pm_fields_for_norm,
     filter_metric_pm_fields_for_raw,
     global_normalization,
-    global_winsorization,
     is_epoch_in_valid_infos,
     load_emotiv_pm,
     normalize_baseline_reference,
@@ -59,7 +57,6 @@ __all__ = [
     "filter_metric_pm_fields_for_norm",
     "filter_metric_pm_fields_for_raw",
     "global_normalization",
-    "global_winsorization",
     "is_epoch_in_valid_infos",
     "load_emotiv_pm",
     "normalize_baseline_reference",

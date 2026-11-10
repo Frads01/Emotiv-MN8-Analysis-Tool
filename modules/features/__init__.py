@@ -13,8 +13,7 @@ combine them:
 
 The functions in ``utils`` are the entry point used by ``MAIN.py``:
 ``calculate_task_data`` for the whole block, ``calculate_bp_only`` and
-``calculate_ratios_and_stats`` for the two separate steps,
-``global_winsorize_bands`` to clip extreme values and
+``calculate_ratios_and_stats`` for the two separate steps and
 ``calculate_task_variations_from_baseline`` for the variations.
 
 This file only exposes the public interface of the package. It does not import
@@ -30,7 +29,6 @@ from .utils import (
     calculate_ratios_and_stats,
     calculate_task_data,
     calculate_task_variations_from_baseline,
-    global_winsorize_bands,
     is_epoch_in_valid_infos,
 )
 
@@ -43,6 +41,5 @@ __all__ = [
     "calculate_ratios_and_stats",
     "calculate_task_data",
     "calculate_task_variations_from_baseline",
-    "global_winsorize_bands",
     "is_epoch_in_valid_infos",
 ]
