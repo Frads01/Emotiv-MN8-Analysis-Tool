@@ -13,3 +13,12 @@ Questionnaire CSV files (demographics, NASA-TLX, SUS, optional GEQ) go in
 
 `emotiv_plot_visualizer.py` is a stand-alone Dash app to inspect a raw
 Emotiv CSV in the browser: `python RECORDS/emotiv_plot_visualizer.py`.
+
+`set_sound_background.py` is a small Tkinter UI to record the background sound
+of each calibration / Vise Challenge: `python RECORDS/set_sound_background.py`.
+Pick a recording, choose the category of every `NextmindCalibration` and
+`ViseChallenge` row and press "Save". The code goes in the `marker_value`
+column of `*_intervalMarker.csv` (0 = not defined, 1 = no sound,
+2 = ambient, 3 = office); a `.bak` copy of the original file is kept. The
+category is used only by the group report (`VALIDATION.py` modes 5 and 6), so
+the subject analysis does not need to be run again.

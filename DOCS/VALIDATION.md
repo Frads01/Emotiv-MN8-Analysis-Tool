@@ -152,12 +152,18 @@ Every table has the same three columns: `Metric` | `Mean` | `Std`.
 | `calibration_N` (subject) / `calibration` (group) | the calibration interval; in the subject file also one table per trial | biomarkers, `diff_onset_maxconf_sec` (latency between stimulus onset and max confidence), `maxConfidence_success_count` (trials that reached confidence 1) |
 | `visechallenge_N` | the assembly interval (`Global`) and each action (`Action: ...`: Explode Vise, Assemble Left/Center/Right) | biomarkers, correct and wrong selections, `action_duration`, `correct_selection_interval` |
 | `initial_vs_final` (group) | first vs last 15% of the epochs of calibration and Vise tasks | drift of the three biomarkers |
+| `sound_sessions` (group) | — | which calibration / Vise session of each subject had which background sound |
+| `sound_calibration` (group) | one section per sound category (`Task: Calibration - <sound> (sessions: n)`) | same metrics as `calibration`, pooled over every calibration session with that sound |
+| `sound_vise_<none\|ambient\|office>` (group) | same layout as `visechallenge_N` | the Vise sessions with that sound |
+| `sound_initial_vs_final` (group) | as `initial_vs_final`, one section per task and sound | drift of the three biomarkers |
 
 The calibration and Vise sessions are detected dynamically from the `========` separators in `nextmind_calibration_results.csv` and `nextmind_results.csv`. Vise runs marked as aborted are excluded.
 
+The `sound_*` sheets exist only if at least one session has a background sound defined: the code is read from the `marker_value` column of the `NextmindCalibration` / `ViseChallenge` rows of `RECORDS/<rec>/*_intervalMarker.csv` (1 = no sound, 2 = ambient, 3 = office, 0 = not defined, set with `RECORDS/set_sound_background.py`); the n-th marker with a positive duration is session `calibration_n` / `visechallenge_n`. Unlike the `calibration` sheet (last calibration of each subject only), every session with a defined sound counts as one entry of its category.
+
 ### Option 6: summary plots
 
-`SummaryPlotsApp` shows the group summaries of `variation_summary.xlsx` in three tabs (cognitive tasks, calibration, Vise Task) with editable titles and PDF export; the headless export writes all the PDFs to `RESULTS/plots/`.
+`SummaryPlotsApp` shows the group summaries of `variation_summary.xlsx` in three tabs (cognitive tasks, calibration, Vise Task) with editable titles and PDF export, plus a fourth tab (background sound) comparing the sound categories when the `sound_*` sheets exist; the headless export writes all the PDFs to `RESULTS/plots/` (`4_sound_*.pdf` for the sound comparison).
 
 ### Options 7–9
 

@@ -23,6 +23,7 @@ from .utils import (
     _get_recordings_root,
 )
 from .global_evaluation import run_global_evaluation
+from .sound_background import SOUND_KEYS, SOUND_LABELS, subject_session_sounds
 from ..logging_utils import error, info, warning
 # This module skips column D and uses a minimum width of 16: both are
 # parameters of the shared function.
@@ -641,6 +642,229 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
     return wb
 
 
+def _sheet_idx(sheet_name):
+    """Sort key: the trailing number of a ``calibration_<n>`` / ``visechallenge_<n>`` sheet."""
+    m = re.search(r"_(\d+)$", sheet_name)
+    return int(m.group(1)) if m else 1
+
+
+def _pool_tables(tables):
+    """Pool several Metric/Mean/Std/N tables (one per session) into one DataFrame.
+
+    Metrics keep their first-seen order; every metric is pooled with
+    :func:`_calc_pooled_stats` over the tables that contain it.
+    """
+    tables = list(tables)
+    metrics_order = []
+    for tbl in tables:
+        for row_dict in tbl:
+            if row_dict["Metric"] not in metrics_order:
+                metrics_order.append(row_dict["Metric"])
+
+    rows_agg = []
+    for m in metrics_order:
+        sub_stats = []
+        for tbl in tables:
+            match = next((x for x in tbl if x["Metric"] == m), None)
+            if match:
+                sub_stats.append((match["Mean"], match["Std"], match["N"]))
+        m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
+        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
+    return pd.DataFrame(rows_agg)
+
+
+def _write_vise_sheet(ws, entries, start_row=1):
+    """Write the pooled Global and per-action tables of a set of Vise sessions.
+
+    Args:
+        ws: the destination worksheet.
+        entries: parsed ``visechallenge_<n>`` sheets, each a dict with
+            ``global_table`` and ``actions``.
+        start_row: first row to write on.
+    """
+    curr_row = _append_table_to_sheet(
+        ws, start_row, _pool_tables(e["global_table"] for e in entries),
+        title="Global",
+        sep_before_metric=["correct_selections", "action_duration"]
+    )
+    curr_row += 2  # 2 empty rows between Global and Action tables
+
+    actions_order = []
+    for e in entries:
+        for aname in e["actions"].keys():
+            if aname not in actions_order:
+                actions_order.append(aname)
+
+    for aname in actions_order:
+        curr_row = _append_table_to_sheet(
+            ws, curr_row, _pool_tables(e["actions"][aname] for e in entries if aname in e["actions"]),
+            title=f"Action: {aname}",
+            sep_before_metric=["correct_selections", "correct_selection_interval"]
+        )
+        curr_row += 1  # 1 empty row between Action tables
+
+    autofit_columns(ws, min_width=16, skip={"D"})
+
+
+def _drift_biomarkers(results_root):
+    """The CL, CS and AT winning biomarkers (``validation/global.xlsx``), with defaults."""
+    global_file = results_root / "validation" / "global.xlsx"
+    cl_bm, cs_bm, at_bm = "ratio.tli.avg", "band.betah.avg", "ratio.ei.avg"
+    if global_file.is_file():
+        try:
+            df_closest = pd.read_excel(global_file, sheet_name="closest")
+            b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
+            cl_row = df_closest[df_closest["target"] == "tsc.stew"]
+            cs_row = df_closest[df_closest["target"] == "stress_combined"]
+            at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
+            if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
+            if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
+            if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
+        except Exception as e:
+            warning(f"could not read the 'closest' sheet of the global report: {e}")
+    return [cl_bm, cs_bm, at_bm]
+
+
+def _collect_folder_drift(t_folder, target_bms, store, label):
+    """Append the (initial, final) means of each biomarker of one task folder to ``store``.
+
+    Initial and final are the first and last 15% of the epochs of the
+    ``variations/*_variations.csv`` file of the folder.
+    """
+    if not t_folder or not t_folder.is_dir():
+        return
+    f_vars = list((t_folder / "variations").glob("*_variations.csv"))
+    if not f_vars:
+        return
+    try:
+        df_v = pd.read_csv(f_vars[0])
+        n_epochs = len(df_v)
+        if n_epochs < 2:
+            return
+        k = max(1, int(round(n_epochs * 0.15)))
+        for bm in target_bms:
+            col = next((c for c in df_v.columns if c.lower() == bm.lower()), None)
+            if not col:
+                continue
+            v_init = pd.to_numeric(df_v[col].iloc[:k], errors="coerce").dropna().to_numpy()
+            v_final = pd.to_numeric(df_v[col].iloc[-k:], errors="coerce").dropna().to_numpy()
+            if len(v_init) and len(v_final):
+                store[bm].append((float(np.mean(v_init)), float(np.mean(v_final))))
+    except Exception as e:
+        warning(f"Could not process drift for {label}: {e}")
+
+
+def _drift_table(store, target_bms):
+    """Mean/std of final - initial for each biomarker, plus the initial and final means."""
+    task_rows = []
+    for bm in target_bms:
+        pairs = store[bm]
+        if pairs:
+            d_list = [f - i for i, f in pairs]
+            m_delta = float(np.mean(d_list))
+            s_delta = float(np.std(d_list, ddof=1)) if len(d_list) > 1 else 0.0
+            m_init = float(np.mean([i for i, _ in pairs]))
+            m_final = float(np.mean([f for _, f in pairs]))
+            n_val = len(d_list)
+        else:
+            m_delta, s_delta, m_init, m_final, n_val = np.nan, np.nan, np.nan, np.nan, 0
+        task_rows.append({
+            "Metric": bm,
+            "Mean": m_delta,
+            "Std": s_delta,
+            "N": n_val,
+            "Mean_Initial": m_init,
+            "Mean_Final": m_final,
+        })
+    return pd.DataFrame(task_rows)
+
+
+def _build_sound_sheets(wb_out, parsed_subjects, results_root, target_bms):
+    """Add the comparison of calibrations and Vise sessions by background sound.
+
+    The category of every session comes from ``subj_data["sounds"]`` (read
+    from the ``marker_value`` column of the RECORDS interval markers).
+    Unlike the ``calibration`` sheet, which keeps only the last calibration of
+    each subject, here every session with a defined category counts as one
+    entry of its category. Nothing is written if no category is defined.
+
+    Sheets: ``sound_sessions`` (which session has which sound),
+    ``sound_calibration``, ``sound_vise_<none|ambient|office>`` and
+    ``sound_initial_vs_final``.
+    """
+    groups = {code: {"calibration": [], "visechallenge": []} for code in SOUND_LABELS}
+    for sd in parsed_subjects:
+        for sess_key, code in sorted(sd.get("sounds", {}).items()):
+            if sess_key not in sd["sheets"]:
+                continue
+            task = "calibration" if sess_key.startswith("calibration_") else "visechallenge"
+            groups[code][task].append((sd, sess_key))
+
+    if not any(g["calibration"] or g["visechallenge"] for g in groups.values()):
+        info("No background sound defined in the interval markers: sound comparison skipped.")
+        return
+
+    # Which session has which sound, for traceability
+    ws_map = wb_out.create_sheet(title="sound_sessions")
+    ws_map.append(["Subject", "Session", "Sound code", "Sound"])
+    for c in ws_map[1]:
+        c.font = Font(name="Calibri", size=11, bold=True)
+    for code in SOUND_LABELS:
+        for task in ("calibration", "visechallenge"):
+            for sd, sess_key in groups[code][task]:
+                ws_map.append([sd["subj_id"], sess_key, code, SOUND_LABELS[code]])
+    autofit_columns(ws_map)
+
+    # Calibration: one pooled table per category
+    ws_cal = wb_out.create_sheet(title="sound_calibration")
+    curr_row = 1
+    for code, label in SOUND_LABELS.items():
+        sessions = groups[code]["calibration"]
+        if not sessions:
+            continue
+        curr_row = _append_table_to_sheet(
+            ws_cal, curr_row, _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions),
+            title=f"Task: Calibration - {label} (sessions: {len(sessions)})",
+            sep_before_metric="diff_onset_maxconf_sec"
+        )
+        curr_row += 1
+    autofit_columns(ws_cal, min_width=16, skip={"D"})
+
+    # Vise Challenge: one sheet per category, same layout as visechallenge_<n>
+    for code, label in SOUND_LABELS.items():
+        sessions = groups[code]["visechallenge"]
+        if not sessions:
+            continue
+        ws = wb_out.create_sheet(title=f"sound_vise_{SOUND_KEYS[code]}")
+        ws.cell(row=1, column=1, value=f"Vise Task - {label} (sessions: {len(sessions)})").font = \
+            Font(name="Calibri", size=12, bold=True, color="1F497D")
+        _write_vise_sheet(ws, [sd["sheets"][s] for sd, s in sessions], start_row=3)
+
+    # Initial vs final drift by category
+    ws_drift = wb_out.create_sheet(title="sound_initial_vs_final")
+    curr_row = 1
+    for task, task_title, pattern in (
+        ("calibration", "Calibration", "*calibration_{n}"),
+        ("visechallenge", "Vise Task", "*vise_{n}"),
+    ):
+        for code, label in SOUND_LABELS.items():
+            sessions = groups[code][task]
+            if not sessions:
+                continue
+            store = {b: [] for b in target_bms}
+            for sd, sess_key in sessions:
+                an_res = results_root / sd["subj_id"] / "TASK_RECORD" / "ANALYSIS_RES"
+                found = sorted(an_res.glob(pattern.format(n=_sheet_idx(sess_key)))) if an_res.is_dir() else []
+                _collect_folder_drift(found[0] if found else None, target_bms, store,
+                                      f"{sd['subj_id']} ({sess_key})")
+            curr_row = _append_table_to_sheet(
+                ws_drift, curr_row, _drift_table(store, target_bms),
+                title=f"Task: {task_title} - {label} (sessions: {len(sessions)})"
+            )
+            curr_row += 1
+    autofit_columns(ws_drift)
+
+
 def build_global_report(results_root, out_file):
     """
     Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
@@ -663,7 +887,13 @@ def build_global_report(results_root, out_file):
         if not rep_path.is_file():
             continue
         wb = openpyxl.load_workbook(rep_path, data_only=True)
-        subj_data = {"subj_id": subj_dir.name, "sheets": {}}
+        subj_data = {
+            "subj_id": subj_dir.name,
+            "sheets": {},
+            # Background sound of each calibration_<n> / visechallenge_<n>, read
+            # from RECORDS so the per-subject workbooks need no regeneration.
+            "sounds": subject_session_sounds(_find_subject_records_dir(subj_dir.name, results_root)),
+        }
         for sname in wb.sheetnames:
             ws = wb[sname]
             rows = list(ws.iter_rows(values_only=True))
@@ -895,33 +1125,12 @@ def build_global_report(results_root, out_file):
     for sd in parsed_subjects:
         cal_sheets = [s for s in sd["sheets"].keys() if s.startswith("calibration_")]
         if cal_sheets:
-            def _cal_idx(s):
-                """Sort key: the number of a ``calibration_<n>`` sheet."""
-                m = re.match(r"^calibration_(\d+)$", s)
-                return int(m.group(1)) if m else 1
-            last_cal_sheet = max(cal_sheets, key=_cal_idx)
+            last_cal_sheet = max(cal_sheets, key=_sheet_idx)
             cal_data_by_sub[sd["subj_id"]] = sd["sheets"][last_cal_sheet]["table"]
 
     if cal_data_by_sub:
         ws = wb_out.create_sheet(title="calibration")
-        metrics_order = []
-        for tbl in cal_data_by_sub.values():
-            for row_dict in tbl:
-                m = row_dict["Metric"]
-                if m not in metrics_order:
-                    metrics_order.append(m)
-
-        rows_agg = []
-        for m in metrics_order:
-            sub_stats = []
-            for tbl in cal_data_by_sub.values():
-                match = next((x for x in tbl if x["Metric"] == m), None)
-                if match:
-                    sub_stats.append((match["Mean"], match["Std"], match["N"]))
-            m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-            rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
-
-        _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg), sep_before_metric="diff_onset_maxconf_sec")
+        _append_table_to_sheet(ws, 1, _pool_tables(cal_data_by_sub.values()), sep_before_metric="diff_onset_maxconf_sec")
         autofit_columns(ws, min_width=16, skip={"D"})
 
     # 4. ViseChallenge conditions
@@ -931,104 +1140,20 @@ def build_global_report(results_root, out_file):
             if s.startswith("visechallenge_") and s not in all_vise_conditions:
                 all_vise_conditions.append(s)
 
-    def _vise_sort_key(s):
-        """Sort key: the number of a ``visechallenge_<n>`` sheet."""
-        m = re.match(r"^visechallenge_(\d+)$", s)
-        return int(m.group(1)) if m else 1
-
-    for cond_sheet in sorted(all_vise_conditions, key=_vise_sort_key):
+    for cond_sheet in sorted(all_vise_conditions, key=_sheet_idx):
         ws = wb_out.create_sheet(title=cond_sheet)
-
-        # Global Condition Table
-        metrics_order_glob = []
-        for sd in parsed_subjects:
-            if cond_sheet in sd["sheets"]:
-                for row_dict in sd["sheets"][cond_sheet]["global_table"]:
-                    m = row_dict["Metric"]
-                    if m not in metrics_order_glob:
-                        metrics_order_glob.append(m)
-
-        rows_agg_glob = []
-        for m in metrics_order_glob:
-            sub_stats = []
-            for sd in parsed_subjects:
-                if cond_sheet in sd["sheets"]:
-                    match = next((x for x in sd["sheets"][cond_sheet]["global_table"] if x["Metric"] == m), None)
-                    if match:
-                        sub_stats.append((match["Mean"], match["Std"], match["N"]))
-            m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-            rows_agg_glob.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
-
-        curr_row = 1
-        curr_row = _append_table_to_sheet(
-            ws, curr_row, pd.DataFrame(rows_agg_glob),
-            title="Global",
-            sep_before_metric=["correct_selections", "action_duration"]
-        )
-        curr_row += 2  # 2 empty rows between Global and Action tables
-
-        # Action Tables
-        actions_order = []
-        for sd in parsed_subjects:
-            if cond_sheet in sd["sheets"]:
-                for aname in sd["sheets"][cond_sheet]["actions"].keys():
-                    if aname not in actions_order:
-                        actions_order.append(aname)
-
-        for aname in actions_order:
-            metrics_order_act = []
-            for sd in parsed_subjects:
-                if cond_sheet in sd["sheets"] and aname in sd["sheets"][cond_sheet]["actions"]:
-                    for row_dict in sd["sheets"][cond_sheet]["actions"][aname]:
-                        m = row_dict["Metric"]
-                        if m not in metrics_order_act:
-                            metrics_order_act.append(m)
-
-            rows_agg_act = []
-            for m in metrics_order_act:
-                sub_stats = []
-                for sd in parsed_subjects:
-                    if cond_sheet in sd["sheets"] and aname in sd["sheets"][cond_sheet]["actions"]:
-                        match = next((x for x in sd["sheets"][cond_sheet]["actions"][aname] if x["Metric"] == m), None)
-                        if match:
-                            sub_stats.append((match["Mean"], match["Std"], match["N"]))
-                m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-                rows_agg_act.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
-
-            curr_row = _append_table_to_sheet(
-                ws, curr_row, pd.DataFrame(rows_agg_act),
-                title=f"Action: {aname}",
-                sep_before_metric=["correct_selections", "correct_selection_interval"]
-            )
-            curr_row += 1  # 1 empty row between Action tables
-
-        autofit_columns(ws, min_width=16, skip={"D"})
+        _write_vise_sheet(ws, [sd["sheets"][cond_sheet] for sd in parsed_subjects if cond_sheet in sd["sheets"]])
 
     # 5. Initial vs Final Drift (First 15% vs Last 15%)
     # Computed on already calculated variations for last calibration and vise challenges
-    global_file = results_root / "validation" / "global.xlsx"
-    cl_bm, cs_bm, at_bm = "ratio.tli.avg", "band.betah.avg", "ratio.ei.avg"
-    if global_file.is_file():
-        try:
-            df_closest = pd.read_excel(global_file, sheet_name="closest")
-            b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
-            cl_row = df_closest[df_closest["target"] == "tsc.stew"]
-            cs_row = df_closest[df_closest["target"] == "stress_combined"]
-            at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
-            if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
-            if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
-            if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
-        except Exception as e:
-            warning(f"could not read the 'closest' sheet of the global report: {e}")
-
-    target_bms = [cl_bm, cs_bm, at_bm]
+    target_bms = _drift_biomarkers(results_root)
     target_tasks = [
         ("calibration", "Task: NextMind Calibration (Last)"),
         ("visechallenge_1", "Task: Vise Task 1"),
         ("visechallenge_2", "Task: Vise Task 2"),
     ]
 
-    drift_records = {t[0]: {b: {"deltas": [], "inits": [], "finals": []} for b in target_bms} for t in target_tasks}
+    drift_records = {t[0]: {b: [] for b in target_bms} for t in target_tasks}
 
     for subj_dir in recordings:
         an_res = subj_dir / "TASK_RECORD" / "ANALYSIS_RES"
@@ -1043,67 +1168,22 @@ def build_global_report(results_root, out_file):
             "visechallenge_2": v2[0] if v2 else None,
         }
         for t_k, t_folder in subj_task_dirs.items():
-            if not t_folder or not t_folder.is_dir():
-                continue
-            f_vars = list((t_folder / "variations").glob("*_variations.csv"))
-            if not f_vars:
-                continue
-            try:
-                df_v = pd.read_csv(f_vars[0])
-                n_epochs = len(df_v)
-                if n_epochs < 2:
-                    continue
-                k = max(1, int(round(n_epochs * 0.15)))
-                for bm in target_bms:
-                    col = next((c for c in df_v.columns if c.lower() == bm.lower()), None)
-                    if not col:
-                        continue
-                    v_init = pd.to_numeric(df_v[col].iloc[:k], errors="coerce").dropna().to_numpy()
-                    v_final = pd.to_numeric(df_v[col].iloc[-k:], errors="coerce").dropna().to_numpy()
-                    if len(v_init) and len(v_final):
-                        m_i = float(np.mean(v_init))
-                        m_f = float(np.mean(v_final))
-                        d_val = m_f - m_i
-                        drift_records[t_k][bm]["deltas"].append(d_val)
-                        drift_records[t_k][bm]["inits"].append(m_i)
-                        drift_records[t_k][bm]["finals"].append(m_f)
-            except Exception as e:
-                warning(f"Could not process drift for {subj_dir.name} ({t_k}): {e}")
+            _collect_folder_drift(t_folder, target_bms, drift_records[t_k], f"{subj_dir.name} ({t_k})")
 
     ws_drift = wb_out.create_sheet(title="initial_vs_final")
     curr_row_drift = 1
 
     for t_k, t_title in target_tasks:
-        task_rows = []
-        for bm in target_bms:
-            d_list = drift_records[t_k][bm]["deltas"]
-            i_list = drift_records[t_k][bm]["inits"]
-            f_list = drift_records[t_k][bm]["finals"]
-            if d_list:
-                m_delta = float(np.mean(d_list))
-                s_delta = float(np.std(d_list, ddof=1)) if len(d_list) > 1 else 0.0
-                m_init = float(np.mean(i_list))
-                m_final = float(np.mean(f_list))
-                n_val = len(d_list)
-            else:
-                m_delta, s_delta, m_init, m_final, n_val = np.nan, np.nan, np.nan, np.nan, 0
-
-            task_rows.append({
-                "Metric": bm,
-                "Mean": m_delta,
-                "Std": s_delta,
-                "N": n_val,
-                "Mean_Initial": m_init,
-                "Mean_Final": m_final,
-            })
-
         curr_row_drift = _append_table_to_sheet(
-            ws_drift, curr_row_drift, pd.DataFrame(task_rows),
+            ws_drift, curr_row_drift, _drift_table(drift_records[t_k], target_bms),
             title=t_title
         )
         curr_row_drift += 1
 
     autofit_columns(ws_drift)
+
+    # 6. Comparison by background sound (only if some session has a category)
+    _build_sound_sheets(wb_out, parsed_subjects, results_root, target_bms)
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     wb_out.save(out_file)

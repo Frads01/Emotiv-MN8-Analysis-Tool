@@ -17,6 +17,7 @@ include/
 # --- 2. BLOCCO CARTELLE SPECIFICHE PROGETTO ---
 /RECORDS/*
 !/RECORDS/emotiv_plot_visualizer.py
+!/RECORDS/set_sound_background.py
 /RECORDS_EMOTIV_APP/
 /RESULTS/*
 /network/datasets/

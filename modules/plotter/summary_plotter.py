@@ -72,6 +72,27 @@ _VISE_PDF = (
     (7, "initial_vs_final_drift.pdf", (7.5, 4.8)),
 )
 
+#: Views of the comparison by background sound: task -> [(view key, combobox label)].
+#: The PDF of each view is ``4_sound_<calibration|visetask>_<view key>.pdf``.
+SOUND_VIEWS = {
+    "calibration": [
+        ("cognitive", "Cognitive Variations % (CL, CS, AT)"),
+        ("time", "Mean Time to maxConfidence == 1 (s)"),
+        ("succ", "Trials with maxConfidence == 1 Count"),
+        ("drift", "Initial vs Final Drift: Cognitive Delta (Δ%)"),
+    ],
+    "visechallenge": [
+        ("cognitive", "Global: Cognitive Variations %"),
+        ("selections", "Global: Selections (Correct vs Wrong)"),
+        ("dur", "Global: Mean Action Duration (s)"),
+        ("int", "Global: Mean Interval between 2 Correct Selections (s)"),
+        ("drift", "Initial vs Final Drift: Cognitive Delta (Δ%)"),
+    ],
+}
+
+#: Bar color of each sound category in the single-value views.
+_SOUND_COLORS = {"No sound": "#7f8c8d", "Ambient": "#16a085", "Office": "#8e44ad"}
+
 
 class SummaryPlotter:
     """
@@ -406,7 +427,177 @@ class SummaryPlotter:
                         "at": SummaryPlotter._extract_metric_ms(df_sec, at_bm),
                     }
 
+        # 5. Comparison by background sound (sheets present only if defined)
+        summary_data["sound"] = SummaryPlotter._load_sound_data(wb, cl_bm, cs_bm, at_bm)
+
         return summary_data
+
+    @staticmethod
+    def _load_sound_data(wb, cl_bm, cs_bm, at_bm):
+        """Read the ``sound_*`` sheets of ``variation_summary.xlsx``.
+
+        Returns:
+            dict: ``{"calibration": {label: values}, "visechallenge": {label:
+            values}, "initial_vs_final": {"calibration": {...},
+            "visechallenge": {...}}}``, categories in code order (no sound,
+            ambient, office) and each ``values`` dict with the session count
+            under ``"n"``. Empty dicts if the sheets are missing.
+        """
+        from modules.validation.sound_background import SOUND_KEYS, SOUND_LABELS
+        sound = {"calibration": {}, "visechallenge": {}, "initial_vs_final": {"calibration": {}, "visechallenge": {}}}
+        title_re = re.compile(r"^Task:\s*(Calibration|Vise Task)\s*-\s*(.+?)\s*\(sessions:\s*(\d+)\)\s*$")
+        order = list(SOUND_LABELS.values())
+
+        def _cog(df):
+            """The three cognitive biomarkers of a section."""
+            return {
+                "cl": SummaryPlotter._extract_metric_ms(df, cl_bm),
+                "cs": SummaryPlotter._extract_metric_ms(df, cs_bm),
+                "at": SummaryPlotter._extract_metric_ms(df, at_bm),
+            }
+
+        def _sections(sheet):
+            """(task, label, n, DataFrame) for every titled section of a sheet."""
+            out = []
+            if sheet not in wb.sheetnames:
+                return out
+            for sec_name, df in SummaryPlotter._parse_sheet_sections(wb[sheet]).items():
+                m = title_re.match(sec_name)
+                if m:
+                    task = "calibration" if m.group(1) == "Calibration" else "visechallenge"
+                    out.append((task, m.group(2), int(m.group(3)), df))
+            return out
+
+        for _task, label, n, df in _sections("sound_calibration"):
+            sound["calibration"][label] = {
+                **_cog(df), "n": n,
+                "time": SummaryPlotter._extract_metric_ms(df, "diff_onset_maxconf_sec"),
+                "succ": SummaryPlotter._extract_metric_ms(df, "maxConfidence_success_count"),
+            }
+
+        for code, key in SOUND_KEYS.items():
+            sheet = f"sound_vise_{key}"
+            if sheet not in wb.sheetnames:
+                continue
+            head = wb[sheet].cell(row=1, column=1).value or ""
+            m = re.search(r"\(sessions:\s*(\d+)\)", str(head))
+            df_glob = SummaryPlotter._parse_sheet_sections(wb[sheet]).get("Global")
+            sound["visechallenge"][SOUND_LABELS[code]] = {
+                **_cog(df_glob), "n": int(m.group(1)) if m else 0,
+                "corr": SummaryPlotter._extract_metric_ms(df_glob, ["correct_selections", "correct_selections_sum"]),
+                "wrong": SummaryPlotter._extract_metric_ms(df_glob, ["wrong_selections", "wrong_selections_sum"]),
+                "dur": SummaryPlotter._extract_metric_ms(df_glob, "action_duration"),
+                "int": SummaryPlotter._extract_metric_ms(df_glob, "correct_selection_interval"),
+            }
+
+        for task, label, n, df in _sections("sound_initial_vs_final"):
+            sound["initial_vs_final"][task][label] = {**_cog(df), "n": n}
+
+        def _sorted(d):
+            """Same dict, keys in category order."""
+            return {k: d[k] for k in sorted(d, key=lambda x: order.index(x) if x in order else len(order))}
+
+        sound["calibration"] = _sorted(sound["calibration"])
+        sound["visechallenge"] = _sorted(sound["visechallenge"])
+        for t in ("calibration", "visechallenge"):
+            sound["initial_vs_final"][t] = _sorted(sound["initial_vs_final"][t])
+        return sound
+
+    @staticmethod
+    def has_sound_data(data):
+        """True if the summary has at least one background-sound category."""
+        s = (data or {}).get("sound") or {}
+        return bool(s.get("calibration") or s.get("visechallenge"))
+
+    @staticmethod
+    def _draw_category_bars(ax, labels, means, stds, colors, fmt):
+        """One bar per sound category, with its ``mean ± deviation`` label."""
+        x = np.arange(len(labels))
+        bars = ax.bar(x, means, yerr=stds, width=0.35, capsize=5, color=colors, edgecolor="#1c2833", alpha=0.9)
+        highs = [m + s for m, s in zip(means, stds)]
+        y_max = max(highs) if highs and max(highs) > 0 else 1.0
+        SummaryPlotter._label_bars(ax, [(bars, means, stds)], y_max * 0.03, fmt, 9, False)
+        ax.set_ylim(0, y_max * 1.35)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels, fontsize=9, fontweight='bold')
+        ax.set_xlim(-0.6, len(labels) - 0.4)
+
+    @staticmethod
+    def render_sound_plot(ax, data, task, view_key):
+        """
+        Render the comparison by background sound of calibration or Vise Task
+        (``task`` = "calibration" / "visechallenge"); ``view_key`` is one of
+        the keys of ``SOUND_VIEWS[task]``.
+        Returns (default_title, default_xlabel, default_ylabel).
+        """
+        ax.clear()
+        sound = (data or {}).get("sound") or {}
+        task_title = "NextMind Calibration" if task == "calibration" else "Vise Task"
+        src = sound.get("initial_vs_final", {}).get(task, {}) if view_key == "drift" else sound.get(task, {})
+        if not src:
+            ax.text(0.5, 0.5, "No background sound defined for this task", ha='center', va='center')
+            return f"{task_title} - Background Sound", "", "Value"
+
+        cats = list(src.keys())
+        xlabels = [f"{c}\n(n={src[c].get('n', 0)})" for c in cats]
+        cat_colors = [_SOUND_COLORS.get(c, "#7f8c8d") for c in cats]
+        def_xl = "Background sound"
+
+        if view_key in ("cognitive", "drift"):
+            SummaryPlotter._draw_cognitive_groups(
+                ax, data, xlabels,
+                (SummaryPlotter._mean_std_series(src, cats, "cl"),
+                 SummaryPlotter._mean_std_series(src, cats, "cs"),
+                 SummaryPlotter._mean_std_series(src, cats, "at")),
+                xtick_fontsize=9)
+            if view_key == "cognitive":
+                def_title = rf"{task_title} by Background Sound - Cognitive Variations ($\mu \pm \sigma$)"
+                def_yl = "Variation (%)"
+            else:
+                def_title = rf"{task_title} by Background Sound - Initial vs Final Drift ($\Delta\mu \pm \sigma$)"
+                def_yl = "Difference of Means (Δ%)"
+
+        elif view_key == "selections":
+            c_m, c_s = SummaryPlotter._mean_std_series(src, cats, "corr")
+            w_m, w_s = SummaryPlotter._mean_std_series(src, cats, "wrong")
+            x = np.arange(len(cats))
+            w = 0.3
+            b1 = ax.bar(x - w / 2, c_m, yerr=c_s, width=w, capsize=4, label="Correct", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
+            b2 = ax.bar(x + w / 2, w_m, yerr=w_s, width=w, capsize=4, label="Wrong", color="#c0392b", edgecolor="#78281f", alpha=0.9)
+            highs = [v + s for v, s in zip(c_m + w_m, c_s + w_s)]
+            y_max = max(highs) if highs and max(highs) > 0 else 1.0
+            SummaryPlotter._label_bars(ax, [(b1, c_m, c_s), (b2, w_m, w_s)], y_max * 0.03,
+                                       lambda v, s: f"{v:.1f} ± {s:.1f}", 8, False)
+            ax.set_ylim(0, y_max * 1.35)
+            ax.set_xticks(x)
+            ax.set_xticklabels(xlabels, fontsize=9, fontweight='bold')
+            ax.set_xlim(-0.6, len(cats) - 0.4)
+            ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
+            def_title = rf"{task_title} by Background Sound - Selections ($\mu \pm \sigma$)"
+            def_yl = "Count"
+
+        elif view_key in ("time", "succ", "dur", "int"):
+            names = {
+                "time": ("Time to Max Confidence", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
+                "succ": ("Successful Trials", "Count", lambda v, s: f"{v:.1f} ± {s:.1f}"),
+                "dur": ("Action Duration", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
+                "int": ("Selection Interval", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
+            }
+            name, def_yl, fmt = names[view_key]
+            means, stds = SummaryPlotter._mean_std_series(src, cats, view_key)
+            SummaryPlotter._draw_category_bars(ax, xlabels, means, stds, cat_colors, fmt)
+            def_title = rf"{task_title} by Background Sound - {name} ($\mu \pm \sigma$)"
+
+        else:
+            ax.text(0.5, 0.5, "View not supported", ha='center', va='center')
+            return task_title, "", ""
+
+        ax.set_title(def_title, fontsize=11, fontweight="bold", pad=12)
+        ax.set_xlabel(def_xl, fontsize=10, fontweight="bold")
+        ax.set_ylabel(def_yl, fontsize=10, fontweight="bold")
+        ax.grid(axis='y', linestyle=':', alpha=0.6)
+        ax.set_axisbelow(True)
+        return def_title, def_xl, def_yl
 
     @staticmethod
     def _mean_std_series(container, keys, field):
@@ -1068,6 +1259,16 @@ class SummaryPlotter:
                         fig.add_subplot(1, 1, 1), data, c_key, view_idx)
                 saved_files.append(_save_pdf(fig, output_dir / (prefix + fname)))
 
+        # 4. Comparison by background sound (Prefix: 4_sound_), only if defined
+        if SummaryPlotter.has_sound_data(data):
+            for task, tag in (("calibration", "calibration"), ("visechallenge", "visetask")):
+                if not data["sound"].get(task):
+                    continue
+                for view_key, _label in SOUND_VIEWS[task]:
+                    fig = Figure(figsize=(8.5, 4.8), dpi=150)
+                    SummaryPlotter.render_sound_plot(fig.add_subplot(1, 1, 1), data, task, view_key)
+                    saved_files.append(_save_pdf(fig, output_dir / f"4_sound_{tag}_{view_key}.pdf"))
+
         print(f"[OK] Successfully exported {len(saved_files)} summary plot PDFs to: {output_dir}\n")
         return saved_files
 
@@ -1116,6 +1317,11 @@ class SummaryPlotsApp:
         self.tab_vise = ttk.Frame(self.notebook)
         self.notebook.add(self.tab_vise, text="VISE TASK")
         self._init_vise_tab()
+
+        if SummaryPlotter.has_sound_data(self.data):
+            self.tab_sound = ttk.Frame(self.notebook)
+            self.notebook.add(self.tab_sound, text="BACKGROUND SOUND")
+            self._init_sound_tab()
 
     def _on_close(self):
         """Close the window (shared implementation in plotter/utils.py)."""
@@ -1389,6 +1595,105 @@ class SummaryPlotsApp:
         self.lbl_vise_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_vise_status.config(text=""))
 
+    # -------------------------------------------------------------------------
+    # TAB 4: BACKGROUND SOUND (only when some session has a sound category)
+    # -------------------------------------------------------------------------
+    def _init_sound_tab(self):
+        """Build the background-sound tab: task and view selectors, plot, label editor, PDF export."""
+        ctrl_frame = ttk.Frame(self.tab_sound)
+        ctrl_frame.pack(fill='x', padx=10, pady=6)
+
+        self.sound_tasks = [t for t in ("calibration", "visechallenge") if self.data["sound"].get(t)]
+        task_names = {"calibration": "NextMind Calibration", "visechallenge": "Vise Task"}
+
+        ttk.Label(ctrl_frame, text="Task:", font=("Arial", 10, "bold")).pack(side='left', padx=(0, 4))
+        self.combo_sound_task = ttk.Combobox(ctrl_frame, state="readonly", width=22, font=("Arial", 10),
+                                             values=[task_names[t] for t in self.sound_tasks])
+        self.combo_sound_task.current(0)
+        self.combo_sound_task.pack(side='left', padx=(0, 16))
+        self.combo_sound_task.bind("<<ComboboxSelected>>", lambda e: self._on_sound_task_changed())
+
+        ttk.Label(ctrl_frame, text="View:", font=("Arial", 10, "bold")).pack(side='left', padx=(0, 4))
+        self.combo_sound_view = ttk.Combobox(ctrl_frame, state="readonly", width=46, font=("Arial", 10))
+        self.combo_sound_view.pack(side='left', padx=6)
+        self.combo_sound_view.bind("<<ComboboxSelected>>", lambda e: self._render_sound_plot())
+
+        plot_frame = ttk.Frame(self.tab_sound)
+        plot_frame.pack(fill='both', expand=True, padx=10, pady=4)
+
+        self.fig_sound = Figure(figsize=(10, 5), dpi=100)
+        self.ax_sound = self.fig_sound.add_subplot(1, 1, 1)
+        self.canvas_sound = FigureCanvasTkAgg(self.fig_sound, master=plot_frame)
+        self.toolbar_sound = NavigationToolbar2Tk(self.canvas_sound, plot_frame)
+        self.toolbar_sound.update()
+        self.canvas_sound.get_tk_widget().pack(fill='both', expand=True)
+
+        edit_frame = ttk.LabelFrame(self.tab_sound, text="Text Customization & PDF Export")
+        edit_frame.pack(fill='x', padx=10, pady=6)
+
+        row1 = ttk.Frame(edit_frame)
+        row1.pack(fill='x', padx=6, pady=4)
+        ttk.Label(row1, text="Title:").pack(side='left', padx=(0, 4))
+        self.entry_sound_title = ttk.Entry(row1, width=52)
+        self.entry_sound_title.pack(side='left', padx=(0, 12))
+
+        ttk.Label(row1, text="X Axis:").pack(side='left', padx=(0, 4))
+        self.entry_sound_xlabel = ttk.Entry(row1, width=22)
+        self.entry_sound_xlabel.pack(side='left', padx=(0, 12))
+
+        ttk.Label(row1, text="Y Axis:").pack(side='left', padx=(0, 4))
+        self.entry_sound_ylabel = ttk.Entry(row1, width=25)
+        self.entry_sound_ylabel.pack(side='left', padx=(0, 12))
+
+        ttk.Button(row1, text="Update Labels", command=self._apply_sound_labels).pack(side='left', padx=6)
+        ttk.Button(row1, text="Export PDF", command=lambda: self._export_pdf(self.fig_sound, "sound")).pack(side='right', padx=6)
+
+        self.lbl_sound_status = ttk.Label(edit_frame, text="", foreground="#27ae60", font=("Arial", 9))
+        self.lbl_sound_status.pack(anchor='w', padx=8, pady=(0, 4))
+
+        self._on_sound_task_changed()
+
+    def _sound_task(self):
+        """The task key selected in the background-sound tab."""
+        idx = self.combo_sound_task.current()
+        return self.sound_tasks[idx if 0 <= idx < len(self.sound_tasks) else 0]
+
+    def _on_sound_task_changed(self):
+        """Refill the view list for the selected task and redraw."""
+        views = SOUND_VIEWS[self._sound_task()]
+        self.combo_sound_view.config(values=[label for _k, label in views])
+        self.combo_sound_view.current(0)
+        self._render_sound_plot()
+
+    def _render_sound_plot(self):
+        """Redraw the background-sound comparison for the selected task and view."""
+        task = self._sound_task()
+        views = SOUND_VIEWS[task]
+        v_idx = self.combo_sound_view.current()
+        view_key = views[v_idx if 0 <= v_idx < len(views) else 0][0]
+
+        def_title, def_xl, def_yl = SummaryPlotter.render_sound_plot(self.ax_sound, self.data, task, view_key)
+
+        self.entry_sound_title.delete(0, 'end')
+        self.entry_sound_title.insert(0, def_title)
+        self.entry_sound_xlabel.delete(0, 'end')
+        self.entry_sound_xlabel.insert(0, def_xl)
+        self.entry_sound_ylabel.delete(0, 'end')
+        self.entry_sound_ylabel.insert(0, def_yl)
+
+        self.fig_sound.tight_layout()
+        self.canvas_sound.draw()
+
+    def _apply_sound_labels(self):
+        """Apply the edited title and axis labels to the background-sound plot."""
+        self.ax_sound.set_title(self.entry_sound_title.get(), fontsize=11, fontweight="bold", pad=12)
+        self.ax_sound.set_xlabel(self.entry_sound_xlabel.get(), fontsize=10, fontweight="bold")
+        self.ax_sound.set_ylabel(self.entry_sound_ylabel.get(), fontsize=10, fontweight="bold")
+        self.fig_sound.tight_layout()
+        self.canvas_sound.draw()
+        self.lbl_sound_status.config(text="✓ Plot labels updated!")
+        self.root.after(3000, lambda: self.lbl_sound_status.config(text=""))
+
     def _export_pdf(self, fig, prefix):
         """Ask for a file name (default under RESULTS/plots) and save the figure as PDF."""
         default_name = f"plot_summary_{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
@@ -1409,6 +1714,8 @@ class SummaryPlotsApp:
                     self.lbl_tasks_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
                 elif prefix == "calibration":
                     self.lbl_calib_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
+                elif prefix == "sound":
+                    self.lbl_sound_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
                 else:
                     self.lbl_vise_status.config(text=f"✓ Exported to: {os.path.basename(file_path)}")
             except Exception as e:
