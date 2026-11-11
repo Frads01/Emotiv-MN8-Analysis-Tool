@@ -7,6 +7,8 @@ import multiprocessing
 import os
 import re
 import shutil
+import threading
+import time
 import traceback
 import gc
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -83,9 +85,57 @@ from modules.analysis_cli import find_first_pm_file as _find_first_pm_file
 # every worker process loads the weights once and reuses them.
 _WORKER_MODELS = {}
 
+# Queue on which a worker process reports its progress to the main process,
+# which is the only one writing on the console. Set by _init_worker.
+_PROGRESS_QUEUE = None
 
-def _init_worker(n_workers):
-    """Limit the PyTorch threads of a worker so the processes do not oversubscribe the CPU."""
+
+def _short_name(rec_name):
+    """``Sub147`` from ``Sub147__035354_26nov04``."""
+    return rec_name.split("__")[0]
+
+
+def _log_line(rec_name, stage, message):
+    """Write a timestamped progress line without breaking the progress bar."""
+    line = f"[{time.strftime('%H:%M:%S')}] {_short_name(rec_name):<7} | {stage:<11} | {message}"
+    if HAS_TQDM:
+        tqdm.write(line)
+    else:
+        print(line, flush=True)
+
+
+def _report_progress(rec_name, stage, message):
+    """Send a progress line of this worker to the main process."""
+    # One line per saved segment would flood the console: the end of
+    # TASK_RECORD is already announced by the END line.
+    if message.startswith("segment saved"):
+        return
+    if _PROGRESS_QUEUE is not None:
+        _PROGRESS_QUEUE.put((rec_name, stage, message))
+
+
+def _print_progress(progress_queue):
+    """Print the progress lines of the workers until the ``None`` sentinel arrives."""
+    while True:
+        item = progress_queue.get()
+        if item is None:
+            return
+        _log_line(*item)
+
+
+def _format_duration(seconds):
+    """``95`` -> ``1m 35s``."""
+    minutes, secs = divmod(int(round(seconds)), 60)
+    return f"{minutes}m {secs:02d}s" if minutes else f"{secs}s"
+
+
+def _init_worker(n_workers, progress_queue=None):
+    """Prepare a worker process: progress queue and PyTorch thread limit.
+
+    The threads are limited so the processes do not oversubscribe the CPU.
+    """
+    global _PROGRESS_QUEUE
+    _PROGRESS_QUEUE = progress_queue
     try:
         import torch
         torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, n_workers)))
@@ -135,9 +185,10 @@ def _process_record(idx, record_dir, checkpoint_dir, verbose=False):
     """Analyse one recording; runs in a worker process.
 
     Returns:
-        tuple: ``(idx, rec_name, status, detail, why)``.
+        tuple: ``(idx, rec_name, status, detail, why, elapsed_seconds)``.
     """
     rec_name = os.path.basename(record_dir)
+    t_start = time.perf_counter()
 
     sub_res = os.path.join(RESULTS_DIR, rec_name)
     if os.path.isdir(sub_res):
@@ -145,12 +196,17 @@ def _process_record(idx, record_dir, checkpoint_dir, verbose=False):
 
     eeg_file = _find_first_pm_file(record_dir)
     if not eeg_file:
-        return idx, rec_name, "SKIP", "no_pm_file", ""
+        return idx, rec_name, "SKIP", "no_pm_file", "", time.perf_counter() - t_start
 
     # MAIN.main runs the analysis and, on a thread of its own, the inference,
     # whose predictions it then merges into the metric files.
-    ok_main, main_detail, inference = run_main_with_details(
-        eeg_file, checkpoint_dir=checkpoint_dir, verbose=verbose)
+    MAIN.set_progress_listener(
+        lambda stage, message: _report_progress(rec_name, stage, message))
+    try:
+        ok_main, main_detail, inference = run_main_with_details(
+            eeg_file, checkpoint_dir=checkpoint_dir, verbose=verbose)
+    finally:
+        MAIN.set_progress_listener(None)
     if not ok_main:
         status, detail, why = "FAIL", "main", f"main: {main_detail}"
     elif not inference.get("ok"):
@@ -160,7 +216,7 @@ def _process_record(idx, record_dir, checkpoint_dir, verbose=False):
 
     save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why)
     gc.collect()
-    return idx, rec_name, status, detail, why
+    return idx, rec_name, status, detail, why, time.perf_counter() - t_start
 
 
 def _to_json_compatible(val):
@@ -402,27 +458,44 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
 
     # "spawn" on every platform: each worker starts from a clean interpreter
     # with its own CONSTANTS module and its own models.
-    with ProcessPoolExecutor(max_workers=n_workers,
-                             mp_context=multiprocessing.get_context("spawn"),
-                             initializer=_init_worker, initargs=(n_workers,)) as executor:
-        futures = {
-            executor.submit(_process_record, idx, record_dir, checkpoint_dir, False): (idx, record_dir)
-            for idx, record_dir in pending
-        }
-        for future in as_completed(futures):
-            idx, record_dir = futures[future]
-            try:
-                idx, rec_name, status, detail, why = future.result()
-            except Exception as e:
-                # The worker process died (e.g. out of memory) before returning
-                rec_name, status, detail = os.path.basename(record_dir), "FAIL", "worker"
-                why = f"worker: {type(e).__name__}: {e}"
-            report[idx - 1] = (rec_name, status, detail, why)
-            if pbar:
-                pbar.set_postfix_str(f"Ultimo: {rec_name} ({status})")
-                pbar.update(1)
-            else:
-                print(f"[{idx}/{len(records)}] {rec_name} -> {status}")
+    mp_context = multiprocessing.get_context("spawn")
+    progress_queue = mp_context.Queue()
+    printer = threading.Thread(target=_print_progress, args=(progress_queue,),
+                               name="Thread-PROGRESS", daemon=True)
+    printer.start()
+
+    durations = {}
+    batch_start = time.perf_counter()
+    done = 0
+    try:
+        with ProcessPoolExecutor(max_workers=n_workers, mp_context=mp_context,
+                                 initializer=_init_worker,
+                                 initargs=(n_workers, progress_queue)) as executor:
+            futures = {
+                executor.submit(_process_record, idx, record_dir, checkpoint_dir, False): (idx, record_dir)
+                for idx, record_dir in pending
+            }
+            for future in as_completed(futures):
+                idx, record_dir = futures[future]
+                elapsed = None
+                try:
+                    idx, rec_name, status, detail, why, elapsed = future.result()
+                except Exception as e:
+                    # The worker process died (e.g. out of memory) before returning
+                    rec_name, status, detail = os.path.basename(record_dir), "FAIL", "worker"
+                    why = f"worker: {type(e).__name__}: {e}"
+                report[idx - 1] = (rec_name, status, detail, why)
+                durations[rec_name] = elapsed
+                done += 1
+                took = f" in {_format_duration(elapsed)}" if elapsed is not None else ""
+                progress_queue.put((rec_name, "DONE", f"{status}{took} ({done}/{len(pending)} completed)"))
+                if pbar:
+                    pbar.set_postfix_str(f"Ultimo: {_short_name(rec_name)} ({status})")
+                    pbar.update(1)
+    finally:
+        # Let the printer flush what is left, then stop it
+        progress_queue.put(None)
+        printer.join(timeout=10)
 
     if pbar:
         pbar.close()
@@ -433,13 +506,16 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
     counters = {"OK": 0, "PARTIAL": 0, "FAIL": 0, "SKIP": 0}
     for rec_name, status, detail, why in report:
         counters[status] = counters.get(status, 0) + 1
-        print(f"- {rec_name}: {status} ({detail})")
+        elapsed = durations.get(rec_name)
+        took = f", {_format_duration(elapsed)}" if elapsed is not None else ""
+        print(f"- {rec_name}: {status} ({detail}{took})")
         if why:
             print(f"  -> {why}")
     print("-" * 70)
     print(
         f"Totale: {len(report)} | OK: {counters['OK']} | PARTIAL: {counters['PARTIAL']} | "
-        f"FAIL: {counters['FAIL']} | SKIP: {counters['SKIP']}"
+        f"FAIL: {counters['FAIL']} | SKIP: {counters['SKIP']} | "
+        f"Tempo: {_format_duration(time.perf_counter() - batch_start)}"
     )
 
 

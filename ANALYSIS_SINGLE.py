@@ -4,7 +4,9 @@ Executes sequential pipeline: MAIN.py (analysis and neural inference) -> VALIDAT
 """
 
 import os
+import re
 import subprocess
+from collections import deque
 import sys
 import tkinter as tk
 from tkinter import filedialog
@@ -17,35 +19,40 @@ RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
 
 
+# Progress lines of MAIN.py: "[   12.3s] [STAGE] message"
+_PROGRESS_LINE = re.compile(r"^\[\s*\d+\.\d+s\] \[")
+
+
 def _run_with_details(cmd):
-    """Execute subprocess command and return exit status with stderr/stdout tail on failure."""
-    completed = subprocess.run(
+    """Execute subprocess command and return exit status with the output tail on failure.
+
+    The output of the command is captured, except for the progress lines of
+    MAIN.py, which are shown as they arrive so the console is not silent for
+    minutes. Standard error is merged into standard output.
+    """
+    process = subprocess.Popen(
         cmd,
-        check=False,
         cwd=os.getcwd(),
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
+        bufsize=1,
     )
-    ok = completed.returncode == 0
-    if ok:
+    last_lines = deque(maxlen=3)
+    for line in process.stdout:
+        line = line.strip()
+        if not line:
+            continue
+        last_lines.append(line)
+        if _PROGRESS_LINE.match(line):
+            print(f"    {line}", flush=True)
+    returncode = process.wait()
+    if returncode == 0:
         return True, ""
 
-    stderr_lines = [line.strip() for line in completed.stderr.splitlines() if line.strip()]
-    stdout_lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
-
-    if stderr_lines:
-        stream_name = "stderr"
-        stream_tail = " | ".join(stderr_lines[-3:])
-    elif stdout_lines:
-        stream_name = "stdout"
-        stream_tail = " | ".join(stdout_lines[-3:])
-    else:
-        stream_name = "output"
-        stream_tail = "nessun dettaglio disponibile"
-
-    detail = f"rc={completed.returncode}, {stream_name}: {stream_tail}"
-    return False, detail
+    tail = " | ".join(last_lines) if last_lines else "nessun dettaglio disponibile"
+    return False, f"rc={returncode}, output: {tail}"
 
 
 def _ask_record_dir():

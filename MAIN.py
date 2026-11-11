@@ -24,6 +24,17 @@ _PROGRESS_START = time.perf_counter()
 #: threads could end up mixed on the same terminal line.
 _PROGRESS_LOCK = _threading.Lock()
 
+#: Optional ``callable(stage, message)`` that receives every progress line.
+#: ANALYSIS_MULTI uses it to show on the console what each worker process is
+#: doing, since the standard output of the workers is captured.
+_PROGRESS_LISTENER = None
+
+
+def set_progress_listener(listener):
+    """Set the callable notified of every progress line, or None to remove it."""
+    global _PROGRESS_LISTENER
+    _PROGRESS_LISTENER = listener
+
 
 def _progress(stage, message):
     """Print a progress line with the seconds elapsed since the start.
@@ -39,6 +50,13 @@ def _progress(stage, message):
     elapsed = time.perf_counter() - _PROGRESS_START
     with _PROGRESS_LOCK:
         print(f"[{elapsed:7.1f}s] [{stage}] {message}", flush=True)
+    listener = _PROGRESS_LISTENER
+    if listener is not None:
+        try:
+            listener(stage, message)
+        except Exception as exc:
+            # The progress display must never stop the analysis
+            warning(f"progress listener failed: {exc}")
 
 #endregion
 
@@ -918,25 +936,37 @@ def main(raw_path_csv=None, checkpoint_dir=None, preloaded_models=None):
                     ckpt_dir = os.path.join("network", "weights")
             if os.path.isdir(ckpt_dir):
                 print("\n[INFERENCE THREAD] Starting the TSception inference in the background...")
+                try:
+                    import torch
+                    device_name = "GPU" if torch.cuda.is_available() else "CPU"
+                except ImportError:
+                    device_name = "CPU"
+                _progress("INFERENCE", f"TSception inference started on {device_name}")
+                t_inference = time.perf_counter()
                 completed = run_inference_on_record(
                     record_dir=records_data[0]['folder'],
                     checkpoint_dir=ckpt_dir,
                     preloaded_models=preloaded_models,
                     non_interactive=True
                 )
+                inference_sec = time.perf_counter() - t_inference
                 if completed:
                     inference_status["ok"] = True
                     print("[INFERENCE THREAD] TSception inference completed.")
+                    _progress("INFERENCE", f"TSception inference completed in {inference_sec:.0f} s")
                 else:
                     inference_status["error"] = "inference aborted (see the log)"
                     print("[INFERENCE THREAD] TSception inference aborted.")
+                    _progress("INFERENCE", "TSception inference aborted")
             else:
                 inference_status["error"] = f"checkpoint folder not found: {ckpt_dir}"
                 print(f"[INFERENCE THREAD] Checkpoint folder not found: {ckpt_dir}")
+                _progress("INFERENCE", f"skipped, checkpoint folder not found: {ckpt_dir}")
         except Exception as exc:
             # The inference stays non-blocking: an error here must not fail the
             # analysis. The full traceback is shown, though, not only the message.
             inference_status["error"] = f"{type(exc).__name__}: {exc}"
+            _progress("INFERENCE", f"failed: {type(exc).__name__}: {exc}")
             print(f"[INFERENCE THREAD] Error during the inference: {exc}", file=sys.stderr)
             traceback.print_exc()
 
