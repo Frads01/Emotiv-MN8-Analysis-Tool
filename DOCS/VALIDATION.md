@@ -37,7 +37,7 @@ Cognitive load, stress and attention are later summarized by one winning biomark
 
 ```bash
 python VALIDATION.py                                  # interactive menu
-python VALIDATION.py --mode <1-10> [--non-interactive]
+python VALIDATION.py --mode <1-11> [--non-interactive]
 python VALIDATION.py --mode 10 --subject Sub146 [--no-plots]
 python VALIDATION.py --mode 1 --show-norm | --raw
 ```
@@ -54,6 +54,7 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 8 | NextMind settings summary | `RESULTS/nextmind_settings.*` |
 | 9 | Cohort summary and extreme subjects | `RESULTS/subject_extremes_summary.xlsx` |
 | 10 | Single-subject summary | `RESULTS/SINGLE_SUMMARY/<SubXXX>/` |
+| 11 | Full validation: options 2, 3, 5, 6 (headless PDF export) and 7 in sequence | all the files of those options |
 
 Options that need the output of a previous one (e.g. 5 needs `global.xlsx`) run it automatically when it is missing.
 
@@ -141,29 +142,31 @@ Group-level inference based on the active measure (cosine similarity).
 Extracts the physiological and behavioral values per experimental task and aggregates them at group level, using the three winning biomarkers (CL, CS, AT) of `global.xlsx`.
 
 - **`RESULTS/<sub>/variations.xlsx`**: one workbook per subject.
-- **`RESULTS/variation_summary.xlsx`**: the same tables aggregated over the subjects (mean and sample standard deviation).
+- **`RESULTS/variation_summary.xlsx`**: the same tables aggregated over the sessions of all the subjects. Continuous metrics are pooled with the law of total variance (mean weighted by the epochs of each session, std = within-session + between-session variance); counts use the mean and sample std across sessions. N is the number of sessions with a value.
 
-Every table has the same three columns: `Metric` | `Mean` | `Std`.
+The subject tables have the columns `Metric` | `Mean` | `Std`. In the group file the calibration, Vise and sound sheets put their tables side by side: `Metric`, then one `Mean` | `Std` | `N` column group per session or sound, with the group header `<name> (sessions: n, subjects: k)`.
 
 | Sheet | Time window | Content |
 | :--- | :--- | :--- |
 | `baseline` | `[timestamp, timestamp + duration]` of the closed-eyes baseline marker | the winning biomarkers |
 | `cognitive_task` | the interval of each test, one section per task (`Task: SART`, `Task: Stroop`, `Task: Arithmetic`) | biomarkers, `reactionTime`, correct, error and timeout responses |
-| `calibration_N` (subject) / `calibration` (group) | the calibration interval; in the subject file also one table per trial | biomarkers, `diff_onset_maxconf_sec` (latency between stimulus onset and max confidence), `maxConfidence_success_count` (trials that reached confidence 1) |
-| `visechallenge_N` | the assembly interval (`Global`) and each action (`Action: ...`: Explode Vise, Assemble Left/Center/Right) | biomarkers, correct and wrong selections, `action_duration`, `correct_selection_interval` |
-| `initial_vs_final` (group) | first vs last 15% of the epochs of calibration and Vise tasks | drift of the three biomarkers |
-| `sound_sessions` (group) | — | which calibration / Vise session of each subject had which background sound |
-| `sound_calibration` (group) | one section per sound category (`Task: Calibration - <sound> (sessions: n)`) | same metrics as `calibration`, pooled over every calibration session with that sound |
-| `sound_vise_<none\|ambient\|office>` (group) | same layout as `visechallenge_N` | the Vise sessions with that sound |
-| `sound_initial_vs_final` (group) | as `initial_vs_final`, one section per task and sound | drift of the three biomarkers |
+| `calibration_N` (subject) | the calibration interval, plus one table per trial | biomarkers, `diff_onset_maxconf_sec` (latency between stimulus onset and max confidence), `maxConfidence_success_count` (trials that reached confidence 1) |
+| `calibration` (group) | as `calibration_N`; column groups `All sessions` \| `Calibration 1` \| `Calibration 2` \| ... | every calibration session of every subject, then the N-th session of the subjects that have one |
+| `visechallenge_N` (subject) | the assembly interval (`Global`) and each action (`Action: ...`: Explode Vise, Assemble Left/Center/Right) | biomarkers, correct and wrong selections, `action_duration`, `correct_selection_interval` |
+| `visechallenge` (group) | as `visechallenge_N`; column groups `Vise Task 1` \| `Vise Task 2` \| ... in every section | the Vise sessions of each condition |
+| `nextmind_transitions` (group) | consecutive NextMind sessions of each subject; column groups `Calibration 1 → Calibration 2` \| ... \| `Last calibration → Vise Task 1` \| `Vise Task 1 → Vise Task 2`, each with `Mean` \| `Std` \| `N` \| `p` | change of every metric from one session to the next (see below) |
+| `calibration_sound` (group) | as `calibration`; column groups `No sound` \| `Ambient` \| `Office` | the calibration sessions with each background sound |
+| `vise_sound` (group) | as `visechallenge`; column groups `No sound` \| `Ambient` \| `Office` | the Vise sessions with each background sound |
 
 The calibration and Vise sessions are detected dynamically from the `========` separators in `nextmind_calibration_results.csv` and `nextmind_results.csv`. Vise runs marked as aborted are excluded.
 
-The `sound_*` sheets exist only if at least one session has a background sound defined: the code is read from the `marker_value` column of the `NextmindCalibration` / `ViseChallenge` rows of `RECORDS/<rec>/*_intervalMarker.csv` (1 = no sound, 2 = ambient, 3 = office, 0 = not defined, set with `RECORDS/set_sound_background.py`); the n-th marker with a positive duration is session `calibration_n` / `visechallenge_n`. Unlike the `calibration` sheet (last calibration of each subject only), every session with a defined sound counts as one entry of its category.
+**`nextmind_transitions`.** It measures how each metric changes from one NextMind session to the next. The sessions of every subject run in the order `calibration_1` … `calibration_n`, `visechallenge_1`, `visechallenge_2` (checked on the interval markers of all the recordings), so the transitions are *Calibration i → Calibration i+1*, *Last calibration → Vise Task 1* (whatever the number of calibrations of the subject) and *Vise Task 1 → Vise Task 2*. For each subject the change is the session mean of the next session minus that of the previous one, for every metric the two sessions share: the three biomarkers always, the calibration or Vise metrics only between sessions of the same task. `Mean` and `Std` are the mean and the sample standard deviation of the changes over the subjects, `N` is the number of subjects, and `p` is the two-sided Wilcoxon signed-rank test of the changes against 0 (not corrected for multiple comparisons, N/A with fewer than two subjects). A positive `Mean` means the metric is higher in the later session.
+
+The sound sheets exist only if at least one session has a background sound defined: the code is read from the `marker_value` column of the `NextmindCalibration` / `ViseChallenge` rows of `RECORDS/<rec>/*_intervalMarker.csv` (1 = no sound, 2 = ambient, 3 = office, 0 = not defined, set with `RECORDS/set_sound_background.py`); the n-th marker with a positive duration is session `calibration_n` / `visechallenge_n`. As in the `calibration` sheet, every session with a defined sound counts as one entry, here of its category; sessions with code 0 are left out, so the sound columns can add up to fewer sessions than `All sessions`.
 
 ### Option 6: summary plots
 
-`SummaryPlotsApp` shows the group summaries of `variation_summary.xlsx` in three tabs (cognitive tasks, calibration, Vise Task) with editable titles and PDF export, plus a fourth tab (background sound) comparing the sound categories when the `sound_*` sheets exist; the headless export writes all the PDFs to `RESULTS/plots/` (`4_sound_*.pdf` for the sound comparison).
+`SummaryPlotsApp` shows the group summaries of `variation_summary.xlsx` in three tabs (cognitive tasks, calibration, Vise Task) with editable titles and PDF export, plus a fourth tab (background sound) comparing the sound categories when the `calibration_sound` / `vise_sound` sheets exist and a fifth tab (NextMind transitions) with the change of CL, CS and AT between consecutive sessions (bars with p < 0.05 have a thick black edge); the headless export writes all the PDFs to `RESULTS/plots/` (`4_sound_*.pdf` for the sound comparison, `5_nextmind_transitions.pdf` for the transitions).
 
 ### Options 7–9
 
@@ -189,6 +192,14 @@ extremes_position.txt    where the subject sits in the cohort
 ```
 
 Data is read back from the files of the global options (regenerated if missing), so the single-subject figures match the group reports. B\*, Wilcoxon and Friedman are cohort-level by definition and always come from `global.xlsx`.
+
+### Option 11: full validation
+
+Runs on its own the validation part of `ANALYSIS_MULTI+STATS.py`, i.e. everything after the batch analysis, on the subjects already in `RESULTS/`: option 2, option 3, option 5, the headless export of option 6 and option 7, in this order. Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase. Both entry points use `modules/validation/full_run.py`, so they always run the same phases.
+
+```bash
+python VALIDATION.py --mode 11 --non-interactive
+```
 
 ---
 

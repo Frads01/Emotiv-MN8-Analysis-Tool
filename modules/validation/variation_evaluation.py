@@ -669,128 +669,254 @@ def _pool_tables(tables):
             if match:
                 sub_stats.append((match["Mean"], match["Std"], match["N"]))
         m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
+        # N: sessions that have a value for the metric
+        n_sessions = sum(1 for mean, _, _ in sub_stats if pd.notna(mean))
+        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, "N": n_sessions})
     return pd.DataFrame(rows_agg)
 
 
-def _write_vise_sheet(ws, entries, start_row=1):
-    """Write the pooled Global and per-action tables of a set of Vise sessions.
+def _group_header(label, sessions):
+    """Header of a column group: ``label (sessions: n, subjects: k)``.
+
+    ``sessions`` holds ``(subject_data, sheet_name)`` pairs.
+    """
+    n_subj = len({sd["subj_id"] for sd, _ in sessions})
+    return f"{label} (sessions: {len(sessions)}, subjects: {n_subj})"
+
+
+def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None, sub_cols=("Mean", "Std", "N")):
+    """Write tables side by side: one ``sub_cols`` column group (default Mean | Std | N) per table.
+
+    Layout: optional ``title`` row, a header row (``Metric`` and the group
+    labels, each merged over its three columns), a sub-header row
+    (``Mean``, ``Std``, ``N``) and one row per metric (union of the tables,
+    first-seen order). A group whose table is None or lacks a metric gets
+    ``N/A`` and N = 0.
 
     Args:
         ws: the destination worksheet.
-        entries: parsed ``visechallenge_<n>`` sheets, each a dict with
-            ``global_table`` and ``actions``.
         start_row: first row to write on.
+        groups: ``(label, DataFrame | None)`` pairs; the DataFrames have the
+            ``Metric``, ``Mean``, ``Std`` and ``N`` columns of ``_pool_tables``.
+        title: section title (``Global``, ``Action: ...``) or None.
+        sep_before_metric: metric name(s) above which a black line is drawn.
+        sub_cols: the columns of each group, read from the DataFrames. ``N`` is
+            written as an integer (0 when missing), ``p`` with three decimals,
+            the others with two.
+
+    Returns:
+        int: the first row after the table.
     """
-    curr_row = _append_table_to_sheet(
-        ws, start_row, _pool_tables(e["global_table"] for e in entries),
-        title="Global",
-        sep_before_metric=["correct_selections", "action_duration"]
+    font_bold = Font(name="Calibri", size=11, bold=True)
+    font_title = Font(name="Calibri", size=11, bold=True, color="1F497D")
+    font_regular = Font(name="Calibri", size=11)
+    fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    grey = Side(style="thin", color="D9D9D9")
+    black = Side(style="thin", color="000000")
+    seps = {sep_before_metric} if isinstance(sep_before_metric, str) else set(sep_before_metric or [])
+    width = len(sub_cols)
+    n_cols = 1 + width * len(groups)
+
+    row = start_row
+    if title:
+        ws.cell(row=row, column=1, value=title).font = font_title
+        row += 1
+
+    # Header rows
+    for col in range(1, n_cols + 1):
+        for r in (row, row + 1):
+            cell = ws.cell(row=r, column=col)
+            cell.font = font_bold
+            cell.fill = fill_header
+            cell.border = Border(left=grey, right=grey, top=grey, bottom=grey)
+            cell.alignment = Alignment(horizontal="center" if col > 1 else "left", vertical="center")
+    ws.cell(row=row, column=1, value="Metric")
+    for g_idx, (label, _) in enumerate(groups):
+        c0 = 2 + width * g_idx
+        ws.cell(row=row, column=c0, value=label)
+        ws.merge_cells(start_row=row, start_column=c0, end_row=row, end_column=c0 + width - 1)
+        for k, h in enumerate(sub_cols):
+            ws.cell(row=row + 1, column=c0 + k, value=h)
+    row += 2
+
+    metrics = []
+    lookup = []
+    for _, df in groups:
+        rows = {} if df is None or df.empty else {str(r["Metric"]): r for _, r in df.iterrows()}
+        lookup.append(rows)
+        for m in rows:
+            if m not in metrics:
+                metrics.append(m)
+
+    count_suffixes = ("_count", "_sum", "_responses", "_selections")
+    for i, metric in enumerate(metrics):
+        top = black if (metric in seps and i > 0) else grey
+        border = Border(left=grey, right=grey, top=top, bottom=grey)
+        c = ws.cell(row=row, column=1, value=metric)
+        c.font, c.border = font_regular, border
+        for g_idx, rows in enumerate(lookup):
+            c0 = 2 + width * g_idx
+            r = rows.get(metric)
+            for k, col_name in enumerate(sub_cols):
+                val = r.get(col_name, np.nan) if r is not None else np.nan
+                cell = ws.cell(row=row, column=c0 + k)
+                cell.font, cell.border = font_regular, border
+                cell.alignment = Alignment(horizontal="right")
+                if col_name == "N":
+                    cell.value = int(val) if pd.notna(val) else 0
+                elif pd.isna(val):
+                    cell.value = "N/A"
+                elif col_name == "p":
+                    cell.value, cell.number_format = round(float(val), 3), "0.000"
+                elif col_name == "Mean" and float(val).is_integer() and metric.endswith(count_suffixes):
+                    cell.value, cell.number_format = int(val), "0"
+                else:
+                    cell.value, cell.number_format = round(float(val), 2), "0.00"
+        row += 1
+    return row
+
+
+def _wide_vise_sheet(ws, groups):
+    """Vise Challenge sessions side by side: a ``Global`` section and one per action.
+
+    Args:
+        ws: the destination worksheet.
+        groups: ``(label, entries)`` pairs, ``entries`` the parsed
+            ``visechallenge_<n>`` sheets (``global_table`` and ``actions``).
+    """
+    curr_row = _append_wide_table(
+        ws, 1, [(label, _pool_tables(e["global_table"] for e in entries) if entries else None)
+                for label, entries in groups],
+        title="Global", sep_before_metric=["correct_selections", "action_duration"],
     )
-    curr_row += 2  # 2 empty rows between Global and Action tables
+    curr_row += 2
 
     actions_order = []
-    for e in entries:
-        for aname in e["actions"].keys():
-            if aname not in actions_order:
-                actions_order.append(aname)
-
+    for _, entries in groups:
+        for e in entries:
+            for aname in e["actions"]:
+                if aname not in actions_order:
+                    actions_order.append(aname)
     for aname in actions_order:
-        curr_row = _append_table_to_sheet(
-            ws, curr_row, _pool_tables(e["actions"][aname] for e in entries if aname in e["actions"]),
-            title=f"Action: {aname}",
-            sep_before_metric=["correct_selections", "correct_selection_interval"]
+        tables = []
+        for label, entries in groups:
+            with_action = [e["actions"][aname] for e in entries if aname in e["actions"]]
+            tables.append((label, _pool_tables(with_action) if with_action else None))
+        curr_row = _append_wide_table(
+            ws, curr_row, tables, title=f"Action: {aname}",
+            sep_before_metric=["correct_selections", "correct_selection_interval"],
         )
-        curr_row += 1  # 1 empty row between Action tables
-
-    autofit_columns(ws, min_width=16, skip={"D"})
-
-
-def _drift_biomarkers(results_root):
-    """The CL, CS and AT winning biomarkers (``validation/global.xlsx``), with defaults."""
-    global_file = results_root / "validation" / "global.xlsx"
-    cl_bm, cs_bm, at_bm = "ratio.tli.avg", "band.betah.avg", "ratio.ei.avg"
-    if global_file.is_file():
-        try:
-            df_closest = pd.read_excel(global_file, sheet_name="closest")
-            b_col = "b_star_rank" if "b_star_rank" in df_closest.columns else "b_star"
-            cl_row = df_closest[df_closest["target"] == "tsc.stew"]
-            cs_row = df_closest[df_closest["target"] == "stress_combined"]
-            at_row = df_closest[df_closest["target"] == "pm.attention.scaled"]
-            if not cl_row.empty: cl_bm = str(cl_row[b_col].iloc[0]).strip()
-            if not cs_row.empty: cs_bm = str(cs_row[b_col].iloc[0]).strip()
-            if not at_row.empty: at_bm = str(at_row[b_col].iloc[0]).strip()
-        except Exception as e:
-            warning(f"could not read the 'closest' sheet of the global report: {e}")
-    return [cl_bm, cs_bm, at_bm]
+        curr_row += 1
+    _fit_wide_columns(ws, [label for label, _ in groups])
 
 
-def _collect_folder_drift(t_folder, target_bms, store, label):
-    """Append the (initial, final) means of each biomarker of one task folder to ``store``.
+def _fit_wide_columns(ws, labels, width=3):
+    """Column widths of a side-by-side sheet.
 
-    Initial and final are the first and last 15% of the epochs of the
-    ``variations/*_variations.csv`` file of the folder.
+    Column A fits the metric names; the ``width`` columns of a group share
+    the width of its merged label, with room for a two-decimal value.
     """
-    if not t_folder or not t_folder.is_dir():
+    from openpyxl.utils import get_column_letter
+    names = [str(c.value) for c in ws["A"] if c.value is not None]
+    ws.column_dimensions["A"].width = max([len(n) for n in names] + [14]) + 3
+    for g_idx, label in enumerate(labels):
+        col_w = max(10, -(-len(label) // width) + 2)
+        for k in range(width):
+            ws.column_dimensions[get_column_letter(2 + width * g_idx + k)].width = col_w
+
+
+def _session_means(sheet):
+    """``{metric: session mean}`` of a parsed calibration / Vise sheet (Vise: the Global table)."""
+    table = sheet.get("table", sheet.get("global_table", []))
+    return {r["Metric"]: r["Mean"] for r in table if pd.notna(r["Mean"])}
+
+
+def _build_transitions_sheet(wb_out, parsed_subjects):
+    """Change of every metric from one NextMind session to the next one.
+
+    The sessions of a subject run in this order (checked on the interval
+    markers of every recording): ``calibration_1`` ... ``calibration_n``,
+    ``visechallenge_1``, ``visechallenge_2``. The transitions are
+    ``Calibration i -> Calibration i+1``, ``Last calibration -> Vise Task 1``
+    (whatever the number of calibrations) and ``Vise Task i -> Vise Task i+1``.
+
+    For each subject and transition the change is the next session mean minus
+    the previous session mean, for every metric the two sessions share (the
+    biomarkers always; the calibration or Vise metrics only between sessions
+    of the same task). Columns per transition: mean and sample std of the
+    changes over the subjects, N subjects, and the p-value of the two-sided
+    Wilcoxon signed-rank test of the changes against 0 (N/A below 2 subjects;
+    not corrected for multiple comparisons).
+
+    Sheet: ``nextmind_transitions``.
+    """
+    from scipy.stats import wilcoxon
+
+    changes = {}  # label -> {metric: [change per subject]}
+    for sd in parsed_subjects:
+        cals = sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
+        vises = sorted((k for k in sd["sheets"] if k.startswith("visechallenge_")), key=_sheet_idx)
+        pairs = [(f"Calibration {_sheet_idx(a)} → Calibration {_sheet_idx(b)}", a, b)
+                 for a, b in zip(cals, cals[1:])]
+        if cals and vises:
+            pairs.append((f"Last calibration → Vise Task {_sheet_idx(vises[0])}", cals[-1], vises[0]))
+        pairs += [(f"Vise Task {_sheet_idx(a)} → Vise Task {_sheet_idx(b)}", a, b)
+                  for a, b in zip(vises, vises[1:])]
+        for label, prev, nxt in pairs:
+            m_prev, m_next = _session_means(sd["sheets"][prev]), _session_means(sd["sheets"][nxt])
+            store = changes.setdefault(label, {})
+            for metric, v_prev in m_prev.items():
+                if metric in m_next:
+                    store.setdefault(metric, []).append(float(m_next[metric]) - float(v_prev))
+
+    if not changes:
         return
-    f_vars = list((t_folder / "variations").glob("*_variations.csv"))
-    if not f_vars:
-        return
-    try:
-        df_v = pd.read_csv(f_vars[0])
-        n_epochs = len(df_v)
-        if n_epochs < 2:
-            return
-        k = max(1, int(round(n_epochs * 0.15)))
-        for bm in target_bms:
-            col = next((c for c in df_v.columns if c.lower() == bm.lower()), None)
-            if not col:
-                continue
-            v_init = pd.to_numeric(df_v[col].iloc[:k], errors="coerce").dropna().to_numpy()
-            v_final = pd.to_numeric(df_v[col].iloc[-k:], errors="coerce").dropna().to_numpy()
-            if len(v_init) and len(v_final):
-                store[bm].append((float(np.mean(v_init)), float(np.mean(v_final))))
-    except Exception as e:
-        warning(f"Could not process drift for {label}: {e}")
+
+    def _rank(label):
+        """Calibration -> calibration first, then last calibration -> Vise, then Vise -> Vise."""
+        kind = 0 if label.startswith("Calibration") else 1 if label.startswith("Last") else 2
+        return kind, [int(x) for x in re.findall(r"\d+", label)]
+
+    groups = []
+    for label in sorted(changes, key=_rank):
+        rows = []
+        n_subj = 0
+        for metric, deltas in changes[label].items():
+            d = np.asarray(deltas, dtype=float)
+            p = np.nan
+            if len(d) >= 2 and np.any(d != 0):
+                try:
+                    p = float(wilcoxon(d).pvalue)
+                except ValueError as e:
+                    warning(f"Wilcoxon not computable for {metric} ({label}): {e}")
+            rows.append({
+                "Metric": metric,
+                "Mean": float(np.mean(d)),
+                "Std": float(np.std(d, ddof=1)) if len(d) > 1 else np.nan,
+                "N": len(d),
+                "p": p,
+            })
+            n_subj = max(n_subj, len(d))
+        groups.append((f"{label} (subjects: {n_subj})", pd.DataFrame(rows)))
+
+    ws = wb_out.create_sheet(title="nextmind_transitions")
+    sub_cols = ("Mean", "Std", "N", "p")
+    _append_wide_table(ws, 1, groups, sep_before_metric=["diff_onset_maxconf_sec", "correct_selections"],
+                       sub_cols=sub_cols)
+    _fit_wide_columns(ws, [label for label, _ in groups], width=len(sub_cols))
 
 
-def _drift_table(store, target_bms):
-    """Mean/std of final - initial for each biomarker, plus the initial and final means."""
-    task_rows = []
-    for bm in target_bms:
-        pairs = store[bm]
-        if pairs:
-            d_list = [f - i for i, f in pairs]
-            m_delta = float(np.mean(d_list))
-            s_delta = float(np.std(d_list, ddof=1)) if len(d_list) > 1 else 0.0
-            m_init = float(np.mean([i for i, _ in pairs]))
-            m_final = float(np.mean([f for _, f in pairs]))
-            n_val = len(d_list)
-        else:
-            m_delta, s_delta, m_init, m_final, n_val = np.nan, np.nan, np.nan, np.nan, 0
-        task_rows.append({
-            "Metric": bm,
-            "Mean": m_delta,
-            "Std": s_delta,
-            "N": n_val,
-            "Mean_Initial": m_init,
-            "Mean_Final": m_final,
-        })
-    return pd.DataFrame(task_rows)
-
-
-def _build_sound_sheets(wb_out, parsed_subjects, results_root, target_bms):
+def _build_sound_sheets(wb_out, parsed_subjects):
     """Add the comparison of calibrations and Vise sessions by background sound.
 
     The category of every session comes from ``subj_data["sounds"]`` (read
     from the ``marker_value`` column of the RECORDS interval markers).
-    Unlike the ``calibration`` sheet, which keeps only the last calibration of
-    each subject, here every session with a defined category counts as one
-    entry of its category. Nothing is written if no category is defined.
+    As in the ``calibration`` sheet, every session counts as one entry, here
+    of its sound category. Nothing is written if no category is defined.
 
-    Sheets: ``sound_sessions`` (which session has which sound),
-    ``sound_calibration``, ``sound_vise_<none|ambient|office>`` and
-    ``sound_initial_vs_final``.
+    Sheets: ``calibration_sound`` and ``vise_sound`` (one Mean | Std | N
+    column group per sound, side by side, the header with the number of
+    sessions and subjects).
     """
     groups = {code: {"calibration": [], "visechallenge": []} for code in SOUND_LABELS}
     for sd in parsed_subjects:
@@ -804,72 +930,34 @@ def _build_sound_sheets(wb_out, parsed_subjects, results_root, target_bms):
         info("No background sound defined in the interval markers: sound comparison skipped.")
         return
 
-    # Which session has which sound, for traceability
-    ws_map = wb_out.create_sheet(title="sound_sessions")
-    ws_map.append(["Subject", "Session", "Sound code", "Sound"])
-    for c in ws_map[1]:
-        c.font = Font(name="Calibri", size=11, bold=True)
-    for code in SOUND_LABELS:
-        for task in ("calibration", "visechallenge"):
-            for sd, sess_key in groups[code][task]:
-                ws_map.append([sd["subj_id"], sess_key, code, SOUND_LABELS[code]])
-    autofit_columns(ws_map)
-
-    # Calibration: one pooled table per category
-    ws_cal = wb_out.create_sheet(title="sound_calibration")
-    curr_row = 1
+    # Calibration: one column group per sound
+    ws_cal = wb_out.create_sheet(title="calibration_sound")
+    cal_groups = []
     for code, label in SOUND_LABELS.items():
         sessions = groups[code]["calibration"]
-        if not sessions:
-            continue
-        curr_row = _append_table_to_sheet(
-            ws_cal, curr_row, _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions),
-            title=f"Task: Calibration - {label} (sessions: {len(sessions)})",
-            sep_before_metric="diff_onset_maxconf_sec"
-        )
-        curr_row += 1
-    autofit_columns(ws_cal, min_width=16, skip={"D"})
+        table = _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions) if sessions else None
+        cal_groups.append((_group_header(label, sessions), table))
+    _append_wide_table(ws_cal, 1, cal_groups, sep_before_metric="diff_onset_maxconf_sec")
+    _fit_wide_columns(ws_cal, [label for label, _ in cal_groups])
 
-    # Vise Challenge: one sheet per category, same layout as visechallenge_<n>
-    for code, label in SOUND_LABELS.items():
-        sessions = groups[code]["visechallenge"]
-        if not sessions:
-            continue
-        ws = wb_out.create_sheet(title=f"sound_vise_{SOUND_KEYS[code]}")
-        ws.cell(row=1, column=1, value=f"Vise Task - {label} (sessions: {len(sessions)})").font = \
-            Font(name="Calibri", size=12, bold=True, color="1F497D")
-        _write_vise_sheet(ws, [sd["sheets"][s] for sd, s in sessions], start_row=3)
-
-    # Initial vs final drift by category
-    ws_drift = wb_out.create_sheet(title="sound_initial_vs_final")
-    curr_row = 1
-    for task, task_title, pattern in (
-        ("calibration", "Calibration", "*calibration_{n}"),
-        ("visechallenge", "Vise Task", "*vise_{n}"),
-    ):
-        for code, label in SOUND_LABELS.items():
-            sessions = groups[code][task]
-            if not sessions:
-                continue
-            store = {b: [] for b in target_bms}
-            for sd, sess_key in sessions:
-                an_res = results_root / sd["subj_id"] / "TASK_RECORD" / "ANALYSIS_RES"
-                found = sorted(an_res.glob(pattern.format(n=_sheet_idx(sess_key)))) if an_res.is_dir() else []
-                _collect_folder_drift(found[0] if found else None, target_bms, store,
-                                      f"{sd['subj_id']} ({sess_key})")
-            curr_row = _append_table_to_sheet(
-                ws_drift, curr_row, _drift_table(store, target_bms),
-                title=f"Task: {task_title} - {label} (sessions: {len(sessions)})"
-            )
-            curr_row += 1
-    autofit_columns(ws_drift)
+    # Vise Challenge: same, with the Global and per-action sections
+    _wide_vise_sheet(wb_out.create_sheet(title="vise_sound"), [
+        (_group_header(label, groups[code]["visechallenge"]),
+         [sd["sheets"][s] for sd, s in groups[code]["visechallenge"]])
+        for code, label in SOUND_LABELS.items()
+    ])
 
 
 def build_global_report(results_root, out_file):
     """
     Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
     using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
-    Single 'calibration' sheet aggregates only the last calibration session per subject.
+    The calibration, Vise and sound sheets put their tables side by side (one
+    Mean | Std | N column group each): 'calibration' (all sessions, then the
+    n-th session), 'visechallenge' (one group per condition),
+    'calibration_sound' and 'vise_sound' (one group per background sound).
+    'nextmind_transitions' has one Mean | Std | N | p group per change between
+    consecutive NextMind sessions (see ``_build_transitions_sheet``).
     """
 
     recordings = sorted([
@@ -1120,70 +1208,41 @@ def build_global_report(results_root, out_file):
 
     autofit_columns(ws_cog)
 
-    # 3. Calibration (Single sheet 'calibration' aggregating ONLY the last calibration per subject)
-    cal_data_by_sub = {}
-    for sd in parsed_subjects:
-        cal_sheets = [s for s in sd["sheets"].keys() if s.startswith("calibration_")]
-        if cal_sheets:
-            last_cal_sheet = max(cal_sheets, key=_sheet_idx)
-            cal_data_by_sub[sd["subj_id"]] = sd["sheets"][last_cal_sheet]["table"]
-
-    if cal_data_by_sub:
-        ws = wb_out.create_sheet(title="calibration")
-        _append_table_to_sheet(ws, 1, _pool_tables(cal_data_by_sub.values()), sep_before_metric="diff_onset_maxconf_sec")
-        autofit_columns(ws, min_width=16, skip={"D"})
-
-    # 4. ViseChallenge conditions
-    all_vise_conditions = []
-    for sd in parsed_subjects:
-        for s in sd["sheets"].keys():
-            if s.startswith("visechallenge_") and s not in all_vise_conditions:
-                all_vise_conditions.append(s)
-
-    for cond_sheet in sorted(all_vise_conditions, key=_sheet_idx):
-        ws = wb_out.create_sheet(title=cond_sheet)
-        _write_vise_sheet(ws, [sd["sheets"][cond_sheet] for sd in parsed_subjects if cond_sheet in sd["sheets"]])
-
-    # 5. Initial vs Final Drift (First 15% vs Last 15%)
-    # Computed on already calculated variations for last calibration and vise challenges
-    target_bms = _drift_biomarkers(results_root)
-    target_tasks = [
-        ("calibration", "Task: NextMind Calibration (Last)"),
-        ("visechallenge_1", "Task: Vise Task 1"),
-        ("visechallenge_2", "Task: Vise Task 2"),
+    # 3. Calibration: one sheet, column groups side by side: every calibration
+    # session of every subject pooled (one entry per session), then the n-th
+    # session of the subjects that have one.
+    cal_sessions = [
+        (sd, s)
+        for sd in parsed_subjects
+        for s in sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
     ]
+    if cal_sessions:
+        cal_groups = [(_group_header("All sessions", cal_sessions),
+                       _pool_tables(sd["sheets"][s]["table"] for sd, s in cal_sessions))]
+        for cal_sheet in sorted({s for _, s in cal_sessions}, key=_sheet_idx):
+            sessions = [(sd, s) for sd, s in cal_sessions if s == cal_sheet]
+            cal_groups.append((_group_header(f"Calibration {_sheet_idx(cal_sheet)}", sessions),
+                               _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions)))
+        ws = wb_out.create_sheet(title="calibration")
+        _append_wide_table(ws, 1, cal_groups, sep_before_metric="diff_onset_maxconf_sec")
+        _fit_wide_columns(ws, [label for label, _ in cal_groups])
 
-    drift_records = {t[0]: {b: [] for b in target_bms} for t in target_tasks}
+    # 4. Vise Challenge: one sheet, one column group per condition (visechallenge_<n>)
+    vise_conditions = sorted({s for sd in parsed_subjects for s in sd["sheets"] if s.startswith("visechallenge_")},
+                             key=_sheet_idx)
+    if vise_conditions:
+        vise_groups = []
+        for cond_sheet in vise_conditions:
+            sessions = [(sd, cond_sheet) for sd in parsed_subjects if cond_sheet in sd["sheets"]]
+            vise_groups.append((_group_header(f"Vise Task {_sheet_idx(cond_sheet)}", sessions),
+                                [sd["sheets"][s] for sd, s in sessions]))
+        _wide_vise_sheet(wb_out.create_sheet(title="visechallenge"), vise_groups)
 
-    for subj_dir in recordings:
-        an_res = subj_dir / "TASK_RECORD" / "ANALYSIS_RES"
-        if not an_res.is_dir():
-            continue
-        cals = sorted(list(an_res.glob("*calibration*")))
-        v1 = list(an_res.glob("*vise_1"))
-        v2 = list(an_res.glob("*vise_2"))
-        subj_task_dirs = {
-            "calibration": cals[-1] if cals else None,
-            "visechallenge_1": v1[0] if v1 else None,
-            "visechallenge_2": v2[0] if v2 else None,
-        }
-        for t_k, t_folder in subj_task_dirs.items():
-            _collect_folder_drift(t_folder, target_bms, drift_records[t_k], f"{subj_dir.name} ({t_k})")
-
-    ws_drift = wb_out.create_sheet(title="initial_vs_final")
-    curr_row_drift = 1
-
-    for t_k, t_title in target_tasks:
-        curr_row_drift = _append_table_to_sheet(
-            ws_drift, curr_row_drift, _drift_table(drift_records[t_k], target_bms),
-            title=t_title
-        )
-        curr_row_drift += 1
-
-    autofit_columns(ws_drift)
+    # 5. Change between consecutive NextMind sessions (calibration_1 -> ... -> visechallenge_2)
+    _build_transitions_sheet(wb_out, parsed_subjects)
 
     # 6. Comparison by background sound (only if some session has a category)
-    _build_sound_sheets(wb_out, parsed_subjects, results_root, target_bms)
+    _build_sound_sheets(wb_out, parsed_subjects)
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     wb_out.save(out_file)
