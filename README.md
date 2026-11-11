@@ -144,7 +144,7 @@ The full reference, including the per-flow overrides, is in [`DOCS/PIPELINE.md`]
 
 ### Single subject
 
-Runs `MAIN.py` → `network/inference.py` → validation on one recording:
+Runs `MAIN.py` (analysis and neural inference) → validation on one recording:
 
 ```bash
 python ANALYSIS_SINGLE.py
@@ -155,9 +155,11 @@ A dialog asks for the recording folder in `RECORDS/` and the weights folder (e.g
 ### All subjects
 
 ```bash
-python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weights/TSception-MSD]
+python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weights/TSception-MSD] [--workers 4]
 python ANALYSIS_MULTI+STATS.py [--force]
 ```
+
+The recordings are processed in parallel, each in its own process: at most `MAX_WORKERS` (4) at a time, or the value of `--workers`. Lower it if the RAM runs out.
 
 Already processed recordings are reused from `RESULTS/`; `--force` recomputes everything.
 
@@ -193,7 +195,7 @@ python VALIDATION.py --mode 10 --subject Sub146
 | 6 | Summary plots |
 | 7 | Questionnaire data |
 | 8 | NextMind settings |
-| 9 | Extreme/outlier subjects |
+| 9 | Cohort summary and extreme subjects |
 | 10 | Single-subject summary (`--subject`, `--no-plots`) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.

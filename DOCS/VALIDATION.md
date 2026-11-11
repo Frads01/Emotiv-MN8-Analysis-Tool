@@ -52,7 +52,7 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 6 | Summary plots (GUI and PDF export) | `RESULTS/plots/*.pdf` |
 | 7 | Questionnaire data (demographics, NASA-TLX, SUS, GEQ) | `RESULTS/forms/forms_summary.xlsx` and PDFs |
 | 8 | NextMind settings summary | `RESULTS/nextmind_settings.*` |
-| 9 | Extreme/outlier subjects | `RESULTS/subject_extremes_summary.txt` |
+| 9 | Cohort summary and extreme subjects | `RESULTS/subject_extremes_summary.xlsx` |
 | 10 | Single-subject summary | `RESULTS/SINGLE_SUMMARY/<SubXXX>/` |
 
 Options that need the output of a previous one (e.g. 5 needs `global.xlsx`) run it automatically when it is missing.
@@ -169,7 +169,13 @@ The `sound_*` sheets exist only if at least one session has a background sound d
 
 - **7, questionnaires**: reads the CSV files in `RECORDS/forms/` (demographics, NASA-TLX, SUS, optional GEQ), computes the scores (NASA-TLX weighted workload, SUS score and adjective rating, GEQ components) and writes `RESULTS/forms/forms_summary.xlsx` plus PDF charts.
 - **8, NextMind settings**: frequency distribution of the NextMind parameters chosen by the subjects.
-- **9, extreme subjects**: text report of the subjects with the longest assembly time, most errors, fewest calibration successes, highest cognitive variations, and the minimum/maximum response times, errors and variations of the standard tests.
+- **9, cohort summary and extreme subjects**: one workbook with a row per subject (or per subject and session) in each sheet, followed by the cohort mean, std, min, max and N:
+  - `cognitive_tests`: response times, correct/error/timeout counts, accuracy and CL/CS/AT variations of SART, Stroop and Arithmetic;
+  - `calibration` and `last_calibration`: trials, `maxConfidence` successes, mean `maxConfidence`, onset-to-maxConfidence time and CL/CS/AT variations of every calibration session and of the last one only;
+  - `visechallenge`, `visechallenge_mean` and `visechallenge_sound`: duration, selections and CL/CS/AT variations per session, averaged per subject, and averaged per subject and background sound (sessions whose `marker_value` is 0 are left out of the last one);
+  - `correlations`: pairwise-complete Spearman rho, p-value and N between the subject-level metrics, with the pairs at p < 0.05 highlighted and listed. The p-values are not corrected for multiple comparisons;
+  - `sus`: SUS scores from `forms/forms_summary.xlsx` with their z-score;
+  - `extremes`: for every metric, the subjects holding the minimum and the maximum and those with |z| >= 2.
 
 ### Option 10: single-subject summary
 

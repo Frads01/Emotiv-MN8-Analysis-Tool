@@ -15,7 +15,10 @@ python-slugify==8.0.4
 tqdm==4.67.3
 
 # Neural network inference (network/inference.py).
-# PyPI gives the CPU build on Windows, which is enough for inference.
+# PyPI gives the CPU build on Windows, which works but is slow: the inference
+# is the heaviest step of a recording. With an NVIDIA GPU install the CUDA
+# build instead, which the code picks up on its own:
+#   pip install --force-reinstall --no-deps torch==2.10.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cu128
 torch==2.10.0
 
 # MSD dataset conversion (network/datasets/MSD_DS/edf2npy.py)

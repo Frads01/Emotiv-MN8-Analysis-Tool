@@ -1,12 +1,15 @@
 """Batch execution runner across all recording directories in RECORDS/."""
 
+import contextlib
 import glob
+import io
+import multiprocessing
 import os
 import re
 import shutil
 import traceback
 import gc
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 try:
     from tqdm import tqdm
@@ -17,11 +20,16 @@ except ImportError:
 RECORDS_DIR = os.path.join(os.getcwd(), "RECORDS")
 RESULTS_DIR = os.path.join(os.getcwd(), "RESULTS")
 DEFAULT_CHECKPOINT_DIR = os.path.join(os.getcwd(), "network", "weights")
-MAX_WORKERS = 1 #min(3, os.cpu_count() or 1)
-# Must stay 1: MAIN.main modifies the shared CONSTANTS module
-# (temporary_processing_settings), so two recordings processed in parallel in
-# the same process would overwrite each other's settings.
 
+# Recordings processed at the same time, each in its own process. Every
+# process holds its own copy of the libraries, of the models and of the
+# recording being analysed, so this value is what bounds the RAM in use.
+# Processes, not threads: MAIN.main modifies the CONSTANTS module
+# (temporary_processing_settings), which threads would share.
+MAX_WORKERS = 4
+
+# How many characters of a worker's captured output are reported on failure.
+_LOG_TAIL_CHARS = 1500
 
 
 def _list_records(records_dir):
@@ -65,37 +73,94 @@ def _ask_checkpoint_dir():
 
 
 import MAIN
-from network.inference import preload_checkpoints, run_inference_on_record
-from modules.logging_utils import error, warning
+from network.inference import preload_checkpoints
+from modules.logging_utils import warning
 from modules.analysis_cli import ask_checkpoint_folder
 from modules.analysis_cli import find_first_pm_file as _find_first_pm_file
 
 
-def run_main_with_details(eeg_file, verbose=False):
-    """Run preprocessing module returning status flag and exception detail."""
+# Models loaded by this process, by checkpoint folder. Filled on first use, so
+# every worker process loads the weights once and reuses them.
+_WORKER_MODELS = {}
+
+
+def _init_worker(n_workers):
+    """Limit the PyTorch threads of a worker so the processes do not oversubscribe the CPU."""
     try:
-        MAIN.main(raw_path_csv=eeg_file)
-        return True, ""
+        import torch
+        torch.set_num_threads(max(1, (os.cpu_count() or 1) // max(1, n_workers)))
     except Exception as e:
-        error(f"preprocessing di {os.path.basename(eeg_file)} fallito: {type(e).__name__}: {e}")
-        error(traceback.format_exc())
-        return False, f"{type(e).__name__}: {e}"
+        warning(f"could not limit the PyTorch threads of the worker: {e}")
 
 
-def run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
-    """Run neural inference returning status flag and exception detail."""
+def _worker_models(checkpoint_dir):
+    """The models of ``checkpoint_dir``, loaded once per process."""
+    if checkpoint_dir not in _WORKER_MODELS:
+        _WORKER_MODELS[checkpoint_dir] = preload_checkpoints(checkpoint_dir)
+    return _WORKER_MODELS[checkpoint_dir]
+
+
+def run_main_with_details(eeg_file, checkpoint_dir=None, verbose=False):
+    """Run MAIN.main (analysis and inference) on a recording.
+
+    Unless ``verbose``, the output is captured so the processes do not
+    interleave their logs on the console; its tail is returned on failure.
+
+    Returns:
+        tuple: ``(ok, detail, inference)``. ``ok`` is False when the analysis
+        raised, with the reason in ``detail``. ``inference`` is the
+        ``{"ok", "error"}`` dict returned by MAIN.main.
+    """
+    buffer = io.StringIO()
     try:
-        run_inference_on_record(record_dir, checkpoint_dir, preloaded_models=preloaded_models, non_interactive=True)
-        return True, ""
+        with contextlib.ExitStack() as stack:
+            if not verbose:
+                stack.enter_context(contextlib.redirect_stdout(buffer))
+                stack.enter_context(contextlib.redirect_stderr(buffer))
+            models = _worker_models(checkpoint_dir) if checkpoint_dir else None
+            inference = MAIN.main(raw_path_csv=eeg_file, checkpoint_dir=checkpoint_dir,
+                                  preloaded_models=models)
+        return True, "", inference or {"ok": False, "error": "no inference status returned"}
     except Exception as e:
-        error(f"inference on {os.path.basename(record_dir)} failed: {type(e).__name__}: {e}")
-        error(traceback.format_exc())
-        return False, f"{type(e).__name__}: {e}"
+        detail = f"{type(e).__name__}: {e}"
+        log_tail = buffer.getvalue()[-_LOG_TAIL_CHARS:].strip()
+        if log_tail:
+            detail += f" | Log: {log_tail}"
+        else:
+            detail += f" | {traceback.format_exc(limit=3)}"
+        return False, detail, {"ok": False, "error": "analysis failed"}
 
 
-def run_validation_with_details(record_dir, verbose=False):
-    """Stub for recording validation phase returning status detail."""
-    return True, "validation skipped (commented)"
+def _process_record(idx, record_dir, checkpoint_dir, verbose=False):
+    """Analyse one recording; runs in a worker process.
+
+    Returns:
+        tuple: ``(idx, rec_name, status, detail, why)``.
+    """
+    rec_name = os.path.basename(record_dir)
+
+    sub_res = os.path.join(RESULTS_DIR, rec_name)
+    if os.path.isdir(sub_res):
+        shutil.rmtree(sub_res)
+
+    eeg_file = _find_first_pm_file(record_dir)
+    if not eeg_file:
+        return idx, rec_name, "SKIP", "no_pm_file", ""
+
+    # MAIN.main runs the analysis and, on a thread of its own, the inference,
+    # whose predictions it then merges into the metric files.
+    ok_main, main_detail, inference = run_main_with_details(
+        eeg_file, checkpoint_dir=checkpoint_dir, verbose=verbose)
+    if not ok_main:
+        status, detail, why = "FAIL", "main", f"main: {main_detail}"
+    elif not inference.get("ok"):
+        status, detail, why = "PARTIAL", "inference", f"inference: {inference.get('error', '')}"
+    else:
+        status, detail, why = "OK", "all", ""
+
+    save_settings_to_json(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why)
+    gc.collect()
+    return idx, rec_name, status, detail, why
 
 
 def _to_json_compatible(val):
@@ -253,8 +318,14 @@ def _is_record_up_to_date(rec_name, checkpoint_dir, current_constants, current_m
         return False
 
 
-def main(force=False, checkpoint_dir=None):
-    """Execute batch processing pipeline across all subject recordings."""
+def main(force=False, checkpoint_dir=None, max_workers=None):
+    """Execute batch processing pipeline across all subject recordings.
+
+    Args:
+        force: clean RESULTS and reprocess every recording.
+        checkpoint_dir: folder with the model weights; asked when missing.
+        max_workers: recordings processed at the same time (default ``MAX_WORKERS``).
+    """
     print("\n" + "=" * 70)
     print("ALL_IN_ONE - AUTOMATIC BATCH")
     try:
@@ -316,93 +387,41 @@ def main(force=False, checkpoint_dir=None):
         print(f"Totale: {len(report)} | OK: {len(report)} | PARTIAL: 0 | FAIL: 0 | SKIP: 0")
         return
 
-    print("[PRELOAD] Precaricamento modelli PyTorch in memoria...")
-    preloaded_models = preload_checkpoints(checkpoint_dir)
-    print(f"[PRELOAD] {len(preloaded_models)} checkpoints loaded successfully.")
-
-    def _process_record(idx, total, record_dir, checkpoint_dir, preloaded_models=None, verbose=False):
-        """Worker task executing preprocessing, inference, and validation for a single recording."""
+    report = [None] * len(records)
+    pending = []
+    for idx, record_dir in enumerate(records, start=1):
         rec_name = os.path.basename(record_dir)
         if cached_map.get(rec_name, False):
-            return idx, rec_name, "OK", "cached", ""
-
-        sub_res = os.path.join(RESULTS_DIR, rec_name)
-        if os.path.isdir(sub_res):
-            shutil.rmtree(sub_res)
-
-        rec_pbar = tqdm(total=4, desc=f"[{idx}/{total}] {rec_name}", leave=False) if HAS_TQDM else None
-
-        # Phase 1: Verify EEG file
-        if rec_pbar:
-            rec_pbar.set_postfix_str("Fase 1/4: Verifica File EEG")
-        eeg_file = _find_first_pm_file(record_dir)
-        if not eeg_file:
-            if rec_pbar:
-                rec_pbar.close()
-            return idx, rec_name, "SKIP", "no_pm_file", ""
-        if rec_pbar:
-            rec_pbar.update(1)
-
-        # Phase 2: Preprocessing and epoching (MAIN.py)
-        if rec_pbar:
-            rec_pbar.set_postfix_str("Fase 2/4: Preprocessing (MAIN.py)")
-        ok_main, main_detail = run_main_with_details(eeg_file, verbose=verbose)
-        if not ok_main:
-            save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, "FAIL", "main", f"main: {main_detail}")
-            if rec_pbar:
-                rec_pbar.close()
-            return idx, rec_name, "FAIL", "main", f"main: {main_detail}"
-        if rec_pbar:
-            rec_pbar.update(1)
-
-        # Phase 3: Neural network inference
-        if rec_pbar:
-            rec_pbar.set_postfix_str("Fase 3/4: Inferenza (Network)")
-        ok_inf, inf_detail = run_inference_with_details(record_dir, checkpoint_dir, preloaded_models=preloaded_models, verbose=verbose)
-        if rec_pbar:
-            rec_pbar.update(1)
-
-        # Phase 4: Validation and output export
-        if rec_pbar:
-            rec_pbar.set_postfix_str("Fase 4/4: Validazione & Salvataggio")
-        ok_val, val_detail = run_validation_with_details(record_dir, verbose=verbose)
-
-        if ok_inf and ok_val:
-            status, detail = "OK", "all"
-            why = ""
-        elif not ok_inf and not ok_val:
-            status, detail = "FAIL", "inference+validation"
-            why = f"inference: {inf_detail}; validation: {val_detail}"
-        elif not ok_inf:
-            status, detail = "PARTIAL", "inference"
-            why = f"inference: {inf_detail}"
+            report[idx - 1] = (rec_name, "OK", "cached", "")
         else:
-            status, detail = "PARTIAL", "validation"
-            why = f"validation: {val_detail}"
+            pending.append((idx, record_dir))
 
-        save_settings_to_txt(record_dir, eeg_file, checkpoint_dir, rec_name, status, detail, why)
-        if rec_pbar:
-            rec_pbar.update(1)
-            rec_pbar.close()
+    n_workers = max(1, min(max_workers or MAX_WORKERS, len(pending)))
+    print(f"Recordings to process: {len(pending)} | parallel processes: {n_workers}")
+    pbar = tqdm(total=len(pending), desc="Elaborazione Registrazioni", unit="rec") if HAS_TQDM else None
 
-        gc.collect()
-        return idx, rec_name, status, detail, why
-
-    report = [None] * len(records)
-    pbar = tqdm(records, desc="Elaborazione Registrazioni", unit="rec") if HAS_TQDM else None
-
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        futures = [
-            executor.submit(_process_record, idx, len(records), record_dir, checkpoint_dir, preloaded_models, verbose=False)
-            for idx, record_dir in enumerate(records, start=1)
-        ]
+    # "spawn" on every platform: each worker starts from a clean interpreter
+    # with its own CONSTANTS module and its own models.
+    with ProcessPoolExecutor(max_workers=n_workers,
+                             mp_context=multiprocessing.get_context("spawn"),
+                             initializer=_init_worker, initargs=(n_workers,)) as executor:
+        futures = {
+            executor.submit(_process_record, idx, record_dir, checkpoint_dir, False): (idx, record_dir)
+            for idx, record_dir in pending
+        }
         for future in as_completed(futures):
-            idx, rec_name, status, detail, why = future.result()
+            idx, record_dir = futures[future]
+            try:
+                idx, rec_name, status, detail, why = future.result()
+            except Exception as e:
+                # The worker process died (e.g. out of memory) before returning
+                rec_name, status, detail = os.path.basename(record_dir), "FAIL", "worker"
+                why = f"worker: {type(e).__name__}: {e}"
             report[idx - 1] = (rec_name, status, detail, why)
             if pbar:
                 pbar.set_postfix_str(f"Ultimo: {rec_name} ({status})")
                 pbar.update(1)
-            elif not HAS_TQDM:
+            else:
                 print(f"[{idx}/{len(records)}] {rec_name} -> {status}")
 
     if pbar:
@@ -429,5 +448,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-subject batch analysis.")
     parser.add_argument("--force", action="store_true", help="Force recomputation of all records.")
     parser.add_argument("--checkpoint-dir", type=str, default=None, help="Directory containing model checkpoints.")
+    parser.add_argument("--workers", type=int, default=None,
+                        help=f"Recordings processed at the same time (default: {MAX_WORKERS}).")
     args = parser.parse_args()
-    main(force=args.force, checkpoint_dir=args.checkpoint_dir)
+    main(force=args.force, checkpoint_dir=args.checkpoint_dir, max_workers=args.workers)

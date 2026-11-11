@@ -70,6 +70,10 @@ _DEMO_QUESTIONS_ITA = (
 #: Green for yes, red for no, in the same tones as the other plots.
 _DEMO_BAR_COLORS = ["#27ae60", "#c0392b"]
 
+#: How many subjects the horizontal yes/no plot includes: the first ones by
+#: ascending ``ID Tester``. ``None`` includes all of them.
+DEMO_HBAR_MAX_SUBJECTS = 12
+
 #: The five option letters used as column headers.
 _DEMO_LETTERS = ["A", "B", "C", "D", "E"]
 
@@ -286,6 +290,69 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
     print(f"[OK] Saved {pdf_ita_path}")
 
 
+def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
+    """The compact Italian PDF: the three yes/no questions as horizontal bars.
+
+    The questions are labelled (a), (b) and (c), in the order of
+    ``_DEMO_QUESTIONS_ITA``: their text belongs in the caption of the figure.
+    ``max_subjects`` restricts the plot to the first subjects by ascending
+    ``ID Tester``. Each bar is labelled with its count only.
+    """
+    if max_subjects is not None:
+        if "ID Tester" in df_demo.columns:
+            ids = pd.to_numeric(df_demo["ID Tester"], errors="coerce")
+            df_demo = df_demo.loc[ids.sort_values(kind="stable").index]
+        df_demo = df_demo.head(max_subjects)
+    n_subjects = len(df_demo)
+
+    questions = list(zip(_DEMO_QUESTIONS_ITA, q_cols))
+    labels = [f"({chr(ord('a') + i)})" for i in range(len(questions))]
+    yes_vals, no_vals = [], []
+    for _, col in questions:
+        counts = _option_counts(df_demo, col, lowercase=True)
+        yes_vals.append(int(counts.get("yes", 0)))
+        no_vals.append(int(counts.get("no", 0)))
+
+    bar_h = 0.30
+    # Question (a) at the top; within each question, "yes" above "no".
+    y_centers = np.arange(len(questions))[::-1]
+    fig, ax = plt.subplots(figsize=(7.4, 3.4))
+    series = (("Sì", yes_vals, y_centers + bar_h / 2, _DEMO_BAR_COLORS[0]),
+              ("No", no_vals, y_centers - bar_h / 2, _DEMO_BAR_COLORS[1]))
+    for name, vals, y_pos, color in series:
+        bars = ax.barh(y_pos, vals, height=bar_h, color=color, label=name,
+                       edgecolor="#1c2833", linewidth=0.8, zorder=3)
+        for bar, val in zip(bars, vals):
+            ax.text(val + 0.012 * max(n_subjects, 1) + 0.05, bar.get_y() + bar.get_height() / 2,
+                    str(val), va="center", ha="left",
+                    fontsize=9.5, fontweight="bold", color="#1c2833")
+
+    ax.set_yticks(y_centers)
+    ax.set_yticklabels(labels, fontsize=10.5, fontweight="bold")
+    ax.set_ylabel("Quesito", fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Numero di partecipanti", fontsize=10.5, fontweight="bold")
+    # Room on the right for the count of a bar as long as the whole sample.
+    ax.set_xlim(0, max(n_subjects, 1) * 1.08)
+    ax.xaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=8, steps=[1, 2, 5, 10]))
+    # No tick beyond the sample size: the extra room only hosts the labels.
+    ax.set_xticks([t for t in ax.get_xticks() if 0 <= t <= n_subjects])
+    ax.tick_params(axis="x", labelsize=10.5)
+    ax.grid(axis="x", linestyle=":", alpha=0.6, zorder=0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    # Above the axes, so that it never covers a bar or its label.
+    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=2, frameon=False,
+              fontsize=9.5, handlelength=1.4, columnspacing=1.4, borderaxespad=0.2)
+
+    fig.tight_layout()
+    file_name = "demographics_bci_vision_hbar.pdf"
+    for dest_dir in (out_dir, out_dir.parent / "plots" / "pdf", BASE_DIR / "plots" / "pdf"):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        fig.savefig(dest_dir / file_name, format="pdf", bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] Saved {out_dir / file_name} ({n_subjects} subjects)")
+
+
 def _process_demographics(forms_dir, wb, out_dir):
     """
     Process Demographics questionnaire: compute participant count, age stats,
@@ -318,6 +385,8 @@ def _process_demographics(forms_dir, wb, out_dir):
                         age_mean, age_std)
     _plot_demographics_grid(df_demo, questions_config, out_dir)
     _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir)
+    _plot_demographics_hbar(df_demo, q_cols, out_dir,
+                            max_subjects=DEMO_HBAR_MAX_SUBJECTS)
 
 
 

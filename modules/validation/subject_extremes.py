@@ -1,172 +1,138 @@
 """
 subject_extremes.py
 ===================
-Summary analyzer to identify outlier and extreme subjects across key experimental metrics (Option 9):
-- Highest average assembly task completion time (ViseChallenge).
-- Highest number of error selections committed during assembly tasks.
-- Lowest number of maxConfidence successes reached during the last recorded calibration.
-- Highest average variations for winning biomarkers of Cognitive Load, Stress, and Attention.
-- Standard cognitive tasks (Stroop, SART, Arithmetic) response times (min and max).
-- Standard cognitive tasks (Stroop, SART, Arithmetic) errors committed (min and max).
-- Standard cognitive tasks (Stroop, SART, Arithmetic) mean cognitive variations (min and max).
+Cohort summary workbook (Option 9): every subject-level figure of the
+experiment in one Excel file, ``RESULTS/subject_extremes_summary.xlsx``.
 
-Exports results to RESULTS/subject_extremes_summary.txt.
+Sheets:
 
-Also exposes build_cohort_dataframe(), the reusable cohort-level metric table
-consumed by the single-subject summary (Option 10).
+- ``cognitive_tests``     one row per subject: SART, Stroop and Arithmetic.
+- ``calibration``         one row per subject and calibration session.
+- ``last_calibration``    one row per subject: the last calibration only.
+- ``visechallenge``       one row per subject and Vise Challenge session.
+- ``visechallenge_mean``  one row per subject: mean over the Vise sessions.
+- ``visechallenge_sound`` one row per subject and background sound (the
+  ``marker_value`` of ``*_intervalMarker.csv``, when different from 0).
+- ``correlations``        Spearman correlations between the subject metrics.
+- ``sus``                 System Usability Scale scores.
+- ``extremes``            minimum, maximum and outlier subjects per metric.
+
+The figures come from the per-subject ``variations.xlsx`` (Option 2), the
+calibration CSVs and interval markers in ``RECORDS`` and
+``RESULTS/forms/forms_summary.xlsx`` (Option 7).
+
+Also exposes build_cohort_dataframe(), the cohort-level metric table consumed
+by the single-subject summary (Option 10).
 """
 
 import os
 from pathlib import Path
-from datetime import datetime
+
 import numpy as np
 import pandas as pd
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
 from .variation_evaluation import _parse_delimited_blocks, run_variation_evaluation
+from .sound_background import SOUND_LABELS, subject_session_sounds
+from .xlsx_style import autofit_columns
 from modules.processing.data_loader import DataManager
-from ..logging_utils import debug, info, warning
+from ..logging_utils import info, warning
 
-
-def _format_extreme_subjects(df, col, ascending=True, unit="", fmt=".2f"):
-    """
-    Format string with subject(s) holding the min or max value for a given column.
-    Handles ties by listing all matching subjects.
-    """
-    valid = df.dropna(subset=[col])
-    if valid.empty:
-        return "N/D"
-    val = valid[col].min() if ascending else valid[col].max()
-    matches = valid[valid[col] == val]
-    names = ", ".join(matches["display"].tolist())
-    if fmt == "d":
-        val_str = f"{int(val)}"
-    elif fmt.startswith("+"):
-        val_str = f"{val:{fmt}}"
-    else:
-        val_str = f"{val:{fmt}}"
-    if unit:
-        val_str += f"{unit}" if unit == "%" else f" {unit}"
-    return f"{names} -> {val_str}"
-
-
-def _format_summary_item(df, col, ascending=True, unit="", fmt=".2f"):
-    """
-    Format a concise string for the summary section: 'Name(s) (val unit)'
-    Handles ties by listing all matching subjects.
-    """
-    valid = df.dropna(subset=[col])
-    if valid.empty:
-        return "N/D"
-    val = valid[col].min() if ascending else valid[col].max()
-    matches = valid[valid[col] == val]
-    names = ", ".join(matches["display"].tolist())
-    if fmt == "d":
-        val_str = f"{int(val)}"
-    elif fmt.startswith("+"):
-        val_str = f"{val:{fmt}}"
-    else:
-        val_str = f"{val:{fmt}}"
-    if unit:
-        val_str += f"{unit}" if unit == "%" else f" {unit}"
-    return f"{names} ({val_str})"
-
-
-def _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm):
-    """
-    Extract reactionTime, error_responses, and mean cognitive variations
-    for standard cognitive tasks (sart, stroop, arithmetic).
-    """
-    res = {
-        t: {"rt": np.nan, "err": np.nan, "cl": np.nan, "cs": np.nan, "at": np.nan}
-        for t in ["sart", "stroop", "arithmetic"]
-    }
-
-    # 1. Primary: parse 'cognitive_task' sheet with delimited task blocks
-    if "cognitive_task" in xls.sheet_names:
-        df_cog = pd.read_excel(xls, sheet_name="cognitive_task", header=None)
-        cur_task = None
-        for _, row in df_cog.iterrows():
-            val0 = str(row[0]).strip() if pd.notna(row[0]) else ""
-            if val0.lower().startswith("task:"):
-                t_raw = val0.split(":", 1)[1].strip().lower()
-                if "sart" in t_raw:
-                    cur_task = "sart"
-                elif "stroop" in t_raw:
-                    cur_task = "stroop"
-                elif "arith" in t_raw:
-                    cur_task = "arithmetic"
-                else:
-                    cur_task = None
-            elif cur_task and val0 and val0.lower() not in ("metric", "nan"):
-                v_key = val0.lower()
-                val1 = row[1] if len(row) > 1 and pd.notna(row[1]) else np.nan
-                try:
-                    v_num = float(val1)
-                except (ValueError, TypeError) as e:
-                    debug(f"non-numeric value for {v_key}, read as NaN: {val1!r} ({e})")
-                    v_num = np.nan
-
-                if v_key == "reactiontime":
-                    res[cur_task]["rt"] = v_num
-                elif v_key == "error_responses":
-                    res[cur_task]["err"] = int(v_num) if pd.notna(v_num) else np.nan
-                elif v_key == cl_bm.lower():
-                    res[cur_task]["cl"] = v_num
-                elif v_key == cs_bm.lower():
-                    res[cur_task]["cs"] = v_num
-                elif v_key == at_bm.lower():
-                    res[cur_task]["at"] = v_num
-
-    # 2. Fallback: check individual sheets if any metrics remain unpopulated
-    for t in ["sart", "stroop", "arithmetic"]:
-        matched_sheets = [s for s in xls.sheet_names if s.lower() == t or s.lower().startswith(f"{t}_")]
-        if matched_sheets and any(np.isnan(res[t][k]) for k in res[t]):
-            df_sh = pd.read_excel(xls, sheet_name=matched_sheets[0])
-            m_col = df_sh.columns[0]
-            val_col = df_sh.columns[1]
-            for _, row in df_sh.iterrows():
-                k = str(row[m_col]).strip().lower()
-                val1 = row[val_col] if pd.notna(row[val_col]) else np.nan
-                try:
-                    v_num = float(val1)
-                except (ValueError, TypeError) as e:
-                    debug(f"non-numeric value for {k}, read as NaN: {val1!r} ({e})")
-                    v_num = np.nan
-                if k == "reactiontime" and np.isnan(res[t]["rt"]):
-                    res[t]["rt"] = v_num
-                elif k == "error_responses" and np.isnan(res[t]["err"]):
-                    res[t]["err"] = int(v_num) if pd.notna(v_num) else np.nan
-                elif k == cl_bm.lower() and np.isnan(res[t]["cl"]):
-                    res[t]["cl"] = v_num
-                elif k == cs_bm.lower() and np.isnan(res[t]["cs"]):
-                    res[t]["cs"] = v_num
-                elif k == at_bm.lower() and np.isnan(res[t]["at"]):
-                    res[t]["at"] = v_num
-
-    return res
-
+OUTPUT_FILENAME = "subject_extremes_summary.xlsx"
 
 DEFAULT_BIOMARKERS = ("ratio.tli.avg", "band.betah.avg", "ratio.ei.avg")
 
+#: The three standard cognitive tests: code used in the column names and label.
+_STANDARD_TASKS = (("sart", "SART"), ("stroop", "Stroop"),
+                   ("arithmetic", "Arithmetic"))
 
-def _metric_value(df, metric_name):
-    """The value of a metric in a sheet of ``variations.xlsx``, or NaN.
+#: A calibration trial counts as a success from this ``maxConfidence`` up.
+_CONFIDENCE_SUCCESS = 0.999
 
-    Each sheet has the metric name in the first column and the value in the
-    second. The comparison ignores whitespace and case.
-    """
-    m_col, val_col = df.columns[0], df.columns[1]
-    rows = df[df[m_col].astype(str).str.strip().str.lower() == str(metric_name).lower()]
-    if rows.empty or pd.isna(rows.iloc[0][val_col]):
+#: |z| from which a subject is listed as an outlier in the ``extremes`` sheet.
+_OUTLIER_Z = 2.0
+
+#: Significance threshold used to highlight and list the correlations.
+_ALPHA = 0.05
+
+_FONT_BOLD = Font(name="Calibri", size=11, bold=True)
+_FONT_NOTE = Font(name="Calibri", size=11, italic=True, color="595959")
+_FILL_HEADER = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+_FILL_SUMMARY = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+_FILL_SIGNIFICANT = PatternFill(start_color="FFE699", end_color="FFE699", fill_type="solid")
+
+_NUMBER_FORMATS = {"int": "0", "f2": "0.00", "f4": "0.0000"}
+
+
+# =============================================================================
+# READING THE PER-SUBJECT DATA
+# =============================================================================
+
+def _num(value):
+    """A cell as float, or NaN when it is empty or not a number (``"N/A"``)."""
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
         return np.nan
-    return float(rows.iloc[0][val_col])
+    return out
 
 
-def _metric_int(df, metric_name, default=0):
-    """Like :func:`_metric_value` but for a count, with a fallback value."""
-    value = _metric_value(df, metric_name)
-    return default if pd.isna(value) else int(value)
+def _mean(values):
+    """Mean of the non-null values, or NaN when there are none."""
+    vals = [v for v in values if pd.notna(v)]
+    return float(np.mean(vals)) if vals else np.nan
+
+
+def _session_index(sheet_name):
+    """The trailing number of ``calibration_<n>`` / ``visechallenge_<n>``."""
+    try:
+        return int(str(sheet_name).rsplit("_", 1)[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def _read_blocks(xls, sheet_name):
+    """The tables of a ``variations.xlsx`` sheet.
+
+    A sheet holds one or more tables; each starts with a ``Metric | Mean |
+    Std | N`` header, optionally preceded by a title row (``Task: SART``,
+    ``Global``, ``Action: Assemble Left``).
+
+    Returns:
+        list[tuple[str, dict]]: ``(title, {metric_lowercase: (mean, std, n)})``
+        in sheet order. The title is ``""`` for untitled tables.
+    """
+    df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
+    blocks, pending_title, current = [], "", None
+    for row in df.itertuples(index=False):
+        cells = list(row) + [None] * 4
+        name = str(cells[0]).strip() if pd.notna(cells[0]) else ""
+        if not name:
+            continue
+        if name.lower() == "metric":
+            current = {}
+            blocks.append((pending_title, current))
+            pending_title = ""
+        elif all(pd.isna(c) for c in cells[1:4]):
+            pending_title = name
+            current = None
+        elif current is not None:
+            current[name.lower()] = (_num(cells[1]), _num(cells[2]), _num(cells[3]))
+    return blocks
+
+
+def _block_value(block, metric, field=0):
+    """Mean (``field=0``), std (1) or N (2) of a metric in a block, or NaN."""
+    return block.get(str(metric).lower(), (np.nan, np.nan, np.nan))[field]
+
+
+def _biomarker_values(block, biomarkers):
+    """The CL, CS and AT variations of a block."""
+    return {code: _block_value(block, bm)
+            for code, bm in zip(("cl", "cs", "at"), biomarkers)}
 
 
 def _resolve_winning_biomarkers(results_root):
@@ -196,150 +162,212 @@ def _resolve_winning_biomarkers(results_root):
     return cl_bm, cs_bm, at_bm
 
 
-def _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm):
-    """Durations, errors and cognitive variations of the ``visechallenge_*`` sheets.
+def _read_cognitive_tests(xls, biomarkers):
+    """Behavioural and cognitive figures of SART, Stroop and Arithmetic."""
+    empty = {"rt": np.nan, "rt_std": np.nan, "correct": np.nan, "err": np.nan,
+             "timeout": np.nan, "accuracy": np.nan,
+             "cl": np.nan, "cs": np.nan, "at": np.nan}
+    tests = {code: dict(empty) for code, _ in _STANDARD_TASKS}
+    if "cognitive_task" not in xls.sheet_names:
+        return tests
 
-    The total duration of a task is four times the duration of a single
-    action, because the clamp assembly consists of four actions.
-
-    Returns:
-        dict: the mean durations and errors, the per-sheet detail and the
-        three lists of cognitive variations of the assembly tasks only.
-    """
-    vise_sheets = sorted([s for s in xls.sheet_names if s.startswith("visechallenge_")])
-    task_durs, action_durs, task_errs, vise_details = [], [], [], []
-    vise_cl, vise_cs, vise_at = [], [], []
-
-    for vs in vise_sheets:
-        df_v = pd.read_excel(xls, sheet_name=vs)
-
-        e_val = _metric_int(df_v, "wrong_selections")
-        task_errs.append(e_val)
-
-        act_d = _metric_value(df_v, "action_duration")
-        if pd.notna(act_d):
-            action_durs.append(act_d)
-            tot_d = act_d * 4.0
-            task_durs.append(tot_d)
-        else:
-            act_d, tot_d = np.nan, np.nan
-
-        v_cl_val = _metric_value(df_v, cl_bm)
-        v_cs_val = _metric_value(df_v, cs_bm)
-        v_at_val = _metric_value(df_v, at_bm)
-
-        for value, bucket in ((v_cl_val, vise_cl), (v_cs_val, vise_cs),
-                                (v_at_val, vise_at)):
-            if pd.notna(value):
-                bucket.append(value)
-
-        vise_details.append({
-            "sheet": vs,
-            "task_duration": tot_d,
-            "action_duration": act_d,
-            "errors": e_val,
-            "cl": v_cl_val,
-            "cs": v_cs_val,
-            "at": v_at_val,
-        })
-
-    return {
-        "mean_task_duration": float(np.mean(task_durs)) if task_durs else np.nan,
-        "mean_action_duration": float(np.mean(action_durs)) if action_durs else np.nan,
-        "total_errors": sum(task_errs) if task_errs else 0,
-        "mean_errors": float(np.mean(task_errs)) if task_errs else 0.0,
-        "vise_details": vise_details,
-        "vise_cl": float(np.mean(vise_cl)) if vise_cl else np.nan,
-        "vise_cs": float(np.mean(vise_cs)) if vise_cs else np.nan,
-        "vise_at": float(np.mean(vise_at)) if vise_at else np.nan,
-    }
-
-
-def _overall_cognitive_variations(xls, cl_bm, cs_bm, at_bm):
-    """The mean cognitive variations over all the tasks, baseline excluded.
-
-    The ``cognitive_task`` sheet has several rows for the same biomarker (one
-    per test), so they are all collected; the calibration and assembly sheets
-    have only one, so the first is taken.
-
-    Returns:
-        tuple: the three means, in the order CL, CS, AT.
-    """
-    all_cl, all_cs, all_at = [], [], []
-    for s in xls.sheet_names:
-        if s == "baseline":
+    for title, block in _read_blocks(xls, "cognitive_task"):
+        low = title.lower()
+        code = next((c for c in ("sart", "stroop") if c in low),
+                    "arithmetic" if "arith" in low else None)
+        if code is None:
             continue
-        df_s = pd.read_excel(xls, sheet_name=s)
-
-        if s == "cognitive_task":
-            m_col, val_col = df_s.columns[0], df_s.columns[1]
-            for _, row in df_s.iterrows():
-                k = str(row[m_col]).strip().lower()
-                if k == cl_bm.lower() and pd.notna(row[val_col]):
-                    all_cl.append(float(row[val_col]))
-                elif k == cs_bm.lower() and pd.notna(row[val_col]):
-                    all_cs.append(float(row[val_col]))
-                elif k == at_bm.lower() and pd.notna(row[val_col]):
-                    all_at.append(float(row[val_col]))
-        elif s.startswith("calibration_") or s.startswith("visechallenge_"):
-            for metric, bucket in ((cl_bm, all_cl), (cs_bm, all_cs),
-                                     (at_bm, all_at)):
-                value = _metric_value(df_s, metric)
-                if pd.notna(value):
-                    bucket.append(value)
-
-    return (float(np.mean(all_cl)) if all_cl else np.nan,
-            float(np.mean(all_cs)) if all_cs else np.nan,
-            float(np.mean(all_at)) if all_at else np.nan)
+        correct = _block_value(block, "correct_responses")
+        err = _block_value(block, "error_responses")
+        timeout = _block_value(block, "timeout_responses")
+        total = np.nansum([correct, err, timeout])
+        tests[code] = {
+            "rt": _block_value(block, "reactionTime"),
+            "rt_std": _block_value(block, "reactionTime", 1),
+            "correct": correct,
+            "err": err,
+            "timeout": timeout,
+            "accuracy": 100.0 * correct / total if pd.notna(correct) and total > 0 else np.nan,
+            **_biomarker_values(block, biomarkers),
+        }
+    return tests
 
 
-def _last_calibration_stats(xls, folders):
-    """Name, successes and mean confidence of the subject's last calibration.
+def _read_calibration_csv_blocks(folders):
+    """The calibration blocks of the subject's recording folders, in order.
 
-    The blocks are taken from the calibration CSVs of all the associated
-    recording folders, so split sessions count as one. If there is no CSV,
-    the most recent calibration sheet in ``variations.xlsx`` is used, from
-    which only the success count can be derived.
+    Same collection as ``variation_evaluation._build_subject_workbook``, so the
+    n-th block is the ``calibration_<n>`` sheet.
     """
-    all_cal_blocks = []
+    blocks = []
     for fld in folders:
         cal_csv = Path(fld) / "nextmind_calibration_results.csv"
         if cal_csv.is_file():
             try:
-                blks = _parse_delimited_blocks(cal_csv)
-                for b in blks:
-                    if "maxConfidence" in b.columns:
-                        all_cal_blocks.append((Path(fld).name, b))
+                blocks.extend(_parse_delimited_blocks(cal_csv))
             except Exception as e:
-                warning(f"could not read the calibration blocks: {e}")
-
-    cal_sheets = sorted([s for s in xls.sheet_names if s.startswith("calibration_")])
-    last_cal_name = (f"calibration_{len(all_cal_blocks)}" if all_cal_blocks
-                     else (cal_sheets[-1] if cal_sheets else None))
-    last_cal_succ = np.nan
-    last_cal_mean_conf = np.nan
-
-    if all_cal_blocks:
-        _, last_blk = all_cal_blocks[-1]
-        c_vals = pd.to_numeric(last_blk["maxConfidence"], errors="coerce")
-        last_cal_mean_conf = float(c_vals.mean())
-        last_cal_succ = int((c_vals >= 0.999).sum())
-    elif last_cal_name and last_cal_name in xls.sheet_names:
-        df_c = pd.read_excel(xls, sheet_name=last_cal_name)
-        succ_r = df_c[df_c.iloc[:, 0].astype(str).str.strip().str.lower() == "maxconfidence_success_count"]
-        if not succ_r.empty and pd.notna(succ_r.iloc[0, 1]):
-            last_cal_succ = int(float(succ_r.iloc[0, 1]))
-
-    return last_cal_name, last_cal_succ, last_cal_mean_conf
+                warning(f"could not read the calibration blocks of {Path(fld).name}: {e}")
+    return blocks
 
 
-def _flatten_cognitive_metrics(cog_metrics):
-    """Flatten the test metrics into ``<task>_<metric>`` columns."""
-    flat = {}
-    for task_code, _ in _STANDARD_TASKS:
+def _read_calibrations(xls, biomarkers, csv_blocks, sounds):
+    """One dict per ``calibration_<n>`` sheet, in session order.
+
+    The number of trials and the mean ``maxConfidence`` are only in the raw
+    CSV, so they stay NaN when the matching block is missing.
+    """
+    sessions = []
+    for sheet in sorted((s for s in xls.sheet_names if s.startswith("calibration_")),
+                        key=_session_index):
+        blocks = _read_blocks(xls, sheet)
+        if not blocks:
+            continue
+        block = blocks[0][1]
+        idx = _session_index(sheet)
+        succ = _block_value(block, "maxConfidence_success_count")
+        trials, mean_conf = np.nan, np.nan
+        if 0 < idx <= len(csv_blocks) and "maxConfidence" in csv_blocks[idx - 1].columns:
+            conf = pd.to_numeric(csv_blocks[idx - 1]["maxConfidence"], errors="coerce")
+            trials = float(conf.notna().sum())
+            mean_conf = float(conf.mean())
+            if pd.isna(succ):
+                succ = float((conf >= _CONFIDENCE_SUCCESS).sum())
+        sessions.append({
+            "session": sheet,
+            "sound": SOUND_LABELS.get(sounds.get(sheet)),
+            "trials": trials,
+            "succ": succ,
+            "succ_rate": 100.0 * succ / trials if pd.notna(succ) and trials > 0 else np.nan,
+            "mean_conf": mean_conf,
+            "onset_diff": _block_value(block, "diff_onset_maxconf_sec"),
+            **_biomarker_values(block, biomarkers),
+        })
+    return sessions
+
+
+def _read_vise_sessions(xls, biomarkers, sounds):
+    """One dict per ``visechallenge_<n>`` sheet, in session order.
+
+    The task duration is the mean action duration times the number of actions
+    of the session, i.e. the time spent in the assembly actions.
+    """
+    sessions = []
+    for sheet in sorted((s for s in xls.sheet_names if s.startswith("visechallenge_")),
+                        key=_session_index):
+        block = next((b for title, b in _read_blocks(xls, sheet)
+                      if title.lower() == "global"), None)
+        if block is None:
+            continue
+        action_dur = _block_value(block, "action_duration")
+        n_actions = _block_value(block, "action_duration", 2)
+        sessions.append({
+            "session": sheet,
+            "sound": SOUND_LABELS.get(sounds.get(sheet)),
+            "task_duration": action_dur * n_actions,
+            "action_duration": action_dur,
+            "n_actions": n_actions,
+            "correct": _block_value(block, "correct_selections"),
+            "wrong": _block_value(block, "wrong_selections"),
+            "sel_interval": _block_value(block, "correct_selection_interval"),
+            **_biomarker_values(block, biomarkers),
+        })
+    return sessions
+
+
+def _collect_subjects(results_root, verbose=True):
+    """Read every subject of ``RESULTS`` that has a ``variations.xlsx``.
+
+    Returns:
+        tuple[list[dict], tuple[str, str, str]]: one record per subject
+        (``subject``, ``rec``, ``all_recs``, ``tests``, ``calibrations``,
+        ``vise``) and the three biomarkers (CL, CS, AT).
+    """
+    recordings = sorted(
+        d for d in os.listdir(results_root)
+        if os.path.isdir(results_root / d) and d.startswith("Sub")
+    )
+    if not recordings:
+        warning("No valid subject recordings found in RESULTS.")
+        return [], DEFAULT_BIOMARKERS
+
+    missing = [r for r in recordings if not (results_root / r / "variations.xlsx").is_file()]
+    if missing:
+        info(f"variations.xlsx missing for {len(missing)} subject(s). Generating variations...")
+        try:
+            run_variation_evaluation()
+        except Exception as e:
+            warning(f"Could not run variation evaluation: {e}")
+
+    biomarkers = _resolve_winning_biomarkers(results_root)
+    if verbose:
+        info(f"Analyzed biomarkers: Cognitive Load = {biomarkers[0]}, "
+             f"Cognitive Stress = {biomarkers[1]}, Attention = {biomarkers[2]}")
+
+    subjects = []
+    for rec in recordings:
+        var_xlsx = results_root / rec / "variations.xlsx"
+        if not var_xlsx.is_file():
+            continue
+
+        # Split sessions (RECORDS/notes.csv) are merged as in the rest of the pipeline
+        records_dir = _find_subject_records_dir(rec, results_root)
+        folders, meta = DataManager.get_subject_recording_folders(
+            records_dir or (results_root / rec))
+        sounds = subject_session_sounds(records_dir)
+
+        with pd.ExcelFile(var_xlsx) as xls:
+            subjects.append({
+                "subject": rec.split("__")[0],
+                "rec": rec,
+                "all_recs": meta.get("all_recs", [rec]),
+                "tests": _read_cognitive_tests(xls, biomarkers),
+                "calibrations": _read_calibrations(
+                    xls, biomarkers, _read_calibration_csv_blocks(folders), sounds),
+                "vise": _read_vise_sessions(xls, biomarkers, sounds),
+            })
+
+    if not subjects:
+        warning("No subjects could be processed.")
+    return subjects, biomarkers
+
+
+# =============================================================================
+# COHORT TABLE (shared with Option 10)
+# =============================================================================
+
+def _cohort_row(subj):
+    """The subject's row of the cohort table."""
+    vise, cals, tests = subj["vise"], subj["calibrations"], subj["tests"]
+    last_cal = cals[-1] if cals else {}
+    all_recs = subj["all_recs"]
+    is_split = len(all_recs) > 1
+    wrong = [v["wrong"] for v in vise if pd.notna(v["wrong"])]
+
+    row = {
+        "subject": subj["rec"],
+        "display": subj["rec"] + (f" [part {'+'.join(all_recs)}]" if is_split else ""),
+        "is_split": is_split,
+        "all_recs": all_recs,
+        "mean_task_duration": _mean(v["task_duration"] for v in vise),
+        "mean_action_duration": _mean(v["action_duration"] for v in vise),
+        "total_errors": float(np.sum(wrong)) if wrong else np.nan,
+        "mean_errors": _mean(wrong),
+        "last_cal_name": last_cal.get("session"),
+        "last_cal_succ": last_cal.get("succ", np.nan),
+        "last_cal_mean_conf": last_cal.get("mean_conf", np.nan),
+    }
+    for code in ("cl", "cs", "at"):
+        row[f"vise_{code}"] = _mean(v[code] for v in vise)
+    # Overall: every task except the baseline counts once
+    for code in ("cl", "cs", "at"):
+        row[f"overall_{code}"] = _mean(
+            [t[code] for t in tests.values()]
+            + [c[code] for c in cals]
+            + [v[code] for v in vise])
+    for task, _ in _STANDARD_TASKS:
         for field in ("rt", "err", "cl", "cs", "at"):
-            flat[f"{task_code}_{field}"] = cog_metrics[task_code][field]
-    return flat
+            row[f"{task}_{field}"] = tests[task][field]
+    return row
 
 
 def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
@@ -347,8 +375,7 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
     Build the cohort-level table of per-subject experimental metrics (assembly duration
     and errors, calibration performance, cognitive variations, standard cognitive tests).
 
-    Shared by the extreme/outlier report (Option 9) and the single-subject summary
-    (Option 10), so that both read exactly the same numbers.
+    Used by the single-subject summary (Option 10) to place a subject in the cohort.
 
     Returns:
         tuple[pd.DataFrame | None, tuple[str, str, str]]: (cohort table, (cl_bm, cs_bm, at_bm))
@@ -357,523 +384,534 @@ def build_cohort_dataframe(results_root=None, records_root=None, verbose=True):
     if not results_root.is_dir():
         results_root = Path(RESULTS_DIR)
 
-    if verbose:
-        print("\n" + "=" * 70)
-        print("  SUMMARY OF EXTREME AND OUTLIER SUBJECTS (Option 9)")
-        print("=" * 70)
-        print(f"Reading subjects from: {results_root}")
+    subjects, biomarkers = _collect_subjects(results_root, verbose=verbose)
+    if not subjects:
+        return None, biomarkers
+    return pd.DataFrame([_cohort_row(s) for s in subjects]), biomarkers
 
-    recordings = sorted([
-        d for d in os.listdir(results_root)
-        if os.path.isdir(results_root / d) and d.startswith("Sub")
-    ])
 
-    if not recordings:
-        warning("No valid subject recordings found in RESULTS.")
-        return None, DEFAULT_BIOMARKERS
+# =============================================================================
+# WORKBOOK HELPERS
+# =============================================================================
 
-    # Check if variations.xlsx is present for recordings; if missing, generate it
-    missing_vars = [r for r in recordings if not (results_root / r / "variations.xlsx").is_file()]
-    if missing_vars:
-        info(f"variations.xlsx missing for {len(missing_vars)} subject(s). Generating variations...")
-        try:
-            run_variation_evaluation()
-        except Exception as e:
-            warning(f"Could not run variation evaluation: {e}")
+def _cell_value(value, kind):
+    """A value ready for openpyxl: None for missing, int for counts."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    if kind == "int":
+        return int(round(float(value)))
+    return value
 
-    # Determine winning biomarkers from global.xlsx (closest sheet)
-    cl_bm, cs_bm, at_bm = _resolve_winning_biomarkers(results_root)
 
-    if verbose:
-        info(f"Analyzed biomarkers: Cognitive Load = {cl_bm}, Cognitive Stress = {cs_bm}, Attention = {at_bm}")
+def _write_table(ws, columns, rows, summary_groups=None, start_row=1, label_col=0):
+    """Write a table with a styled header, one row per record and summary rows.
 
-    subjects_data = []
+    Args:
+        ws: the openpyxl worksheet.
+        columns: list of ``(header, key, kind)``; ``kind`` is ``"text"``,
+            ``"int"``, ``"f2"`` or ``"f4"``.
+        rows: list of dicts, one per record.
+        summary_groups: list of ``(label, rows_subset)``. For each group five
+            rows are added after the data (Mean, Std, Min, Max, N) over the
+            numeric columns. ``None`` means one group with all the rows;
+            an empty list means no summary.
+        start_row: the row of the header.
+        label_col: index of the column that hosts the summary labels.
 
-    for rec in recordings:
-        rec_res_dir = results_root / rec
-        var_xlsx = rec_res_dir / "variations.xlsx"
-        if not var_xlsx.is_file():
+    Returns:
+        int: the first free row after the table.
+    """
+    for c_idx, (header, _, _) in enumerate(columns, 1):
+        cell = ws.cell(row=start_row, column=c_idx, value=header)
+        cell.font = _FONT_BOLD
+        cell.fill = _FILL_HEADER
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    r_idx = start_row
+    for record in rows:
+        r_idx += 1
+        for c_idx, (_, key, kind) in enumerate(columns, 1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=_cell_value(record.get(key), kind))
+            if kind in _NUMBER_FORMATS:
+                cell.number_format = _NUMBER_FORMATS[kind]
+    if rows:
+        ws.auto_filter.ref = f"A{start_row}:{get_column_letter(len(columns))}{r_idx}"
+
+    if summary_groups is None:
+        summary_groups = [("", rows)]
+    stats = (
+        ("Mean", lambda s: s.mean(), None),
+        ("Std", lambda s: s.std(ddof=1) if len(s) > 1 else np.nan, None),
+        ("Min", lambda s: s.min(), None),
+        ("Max", lambda s: s.max(), None),
+        ("N", lambda s: float(len(s)), "0"),
+    )
+    for label, subset in summary_groups:
+        if not subset:
             continue
-
-        xls = pd.ExcelFile(var_xlsx)
-
-        # Resolve associated recording folders via DataManager (notes.csv mapping for split sessions)
-        rec_records_dir = _find_subject_records_dir(rec, results_root)
-        folders, meta = DataManager.get_subject_recording_folders(rec_records_dir or rec_res_dir)
-        all_recs = meta.get("all_recs", [rec])
-        is_split = len(all_recs) > 1
-        split_tag = f" [part {'+'.join(all_recs)}]" if is_split else ""
-        display_name = f"{rec}{split_tag}"
-
-        # 1 & 2: Assembly duration and errors
-        vise = _vise_sheet_metrics(xls, cl_bm, cs_bm, at_bm)
-
-        # Overall cognitive variations (across all tasks except baseline)
-        mean_o_cl, mean_o_cs, mean_o_at = _overall_cognitive_variations(
-            xls, cl_bm, cs_bm, at_bm)
-
-        # 3. Last calibration maxConfidence across all associated recording folders
-        last_cal_name, last_cal_succ, last_cal_mean_conf = \
-            _last_calibration_stats(xls, folders)
-
-        # Standard cognitive tasks metrics (SART, Stroop, Arithmetic)
-        cog_metrics = _parse_cognitive_tasks(xls, cl_bm, cs_bm, at_bm)
-
-        # The order of the keys decides the order of the DataFrame columns:
-        # it must stay the original one.
-        row = {
-            "subject": rec,
-            "display": display_name,
-            "is_split": is_split,
-            "all_recs": all_recs,
-            "mean_task_duration": vise["mean_task_duration"],
-            "mean_action_duration": vise["mean_action_duration"],
-            "total_errors": vise["total_errors"],
-            "mean_errors": vise["mean_errors"],
-            "vise_details": vise["vise_details"],
-            "last_cal_name": last_cal_name,
-            "last_cal_succ": last_cal_succ,
-            "last_cal_mean_conf": last_cal_mean_conf,
-            "vise_cl": vise["vise_cl"],
-            "vise_cs": vise["vise_cs"],
-            "vise_at": vise["vise_at"],
-            "overall_cl": mean_o_cl,
-            "overall_cs": mean_o_cs,
-            "overall_at": mean_o_at,
-        }
-        row.update(_flatten_cognitive_metrics(cog_metrics))
-        subjects_data.append(row)
-
-    if not subjects_data:
-        warning("No subjects could be processed.")
-        return None, (cl_bm, cs_bm, at_bm)
-
-    return pd.DataFrame(subjects_data), (cl_bm, cs_bm, at_bm)
+        r_idx += 1  # empty row before each summary group
+        for stat_name, func, forced_format in stats:
+            r_idx += 1
+            text = f"{stat_name} - {label}" if label else stat_name
+            ws.cell(row=r_idx, column=label_col + 1, value=text)
+            for c_idx, (_, key, kind) in enumerate(columns, 1):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.font = _FONT_BOLD
+                cell.fill = _FILL_SUMMARY
+                if kind == "text":
+                    continue
+                series = pd.to_numeric(pd.Series([rec.get(key) for rec in subset]),
+                                       errors="coerce").dropna()
+                value = func(series) if not series.empty else np.nan
+                if stat_name == "N":
+                    value = float(len(series))
+                cell.value = None if pd.isna(value) else float(value)
+                cell.number_format = forced_format or (
+                    "0.00" if kind == "int" and stat_name in ("Mean", "Std")
+                    else _NUMBER_FORMATS[kind])
+    return r_idx + 1
 
 
-
-#: Cell formatters used by the comparison tables.
-#: They take a non-null value and return the string to print.
-_PERCENT = lambda v: f"{v:+.2f}%"   # noqa: E731
-_SECONDS = lambda v: f"{v:.2f}"         # noqa: E731
-_INTEGER = lambda v: f"{int(v)}"         # noqa: E731
+def _finish_sheet(ws, freeze="B2"):
+    """Freeze the header and the subject column, and fit the column widths."""
+    ws.freeze_panes = freeze
+    autofit_columns(ws, min_width=12)
 
 
-def _append_comparison_table(lines, df_cohort, title, columns,
-                             row_width, indent="   "):
-    """Append to the report a table with one row per subject.
+def _biomarker_columns(biomarkers, prefix="", key_prefix=""):
+    """The three ``CL / CS / AT`` column definitions."""
+    return [
+        (f"{prefix}{name} Δ% ({bm})", f"{key_prefix}{code}", "f2")
+        for name, code, bm in zip(("CL", "CS", "AT"), ("cl", "cs", "at"), biomarkers)
+    ]
 
-    Layout: title, header row with a 40-character subject column, a row of
-    dashes, and one row per subject with the formatted values, or ``N/D`` if
-    missing.
 
-    Args:
-        lines: the list of report lines, modified in place.
-        df_cohort: the cohort DataFrame. It needs the ``display`` column with
-            the subject name, plus the columns listed in ``columns``.
-        title: the title line, without indentation.
-        columns: list of ``(header, column_name, width, render)`` tuples.
-            ``render`` takes the value and returns the string; it is called
-            only on non-null values.
-        row_width: how many dashes to put in the separator row. Not derived
-            from the widths because in the original report the values were
-            chosen by hand and differ from table to table.
-        indent: the spaces before each row, three or six.
+# =============================================================================
+# SHEETS
+# =============================================================================
+
+def _sheet_cognitive_tests(wb, subjects, biomarkers):
+    """``cognitive_tests``: one row per subject, one group of columns per test."""
+    ws = wb.create_sheet("cognitive_tests")
+    columns = [("Subject", "subject", "text")]
+    for code, label in _STANDARD_TASKS:
+        columns += [
+            (f"{label} RT mean (s)", f"{code}_rt", "f2"),
+            (f"{label} RT std (s)", f"{code}_rt_std", "f2"),
+            (f"{label} correct", f"{code}_correct", "int"),
+            (f"{label} errors", f"{code}_err", "int"),
+            (f"{label} timeouts", f"{code}_timeout", "int"),
+            (f"{label} accuracy (%)", f"{code}_accuracy", "f2"),
+        ] + _biomarker_columns(biomarkers, prefix=f"{label} ", key_prefix=f"{code}_")
+
+    rows = []
+    for subj in subjects:
+        row = {"subject": subj["subject"]}
+        for code, _ in _STANDARD_TASKS:
+            row.update({f"{code}_{k}": v for k, v in subj["tests"][code].items()})
+        rows.append(row)
+    _write_table(ws, columns, rows)
+    _finish_sheet(ws)
+    return rows
+
+
+_CALIBRATION_COLUMNS = [
+    ("Subject", "subject", "text"),
+    ("Session", "session", "text"),
+    ("Sound", "sound", "text"),
+    ("Trials", "trials", "int"),
+    (f"Successes (maxConfidence >= {_CONFIDENCE_SUCCESS})", "succ", "int"),
+    ("Success rate (%)", "succ_rate", "f2"),
+    ("Mean maxConfidence", "mean_conf", "f4"),
+    ("Onset to maxConfidence (s)", "onset_diff", "f2"),
+]
+
+
+def _sheet_calibration(wb, subjects, biomarkers):
+    """``calibration`` (every session) and ``last_calibration`` (the last one)."""
+    columns = _CALIBRATION_COLUMNS + _biomarker_columns(biomarkers)
+    all_rows, last_rows = [], []
+    for subj in subjects:
+        sessions = [{"subject": subj["subject"], **c} for c in subj["calibrations"]]
+        all_rows += sessions
+        if sessions:
+            last_rows.append(sessions[-1])
+
+    ws = wb.create_sheet("calibration")
+    _write_table(ws, columns, all_rows)
+    _finish_sheet(ws, freeze="C2")
+
+    ws = wb.create_sheet("last_calibration")
+    _write_table(ws, columns, last_rows)
+    _finish_sheet(ws, freeze="C2")
+    return last_rows
+
+
+_VISE_METRIC_COLUMNS = [
+    ("Task duration (s)", "task_duration", "f2"),
+    ("Action duration (s)", "action_duration", "f2"),
+    ("Correct selections", "correct", "int"),
+    ("Wrong selections", "wrong", "int"),
+    ("Correct selection interval (s)", "sel_interval", "f2"),
+]
+_VISE_KEYS = [key for _, key, _ in _VISE_METRIC_COLUMNS] + ["cl", "cs", "at"]
+
+
+def _vise_mean_row(subject, sessions):
+    """Mean of the Vise metrics over a group of sessions of one subject."""
+    row = {
+        "subject": subject,
+        "n_sessions": len(sessions),
+        "sessions": ", ".join(s["session"] for s in sessions),
+        "wrong_total": float(np.nansum([s["wrong"] for s in sessions])),
+    }
+    row.update({key: _mean(s[key] for s in sessions) for key in _VISE_KEYS})
+    return row
+
+
+def _sheet_vise(wb, subjects, biomarkers):
+    """The three Vise Challenge sheets: per session, per subject and per sound."""
+    bm_columns = _biomarker_columns(biomarkers)
+
+    # Per session
+    ws = wb.create_sheet("visechallenge")
+    columns = ([("Subject", "subject", "text"), ("Session", "session", "text"),
+                ("Sound", "sound", "text"), ("Actions", "n_actions", "int")]
+               + _VISE_METRIC_COLUMNS + bm_columns)
+    _write_table(ws, columns,
+                 [{"subject": s["subject"], **v} for s in subjects for v in s["vise"]])
+    _finish_sheet(ws, freeze="C2")
+
+    # Mean per subject. The float columns of the counts keep the decimals of the mean.
+    mean_metric_columns = [(h, k, "f2") for h, k, _ in _VISE_METRIC_COLUMNS]
+    mean_metric_columns.insert(4, ("Wrong selections (total)", "wrong_total", "int"))
+    ws = wb.create_sheet("visechallenge_mean")
+    columns = ([("Subject", "subject", "text"), ("Sessions", "n_sessions", "int")]
+               + mean_metric_columns + bm_columns)
+    mean_rows = [_vise_mean_row(s["subject"], s["vise"]) for s in subjects if s["vise"]]
+    _write_table(ws, columns, mean_rows)
+    _finish_sheet(ws)
+
+    # Mean per subject and sound; sessions with an undefined sound (0) are left out
+    ws = wb.create_sheet("visechallenge_sound")
+    columns = ([("Subject", "subject", "text"), ("Sound", "sound", "text"),
+                ("Sessions", "n_sessions", "int"), ("Session names", "sessions", "text")]
+               + mean_metric_columns + bm_columns)
+    sound_rows = []
+    for subj in subjects:
+        for label in SOUND_LABELS.values():
+            sessions = [v for v in subj["vise"] if v["sound"] == label]
+            if sessions:
+                sound_rows.append({**_vise_mean_row(subj["subject"], sessions), "sound": label})
+    if sound_rows:
+        groups = [(label, [r for r in sound_rows if r["sound"] == label])
+                  for label in SOUND_LABELS.values()]
+        _write_table(ws, columns, sound_rows, summary_groups=groups)
+    else:
+        _write_table(ws, columns, [], summary_groups=[])
+        ws.cell(row=2, column=1,
+                value="No background sound defined in the interval markers "
+                      "(marker_value is 0 everywhere).").font = _FONT_NOTE
+    _finish_sheet(ws, freeze="C2")
+    return mean_rows
+
+
+def _load_sus(results_root):
+    """The ``sus`` sheet of ``forms/forms_summary.xlsx`` as a list of dicts.
+
+    The questionnaire summary (Option 7) is run when the file is missing.
+    Returns an empty list if the scores are still not available.
     """
-    lines.append(f"{indent}{title}")
-    headers = " ".join(f"{h:<{w}}" for h, _, w, _ in columns)
-    lines.append(f"{indent}{'Soggetto':<40} {headers}")
-    lines.append(indent + "-" * row_width)
-    for _, r in df_cohort.iterrows():
-        cells = " ".join(
-            f"{(render(r[col]) if pd.notna(r[col]) else 'N/D'):<{w}}"
-            for _, col, w, render in columns)
-        lines.append(f"{indent}{r['display']:<40} {cells}")
+    forms_file = results_root / "forms" / "forms_summary.xlsx"
+    if not forms_file.is_file():
+        info("forms_summary.xlsx missing. Running the questionnaire summary...")
+        try:
+            from .questionnaire_summary import run_questionnaire_summary
+            run_questionnaire_summary(results_root=results_root)
+        except Exception as e:
+            warning(f"Could not run the questionnaire summary: {e}")
+    if not forms_file.is_file():
+        return []
+    try:
+        df = pd.read_excel(forms_file, sheet_name="sus", dtype={"Subject": str})
+    except Exception as e:
+        warning(f"Could not read the SUS sheet of {forms_file.name}: {e}")
+        return []
 
-#: The three standard cognitive tests: the code used in the column names and
-#: the name they appear with in the report.
-_STANDARD_TASKS = (("sart", "SART"), ("stroop", "Stroop"),
-                   ("arithmetic", "Arithmetic"))
-
-
-def _append_min_max_per_task(lines, df_cohort, suffix, unit, fmt, indent="   "):
-    """For each of the three standard tests, write the minimum and maximum subject.
-
-    Used by five sections of the report: response times, errors and the
-    three cognitive variations.
-
-    Args:
-        lines: the list of report lines, modified in place.
-        df_cohort: the cohort table.
-        suffix: the column name suffix, for example ``"rt"`` for
-            ``sart_rt``, ``stroop_rt`` and ``arithmetic_rt``.
-        unit: the unit to write next to the value.
-        fmt: the number format.
-        indent: three spaces in sections 5 and 6, six in the subsections of 7.
-    """
-    for task_code, task_title in _STANDARD_TASKS:
-        col = f"{task_code}_{suffix}"
-        min_str = _format_extreme_subjects(df_cohort, col, ascending=True, unit=unit, fmt=fmt)
-        max_str = _format_extreme_subjects(df_cohort, col, ascending=False, unit=unit, fmt=fmt)
-        lines.append(f"{indent}* {task_title:<10} - Minimo : {min_str}")
-        lines.append(f"{indent}  {' ' * 10} - Massimo: {max_str}")
+    rows = []
+    for _, r in df.iterrows():
+        sid = str(r.get("Subject", "")).strip()
+        if not sid or not sid.replace(".", "", 1).isdigit():
+            continue  # the "Overall" row
+        rows.append({
+            "subject": f"Sub{int(float(sid))}",
+            "positive": r.get("Positive Score (odd items)"),
+            "negative": r.get("Negative Score (even items)"),
+            "sus": r.get("SUS Score"),
+            "rating": r.get("Rating"),
+        })
+    scores = pd.to_numeric(pd.Series([r["sus"] for r in rows]), errors="coerce")
+    mean, std = scores.mean(), scores.std(ddof=1)
+    for row, score in zip(rows, scores):
+        row["z"] = (score - mean) / std if pd.notna(score) and std and pd.notna(std) else np.nan
+    return rows
 
 
-def _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm):
-    """The report header: date, folder, subjects and biomarkers."""
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    lines.append("=" * 80)
-    lines.append("        REPORT SOGGETTI ESTREMI / OUTLIER - ANALISI SPERIMENTALE")
-    lines.append("=" * 80)
-    lines.append(f"Data generazione : {now_str}")
-    lines.append(f"Cartella dati    : {results_root.resolve()}")
-    lines.append(f"Soggetti validi  : {len(df_cohort)}")
-    lines.append(f"Biomarcatori     : Carico Cognitivo (CL) = {cl_bm}")
-    lines.append(f"                   Stress Cognitivo (CS) = {cs_bm}")
-    lines.append(f"                   Attenzione       (AT) = {at_bm}")
-    if df_cohort["is_split"].any():
-        split_desc = ", ".join([f"{r['subject']} (include rec {'; '.join(r['all_recs'])})" for _, r in df_cohort[df_cohort["is_split"]].iterrows()])
-        lines.append(f"Sessioni split   : {split_desc}")
-    lines.append("-" * 80)
-    lines.append("")
+def _sheet_sus(wb, sus_rows):
+    """``sus``: one row per subject with the SUS score and its z-score."""
+    ws = wb.create_sheet("sus")
+    columns = [
+        ("Subject", "subject", "text"),
+        ("Positive score (odd items)", "positive", "int"),
+        ("Negative score (even items)", "negative", "int"),
+        ("SUS score (0-100)", "sus", "f2"),
+        ("Rating", "rating", "text"),
+        ("Z-score", "z", "f2"),
+    ]
+    if sus_rows:
+        _write_table(ws, columns, sus_rows)
+    else:
+        _write_table(ws, columns, [], summary_groups=[])
+        ws.cell(row=2, column=1,
+                value="SUS scores not available (RESULTS/forms/forms_summary.xlsx).").font = _FONT_NOTE
+    _finish_sheet(ws)
 
 
-def _section_task_duration(lines, df_cohort):
-    """Section 1: who took the longest to complete the assembly.
+def _build_metric_table(subjects, test_rows, last_cal_rows, vise_mean_rows, sus_rows,
+                        biomarkers):
+    """The subject-level metrics used by ``correlations`` and ``extremes``.
 
     Returns:
-        dict: ``subjects`` with the names of the selected subjects and
-        ``value`` with the time, or both empty if the metric is not
-        available. Used by the summary at the end of the report.
+        tuple[pd.DataFrame, list[tuple[str, str, str]]]: the table indexed by
+        subject, and the ``(group, label, kind)`` of each of its columns.
     """
-    lines.append("1. TEMPO MEDIO DI COMPLETAMENTO TASK DI ASSEMBLAGGIO PIÙ ALTO")
-    lines.append("   (Vise Challenge - assemblaggio del morsetto)")
-    lines.append("-" * 80)
+    index = [s["subject"] for s in subjects]
+    data, meta = {}, []
 
-    df_valid_time = df_cohort.dropna(subset=["mean_task_duration"]).sort_values(
-        by="mean_task_duration", ascending=False
-    )
+    def add(group, label, kind, source_rows, key):
+        by_subject = {r["subject"]: r.get(key) for r in source_rows}
+        data[label] = [_num(by_subject.get(s)) for s in index]
+        meta.append((group, label, kind))
 
-    elected = {"subjects": None, "value": None}
-    if not df_valid_time.empty:
-        top_time_val = df_valid_time["mean_task_duration"].max()
-        top_time_subs = df_valid_time[df_valid_time["mean_task_duration"] == top_time_val]
-        elected = {"subjects": top_time_subs["display"].tolist(),
-                  "value": top_time_val}
+    names = dict(zip(("cl", "cs", "at"), ("CL", "CS", "AT")))
+    for code, task in _STANDARD_TASKS:
+        add("Cognitive tests", f"{task} RT (s)", "f2", test_rows, f"{code}_rt")
+        add("Cognitive tests", f"{task} errors", "int", test_rows, f"{code}_err")
+        for bm_code, bm_name in names.items():
+            add("Cognitive tests", f"{task} {bm_name} Δ%", "f2", test_rows, f"{code}_{bm_code}")
 
-        for _, r in top_time_subs.iterrows():
-            lines.append(f"   * SOGGETTO ELETTO : {r['display']}")
-            lines.append(f"     - Tempo medio totale per task : {r['mean_task_duration']:.2f} s")
-            lines.append(f"     - Durata media singola azione : {r['mean_action_duration']:.2f} s")
-            if r["vise_details"]:
-                d_str = ", ".join([f"{vd['sheet']}: {vd['task_duration']:.2f}s" for vd in r["vise_details"] if pd.notna(vd['task_duration'])])
-                lines.append(f"     - Dettaglio sessioni          : {d_str}")
-            lines.append("")
+    add("Last calibration", "Calibration successes", "int", last_cal_rows, "succ")
+    add("Last calibration", "Calibration mean maxConfidence", "f4", last_cal_rows, "mean_conf")
+    add("Last calibration", "Calibration onset to maxConfidence (s)", "f2", last_cal_rows, "onset_diff")
+    for bm_code, bm_name in names.items():
+        add("Last calibration", f"Calibration {bm_name} Δ%", "f2", last_cal_rows, bm_code)
 
-        lines.append("   Classifica decrescente (Tempo di completamento task):")
-        lines.append(f"   {'Pos':<4} {'Soggetto':<40} {'Tempo Task (s)':<16} {'Durata Azione (s)':<18}")
-        lines.append("   " + "-" * 78)
-        for rank, (_, r) in enumerate(df_valid_time.iterrows(), start=1):
-            lines.append(f"   {rank:<4} {r['display']:<40} {r['mean_task_duration']:<16.2f} {r['mean_action_duration']:<18.2f}")
-    else:
-        lines.append("   [Dati non disponibili per questa metrica]")
-    lines.append("")
-    lines.append("")
-    return elected
+    add("Vise Challenge (mean)", "Vise task duration (s)", "f2", vise_mean_rows, "task_duration")
+    # The correct selection interval is left out: with a fixed number of
+    # selections it is the task duration divided by a constant.
+    add("Vise Challenge (mean)", "Vise wrong selections (total)", "int", vise_mean_rows, "wrong_total")
+    for bm_code, bm_name in names.items():
+        add("Vise Challenge (mean)", f"Vise {bm_name} Δ%", "f2", vise_mean_rows, bm_code)
+
+    add("Questionnaires", "SUS score", "f2", sus_rows, "sus")
+    return pd.DataFrame(data, index=index), meta
 
 
-def _section_assembly_errors(lines, df_cohort):
-    """Section 2: who made the most errors during the assembly.
+def _spearman_matrices(df):
+    """Pairwise-complete Spearman rho, p-value and N between the columns."""
+    from scipy.stats import spearmanr
 
-    Returns:
-        dict: ``subjects`` and ``max`` for the summary.
-    """
-    lines.append("2. MAGGIOR NUMERO DI ERRORI COMMESSI DURANTE TASK DI ASSEMBLAGGIO")
-    lines.append("   (Somma degli errori 'wrong_selections' nei Vise Challenge)")
-    lines.append("-" * 80)
-
-    df_err_sorted = df_cohort.sort_values(by=["total_errors", "mean_errors"], ascending=False)
-    max_err_val = df_cohort["total_errors"].max()
-    top_err_subs = df_cohort[df_cohort["total_errors"] == max_err_val]
-
-    if max_err_val > 0:
-        lines.append(f"   * SOGGETTI A PARITÀ DI MASSIMO ({max_err_val} errore/i totali):")
-        for _, r in top_err_subs.iterrows():
-            d_err = ", ".join([f"{vd['sheet']}: {vd['errors']}" for vd in r["vise_details"]])
-            lines.append(f"     - {r['display']:<38} (Media: {r['mean_errors']:.2f} err/task, Dettaglio: {d_err})")
-    else:
-        lines.append("   * Nessun soggetto ha commesso errori durante i task di assemblaggio (tutti 0).")
-
-    lines.append("")
-    lines.append("   Classifica decrescente (Errori commessi):")
-    lines.append(f"   {'Pos':<4} {'Soggetto':<40} {'Errori Totali':<16} {'Errori / Task':<16}")
-    lines.append("   " + "-" * 76)
-    for rank, (_, r) in enumerate(df_err_sorted.iterrows(), start=1):
-        lines.append(f"   {rank:<4} {r['display']:<40} {r['total_errors']:<16} {r['mean_errors']:<16.2f}")
-    lines.append("")
-    lines.append("")
-    return {"subjects": top_err_subs["display"].tolist(), "max": max_err_val}
+    cols = list(df.columns)
+    rho = pd.DataFrame(np.nan, index=cols, columns=cols)
+    pval = pd.DataFrame(np.nan, index=cols, columns=cols)
+    n_obs = pd.DataFrame(0, index=cols, columns=cols)
+    for i, a in enumerate(cols):
+        for b in cols[i:]:
+            pair = df[[a, b]].dropna() if a != b else df[[a]].dropna()
+            n = len(pair)
+            n_obs.loc[a, b] = n_obs.loc[b, a] = n
+            if a == b:
+                rho.loc[a, a] = 1.0 if n else np.nan
+                continue
+            # rho is undefined with fewer than 4 points or a constant column
+            if n < 4 or pair[a].nunique() < 2 or pair[b].nunique() < 2:
+                continue
+            res = spearmanr(pair[a], pair[b])
+            rho.loc[a, b] = rho.loc[b, a] = float(res[0])
+            pval.loc[a, b] = pval.loc[b, a] = float(res[1])
+    return rho, pval, n_obs
 
 
-def _section_calibration(lines, df_cohort):
-    """Section 3: who reached maximum confidence the fewest times.
-
-    Returns:
-        dict: ``subjects``, ``min_succ`` and ``conf`` for the summary.
-    """
-    lines.append("3. NUMERO PIÙ BASSO DI MAXCONFIDENCE RAGGIUNTA DURANTE L'ULTIMA CALIBRAZIONE")
-    lines.append("   (Conteggio di trial a target 'maxConfidence >= 0.999' nell'ultima sessione)")
-    lines.append("-" * 80)
-
-    df_valid_cal = df_cohort.dropna(subset=["last_cal_succ"]).sort_values(
-        by=["last_cal_succ", "last_cal_mean_conf"], ascending=[True, True]
-    )
-
-    elected = {"subjects": None, "min_succ": None, "conf": None}
-    if not df_valid_cal.empty:
-        min_succ_val = df_valid_cal["last_cal_succ"].min()
-        min_succ_subs = df_valid_cal[df_valid_cal["last_cal_succ"] == min_succ_val]
-        elected = {"subjects": min_succ_subs["display"].tolist(),
-                  "min_succ": min_succ_val,
-                  "conf": min_succ_subs.iloc[0]["last_cal_mean_conf"]}
-
-        for _, r in min_succ_subs.iterrows():
-            conf_str = f"{r['last_cal_mean_conf']:.4f}" if pd.notna(r['last_cal_mean_conf']) else "N/D"
-            lines.append(f"   * SOGGETTO ELETTO : {r['display']}")
-            lines.append(f"     - Ultima calibrazione          : {r['last_cal_name']}")
-            lines.append(f"     - Successi maxConfidence (>=0.999): {int(r['last_cal_succ'])} su 12 trial")
-            lines.append(f"     - Confidenza media raggiunta   : {conf_str}")
-            lines.append("")
-
-        lines.append("   Classifica crescente (Minor numero di successi / Confidenza):")
-        lines.append(f"   {'Pos':<4} {'Soggetto':<40} {'Ultima Calib':<16} {'Successi (<=12)':<18} {'Conf. Media':<14}")
-        lines.append("   " + "-" * 88)
-        for rank, (_, r) in enumerate(df_valid_cal.iterrows(), start=1):
-            conf_str = f"{r['last_cal_mean_conf']:.4f}" if pd.notna(r['last_cal_mean_conf']) else "N/D"
-            lines.append(f"   {rank:<4} {r['display']:<40} {str(r['last_cal_name']):<16} {int(r['last_cal_succ']):<18} {conf_str:<14}")
-    else:
-        lines.append("   [Dati non disponibili per questa metrica]")
-    lines.append("")
-    lines.append("")
-    return elected
+def _write_matrix(ws, start_row, title, matrix, number_format, highlight=None):
+    """Write a square matrix with its row and column labels; returns the next free row."""
+    ws.cell(row=start_row, column=1, value=title).font = _FONT_BOLD
+    header_row = start_row + 1
+    for c_idx, col in enumerate(matrix.columns, 2):
+        cell = ws.cell(row=header_row, column=c_idx, value=col)
+        cell.font = _FONT_BOLD
+        cell.fill = _FILL_HEADER
+        cell.alignment = Alignment(horizontal="center", vertical="center",
+                                   wrap_text=True, text_rotation=90)
+    for r_off, name in enumerate(matrix.index, 1):
+        label = ws.cell(row=header_row + r_off, column=1, value=name)
+        label.font = _FONT_BOLD
+        label.fill = _FILL_HEADER
+        for c_idx, col in enumerate(matrix.columns, 2):
+            value = matrix.loc[name, col]
+            cell = ws.cell(row=header_row + r_off, column=c_idx,
+                           value=None if pd.isna(value) else float(value))
+            cell.number_format = number_format
+            if highlight is not None and name != col and bool(highlight.loc[name, col]):
+                cell.fill = _FILL_SIGNIFICANT
+                cell.font = _FONT_BOLD
+    return header_row + len(matrix.index) + 2
 
 
-def _top_by(df_cohort, column):
-    """The subject with the highest value in a column, or None if it is all empty."""
-    sorted_rows = df_cohort.dropna(subset=[column]).sort_values(by=column, ascending=False)
-    return sorted_rows.iloc[0] if not sorted_rows.empty else None
+def _sheet_correlations(wb, df_metrics):
+    """``correlations``: Spearman matrices and the list of the significant pairs."""
+    ws = wb.create_sheet("correlations")
+    rho, pval, n_obs = _spearman_matrices(df_metrics)
+    significant = pval < _ALPHA
+
+    ws.cell(row=1, column=1,
+            value=f"Spearman rank correlation between subject-level metrics "
+                  f"(N up to {len(df_metrics)} subjects, pairwise complete). "
+                  f"Highlighted: p < {_ALPHA}, NOT corrected for multiple "
+                  f"comparisons ({len(rho) * (len(rho) - 1) // 2} pairs).").font = _FONT_NOTE
+    row = _write_matrix(ws, 3, "Spearman rho", rho, "0.00", highlight=significant)
+    row = _write_matrix(ws, row, "p-value (uncorrected)", pval, "0.000", highlight=significant)
+    row = _write_matrix(ws, row, "N (subjects with both metrics)", n_obs, "0")
+
+    pairs = []
+    cols = list(rho.columns)
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            if pd.notna(pval.loc[a, b]) and pval.loc[a, b] < _ALPHA:
+                pairs.append({"a": a, "b": b, "rho": rho.loc[a, b],
+                              "p": pval.loc[a, b], "n": n_obs.loc[a, b]})
+    pairs.sort(key=lambda p: -abs(p["rho"]))
+
+    ws.cell(row=row, column=1,
+            value=f"Pairs with p < {_ALPHA} (uncorrected), by |rho|").font = _FONT_BOLD
+    headers = ["Metric A", "Metric B", "rho", "p-value", "N"]
+    for c_idx, header in enumerate(headers, 1):
+        cell = ws.cell(row=row + 1, column=c_idx, value=header)
+        cell.font = _FONT_BOLD
+        cell.fill = _FILL_HEADER
+    for r_off, pair in enumerate(pairs, 2):
+        ws.cell(row=row + r_off, column=1, value=pair["a"])
+        ws.cell(row=row + r_off, column=2, value=pair["b"])
+        ws.cell(row=row + r_off, column=3, value=float(pair["rho"])).number_format = "0.00"
+        ws.cell(row=row + r_off, column=4, value=float(pair["p"])).number_format = "0.000"
+        ws.cell(row=row + r_off, column=5, value=int(pair["n"]))
+
+    ws.freeze_panes = "B5"
+    ws.row_dimensions[4].height = 190
+    ws.column_dimensions["A"].width = 40
+    for c_idx in range(2, len(cols) + 2):
+        ws.column_dimensions[get_column_letter(c_idx)].width = 9
+    ws.column_dimensions["B"].width = max(ws.column_dimensions["B"].width, 9)
+    return len(pairs)
 
 
-def _append_cognitive_peaks(lines, df_cohort, prefix, cl_bm, cs_bm, at_bm):
-    """The three rows with the peak subject for CL, CS and AT.
-
-    ``prefix`` is ``"vise"`` for the assembly only or ``"overall"`` for the
-    mean over all the tasks. Returns the three matching rows of the cohort
-    table, used by the summary.
-    """
-    top = {code: _top_by(df_cohort, f"{prefix}_{code}")
-           for code in ("cl", "cs", "at")}
-    descriptions = (
-        ("cl", f"Carico Cognitivo (CL - {cl_bm}) più alto "),
-        ("cs", f"Stress Cognitivo (CS - {cs_bm}) più alto "),
-        ("at", f"Attenzione       (AT - {at_bm}) più alta "),
-    )
-    for code, text in descriptions:
-        row = top[code]
-        if row is not None:
-            lines.append(f"      - {text}: {row['display']} -> {row[f'{prefix}_{code}']:+.2f}%")
-    return top
-
-
-def _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm):
-    """Section 4: the highest mean cognitive variations.
-
-    Returns:
-        dict: the three assembly peak rows, for the summary.
-    """
-    lines.append("4. VARIAZIONI MEDIE DI CARICO COGNITIVO, STRESS E ATTENZIONE PIÙ ALTE")
-    lines.append("   (Valori percentuali medi rispetto alla baseline)")
-    lines.append("-" * 80)
-
-    # 4.A Vise Challenge (Assemblaggio)
-    lines.append("   A) TASK DI ASSEMBLAGGIO (Vise Challenge):")
-    vise_peaks = _append_cognitive_peaks(lines, df_cohort, "vise", cl_bm, cs_bm, at_bm)
-
-    lines.append("")
-    _append_comparison_table(
-        lines, df_cohort, "Tabella comparativa Vise Challenge (% rispetto a baseline):",
-        [("CL (Δ%)", "vise_cl", 14, _PERCENT),
-         ("CS (Δ%)", "vise_cs", 14, _PERCENT),
-         ("AT (Δ%)", "vise_at", 14, _PERCENT)], 78, indent="      ")
-
-    lines.append("")
-
-    # 4.B Overall (all the tasks)
-    lines.append("   B) OVERALL (Media complessiva su tutti i task sperimentali):")
-    _append_cognitive_peaks(lines, df_cohort, "overall", cl_bm, cs_bm, at_bm)
-
-    lines.append("")
-    _append_comparison_table(
-        lines, df_cohort, "Tabella comparativa Overall (% rispetto a baseline):",
-        [("CL (Δ%)", "overall_cl", 14, _PERCENT),
-         ("CS (Δ%)", "overall_cs", 14, _PERCENT),
-         ("AT (Δ%)", "overall_at", 14, _PERCENT)], 78, indent="      ")
-
-    lines.append("")
-    lines.append("")
-    return vise_peaks
+def _sheet_extremes(wb, df_metrics, meta):
+    """``extremes``: who holds the minimum and maximum of each metric, and the outliers."""
+    ws = wb.create_sheet("extremes")
+    columns = [
+        ("Group", "group", "text"), ("Metric", "metric", "text"), ("N", "n", "int"),
+        ("Mean", "mean", "f2"), ("Std", "std", "f2"),
+        ("Min", "min", "f2"), ("Min subject(s)", "min_subjects", "text"),
+        ("Max", "max", "f2"), ("Max subject(s)", "max_subjects", "text"),
+        (f"Outliers (|z| >= {_OUTLIER_Z:g})", "outliers", "text"),
+    ]
+    rows = []
+    for group, label, kind in meta:
+        series = df_metrics[label].dropna()
+        if series.empty:
+            rows.append({"group": group, "metric": label, "n": 0})
+            continue
+        mean = float(series.mean())
+        std = float(series.std(ddof=1)) if len(series) > 1 else np.nan
+        outliers = []
+        if pd.notna(std) and std > 0:
+            z = (series - mean) / std
+            flagged = z[z.abs() >= _OUTLIER_Z]
+            outliers = [f"{subj} (z={val:+.2f})"
+                        for subj, val in flagged.sort_values(key=abs, ascending=False).items()]
+        rows.append({
+            "group": group, "metric": label, "n": len(series),
+            "mean": mean, "std": std,
+            "min": float(series.min()),
+            "min_subjects": ", ".join(series[series == series.min()].index),
+            "max": float(series.max()),
+            "max_subjects": ", ".join(series[series == series.max()].index),
+            "outliers": ", ".join(outliers),
+            "kind": kind,
+        })
+    _write_table(ws, columns, rows, summary_groups=[])
+    # Min and Max keep the precision of their metric (e.g. 4 decimals for maxConfidence)
+    for r_idx, record in enumerate(rows, 2):
+        if record.get("kind") in ("int", "f4"):
+            for c_idx in (6, 8):
+                ws.cell(row=r_idx, column=c_idx).number_format = _NUMBER_FORMATS[record["kind"]]
+            if record["kind"] == "f4":
+                for c_idx in (4, 5):
+                    ws.cell(row=r_idx, column=c_idx).number_format = "0.0000"
+    _finish_sheet(ws, freeze="C2")
 
 
-def _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm):
-    """Sections 5, 6 and 7: response times, errors and variations of the three tests."""
-    lines.append("5. TEST COGNITIVI STANDARD: TEMPI DI RISPOSTA (MINIMO E MASSIMO)")
-    lines.append("   (Tempi medi di reazione in secondi per SART, Stroop, Arithmetic)")
-    lines.append("-" * 80)
-    _append_min_max_per_task(lines, df_cohort, "rt", "s", ".2f")
-    lines.append("")
-    _append_comparison_table(
-        lines, df_cohort, "Tabella comparativa Tempi di Risposta (s):",
-        [("SART (s)", "sart_rt", 14, _SECONDS),
-         ("Stroop (s)", "stroop_rt", 14, _SECONDS),
-         ("Arithmetic (s)", "arithmetic_rt", 16, _SECONDS)], 84)
-    lines.append("")
-    lines.append("")
-
-    lines.append("6. TEST COGNITIVI STANDARD: ERRORI COMMESSI (MINIMO E MASSIMO)")
-    lines.append("   (Numero totale di risposte errate in SART, Stroop, Arithmetic)")
-    lines.append("-" * 80)
-    _append_min_max_per_task(lines, df_cohort, "err", "err", "d")
-    lines.append("")
-    _append_comparison_table(
-        lines, df_cohort, "Tabella comparativa Errori commessi:",
-        [("SART", "sart_err", 14, _INTEGER),
-         ("Stroop", "stroop_err", 14, _INTEGER),
-         ("Arithmetic", "arithmetic_err", 16, _INTEGER)], 84)
-    lines.append("")
-    lines.append("")
-
-    lines.append("7. TEST COGNITIVI STANDARD: VALORI COGNITIVI MEDI (MINIMO E MASSIMO)")
-    lines.append("   (Variazioni percentuali medie rispetto alla baseline per CL, CS, AT)")
-    lines.append("-" * 80)
-
-    subsections = (
-        ("A", f"CARICO COGNITIVO (CL - {cl_bm})", "cl",
-         "Tabella comparativa Carico Cognitivo (CL Δ%)"),
-        ("B", f"STRESS COGNITIVO (CS - {cs_bm})", "cs",
-         "Tabella comparativa Stress Cognitivo (CS Δ%)"),
-        ("C", f"ATTENZIONE (AT - {at_bm})", "at",
-         "Tabella comparativa Attenzione (AT Δ%)"),
-    )
-    for letter, heading, suffix, table_title in subsections:
-        lines.append(f"   {letter}) {heading}:")
-        _append_min_max_per_task(lines, df_cohort, suffix, "%", "+.2f",
-                                 indent="      ")
-        lines.append("")
-        _append_comparison_table(
-            lines, df_cohort, f"{table_title}:",
-            [("SART (Δ%)", f"sart_{suffix}", 14, _PERCENT),
-             ("Stroop (Δ%)", f"stroop_{suffix}", 14, _PERCENT),
-             ("Arithmetic (Δ%)", f"arithmetic_{suffix}", 16, _PERCENT)], 84,
-            indent="      ")
-        lines.append("")
-    lines.append("")
-
-
-def _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
-                              vise_peaks):
-    """The final summary, which briefly repeats the selected subjects."""
-    lines.append("=" * 80)
-    lines.append("                       QUADRO DI SINTESI DEI SOGGETTI OUTLIER")
-    lines.append("=" * 80)
-    s_top_time = ", ".join(durations["subjects"]) if durations["subjects"] else "N/D"
-    t_val_str = f"{durations['value']:.2f} s" if durations["value"] is not None else "N/D"
-    lines.append(f"1. Tempo medio completamento assemblaggio più alto : {s_top_time} ({t_val_str})")
-
-    if errors["max"] > 0:
-        tied_names = ", ".join(errors["subjects"])
-        lines.append(f"2. Maggior numero di errori in assemblaggio        : {tied_names} ({errors['max']} err)")
-    else:
-        lines.append("2. Maggior numero di errori in assemblaggio        : Nessun errore registrato (0)")
-
-    s_min_succ = ", ".join(calibration["subjects"]) if calibration["subjects"] else "N/D"
-    s_succ_str = (f"{int(calibration['min_succ'])}/12 successi (conf. {calibration['conf']:.4f})"
-                  if calibration["subjects"] else "N/D")
-    lines.append(f"3. Minor confidenza / successi in calibrazione    : {s_min_succ} ({s_succ_str})")
-
-    def _peak(code):
-        """``"Subject (+x.xx%)"`` for the assembly peak of a biomarker, or ``N/D``."""
-        row = vise_peaks[code]
-        return (f"{row['display']} ({row[f'vise_{code}']:+.2f}%)"
-                if row is not None else "N/D")
-
-    lines.append("4. Picchi cognitivi in assemblaggio (Vise)")
-    lines.append(f"   - Carico Cognitivo (CL) più alto                : {_peak('cl')}")
-    lines.append(f"   - Stress Cognitivo (CS) più alto                : {_peak('cs')}")
-    lines.append(f"   - Attenzione       (AT) più alta                : {_peak('at')}")
-
-    # 5. Tempi di risposta test cognitivi
-    lines.append("5. Test cognitivi standard: Tempi di risposta")
-    lines.append(f"   - SART        : Min = {_format_summary_item(df_cohort, 'sart_rt', True, 's', '.2f')} | Max = {_format_summary_item(df_cohort, 'sart_rt', False, 's', '.2f')}")
-    lines.append(f"   - Stroop      : Min = {_format_summary_item(df_cohort, 'stroop_rt', True, 's', '.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_rt', False, 's', '.2f')}")
-    lines.append(f"   - Arithmetic  : Min = {_format_summary_item(df_cohort, 'arithmetic_rt', True, 's', '.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_rt', False, 's', '.2f')}")
-
-    # 6. Errors made in the cognitive tests
-    lines.append("6. Test cognitivi standard: Errori commessi")
-    lines.append(f"   - SART        : Min = {_format_summary_item(df_cohort, 'sart_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'sart_err', False, 'err', 'd')}")
-    lines.append(f"   - Stroop      : Min = {_format_summary_item(df_cohort, 'stroop_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'stroop_err', False, 'err', 'd')}")
-    lines.append(f"   - Arithmetic  : Min = {_format_summary_item(df_cohort, 'arithmetic_err', True, 'err', 'd')} | Max = {_format_summary_item(df_cohort, 'arithmetic_err', False, 'err', 'd')}")
-
-    # 7. Mean cognitive values of the cognitive tests
-    lines.append("7. Test cognitivi standard: Valori cognitivi medi")
-    lines.append("   - Carico Cognitivo (CL)")
-    lines.append(f"     * SART      : Min = {_format_summary_item(df_cohort, 'sart_cl', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'sart_cl', False, '%', '+.2f')}")
-    lines.append(f"     * Stroop    : Min = {_format_summary_item(df_cohort, 'stroop_cl', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_cl', False, '%', '+.2f')}")
-    lines.append(f"     * Arithmetic: Min = {_format_summary_item(df_cohort, 'arithmetic_cl', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_cl', False, '%', '+.2f')}")
-    lines.append("   - Stress Cognitivo (CS)")
-    lines.append(f"     * SART      : Min = {_format_summary_item(df_cohort, 'sart_cs', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'sart_cs', False, '%', '+.2f')}")
-    lines.append(f"     * Stroop    : Min = {_format_summary_item(df_cohort, 'stroop_cs', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_cs', False, '%', '+.2f')}")
-    lines.append(f"     * Arithmetic: Min = {_format_summary_item(df_cohort, 'arithmetic_cs', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_cs', False, '%', '+.2f')}")
-    lines.append("   - Attenzione (AT)")
-    lines.append(f"     * SART      : Min = {_format_summary_item(df_cohort, 'sart_at', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'sart_at', False, '%', '+.2f')}")
-    lines.append(f"     * Stroop    : Min = {_format_summary_item(df_cohort, 'stroop_at', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'stroop_at', False, '%', '+.2f')}")
-    lines.append(f"     * Arithmetic: Min = {_format_summary_item(df_cohort, 'arithmetic_at', True, '%', '+.2f')} | Max = {_format_summary_item(df_cohort, 'arithmetic_at', False, '%', '+.2f')}")
-    lines.append("=" * 80)
-
+# =============================================================================
+# ENTRYPOINT (OPTION 9)
+# =============================================================================
 
 def run_subject_extremes_summary(results_root=None, records_root=None):
     """
-    Main entrypoint for Option 9: identify outlier subjects across task duration,
-    assembly errors, calibration performance, cognitive variations, and standard
-    cognitive tests (Stroop, SART, Arithmetic: RT, errors, and cognitive variations).
-    Saves a formatted report to RESULTS/subject_extremes_summary.txt.
+    Main entrypoint for Option 9: write the cohort summary workbook
+    ``RESULTS/subject_extremes_summary.xlsx`` (cognitive tests, calibrations,
+    Vise Challenge sessions, correlations, SUS and extreme subjects).
+
+    Returns:
+        Path | None: the workbook path, or None if no subject could be read.
     """
     results_root = Path(results_root or _get_recordings_root())
     if not results_root.is_dir():
         results_root = Path(RESULTS_DIR)
 
-    df_cohort, (cl_bm, cs_bm, at_bm) = build_cohort_dataframe(results_root, records_root, verbose=True)
-    if df_cohort is None or df_cohort.empty:
-        return
+    print("\n" + "=" * 70)
+    print("  COHORT SUMMARY AND EXTREME SUBJECTS (Option 9)")
+    print("=" * 70)
+    print(f"Reading subjects from: {results_root}")
 
-    lines = []
-    _append_report_header(lines, df_cohort, results_root, cl_bm, cs_bm, at_bm)
-    durations = _section_task_duration(lines, df_cohort)
-    errors = _section_assembly_errors(lines, df_cohort)
-    calibration = _section_calibration(lines, df_cohort)
-    vise_peaks = _section_cognitive_variations(lines, df_cohort, cl_bm, cs_bm, at_bm)
-    _section_standard_tests(lines, df_cohort, cl_bm, cs_bm, at_bm)
-    _section_outlier_overview(lines, df_cohort, durations, errors, calibration,
-                              vise_peaks)
+    subjects, biomarkers = _collect_subjects(results_root, verbose=True)
+    if not subjects:
+        return None
 
-    report_text = "\n".join(lines)
+    wb = Workbook()
+    wb.remove(wb.active)
 
-    # Save to RESULTS/subject_extremes_summary.txt
-    out_txt_file = results_root / "subject_extremes_summary.txt"
-    out_txt_file.write_text(report_text, encoding="utf-8")
-    print(f"\n[OK] Report saved successfully to: {out_txt_file}")
+    test_rows = _sheet_cognitive_tests(wb, subjects, biomarkers)
+    last_cal_rows = _sheet_calibration(wb, subjects, biomarkers)
+    vise_mean_rows = _sheet_vise(wb, subjects, biomarkers)
 
-    # Also print directly to terminal
-    print("\n" + report_text + "\n")
+    sus_rows = _load_sus(results_root)
+    df_metrics, meta = _build_metric_table(
+        subjects, test_rows, last_cal_rows, vise_mean_rows, sus_rows, biomarkers)
+    n_pairs = _sheet_correlations(wb, df_metrics)
+    _sheet_sus(wb, sus_rows)
+    _sheet_extremes(wb, df_metrics, meta)
+
+    out_file = results_root / OUTPUT_FILENAME
+    try:
+        wb.save(out_file)
+    except PermissionError:
+        warning(f"Could not write {out_file}: close the file in Excel and run the option again.")
+        return None
+
+    print(f"Subjects: {len(subjects)} | calibrations: "
+          f"{sum(len(s['calibrations']) for s in subjects)} | Vise sessions: "
+          f"{sum(len(s['vise']) for s in subjects)} | correlations with p < {_ALPHA}: {n_pairs}")
+    print(f"\n[OK] Workbook saved to: {out_file}")
+    return out_file
 
 
 if __name__ == "__main__":

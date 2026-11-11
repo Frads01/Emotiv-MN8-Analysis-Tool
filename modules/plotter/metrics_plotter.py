@@ -104,6 +104,8 @@ class MetricPlotter:
                 t_global_start=t_global_start,
             )
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            if self._is_baseline(task_name) and t_global_start is not None:
+                self._plot_baseline_reference_window(ax, df, x)
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             base_color = self.metric_colors[metric]
@@ -253,6 +255,62 @@ class MetricPlotter:
         # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
+
+    def _baseline_offsets(self):
+        """Seconds discarded at the start and at the end of the baseline.
+
+        Read from the ``analysis_settings.json`` saved with the results, so
+        the plot shows the window that was really used even if ``cst`` has
+        changed since; without that file the current ``cst`` values are used.
+        """
+        saved = {}
+        if self.results_base:
+            settings_path = os.path.join(self.results_base, "analysis_settings.json")
+            if os.path.isfile(settings_path):
+                import json
+                try:
+                    with open(settings_path, encoding="utf-8") as f:
+                        saved = json.load(f).get("constants", {})
+                except (OSError, ValueError) as e:
+                    warning(f"could not read {settings_path}: {e}")
+        return tuple(
+            float(saved.get(name, getattr(cst, name)))
+            for name in ("BASELINE_START_OFFSET", "BASELINE_END_OFFSET")
+        )
+
+    def _plot_baseline_reference_window(self, ax, df, x):
+        """Mark with two vertical lines the part of the baseline used as reference.
+
+        The whole baseline stays visible: the lines bound the window left
+        after discarding ``BASELINE_START_OFFSET`` and ``BASELINE_END_OFFSET``,
+        the only part that feeds the baseline statistics. ``x`` must be in
+        seconds from the recording start. Returns the two X positions, or
+        None if nothing was drawn.
+        """
+        if not {"tmin", "tmax"}.issubset(df.columns):
+            return None
+        start_offset, end_offset = self._baseline_offsets()
+        if start_offset <= 0 and end_offset <= 0:
+            return None
+
+        # tmin/tmax are relative to the baseline start, x to the recording start.
+        x = np.asarray(x, dtype=float)
+        tmin = pd.to_numeric(df["tmin"], errors="coerce").to_numpy(dtype=float)
+        tmax = pd.to_numeric(df["tmax"], errors="coerce").to_numpy(dtype=float)
+        valid = np.isfinite(x) & np.isfinite(tmin)
+        if not valid.any() or not np.isfinite(tmax).any():
+            return None
+        first = int(np.flatnonzero(valid)[0])
+        baseline_start = x[first] - tmin[first]
+        baseline_end = baseline_start + float(np.nanmax(tmax))
+
+        ref_start = baseline_start + start_offset
+        ref_end = baseline_end - end_offset
+        if ref_end <= ref_start:
+            return None
+        for position, label in ((ref_start, "Reference window"), (ref_end, "_nolegend_")):
+            ax.axvline(position, color="black", linestyle="-.", linewidth=1.0, alpha=0.7, zorder=3, label=label)
+        return ref_start, ref_end
 
     @staticmethod
     def _plot_nextmind_marker_intervals(ax, t_global_start, records_base=None):

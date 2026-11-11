@@ -13,7 +13,7 @@ Operations:
   6 -- Print summary plots (multi-tab dashboard & vector PDF export)
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
-  9 -- Summary of extreme/outlier subjects (assembly time, errors, calibration maxConfidence, cognitive peaks)
+  9 -- Cohort summary workbook (cognitive tests, calibrations, Vise Challenge, correlations, SUS, extreme subjects)
  10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
   0 -- Exit
 """
@@ -111,7 +111,7 @@ def main():
             print("  6 -- Print summary plots")
             print("  7 -- Print questionnaire data")
             print("  8 -- Print NextMind settings")
-            print("  9 -- Summary of extreme/outlier subjects")
+            print("  9 -- Cohort summary and extreme subjects (xlsx)")
             print(" ---")
             print(" 10 -- Single subject summary")
             print(" ---")

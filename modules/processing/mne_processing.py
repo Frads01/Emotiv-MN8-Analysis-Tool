@@ -46,8 +46,10 @@ class MNEProcessing:
         """Applies notch and bandpass filters to raw EEG signals."""
         cleaned_raw = raw.copy()
 
-        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=-1)
-        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ, n_jobs=-1)
+        # n_jobs=1 on purpose: with two channels the filter takes a fraction of
+        # a second, while starting a pool of workers takes several seconds.
+        cleaned_raw.notch_filter(freqs=[cst.NOTCH_FREQ_HZ], n_jobs=1)
+        cleaned_raw.filter(l_freq=cst.HIGHPASS_FREQ_HZ, h_freq=cst.LOWPASS_FREQ_HZ, n_jobs=1)
 
         cleaned_raw_data = cleaned_raw.get_data()
         cleaned_raw = mne.io.RawArray(cleaned_raw_data, raw.info)

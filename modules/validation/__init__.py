@@ -16,6 +16,9 @@ Exposed operations:
 - Option 10: run_single_subject_summary (from .single_summary)
 """
 
+# Imported first: it sets the font of all the figures before any is created.
+from .. import plot_style  # noqa: F401
+
 from .utils import (
     BASE_DIR,
     RESULTS_DIR,

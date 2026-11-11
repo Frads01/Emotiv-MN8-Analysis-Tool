@@ -10,12 +10,9 @@ Executes sequential phases:
 """
 
 import sys
-import traceback
 import os
 import gc
 import time
-import io
-import contextlib
 import warnings
 from datetime import datetime
 import matplotlib.pyplot as plt
@@ -28,25 +25,6 @@ import ANALYSIS_MULTI
 # Monkey-patch ANALYSIS_MULTI weights selection to avoid Tkinter popup
 WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\final_weights"
 ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
-
-# Silence stdout from MAIN.main in worker threads to prevent console interleaving
-_orig_run_main_with_details = ANALYSIS_MULTI.run_main_with_details
-
-def _clean_run_main_with_details(eeg_file, verbose=False):
-    """Execute MAIN.main redirecting stdout to buffer unless verbose."""
-    if not verbose:
-        buffer = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(buffer):
-                import MAIN
-                MAIN.main(raw_path_csv=eeg_file)
-            return True, ""
-        except Exception as e:
-            traceback.print_exc()
-            return False, f"{type(e).__name__}: {e} | Log: {buffer.getvalue()[-200:]}"
-    return _orig_run_main_with_details(eeg_file, verbose=True)
-
-ANALYSIS_MULTI.run_main_with_details = _clean_run_main_with_details
 
 
 def _format_warning(w):

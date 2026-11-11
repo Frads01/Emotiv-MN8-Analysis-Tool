@@ -98,7 +98,7 @@ EQ_REJECT_THRESH = 50.0
 # RANGE: [0s, 180s]
 # Seconds to discard at the start of the baseline recording.
 # Values: int | float >= 0 (e.g. 0, 5, 10)
-BASELINE_START_OFFSET = 25
+BASELINE_START_OFFSET = 55
 
 # Seconds to discard at the end of the baseline recording.
 # Values: int | float >= 0 (e.g. 0, 5, 10)
@@ -272,7 +272,7 @@ BASELINE_SCALE_STAT = 'iqr'
 
 # Subtract the baseline median from the variations after processing, to center them at 0.
 # Values: bool (True, False)
-BL_MEDIAN_AFTER_PROCESSING = True
+BL_MEDIAN_AFTER_PROCESSING = False
 
 # Global normalization of the metrics into [0, 1].
 # Values: "minmax" | "center" | "exp"
@@ -405,7 +405,7 @@ TASK_RECORD_SETTINGS = {
 
     "INTERPOLATE_MISSING_EPOCHS": True,
     "USE_LOG_FOR_VARIATION": False,
-    "BL_MEDIAN_AFTER_PROCESSING": True,
+    "BL_MEDIAN_AFTER_PROCESSING": False,
 }
 
 

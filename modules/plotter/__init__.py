@@ -23,6 +23,9 @@ computation modules must not depend on it, otherwise the pipeline would not run
 on a machine without a graphical interface.
 """
 
+# Imported first: it sets the font of all the figures before any is created.
+from .. import plot_style  # noqa: F401
+
 from .metrics_plotter import MetricPlotter
 from .data_loader import DataLoader
 from .comparison_plotter import ComparisonPlotter

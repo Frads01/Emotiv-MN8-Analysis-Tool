@@ -22,6 +22,11 @@ import modules.CONSTANTS as cst
 # ── Constants ────────────────────────────────────────────────────────────────
 MAX_DISPLAY_PTS = 5000
 
+# Same font as the Matplotlib figures (see modules/plot_style.py). Plotly is
+# rendered by the browser, which only finds Latin Modern Roman if the font is
+# installed in the operating system; otherwise it falls back to Arial.
+PLOT_FONT_FAMILY = "'Latin Modern Roman', Arial, sans-serif"
+
 UPLOAD_FOLDER_ROOT = os.path.join(tempfile.gettempdir(), "dash_uploads_app")
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "dash_parquet_cache_app")
 os.makedirs(UPLOAD_FOLDER_ROOT, exist_ok=True)
@@ -947,6 +952,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
 
     fig.update_layout(
         uirevision=uirev,
+        font_family=PLOT_FONT_FAMILY,
         margin_autoexpand=True,
         legend=dict(
             title="Channels/Metrics",

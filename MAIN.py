@@ -196,8 +196,22 @@ def load_files(raw_path_csv=None):
 
 #endregion
 
-def main(raw_path_csv=None):
-    """Main execution pipeline for EEG signal processing, feature extraction, and metric export."""
+def main(raw_path_csv=None, checkpoint_dir=None, preloaded_models=None):
+    """Main execution pipeline for EEG signal processing, feature extraction, and metric export.
+
+    Args:
+        raw_path_csv: the ``.pm.bp.csv`` file to process; asked with a dialog
+            when missing.
+        checkpoint_dir: folder with the TSception weights used by the
+            inference. Defaults to ``network/weights/final_weights``.
+        preloaded_models: models already loaded with
+            ``network.inference.preload_checkpoints``, to avoid reloading
+            them for every recording.
+
+    Returns:
+        dict: ``{"ok": bool, "error": str}`` with the outcome of the
+        inference, which never fails the analysis.
+    """
     global _PROGRESS_START
     _PROGRESS_START = time.perf_counter()
     _progress("START", "reading the input files")
@@ -361,13 +375,23 @@ def main(raw_path_csv=None):
     ratios_by_metric = {k: v.get('ratios', []) for k, v in cst.METRICS_CONFIG.items()}
 
 
-    def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s, bl_ratio, bl_ratio_s, bl_vars, bl_vars_s):
-        """Export baseline bandpower, ratio, and variation data structures in JSON and CSV formats."""
+    def save_baseline_outputs(base_path, name_task, bl_bp, bl_bp_s_full, bl_bp_s_ref,
+                              bl_ratio, bl_ratio_s_full, bl_ratio_s_ref, bl_vars, bl_vars_s):
+        """Export baseline bandpower, ratio, and variation data structures in JSON and CSV formats.
+
+        The band-power and ratio statistics are saved twice: ``*_stats_ref``
+        is the reference used for the variations, computed without the
+        seconds discarded by ``BASELINE_START_OFFSET`` and
+        ``BASELINE_END_OFFSET``; ``*_stats_full`` covers the whole baseline
+        and is only descriptive.
+        """
         for name, data, subfolder in [
             ("baseline_bp", bl_bp, f"{name_task}/bp"),
-            ("baseline_bp_stats", bl_bp_s, f"{name_task}/bp"),
+            ("baseline_bp_stats_ref", bl_bp_s_ref, f"{name_task}/bp"),
+            ("baseline_bp_stats_full", bl_bp_s_full, f"{name_task}/bp"),
             ("baseline_ratio", bl_ratio, f"{name_task}/ratio"),
-            ("baseline_ratio_stats", bl_ratio_s, f"{name_task}/ratio"),
+            ("baseline_ratio_stats_ref", bl_ratio_s_ref, f"{name_task}/ratio"),
+            ("baseline_ratio_stats_full", bl_ratio_s_full, f"{name_task}/ratio"),
             ("baseline_variations", bl_vars, f"{name_task}/variations"),
             ("baseline_variations_stats", bl_vars_s, f"{name_task}/variations"),
         ]:
@@ -409,20 +433,31 @@ def main(raw_path_csv=None):
                 res[k] = copy.deepcopy(v_a)
         return res
 
-    def get_interpolated_epoch(epochs_list, t_target):
-        """Retrieve or linearly interpolate an epoch at a target relative timestamp."""
+    def epoch_starts(epochs_list):
+        """Start time of every epoch as an array, NaN where it is missing."""
+        return np.array(
+            [e.get('start_timestamp_rel', e.get('tmin', np.nan)) for e in epochs_list],
+            dtype=float,
+        )
+
+    def get_interpolated_epoch(epochs_list, t_target, starts=None):
+        """Retrieve or linearly interpolate an epoch at a target relative timestamp.
+
+        ``starts`` is the output of ``epoch_starts(epochs_list)``: callers that
+        look up many timestamps in the same list pass it to avoid rebuilding
+        it at every call.
+        """
         if not epochs_list:
             return None
-        starts = [e.get('start_timestamp_rel', e.get('tmin', np.nan)) for e in epochs_list]
-        idx_a = None
-        idx_b = None
-        for idx, s in enumerate(starts):
-            if s <= t_target + 1e-6:
-                if idx_a is None or s > starts[idx_a]:
-                    idx_a = idx
-            if s >= t_target - 1e-6:
-                if idx_b is None or s < starts[idx_b]:
-                    idx_b = idx
+        if starts is None:
+            starts = epoch_starts(epochs_list)
+        # idx_a: the latest epoch starting at or before the target;
+        # idx_b: the earliest epoch starting at or after it. On ties the
+        # first epoch in list order wins (argmax/argmin return the first).
+        before = starts <= t_target + 1e-6
+        after = starts >= t_target - 1e-6
+        idx_a = int(np.argmax(np.where(before, starts, -np.inf))) if before.any() else None
+        idx_b = int(np.argmin(np.where(after, starts, np.inf))) if after.any() else None
         if idx_a is None and idx_b is None:
             return None
         if idx_a is None:
@@ -443,6 +478,7 @@ def main(raw_path_csv=None):
         tmin, tmax = info['tmin'], info['tmax']
         T_start_unix = info['start_timestamp']
         split_list = []
+        starts = epoch_starts(epochs_list)
         for epoch in epochs_list:
             w_start = epoch.get('start_timestamp_rel', epoch.get('tmin'))
             w_end = epoch.get('tmax', w_start + getattr(cst, 'EPOCH_SEC', 4.0))
@@ -452,7 +488,7 @@ def main(raw_path_csv=None):
                 clamped_start = max(w_start, tmin)
                 clamped_end = min(w_end, tmax)
 
-                interpolated = get_interpolated_epoch(epochs_list, clamped_start)
+                interpolated = get_interpolated_epoch(epochs_list, clamped_start, starts)
                 epoch_copy = copy.deepcopy(interpolated if interpolated is not None else epoch)
 
                 epoch_copy['start_timestamp_rel'] = round(clamped_start, 5)
@@ -837,8 +873,8 @@ def main(raw_path_csv=None):
                     save_baseline_outputs(
                         task_record_path,
                         name_seg,
-                        bucket['bp'], seg_bp_stats,
-                        bucket['ratio'], seg_ratio_stats,
+                        bucket['bp'], seg_bp_stats, BL_BP_STATS_TASK,
+                        bucket['ratio'], seg_ratio_stats, BL_RATIO_STATS_TASK,
                         bucket['vars'], seg_vars_stats
                     )
                 else:
@@ -867,27 +903,40 @@ def main(raw_path_csv=None):
         t_task.start()
         t_task.join()
 
+    # Outcome of the inference, returned to the caller (ANALYSIS_MULTI reports
+    # a recording as PARTIAL when the inference did not complete).
+    inference_status = {"ok": False, "error": ""}
+
     def _run_inference_worker():
         """Run the TSception inference on the recording, without failing the analysis on error."""
         try:
             from network.inference import run_inference_on_record
-            ckpt_dir = os.path.join("network", "weights", "final_weights")
-            if not os.path.isdir(ckpt_dir):
-                ckpt_dir = os.path.join("network", "weights")
+            ckpt_dir = checkpoint_dir
+            if not ckpt_dir:
+                ckpt_dir = os.path.join("network", "weights", "final_weights")
+                if not os.path.isdir(ckpt_dir):
+                    ckpt_dir = os.path.join("network", "weights")
             if os.path.isdir(ckpt_dir):
                 print("\n[INFERENCE THREAD] Starting the TSception inference in the background...")
-                run_inference_on_record(
+                completed = run_inference_on_record(
                     record_dir=records_data[0]['folder'],
                     checkpoint_dir=ckpt_dir,
+                    preloaded_models=preloaded_models,
                     non_interactive=True
                 )
-                print("[INFERENCE THREAD] TSception inference completed.")
+                if completed:
+                    inference_status["ok"] = True
+                    print("[INFERENCE THREAD] TSception inference completed.")
+                else:
+                    inference_status["error"] = "inference aborted (see the log)"
+                    print("[INFERENCE THREAD] TSception inference aborted.")
             else:
+                inference_status["error"] = f"checkpoint folder not found: {ckpt_dir}"
                 print(f"[INFERENCE THREAD] Checkpoint folder not found: {ckpt_dir}")
         except Exception as exc:
-            # The inference stays non-blocking: in ANALYSIS_MULTI it is a phase
-            # of its own, so an error here must not fail the analysis. The full
-            # traceback is shown, though, not only the message.
+            # The inference stays non-blocking: an error here must not fail the
+            # analysis. The full traceback is shown, though, not only the message.
+            inference_status["error"] = f"{type(exc).__name__}: {exc}"
             print(f"[INFERENCE THREAD] Error during the inference: {exc}", file=sys.stderr)
             traceback.print_exc()
 
@@ -926,7 +975,7 @@ def main(raw_path_csv=None):
 
     _progress("END", "processing completed")
     print_settings_summary()
-    return
+    return inference_status
 
 
 if __name__ == "__main__":
@@ -937,5 +986,11 @@ if __name__ == "__main__":
         default=None,
         help="Absolute path to .pm.bp.csv or .pm.bp.fe.csv file to process"
     )
+    parser.add_argument(
+        "--checkpoint-dir",
+        dest="checkpoint_dir",
+        default=None,
+        help="Folder with the TSception weights (default: network/weights/final_weights)"
+    )
     args = parser.parse_args()
-    main(raw_path_csv=args.raw_path)
+    main(raw_path_csv=args.raw_path, checkpoint_dir=args.checkpoint_dir)

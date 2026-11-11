@@ -1,6 +1,6 @@
 """Single-recording analysis runner.
 
-Executes sequential pipeline: MAIN.py -> network/inference.py -> VALIDATION.py (Mode 1 & 2).
+Executes sequential pipeline: MAIN.py (analysis and neural inference) -> VALIDATION.py (Mode 1 & 2).
 """
 
 import os
@@ -66,21 +66,16 @@ def _ask_checkpoint_dir():
     return ask_checkpoint_folder(DEFAULT_CHECKPOINT_DIR)
 
 
-def run_main_with_details(eeg_file):
-    """Execute preprocessing pipeline via MAIN.py."""
-    return _run_with_details([sys.executable, "MAIN.py", "--raw-path", eeg_file])
+def run_main_with_details(eeg_file, checkpoint_dir):
+    """Execute preprocessing and neural inference via MAIN.py.
 
-
-def run_inference_with_details(record_dir, checkpoint_dir):
-    """Execute neural inference via network/inference.py."""
+    MAIN.py runs the inference itself and merges its predictions into the
+    metric files, so there is no separate inference step.
+    """
     return _run_with_details([
-        sys.executable,
-        "network/inference.py",
-        "--record-dir",
-        record_dir,
-        "--checkpoint-dir",
-        checkpoint_dir,
-        "--non-interactive",
+        sys.executable, "MAIN.py",
+        "--raw-path", eeg_file,
+        "--checkpoint-dir", checkpoint_dir,
     ])
 
 
@@ -144,21 +139,14 @@ def main():
         return
 
     # Pipeline execution
-    print("\n[1/3] Preprocessing (MAIN.py)...")
-    ok_main, main_det = run_main_with_details(eeg_file)
+    print("\n[1/2] Preprocessing and inference (MAIN.py)...")
+    ok_main, main_det = run_main_with_details(eeg_file, checkpoint_dir)
     if not ok_main:
         print(f"[FAIL] Error in MAIN.py: {main_det}")
         return
-    print("[OK] Preprocessing completed.")
+    print("[OK] Preprocessing and inference completed.")
 
-    print("\n[2/3] Inference (inference.py)...")
-    ok_inf, inf_det = run_inference_with_details(record_dir, checkpoint_dir)
-    if not ok_inf:
-        print(f"[FAIL] Error in inference.py: {inf_det}")
-    else:
-        print("[OK] Inference completed.")
-
-    print("\n[3/3] Validation and plotting (VALIDATION.py)...")
+    print("\n[2/2] Validation and plotting (VALIDATION.py)...")
     ok_val, val_det = run_validation_with_details(record_dir)
     if not ok_val:
         print(f"[FAIL] Error in VALIDATION.py: {val_det}")
@@ -169,12 +157,10 @@ def main():
     print("\n" + "=" * 70)
     print("ANALYSIS COMPLETED")
     print("=" * 70)
-    status = "OK" if ok_main and ok_inf and ok_val else "PARTIAL"
+    status = "OK" if ok_main and ok_val else "PARTIAL"
     print(f"Subject: {rec_name}")
     print(f"Final status: {status}")
-    
-    if not ok_inf:
-        print(f"[NOTICE] The inference did not complete correctly: {inf_det}")
+
     if not ok_val:
         print(f"[NOTICE] The validation did not complete correctly: {val_det}")
 
