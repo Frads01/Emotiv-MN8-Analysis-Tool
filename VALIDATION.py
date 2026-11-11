@@ -15,6 +15,7 @@ Operations:
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
   9 -- Cohort summary workbook (cognitive tests, calibrations, Vise Challenge, correlations, SUS, extreme subjects)
  10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
+ 11 -- Full validation (2, 3, 5, 6 headless, 7 in sequence: the validation phases of ANALYSIS_MULTI+STATS)
   0 -- Exit
 """
 
@@ -59,7 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument(
@@ -92,6 +93,7 @@ def main():
         "8": "8",
         "9": "9",
         "10": "10",
+        "11": "11",
     }
 
     print("=" * 60)
@@ -114,6 +116,7 @@ def main():
             print("  9 -- Cohort summary and extreme subjects (xlsx)")
             print(" ---")
             print(" 10 -- Single subject summary")
+            print(" 11 -- Full validation (2+3+5+6+7, as in ANALYSIS_MULTI+STATS)")
             print(" ---")
             print("  0 -- Exit\n")
 
@@ -130,7 +133,7 @@ def main():
             print("Exiting...")
             break
 
-        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10'):
+        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'):
             print("Invalid choice.")
             continue
 
@@ -248,6 +251,13 @@ def main():
                         subject_token = subjects[s_idx][1]
 
             run_single_subject_summary(subject_token, export_plots=args.single_plots)
+        elif choice == '11':
+            import time
+            from datetime import datetime
+            from modules.validation.full_run import print_phase_summary, run_full_validation
+            t0 = time.perf_counter()
+            reports = run_full_validation()
+            print_phase_summary(reports, time.perf_counter() - t0, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
 
         if args.non_interactive:
             break

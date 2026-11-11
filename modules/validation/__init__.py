@@ -14,6 +14,7 @@ Exposed operations:
 - Option 8: run_nextmind_settings_summary (from .nextmind_settings)
 - Option 9: run_subject_extremes_summary (from .subject_extremes)
 - Option 10: run_single_subject_summary (from .single_summary)
+- Option 11: run_full_validation (from .full_run): options 2, 3, 5, 6 (headless) and 7
 """
 
 # Imported first: it sets the font of all the figures before any is created.

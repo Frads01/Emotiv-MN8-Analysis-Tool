@@ -159,6 +159,8 @@ python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weigh
 python ANALYSIS_MULTI+STATS.py [--force]
 ```
 
+`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the whole validation; `python VALIDATION.py --mode 11 --non-interactive` runs only the validation part.
+
 The recordings are processed in parallel, each in its own process: at most `MAX_WORKERS` (4) at a time, or the value of `--workers`. Lower it if the RAM runs out.
 
 Already processed recordings are reused from `RESULTS/`; `--force` recomputes everything.
