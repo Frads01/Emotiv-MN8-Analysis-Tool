@@ -222,6 +222,27 @@ def main(y_range=None):
     )
     chk_scaled.pack(side="left", padx=15, pady=2)
 
+    # Y-axis mode of the metric plots (cst.Y_PLOT_RANGE), changeable without restarting
+    y_modes = {
+        "threshold": "threshold: curve tagliate ai limiti, soglie sull'asse",
+        "continue": "continue: nessun taglio, nessuna soglia",
+        "discrete": "discrete: ogni valore sulla soglia più vicina",
+    }
+    ttk.Label(top_frame, text="Scala asse Y:").pack(side="left", padx=(15, 4), pady=2)
+    y_mode_var = tk.StringVar(value=y_modes.get(cst.Y_PLOT_RANGE, y_modes["threshold"]))
+    combo_y_mode = ttk.Combobox(top_frame, state="readonly", width=48,
+                                values=list(y_modes.values()), textvariable=y_mode_var)
+
+    def _on_y_mode_changed(event=None):
+        """Apply the selected Y-axis mode and redraw every tab."""
+        mode = next(k for k, v in y_modes.items() if v == y_mode_var.get())
+        cst.Y_PLOT_RANGE = mode
+        root.title(f"EEG Analysis: {recording_name} (Mode: {mode})")
+        rebuild_tabs()
+
+    combo_y_mode.bind("<<ComboboxSelected>>", _on_y_mode_changed)
+    combo_y_mode.pack(side="left", padx=4, pady=2)
+
     rebuild_tabs()
 
     print(f"\nUI generated successfully. Plots saved in: {plots_dir}")

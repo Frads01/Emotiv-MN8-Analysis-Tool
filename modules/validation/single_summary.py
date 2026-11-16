@@ -36,7 +36,6 @@ from .utils import (
     BASE_DIR,
     RESULTS_DIR,
     VALIDATION_DIR,
-    IGNORE_RECORDINGS,
     EVALUATION_MODE,
     _get_recordings_root,
     _find_subject_records_dir,
@@ -46,7 +45,7 @@ from .global_evaluation import run_global_evaluation
 from .variation_evaluation import _build_subject_workbook, build_global_report
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import parse_nextmind_settings
-from .subject_extremes import build_cohort_dataframe, DEFAULT_BIOMARKERS
+from .subject_summary import build_cohort_dataframe, DEFAULT_BIOMARKERS
 from ..logging_utils import debug, error, info, warning
 
 SINGLE_SUMMARY_DIRNAME = "SINGLE_SUMMARY"
@@ -128,7 +127,7 @@ def list_available_subjects(results_root=None):
         return []
     out = []
     for d in sorted(os.listdir(results_root)):
-        if not d.startswith("Sub") or d in IGNORE_RECORDINGS:
+        if not d.startswith("Sub"):
             continue
         if not (results_root / d).is_dir():
             continue

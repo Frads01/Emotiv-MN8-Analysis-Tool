@@ -12,7 +12,7 @@ Exposed operations:
 - Option 6: run_summary_plots / export_all_summary_plots (from .summary_plots)
 - Option 7: run_questionnaire_summary (from .questionnaire_summary)
 - Option 8: run_nextmind_settings_summary (from .nextmind_settings)
-- Option 9: run_subject_extremes_summary (from .subject_extremes)
+- Option 9: run_subject_summary (from .subject_summary)
 - Option 10: run_single_subject_summary (from .single_summary)
 - Option 11: run_full_validation (from .full_run): options 2, 3, 5, 6 (headless) and 7
 """
@@ -67,7 +67,7 @@ from .variation_evaluation import (
 from .summary_plots import run_summary_plots, export_all_summary_plots, export_subject_variation_plots
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import run_nextmind_settings_summary
-from .subject_extremes import run_subject_extremes_summary, build_cohort_dataframe
+from .subject_summary import run_subject_summary, build_cohort_dataframe
 from .single_summary import (
     run_single_subject_summary,
     list_available_subjects,
@@ -79,7 +79,6 @@ from .single_summary import (
 run_coherence_evaluation = run_subject_evaluation
 run_global_metric_ranking = run_global_evaluation
 run_nextmind_settings = run_nextmind_settings_summary
-run_subject_extremes = run_subject_extremes_summary
 run_single_summary = run_single_subject_summary
 
 __all__ = [
@@ -132,7 +131,7 @@ __all__ = [
     "run_questionnaire_summary",
     "run_single_subject_summary",
     "run_subject_evaluation",
-    "run_subject_extremes_summary",
+    "run_subject_summary",
     "run_summary_plots",
     "run_variation_evaluation",
 ]

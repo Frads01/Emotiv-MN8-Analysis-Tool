@@ -18,16 +18,33 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from .utils import (
     BASE_DIR,
     VALIDATION_DIR,
-    IGNORE_RECORDINGS,
+    is_ignored_recording,
     TASK_SHORT_LABELS,
     _get_recordings_root,
 )
 from .global_evaluation import run_global_evaluation
 from .sound_background import SOUND_KEYS, SOUND_LABELS, subject_session_sounds
+from .task_trends import (
+    TREND_CODES,
+    TREND_NAMES,
+    cohort_session_trends,
+    session_label,
+    session_order,
+)
 from ..logging_utils import error, info, warning
 # This module skips column D and uses a minimum width of 16: both are
 # parameters of the shared function.
-from .xlsx_style import autofit_columns
+from .xlsx_style import (
+    GROUP_SIDE,
+    autofit_columns,
+    paint_title_band,
+    variation_definition,
+    write_readme_sheet,
+)
+from .. import CONSTANTS as cst
+
+#: Workbook with the comparison by background sound, next to the group summary.
+SOUND_SUMMARY_FILENAME = "variation_summary_sound.xlsx"
 
 def _find_subject_records_dir(rec, results_root):
     """
@@ -254,7 +271,6 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
 
     row = start_row
     font_bold = Font(name="Calibri", size=11, bold=True)
-    font_title = Font(name="Calibri", size=11, bold=True, color="1F497D")
     font_regular = Font(name="Calibri", size=11)
     fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
     border_thin = Border(
@@ -266,7 +282,10 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
     sep_side = Side(style="thin", color="000000")
 
     if title:
-        ws.cell(row=row, column=1, value=title).font = font_title
+        # Dark band over the three visible columns: where the table of a task
+        # or of an action starts
+        ws.cell(row=row, column=1, value=title)
+        paint_title_band(ws, row, 1, 3)
         row += 1
 
     headers = ["Metric", "Mean", "Std"]
@@ -693,6 +712,10 @@ def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None
     first-seen order). A group whose table is None or lacks a metric gets
     ``N/A`` and N = 0.
 
+    The groups are told apart by a black medium line on the left of each one
+    and on the right of the last one, from the header down to the last
+    metric. The title is a dark band as wide as the table.
+
     Args:
         ws: the destination worksheet.
         start_row: first row to write on.
@@ -708,7 +731,6 @@ def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None
         int: the first row after the table.
     """
     font_bold = Font(name="Calibri", size=11, bold=True)
-    font_title = Font(name="Calibri", size=11, bold=True, color="1F497D")
     font_regular = Font(name="Calibri", size=11)
     fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
     grey = Side(style="thin", color="D9D9D9")
@@ -717,23 +739,35 @@ def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None
     width = len(sub_cols)
     n_cols = 1 + width * len(groups)
 
+    def _sides(col):
+        """Left and right side of a cell: a medium line opens each group and closes the table."""
+        left = GROUP_SIDE if col > 1 and (col - 2) % width == 0 else grey
+        right = GROUP_SIDE if col == n_cols and col > 1 else grey
+        return left, right
+
     row = start_row
     if title:
-        ws.cell(row=row, column=1, value=title).font = font_title
+        ws.cell(row=row, column=1, value=title)
+        paint_title_band(ws, row, 1, n_cols)
         row += 1
 
     # Header rows
     for col in range(1, n_cols + 1):
+        left, right = _sides(col)
         for r in (row, row + 1):
             cell = ws.cell(row=r, column=col)
             cell.font = font_bold
             cell.fill = fill_header
-            cell.border = Border(left=grey, right=grey, top=grey, bottom=grey)
+            cell.border = Border(left=left, right=right, top=grey, bottom=grey)
             cell.alignment = Alignment(horizontal="center" if col > 1 else "left", vertical="center")
     ws.cell(row=row, column=1, value="Metric")
     for g_idx, (label, _) in enumerate(groups):
         c0 = 2 + width * g_idx
-        ws.cell(row=row, column=c0, value=label)
+        label_cell = ws.cell(row=row, column=c0, value=label)
+        # A merged range takes its outline from its first cell: the label of
+        # the last group must carry the closing line too.
+        if c0 + width - 1 == n_cols:
+            label_cell.border = Border(left=GROUP_SIDE, right=GROUP_SIDE, top=grey, bottom=grey)
         ws.merge_cells(start_row=row, start_column=c0, end_row=row, end_column=c0 + width - 1)
         for k, h in enumerate(sub_cols):
             ws.cell(row=row + 1, column=c0 + k, value=h)
@@ -751,16 +785,17 @@ def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None
     count_suffixes = ("_count", "_sum", "_responses", "_selections")
     for i, metric in enumerate(metrics):
         top = black if (metric in seps and i > 0) else grey
-        border = Border(left=grey, right=grey, top=top, bottom=grey)
         c = ws.cell(row=row, column=1, value=metric)
-        c.font, c.border = font_regular, border
+        c.font, c.border = font_regular, Border(left=grey, right=grey, top=top, bottom=grey)
         for g_idx, rows in enumerate(lookup):
             c0 = 2 + width * g_idx
             r = rows.get(metric)
             for k, col_name in enumerate(sub_cols):
                 val = r.get(col_name, np.nan) if r is not None else np.nan
                 cell = ws.cell(row=row, column=c0 + k)
-                cell.font, cell.border = font_regular, border
+                left, right = _sides(c0 + k)
+                cell.font = font_regular
+                cell.border = Border(left=left, right=right, top=top, bottom=grey)
                 cell.alignment = Alignment(horizontal="right")
                 if col_name == "N":
                     cell.value = int(val) if pd.notna(val) else 0
@@ -848,6 +883,13 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
     Wilcoxon signed-rank test of the changes against 0 (N/A below 2 subjects;
     not corrected for multiple comparisons).
 
+    The sheet holds three tables, one under the other, each with the metrics
+    its sessions really share: ``Calibration → Calibration`` (biomarkers and
+    calibration metrics), ``Last calibration → Vise Task`` (biomarkers only)
+    and ``Vise Task → Vise Task`` (biomarkers and Vise metrics). A metric whose
+    change is 0 for every subject of a table (``correct_selections``: the task
+    ends only when every selection is done) is left out of it.
+
     Sheet: ``nextmind_transitions``.
     """
     from scipy.stats import wilcoxon
@@ -877,11 +919,22 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
         kind = 0 if label.startswith("Calibration") else 1 if label.startswith("Last") else 2
         return kind, [int(x) for x in re.findall(r"\d+", label)]
 
-    groups = []
+    section_titles = ("Calibration → Calibration", "Last calibration → Vise Task",
+                      "Vise Task → Vise Task")
+    sections = {}  # title -> [(group label, DataFrame)]
     for label in sorted(changes, key=_rank):
+        section = sections.setdefault(section_titles[_rank(label)[0]], [])
+        # Constant by design: no subject changes in any transition of the table
+        constant = {
+            metric for metric in changes[label]
+            if all(not np.any(np.asarray(changes[other].get(metric, [0.0]), dtype=float) != 0)
+                   for other in changes if _rank(other)[0] == _rank(label)[0])
+        }
         rows = []
         n_subj = 0
         for metric, deltas in changes[label].items():
+            if metric in constant:
+                continue
             d = np.asarray(deltas, dtype=float)
             p = np.nan
             if len(d) >= 2 and np.any(d != 0):
@@ -897,29 +950,49 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
                 "p": p,
             })
             n_subj = max(n_subj, len(d))
-        groups.append((f"{label} (subjects: {n_subj})", pd.DataFrame(rows)))
+        section.append((f"{label} (subjects: {n_subj})", pd.DataFrame(rows)))
 
     ws = wb_out.create_sheet(title="nextmind_transitions")
     sub_cols = ("Mean", "Std", "N", "p")
-    _append_wide_table(ws, 1, groups, sep_before_metric=["diff_onset_maxconf_sec", "correct_selections"],
-                       sub_cols=sub_cols)
-    _fit_wide_columns(ws, [label for label, _ in groups], width=len(sub_cols))
+    row = 1
+    for title in section_titles:
+        if title not in sections:
+            continue
+        row = _append_wide_table(
+            ws, row, sections[title], title=title,
+            sep_before_metric=["diff_onset_maxconf_sec", "wrong_selections"],
+            sub_cols=sub_cols) + 1
+    # Width of the n-th group of columns: its longest label among the tables
+    n_groups = max(len(groups) for groups in sections.values())
+    labels = [max((groups[i][0] for groups in sections.values() if i < len(groups)), key=len)
+              for i in range(n_groups)]
+    _fit_wide_columns(ws, labels, width=len(sub_cols))
 
 
-def _build_sound_sheets(wb_out, parsed_subjects):
-    """Add the comparison of calibrations and Vise sessions by background sound.
+def _build_sound_workbook(parsed_subjects, out_file):
+    """Write the comparison of calibrations and Vise sessions by background sound.
+
+    It is a workbook of its own (``variation_summary_sound.xlsx``): the sound
+    is a side question, and its tables repeat the layout of ``calibration``
+    and ``visechallenge`` with other column groups.
 
     The category of every session comes from ``subj_data["sounds"]`` (read
     from the ``marker_value`` column of the RECORDS interval markers).
     As in the ``calibration`` sheet, every session counts as one entry, here
-    of its sound category. Nothing is written if no category is defined.
+    of its sound category; the subjects of IGNORE_RECORDINGS are left out.
+    Nothing is written if no category is defined.
 
     Sheets: ``calibration_sound`` and ``vise_sound`` (one Mean | Std | N
     column group per sound, side by side, the header with the number of
-    sessions and subjects).
+    sessions and subjects), then ``readme``.
+
+    Returns:
+        Path | None: the workbook, or None when no sound is defined.
     """
     groups = {code: {"calibration": [], "visechallenge": []} for code in SOUND_LABELS}
     for sd in parsed_subjects:
+        if sd.get("ignored"):  # IGNORE_RECORDINGS subjects stay out of the sound comparison
+            continue
         for sess_key, code in sorted(sd.get("sounds", {}).items()):
             if sess_key not in sd["sheets"]:
                 continue
@@ -928,10 +1001,13 @@ def _build_sound_sheets(wb_out, parsed_subjects):
 
     if not any(g["calibration"] or g["visechallenge"] for g in groups.values()):
         info("No background sound defined in the interval markers: sound comparison skipped.")
-        return
+        return None
+
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
 
     # Calibration: one column group per sound
-    ws_cal = wb_out.create_sheet(title="calibration_sound")
+    ws_cal = wb.create_sheet(title="calibration_sound")
     cal_groups = []
     for code, label in SOUND_LABELS.items():
         sessions = groups[code]["calibration"]
@@ -941,28 +1017,285 @@ def _build_sound_sheets(wb_out, parsed_subjects):
     _fit_wide_columns(ws_cal, [label for label, _ in cal_groups])
 
     # Vise Challenge: same, with the Global and per-action sections
-    _wide_vise_sheet(wb_out.create_sheet(title="vise_sound"), [
+    _wide_vise_sheet(wb.create_sheet(title="vise_sound"), [
         (_group_header(label, groups[code]["visechallenge"]),
          [sd["sheets"][s] for sd, s in groups[code]["visechallenge"]])
         for code, label in SOUND_LABELS.items()
     ])
+
+    ignored = ", ".join(getattr(cst, "IGNORE_RECORDINGS", []) or []) or "none"
+    write_readme_sheet(wb, f"{SOUND_SUMMARY_FILENAME}: how to read this file", [
+        ("General", [
+            ("What this file is",
+             "The calibrations and the assembly sessions of the whole group, split by the "
+             "background sound that was playing: no sound, ambient music, office noise. "
+             "The same tables without the split are in variation_summary.xlsx, whose "
+             "'readme' sheet explains every metric, Mean, Std and N."),
+            ("Where the sound comes from",
+             "The 'marker_value' column of the interval markers in RECORDS (1 = no sound, "
+             "2 = ambient, 3 = office), set with RECORDS/set_sound_background.py. A session "
+             "without a sound code is left out."),
+            ("Subjects left out",
+             f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are not in this file."),
+            ("Sound and session order",
+             "In this protocol the sound follows the order of the sessions (ambient in the "
+             "first assembly, office in the second). A difference between two sounds is "
+             "also a difference between the first and the second attempt: the two effects "
+             "cannot be told apart."),
+        ]),
+        ("Sheets", [
+            ("calibration_sound",
+             "The rows of 'calibration', one group of columns per sound."),
+            ("vise_sound",
+             "The tables of 'visechallenge' ('Global', then one per action), one group of "
+             "columns per sound."),
+        ]),
+    ])
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out_file)
+    return out_file
+
+
+def _build_trends_sheet(wb_out, parsed_subjects, results_root):
+    """Direction of the biomarkers inside each task, counted over the sessions.
+
+    For every session of every subject each biomarker gets a class (rising,
+    falling, flat, rises then falls, falls then rises; see
+    ``modules.plotter.trend``). The sheet counts the classes per task and
+    biomarker, twice: as classified, and after the Holm correction for
+    multiple tests (see ``task_trends.cohort_session_trends``). It also gives
+    the median change from the start to the end of the task. As in the
+    single-session groups of the other sheets, the subjects of
+    IGNORE_RECORDINGS are left out of the calibration and Vise rows.
+
+    Sheet: ``trends`` (one row per task and biomarker; two column groups of
+    counts, ``Without correction`` and ``After Holm correction``).
+    """
+    biomarkers = next(
+        ([r["Metric"] for r in sd["sheets"]["baseline"]["table"]]
+         for sd in parsed_subjects if "baseline" in sd["sheets"]), [])
+    if not biomarkers:
+        return
+
+    cohort = cohort_session_trends(results_root, [sd["subj_id"] for sd in parsed_subjects], biomarkers)
+    results = {}  # session key -> {biomarker: [(classify_trend result, class after Holm)]}
+    order = []
+    for sd in parsed_subjects:
+        for entry in cohort[sd["subj_id"]]:
+            key = entry["session"]
+            if sd["ignored"] and "_" in key:  # calibration_<n> / visechallenge_<n>
+                continue
+            if key not in order:
+                order.append(key)
+            for bm, res in entry["trends"].items():
+                if res is not None:
+                    results.setdefault(key, {}).setdefault(bm, []).append((res, entry["holm"][bm][1]))
+    if not results:
+        return
+    order.sort(key=session_order)  # cognitive tests, calibrations, Vise sessions
+
+    ws = wb_out.create_sheet(title="trends")
+    font_bold = Font(name="Calibri", size=11, bold=True)
+    fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+    grey = Side(style="thin", color="D9D9D9")
+    n_codes = len(TREND_CODES)
+    first_raw, first_holm, col_median = 4, 4 + n_codes, 4 + 2 * n_codes
+    group_starts = (3, first_raw, first_holm, col_median)  # a medium line opens each group
+
+    def _border(c_idx, top=grey):
+        return Border(left=GROUP_SIDE if c_idx in group_starts else grey,
+                      right=GROUP_SIDE if c_idx == col_median else grey, top=top, bottom=grey)
+
+    # Two header rows: the group of the counts, then the class
+    headers = (["Task", "Biomarker", "N sessions"] + [TREND_NAMES[c] for c in TREND_CODES] * 2
+               + ["Median change start → end"])
+    for c_idx, header in enumerate(headers, 1):
+        for r_idx in (1, 2):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.font, cell.fill, cell.border = font_bold, fill_header, _border(c_idx)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.cell(row=2, column=c_idx, value=header)
+    for first, label in ((first_raw, "Without correction"), (first_holm, "After Holm correction")):
+        ws.cell(row=1, column=first, value=label)
+        ws.merge_cells(start_row=1, start_column=first, end_row=1, end_column=first + n_codes - 1)
+
+    row = 2
+    for key in order:
+        for b_idx, bm in enumerate(biomarkers):
+            found = results.get(key, {}).get(bm, [])
+            row += 1
+            values = [session_label(key) if b_idx == 0 else None, bm, len(found)]
+            values += [sum(1 for res, _ in found if res["code"] == code) for code in TREND_CODES]
+            values += [sum(1 for _, after in found if after == code) for code in TREND_CODES]
+            values.append(round(float(np.median([res["delta"] for res, _ in found])), 2) if found else "N/A")
+            for c_idx, value in enumerate(values, 1):
+                cell = ws.cell(row=row, column=c_idx, value=value)
+                cell.border = _border(c_idx, top=GROUP_SIDE if b_idx == 0 else grey)
+                if c_idx == 1:
+                    cell.font = font_bold
+                if c_idx == len(values) and found:
+                    cell.number_format = "0.00"
+    ws.freeze_panes = "C3"
+    ws.row_dimensions[2].height = 32
+    widths = [16, 18, 12] + [12, 12, 12, 14, 14] * 2 + [16]
+    for c_idx, width in enumerate(widths, 1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(c_idx)].width = width
+
+
+def _summary_readme_sections(sheet_names):
+    """Text of the ``readme`` sheet of ``variation_summary.xlsx``.
+
+    Args:
+        sheet_names: the sheets written in the workbook; only these are
+            described.
+
+    Returns:
+        list: ``(heading, [(item, explanation), ...])`` for
+        :func:`write_readme_sheet`.
+    """
+    ignored = ", ".join(getattr(cst, "IGNORE_RECORDINGS", []) or []) or "none"
+    start = [
+        ("What this file is",
+         "The summary of the whole GROUP. No single subject appears here: every "
+         "number puts together the variations.xlsx files of the subjects. The "
+         "values of each subject are in subject_summary.xlsx."),
+        ("Cognitive tests (Stroop, SART, Arithmetic)", "Sheet 'cognitive_task': one table per test."),
+        ("NextMind calibration", "Sheet 'calibration': all the calibrations, then the 1st, the 2nd ..."),
+        ("NextMind assembly (Vise Challenge)",
+         "Sheet 'visechallenge': the 'Global' table is the whole session; the tables "
+         "below it are the four actions of the assembly."),
+        ("Does a value change from one session to the next?", "Sheet 'nextmind_transitions'."),
+        ("Does a value rise or fall DURING a task?", "Sheet 'trends'."),
+        ("Background sound", "A file of its own: variation_summary_sound.xlsx."),
+    ]
+    general = [
+        ("First three rows of every table",
+         "The three EEG biomarkers chosen by the validation (validation/global.xlsx, "
+         "sheet 'closest'). With the default choice: ratio.tli.avg = cognitive load "
+         "(CL), band.betah.avg = cognitive stress (CS), ratio.ei.avg = attention (AT)."),
+        ("Value of a biomarker", variation_definition()),
+        ("Mean (biomarkers and times)",
+         "Mean over all the EEG windows (or all the trials) of all the sessions of "
+         "the group. A session with more windows weighs more."),
+        ("Std (biomarkers and times)",
+         "Pooled standard deviation: how much the single windows are spread around "
+         "the group mean. It adds two parts, the spread inside each session and the "
+         "spread between the sessions (law of total variance). It is NOT the "
+         "standard deviation of the subject means, so it is much larger than that."),
+        ("Mean and Std (counts)",
+         "For the metrics that are one number per session (responses, selections, "
+         "successes, interval_01 ...): plain mean and sample standard deviation "
+         "over the sessions."),
+        ("N",
+         "In 'calibration' and 'visechallenge': the number of SESSIONS that have a "
+         "value for that metric. It is not a number of EEG windows. In "
+         "'nextmind_transitions' it is the number of subjects. Empty in "
+         "'cognitive_task'."),
+        ("Group label",
+         "'Vise Task 1 (sessions: 18, subjects: 18)' means: 18 sessions, done by 18 "
+         "different subjects, are pooled in the three columns below."),
+        ("Subjects left out of some groups",
+         f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are left out of the "
+         f"single-session groups ('Calibration <n>', 'Vise Task <n>') and of the "
+         f"calibration and Vise rows of 'trends'. They count in 'cognitive_task', "
+         f"'CalibrationMean', 'ViseChallengeMean' and 'nextmind_transitions'. So "
+         f"'ViseChallengeMean' is not the average of 'Vise Task 1' and 'Vise Task 2': "
+         f"it holds more sessions."),
+        ("Lines and bands",
+         "A dark band opens the table of a task, of an action or of a kind of "
+         "transition. A black vertical line separates two groups of columns. A thin "
+         "black horizontal line separates the biomarkers from the behavioural rows."),
+        ("N/A", "The value cannot be computed: no session has that metric."),
+    ]
+    sheets = {
+        "cognitive_task":
+            "One table per test (SART, Stroop, Arithmetic). reactionTime: seconds, "
+            "answered trials only (timeouts excluded). correct_responses, "
+            "error_responses (a wrong answer was given), timeout_responses (no answer "
+            "in time): number of trials per subject.",
+        "calibration":
+            "NextMind calibration. 'CalibrationMean' pools every calibration session "
+            "of every subject; 'Calibration <n>' only the n-th session of the "
+            "subjects that have one. diff_onset_maxconf_sec: seconds from the start "
+            "of a trial to the moment its highest confidence is reached, successful "
+            "trials only. maxConfidence_success_count: successful trials of the "
+            "session (maxConfidence >= 0.999), out of the trials of the session.",
+        "visechallenge":
+            "NextMind assembly (Vise Challenge). 'ViseChallengeMean' pools every "
+            "session; 'Vise Task <n>' only the n-th. The 'Global' table is the whole "
+            "session, then one table per action. correct_selections / "
+            "wrong_selections: selections in the session. ..._per_action: the same, "
+            "per action. action_duration: seconds from the start to the end of an "
+            "action. correct_selection_interval: seconds between two correct "
+            "selections in a row (the first one from the start of the action). "
+            "interval_01, interval_12 ...: the single intervals, start -> 1st "
+            "selection, 1st -> 2nd, and so on.",
+        "nextmind_transitions":
+            "How each metric changes from one NextMind session to the next. For each "
+            "subject: mean of the next session minus mean of the previous one. Mean "
+            "and Std: over the subjects (sample standard deviation). N: subjects that "
+            "have both sessions. p: two-sided Wilcoxon signed-rank test of the "
+            "changes against 0, NOT corrected for multiple comparisons; N/A with "
+            "fewer than 2 subjects. Three tables: calibration -> calibration, last "
+            "calibration -> first Vise, Vise -> Vise; each has only the metrics its "
+            "sessions share. A metric that never changes is left out.",
+        "trends":
+            "Direction of each biomarker INSIDE a task. The windows of a session are "
+            "split into 10 consecutive blocks; the median of each block is fitted "
+            "with a line and with a parabola. Rising / falling: the slope of the line "
+            "is significant (p < 0.05) and the change from start to end is at least 5 "
+            "points. Rises then falls / falls then rises: the bend of the parabola is "
+            "significant and its turning point is inside the task. Flat: none of "
+            "these. The columns count how many sessions fall in each class, twice. "
+            "'Without correction': the classes as they come out, one test per session. "
+            "'After Holm correction': with many tests some pass the 0.05 threshold by "
+            "chance, so the p-values of each row (one task, one biomarker, all the "
+            "subjects) are corrected together with the Holm method; a session keeps "
+            "its class only if its corrected p is still below 0.05, otherwise it is "
+            "counted as flat. The single p-values are in the 'trends' sheet of "
+            "subject_summary.xlsx. Median "
+            "change: median, over the sessions, of the fitted value at the end minus "
+            "the fitted value at the start, in the units of the biomarker. A short "
+            "session (a calibration lasts about 70 s) has little data: 'flat' there "
+            "means 'no trend could be shown', not 'no trend'.",
+    }
+    return [
+        ("Start here: which sheet answers which question", start),
+        ("How the numbers are computed", general),
+        ("Sheets", [(name, text) for name, text in sheets.items() if name in sheet_names]),
+    ]
 
 
 def build_global_report(results_root, out_file):
     """
     Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
     using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
-    The calibration, Vise and sound sheets put their tables side by side (one
-    Mean | Std | N column group each): 'calibration' (all sessions, then the
-    n-th session), 'visechallenge' (one group per condition),
-    'calibration_sound' and 'vise_sound' (one group per background sound).
-    'nextmind_transitions' has one Mean | Std | N | p group per change between
-    consecutive NextMind sessions (see ``_build_transitions_sheet``).
+
+    Sheets, in order:
+
+    - 'cognitive_task': one table per cognitive test.
+    - 'calibration' and 'visechallenge': tables side by side, one Mean | Std |
+      N column group each ('CalibrationMean' / 'ViseChallengeMean' with all
+      the sessions, then the n-th session).
+    - 'nextmind_transitions': change between consecutive NextMind sessions
+      (see ``_build_transitions_sheet``).
+    - 'trends': direction of the biomarkers inside each task (see
+      ``_build_trends_sheet``).
+    - 'readme', the last sheet: which sheet answers which question, and how
+      every number is computed (see ``_summary_readme_sections``).
+
+    The comparison by background sound goes to a second workbook next to this
+    one, ``variation_summary_sound.xlsx`` (see ``_build_sound_workbook``).
+
+    The subjects of IGNORE_RECORDINGS are left out of the per-session groups
+    ('Calibration <n>', 'Vise Task <n>'), of the calibration and Vise rows of
+    'trends' and of the sound workbook; they do count in the cognitive tasks,
+    'CalibrationMean', 'ViseChallengeMean' and the transitions.
     """
 
     recordings = sorted([
         d for d in results_root.iterdir()
-        if d.is_dir() and d.name.startswith("Sub") and d.name not in IGNORE_RECORDINGS
+        if d.is_dir() and d.name.startswith("Sub")
     ])
 
     parsed_subjects = []
@@ -977,6 +1310,8 @@ def build_global_report(results_root, out_file):
         wb = openpyxl.load_workbook(rep_path, data_only=True)
         subj_data = {
             "subj_id": subj_dir.name,
+            # IGNORE_RECORDINGS subjects stay out of the per-session groups only
+            "ignored": is_ignored_recording(subj_dir.name),
             "sheets": {},
             # Background sound of each calibration_<n> / visechallenge_<n>, read
             # from RECORDS so the per-subject workbooks need no regeneration.
@@ -1146,31 +1481,9 @@ def build_global_report(results_root, out_file):
     wb_out = openpyxl.Workbook()
     wb_out.remove(wb_out.active)
 
-    # 1. Baseline
-    has_baseline = any("baseline" in sd["sheets"] for sd in parsed_subjects)
-    if has_baseline:
-        ws = wb_out.create_sheet(title="baseline")
-        metrics_order = []
-        for sd in parsed_subjects:
-            if "baseline" in sd["sheets"]:
-                for row_dict in sd["sheets"]["baseline"]["table"]:
-                    m = row_dict["Metric"]
-                    if m not in metrics_order:
-                        metrics_order.append(m)
-
-        rows_agg = []
-        for m in metrics_order:
-            sub_stats = []
-            for sd in parsed_subjects:
-                if "baseline" in sd["sheets"]:
-                    match = next((x for x in sd["sheets"]["baseline"]["table"] if x["Metric"] == m), None)
-                    if match:
-                        sub_stats.append((match["Mean"], match["Std"], match["N"]))
-            m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-            rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
-
-        _append_table_to_sheet(ws, 1, pd.DataFrame(rows_agg))
-        autofit_columns(ws, min_width=16, skip={"D"})
+    # 1. Baseline: not written. Its values are close to 0 by construction (the
+    # variations are measured against the baseline itself) and carry no
+    # information at group level. It stays in the per-subject variations.xlsx.
 
     # 2. Cognitive Tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
     ws_cog = wb_out.create_sheet(title="cognitive_task")
@@ -1210,30 +1523,36 @@ def build_global_report(results_root, out_file):
 
     # 3. Calibration: one sheet, column groups side by side: every calibration
     # session of every subject pooled (one entry per session), then the n-th
-    # session of the subjects that have one.
+    # session of the subjects that have one (IGNORE_RECORDINGS subjects excluded).
     cal_sessions = [
         (sd, s)
         for sd in parsed_subjects
         for s in sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
     ]
     if cal_sessions:
-        cal_groups = [(_group_header("All sessions", cal_sessions),
+        cal_groups = [(_group_header("CalibrationMean", cal_sessions),
                        _pool_tables(sd["sheets"][s]["table"] for sd, s in cal_sessions))]
         for cal_sheet in sorted({s for _, s in cal_sessions}, key=_sheet_idx):
-            sessions = [(sd, s) for sd, s in cal_sessions if s == cal_sheet]
+            sessions = [(sd, s) for sd, s in cal_sessions if s == cal_sheet and not sd["ignored"]]
             cal_groups.append((_group_header(f"Calibration {_sheet_idx(cal_sheet)}", sessions),
                                _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions)))
         ws = wb_out.create_sheet(title="calibration")
         _append_wide_table(ws, 1, cal_groups, sep_before_metric="diff_onset_maxconf_sec")
         _fit_wide_columns(ws, [label for label, _ in cal_groups])
 
-    # 4. Vise Challenge: one sheet, one column group per condition (visechallenge_<n>)
-    vise_conditions = sorted({s for sd in parsed_subjects for s in sd["sheets"] if s.startswith("visechallenge_")},
-                             key=_sheet_idx)
-    if vise_conditions:
-        vise_groups = []
-        for cond_sheet in vise_conditions:
-            sessions = [(sd, cond_sheet) for sd in parsed_subjects if cond_sheet in sd["sheets"]]
+    # 4. Vise Challenge: one sheet, every Vise session of every subject pooled
+    # ("ViseChallengeMean"), then one column group per condition (visechallenge_<n>,
+    # IGNORE_RECORDINGS subjects excluded)
+    vise_sessions = [
+        (sd, s)
+        for sd in parsed_subjects
+        for s in sorted((k for k in sd["sheets"] if k.startswith("visechallenge_")), key=_sheet_idx)
+    ]
+    if vise_sessions:
+        vise_groups = [(_group_header("ViseChallengeMean", vise_sessions),
+                        [sd["sheets"][s] for sd, s in vise_sessions])]
+        for cond_sheet in sorted({s for _, s in vise_sessions}, key=_sheet_idx):
+            sessions = [(sd, s) for sd, s in vise_sessions if s == cond_sheet and not sd["ignored"]]
             vise_groups.append((_group_header(f"Vise Task {_sheet_idx(cond_sheet)}", sessions),
                                 [sd["sheets"][s] for sd, s in sessions]))
         _wide_vise_sheet(wb_out.create_sheet(title="visechallenge"), vise_groups)
@@ -1241,12 +1560,23 @@ def build_global_report(results_root, out_file):
     # 5. Change between consecutive NextMind sessions (calibration_1 -> ... -> visechallenge_2)
     _build_transitions_sheet(wb_out, parsed_subjects)
 
-    # 6. Comparison by background sound (only if some session has a category)
-    _build_sound_sheets(wb_out, parsed_subjects)
+    # 6. Direction of the biomarkers inside each task
+    _build_trends_sheet(wb_out, parsed_subjects, results_root)
+
+    # 7. Explanatory sheet, last in the workbook
+    write_readme_sheet(
+        wb_out, "variation_summary.xlsx: how to read this file",
+        _summary_readme_sections(wb_out.sheetnames))
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     wb_out.save(out_file)
     print(f"\n[OK] Aggregated global report saved to: {out_file} (sheets: {wb_out.sheetnames})")
+
+    # 8. Comparison by background sound, in a workbook of its own (only if
+    # some session has a category)
+    sound_file = _build_sound_workbook(parsed_subjects, out_file.with_name(SOUND_SUMMARY_FILENAME))
+    if sound_file is not None:
+        print(f"[OK] Background sound comparison saved to: {sound_file}")
 
 
 def run_variation_evaluation():
@@ -1262,7 +1592,7 @@ def run_variation_evaluation():
     results_root = _get_recordings_root()
     recordings = sorted([
         d for d in os.listdir(results_root)
-        if os.path.isdir(results_root / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS
+        if os.path.isdir(results_root / d) and d.startswith("Sub")
     ])
 
     if not recordings:

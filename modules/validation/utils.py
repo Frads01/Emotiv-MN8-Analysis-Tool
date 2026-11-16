@@ -33,6 +33,19 @@ VALIDATION_DIR = RESULTS_DIR / "validation"
 
 # Constants from modules.CONSTANTS
 IGNORE_RECORDINGS = getattr(cst, 'IGNORE_RECORDINGS', set())
+
+
+def is_ignored_recording(name):
+    """True if a recording folder belongs to a subject of ``IGNORE_RECORDINGS``.
+
+    The folders are named ``<subject>__<time>_<date>`` (e.g.
+    ``Sub149__052236_26nov09``); the list may hold the subject code
+    (``Sub149``) or the full folder name.
+    """
+    name = Path(str(name)).name
+    return name in IGNORE_RECORDINGS or name.split("_")[0] in IGNORE_RECORDINGS
+
+
 BP_METRICS_RAW = getattr(cst, 'BP_METRICS_RAW', [])
 RATIO_METRICS_RAW = getattr(cst, 'RATIO_METRICS_RAW', [])
 BP_STATS_MEDIAN_COL = getattr(cst, 'BP_STATS_MEDIAN_COL', {})

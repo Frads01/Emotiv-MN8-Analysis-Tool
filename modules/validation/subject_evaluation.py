@@ -17,7 +17,6 @@ from openpyxl.styles import PatternFill, Font, Side
 
 from .utils import (
     VALIDATION_DIR,
-    IGNORE_RECORDINGS,
     EVALUATION_MODE,
     TARGET_CANDIDATES,
     _get_recordings_root,
@@ -210,7 +209,7 @@ def run_subject_evaluation():
 
     recordings = sorted([
         d for d in os.listdir(results_root)
-        if os.path.isdir(results_root / d) and d.startswith("Sub") and d not in IGNORE_RECORDINGS
+        if os.path.isdir(results_root / d) and d.startswith("Sub")
     ])
 
     if not recordings:

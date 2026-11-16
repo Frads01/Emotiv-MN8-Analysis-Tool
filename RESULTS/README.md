@@ -12,7 +12,6 @@ delete its content at any time to recompute everything from scratch.
 | `forms/` | `VALIDATION.py` (mode 7) | Questionnaire summary (`forms_summary.xlsx`) and PDF plots, from the CSV files in `RECORDS/forms/` |
 | `SINGLE_SUMMARY/` | `VALIDATION.py` (mode 10) | Single-subject summary and plots |
 | `plots/` | `VALIDATION.py` (modes 6-7), `ANALYSIS_MULTI+STATS.py` | Group-level summary plots (PDF) |
-| `evaluation/` | `EVALUATION.py` | NextMind evaluation workbook (`evaluation.xlsx`), subject table, EEG task statistics and `summary.txt` |
 
 `ANALYSIS_MULTI.py` reuses the subject folders already present here; run it
 with `--force` to recompute them.

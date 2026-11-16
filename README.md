@@ -28,7 +28,7 @@ Requirements: **Python 3.13** (tested with 3.13.9 on Windows 11). The scripts wi
 
 ## Documentation
 
-The technical documentation is in [`DOCS/`](DOCS/README.md): [pipeline and configuration](DOCS/PIPELINE.md), [neural network inference](DOCS/NETWORK.md), [statistical validation](DOCS/VALIDATION.md) and [NextMind evaluation](DOCS/EVALUATION.md).
+The technical documentation is in [`DOCS/`](DOCS/README.md): [pipeline and configuration](DOCS/PIPELINE.md), [neural network inference](DOCS/NETWORK.md) and [statistical validation](DOCS/VALIDATION.md).
 
 ---
 
@@ -72,7 +72,6 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 ├── ANALYSIS_MULTI+STATS.py  # Batch pipeline with warning capture and phase profiling
 ├── PLOTTER.py               # Interactive multi-tab GUI for metric plotting
 ├── VALIDATION.py            # Statistical validation, ranking and summary reports
-├── EVALUATION.py            # NextMind use vs SUS, behavior and EEG metrics
 ├── requirements.txt
 │
 ├── DOCS/                    # Technical documentation (start from DOCS/README.md)
@@ -88,8 +87,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 │   ├── metrics/             # Metric aggregation and Emotiv PM alignment
 │   ├── processing/          # Data loading, MNE filtering, epoching, validation of inputs
 │   ├── plotter/             # Plotting helpers and Tkinter GUI components
-│   ├── validation/          # Statistical evaluation and report generation
-│   └── evaluation/          # Analyses of EVALUATION.py
+│   └── validation/          # Statistical evaluation and report generation
 │
 ├── network/
 │   ├── inference.py         # Neural inference on EEG recordings (TSception, PyTorch)
@@ -199,7 +197,7 @@ python VALIDATION.py --mode 10 --subject Sub146
 | 6 | Summary plots |
 | 7 | Questionnaire data |
 | 8 | NextMind settings |
-| 9 | Cohort summary and extreme subjects |
+| 9 | Subject summary (`RESULTS/subject_summary.xlsx`) |
 | 10 | Single-subject summary (`--subject`, `--no-plots`) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
@@ -209,6 +207,8 @@ See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 ```bash
 python PLOTTER.py [--y-range threshold|continue|discrete]
 ```
+
+`--y-range` sets the starting Y-axis mode of the metric plots; it can also be changed from the window ("Scala asse Y" menu at the top), without restarting.
 
 ### Rebuilding the training datasets (optional)
 

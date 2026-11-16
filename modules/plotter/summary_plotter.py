@@ -40,6 +40,79 @@ def _safe_tight_layout(fig):
             debug(f"tight_layout not applicable to this figure: {e}")
 
 
+#: gid of the value labels written next to the bars (see _declutter_value_labels).
+VALUE_LABEL_GID = "value_label"
+
+
+def _value_label(ax, x, y, text, va, fontsize=8):
+    """Write the value of a bar at ``(x, y)``; overlaps are fixed later by _declutter_value_labels."""
+    return ax.text(x, y, text, ha='center', va=va, fontsize=fontsize, fontweight='bold', gid=VALUE_LABEL_GID)
+
+
+def _figure_renderer(fig):
+    """A renderer of ``fig``, to measure the size of its texts."""
+    get = getattr(fig.canvas, "get_renderer", None)
+    if get is not None:
+        return get()
+    try:
+        return fig._get_renderer()
+    except Exception:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        return FigureCanvasAgg(fig).get_renderer()
+
+
+def _declutter_value_labels(fig, rounds=4):
+    """Move the bar value labels of ``fig`` so that none overlaps another.
+
+    The labels are placed one at a time, the one closest to zero first. A
+    label that overlaps one already placed is pushed away from its bar: up if
+    it sits above the bar, down if it sits below. Then the Y limits grow to
+    contain every label. Growing the limits brings the labels closer to each
+    other, so the check is repeated a few times.
+    """
+    try:
+        renderer = _figure_renderer(fig)
+    except Exception as e:
+        debug(f"no renderer to place the value labels: {e}")
+        return
+    from matplotlib.transforms import Bbox
+
+    def _box(t):
+        """Extent of a label in pixels, with a small margin so labels never touch."""
+        b = t.get_window_extent(renderer)
+        return Bbox.from_extents(b.x0 - 6, b.y0 - 2, b.x1 + 6, b.y1 + 2)
+
+    for ax in fig.axes:
+        texts = [t for t in ax.texts if t.get_gid() == VALUE_LABEL_GID and t.get_visible()]
+        if not texts:
+            continue
+        for _ in range(rounds):
+            moved = False
+            placed = []
+            for t in sorted(texts, key=lambda t: abs(t.get_position()[1])):
+                box = _box(t)
+                for _guard in range(60):
+                    hit = next((b for b in placed if box.overlaps(b)), None)
+                    if hit is None:
+                        break
+                    shift = (hit.y1 - box.y0 + 2) if t.get_va() == 'bottom' else -(box.y1 - hit.y0 + 2)
+                    px, py = ax.transData.transform(t.get_position())
+                    t.set_position(ax.transData.inverted().transform((px, py + shift)))
+                    box = _box(t)
+                    moved = True
+                placed.append(box)
+            inv = ax.transData.inverted()
+            ys = [inv.transform((0, y))[1] for b in placed for y in (b.y0, b.y1)]
+            lo, hi = ax.get_ylim()
+            new_lo, new_hi = min(lo, min(ys)), max(hi, max(ys))
+            if new_lo < lo or new_hi > hi:
+                pad = 0.04 * (new_hi - new_lo)
+                ax.set_ylim(new_lo - pad if new_lo < lo else lo, new_hi + pad if new_hi > hi else hi)
+                moved = True
+            if not moved:
+                break
+
+
 def _save_pdf(fig, path):
     """Save the figure as a vector PDF and return the written path.
 
@@ -47,6 +120,7 @@ def _save_pdf(fig, path):
     line on the terminal.
     """
     _safe_tight_layout(fig)
+    _declutter_value_labels(fig)
     fig.savefig(path, format="pdf", bbox_inches="tight")
     print(f"  -> Saved {path.name}")
     return path
@@ -350,10 +424,9 @@ class SummaryPlotter:
             error(f"Summary file not found: {summary_file}")
             return None
 
-        ignore_recordings = getattr(cst, 'IGNORE_RECORDINGS', set())
         recordings = sorted([
             d for d in os.listdir(results_root)
-            if (results_root / d).is_dir() and d.startswith("Sub") and d not in ignore_recordings
+            if (results_root / d).is_dir() and d.startswith("Sub")
         ])
 
         # Winning biomarkers determination
@@ -421,10 +494,10 @@ class SummaryPlotter:
                     "timeout": SummaryPlotter._extract_metric_ms(df_task, ["timeout_responses", "timeout_responses_count"]),
                 }
 
-        # 2. Calibration: the "All sessions" group of the side-by-side sheet
+        # 2. Calibration: the "CalibrationMean" group of the side-by-side sheet
         if "calibration" in wb.sheetnames:
             cal_groups = SummaryPlotter._parse_wide_sheet(wb["calibration"]).get("_default_", {})
-            df_cal = (cal_groups.get("All sessions") or {}).get("df")
+            df_cal = (cal_groups.get("CalibrationMean") or {}).get("df")
             summary_data["calibration"] = {
                 "cl": SummaryPlotter._extract_metric_ms(df_cal, cl_bm),
                 "cs": SummaryPlotter._extract_metric_ms(df_cal, cs_bm),
@@ -434,16 +507,23 @@ class SummaryPlotter:
             }
 
         # 3. Vise Task conditions: one column group "Vise Task <n>" per condition
+        # (the pooled "ViseChallengeMean" group is not a condition)
         if "visechallenge" in wb.sheetnames:
-            summary_data["visechallenge"] = SummaryPlotter._vise_conditions(
+            conds = SummaryPlotter._vise_conditions(
                 SummaryPlotter._parse_wide_sheet(wb["visechallenge"]), cl_bm, cs_bm, at_bm,
-                key=lambda name: "visechallenge_" + name.rsplit(" ", 1)[-1],
             )
+            summary_data["visechallenge"] = {
+                "visechallenge_" + name.rsplit(" ", 1)[-1]: cond
+                for name, cond in conds.items() if re.match(r"^Vise Task \d+$", name)
+            }
 
         # 4. Change between consecutive NextMind sessions
         summary_data["transitions"] = {}
         if "nextmind_transitions" in wb.sheetnames:
-            for name, g in SummaryPlotter._parse_wide_sheet(wb["nextmind_transitions"]).get("_default_", {}).items():
+            # One table per kind of transition (or one untitled table in the
+            # files written before the split): the groups of all of them
+            parsed = SummaryPlotter._parse_wide_sheet(wb["nextmind_transitions"])
+            for name, g in ((n, g) for groups in parsed.values() for n, g in groups.items()):
                 df = g["df"]
                 entry = {"n": g["sessions"]}
                 for key, bm in (("cl", cl_bm), ("cs", cs_bm), ("at", at_bm)):
@@ -452,8 +532,12 @@ class SummaryPlotter:
                     entry[f"p_{key}"] = float(p_row.iloc[0]) if len(p_row) and pd.notna(p_row.iloc[0]) else None
                 summary_data["transitions"][name] = entry
 
-        # 5. Comparison by background sound (sheets present only if defined)
-        summary_data["sound"] = SummaryPlotter._load_sound_data(wb, cl_bm, cs_bm, at_bm)
+        # 5. Comparison by background sound: a workbook of its own, written
+        # only if a sound is defined (older summaries keep the two sheets in
+        # variation_summary.xlsx itself)
+        sound_file = results_root / "variation_summary_sound.xlsx"
+        wb_sound = openpyxl.load_workbook(sound_file, data_only=True) if sound_file.is_file() else wb
+        summary_data["sound"] = SummaryPlotter._load_sound_data(wb_sound, cl_bm, cs_bm, at_bm)
 
         return summary_data
 
@@ -490,7 +574,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _load_sound_data(wb, cl_bm, cs_bm, at_bm):
-        """Read ``calibration_sound`` and ``vise_sound`` of ``variation_summary.xlsx``.
+        """Read ``calibration_sound`` and ``vise_sound`` of ``variation_summary_sound.xlsx``.
 
         Returns:
             dict: ``{"calibration": {label: values}, "visechallenge": {label:
@@ -543,7 +627,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _draw_category_bars(ax, labels, means, stds, colors, fmt):
-        """One bar per sound category, with its ``mean ± deviation`` label."""
+        """One bar per sound category, with its mean written above it."""
         x = np.arange(len(labels))
         bars = ax.bar(x, means, yerr=stds, width=0.35, capsize=5, color=colors, edgecolor="#1c2833", alpha=0.9)
         highs = [m + s for m, s in zip(means, stds)]
@@ -595,7 +679,7 @@ class SummaryPlotter:
             highs = [v + s for v, s in zip(c_m + w_m, c_s + w_s)]
             y_max = max(highs) if highs and max(highs) > 0 else 1.0
             SummaryPlotter._label_bars(ax, [(b1, c_m, c_s), (b2, w_m, w_s)], y_max * 0.03,
-                                       lambda v, s: f"{v:.1f} ± {s:.1f}", 8, False)
+                                       lambda v, s: f"{v:.1f}", 8, False)
             ax.set_ylim(0, y_max * 1.35)
             ax.set_xticks(x)
             ax.set_xticklabels(xlabels, fontsize=9, fontweight='bold')
@@ -606,10 +690,10 @@ class SummaryPlotter:
 
         elif view_key in ("time", "succ", "dur", "int"):
             names = {
-                "time": ("Time to Max Confidence", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
-                "succ": ("Successful Trials", "Count", lambda v, s: f"{v:.1f} ± {s:.1f}"),
-                "dur": ("Action Duration", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
-                "int": ("Selection Interval", "Time (s)", lambda v, s: f"{v:.2f} ± {s:.2f} s"),
+                "time": ("Time to Max Confidence", "Time (s)", lambda v, s: f"{v:.2f} s"),
+                "succ": ("Successful Trials", "Count", lambda v, s: f"{v:.1f}"),
+                "dur": ("Action Duration", "Time (s)", lambda v, s: f"{v:.2f} s"),
+                "int": ("Selection Interval", "Time (s)", lambda v, s: f"{v:.2f} s"),
             }
             name, def_yl, fmt = names[view_key]
             means, stds = SummaryPlotter._mean_std_series(src, cats, view_key)
@@ -639,7 +723,7 @@ class SummaryPlotter:
 
     @staticmethod
     def _label_bars(ax, gruppi, text_pad, fmt, fontsize, signed):
-        """Write the ``mean ± deviation`` label above every bar.
+        """Write the mean above every bar (the deviation is the error bar).
 
         Args:
             ax: the axes to write on.
@@ -657,9 +741,7 @@ class SummaryPlotter:
                     y_pos, va = val - sval - text_pad, 'top'
                 else:
                     y_pos, va = val + sval + text_pad, 'bottom'
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos,
-                        fmt(val, sval), ha='center', va=va,
-                        fontsize=fontsize, fontweight='bold')
+                _value_label(ax, rect.get_x() + rect.get_width() / 2, y_pos, fmt(val, sval), va, fontsize)
 
     @staticmethod
     def _draw_cognitive_groups(ax, data, xlabels, series, xtick_fontsize=10):
@@ -695,7 +777,7 @@ class SummaryPlotter:
 
         SummaryPlotter._label_bars(
             ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)],
-            y_range * 0.04, lambda v, s: f"{v:+.2f} ± {s:.2f}%", 8, True)
+            y_range * 0.04, lambda v, s: f"{v:+.1f}%", 8, True)
 
         pad_top = max(y_range * 0.45, 2.0)
         pad_bottom = max(y_range * 0.15, 1.0)
@@ -730,7 +812,7 @@ class SummaryPlotter:
 
         SummaryPlotter._label_bars(
             ax, [(bars, rt_m, rt_s)], y_max * 0.03,
-            lambda v, s: f"{v:.2f} ± {s:.2f} s", 9, False)
+            lambda v, s: f"{v:.2f} s", 9, False)
 
         ax.set_ylim(0, y_max * 1.35)
         ax.set_xticks(x)
@@ -757,7 +839,7 @@ class SummaryPlotter:
 
         SummaryPlotter._label_bars(
             ax, [(b1, c_m, c_s), (b2, e_m, e_s), (b3, to_m, to_s)],
-            y_max * 0.03, lambda v, s: f"{v:.1f} ± {s:.1f}", 8, False)
+            y_max * 0.03, lambda v, s: f"{v:.1f}", 8, False)
 
         ax.set_ylim(0, y_max * 1.35)
         ax.set_xticks(x)
@@ -831,7 +913,7 @@ class SummaryPlotter:
         """Draw the three cognitive biomarker bars with their deviation.
 
         Shared by several views: three side-by-side bars, the
-        ``mean ± deviation`` label above the bar if the value is positive and
+        mean written above the bar if the value is positive and
         below if negative, Y limits derived from the values plus the
         deviation, and the dashed zero line.
         """
@@ -850,7 +932,7 @@ class SummaryPlotter:
             else:
                 y_pos = val - sval - text_pad
                 va = 'top'
-            ax.text(rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.2f} ± {sval:.2f}%", ha='center', va=va, fontsize=9, fontweight='bold')
+            _value_label(ax, rect.get_x() + rect.get_width() / 2, y_pos, f"{val:+.1f}%", va, 9)
 
         pad_axis = max(y_range * 0.22, 1.0)
         ax.set_ylim(y_min - pad_axis, y_max + pad_axis)
@@ -870,7 +952,7 @@ class SummaryPlotter:
         bars = ax.bar([0], [value], yerr=[std], capsize=5, width=0.35, color=color, edgecolor=edgecolor, alpha=0.9)
         y_max = max(value + std, 1.0)
         text_pad = y_max * 0.03
-        ax.text(bars[0].get_x() + bars[0].get_width() / 2, value + std + text_pad, text, ha='center', va='bottom', fontsize=9, fontweight='bold')
+        _value_label(ax, bars[0].get_x() + bars[0].get_width() / 2, value + std + text_pad, text, 'bottom', 9)
 
         ax.set_ylim(0, y_max * 1.35)
         ax.set_xticks([0])
@@ -915,7 +997,7 @@ class SummaryPlotter:
                     bar = bars[k_idx * len(names) + t_idx]
                     bar.set_edgecolor("black")
                     bar.set_linewidth(2.2)
-        ax.text(0.01, 0.02, "Thick black edge: change ≠ 0, p < 0.05 (Wilcoxon signed-rank, uncorrected)",
+        ax.text(0.01, 0.02, r"Thick black edge: change $\neq$ 0, p < 0.05 (Wilcoxon signed-rank, uncorrected)",
                 transform=ax.transAxes, fontsize=8, style='italic', color="#333333")
 
         def_title = r"NextMind - Change between Consecutive Sessions ($\Delta\mu \pm \sigma$)"
@@ -954,7 +1036,7 @@ class SummaryPlotter:
             t_m, t_s = SummaryPlotter._get_mean_std(c_data.get("time"))
             SummaryPlotter._draw_single_bar(
                 ax, t_m, t_s, "#8e44ad", "#512e5f",
-                "Time to Max Confidence", f"{t_m:.2f} ± {t_s:.2f} s")
+                "Time to Max Confidence", f"{t_m:.2f} s")
 
             def_title = r"NextMind Calibration - Time to Max Confidence ($\mu \pm \sigma$)"
             def_xl = ""
@@ -964,7 +1046,7 @@ class SummaryPlotter:
             s_m, s_s = SummaryPlotter._get_mean_std(c_data.get("succ"))
             SummaryPlotter._draw_single_bar(
                 ax, s_m, s_s, "#2980b9", "#1b4f72",
-                "Successful Trials", f"{s_m:.1f} ± {s_s:.1f}")
+                "Successful Trials", f"{s_m:.1f}")
 
             def_title = r"NextMind Calibration - Successful Trials ($\mu \pm \sigma$)"
             def_xl = ""
@@ -999,7 +1081,7 @@ class SummaryPlotter:
         ax1 = fig.add_subplot(1, 2, 1)
         bars1 = ax1.bar([0], [t_m], yerr=[t_s], capsize=5, width=0.35, color="#8e44ad", edgecolor="#512e5f", alpha=0.9)
         y_max1 = max(t_m + t_s, 1.0)
-        ax1.text(bars1[0].get_x() + bars1[0].get_width() / 2, t_m + t_s + y_max1 * 0.03, f"{t_m:.2f} ± {t_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
+        _value_label(ax1, bars1[0].get_x() + bars1[0].get_width() / 2, t_m + t_s + y_max1 * 0.03, f"{t_m:.2f} s", 'bottom', 9)
         ax1.set_ylim(0, y_max1 * 1.35)
         ax1.set_xticks([0])
         ax1.set_xticklabels(["Time to Max Confidence"], fontsize=9, fontweight='bold')
@@ -1014,7 +1096,7 @@ class SummaryPlotter:
         ax2 = fig.add_subplot(1, 2, 2)
         bars2 = ax2.bar([0], [s_m], yerr=[s_s], capsize=5, width=0.35, color="#2980b9", edgecolor="#1b4f72", alpha=0.9)
         y_max2 = max(s_m + s_s, 1.0)
-        ax2.text(bars2[0].get_x() + bars2[0].get_width() / 2, s_m + s_s + y_max2 * 0.03, f"{s_m:.1f} ± {s_s:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
+        _value_label(ax2, bars2[0].get_x() + bars2[0].get_width() / 2, s_m + s_s + y_max2 * 0.03, f"{s_m:.1f}", 'bottom', 9)
         ax2.set_ylim(0, y_max2 * 1.35)
         ax2.set_xticks([0])
         ax2.set_xticklabels(["Successful Trials"], fontsize=9, fontweight='bold')
@@ -1045,7 +1127,7 @@ class SummaryPlotter:
 
         SummaryPlotter._label_bars(
             ax, [(bars, int_m, int_s)], y_max * 0.03,
-            lambda v, s: f"{v:.2f} ± {s:.2f} s", 9, False)
+            lambda v, s: f"{v:.2f} s", 9, False)
 
         ax.set_ylim(0, y_max * 1.35)
         ax.set_xticks(x)
@@ -1161,7 +1243,7 @@ class SummaryPlotter:
             text_pad = max(y_max * 0.03, 0.1)
 
             for rect, val, sval in zip(bars, vals, stds):
-                ax.text(rect.get_x() + rect.get_width() / 2, val + sval + text_pad, f"{val:.1f} ± {sval:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
+                _value_label(ax, rect.get_x() + rect.get_width() / 2, val + sval + text_pad, f"{val:.1f}", 'bottom', 9)
 
             ax.set_ylim(0, max(y_max * 1.35, 1.0))
             ax.set_xticks([0, 1])
@@ -1183,7 +1265,7 @@ class SummaryPlotter:
 
             v_m, v_s = SummaryPlotter._get_mean_std(g.get(field))
             SummaryPlotter._draw_single_bar(ax, v_m, v_s, color, edge, tick_label,
-                                            f"{v_m:.2f} ± {v_s:.2f} s")
+                                            f"{v_m:.2f} s")
 
             def_title = rf"{task_title} - {display_name} ($\mu \pm \sigma$)"
             def_xl = ""
@@ -1251,8 +1333,8 @@ class SummaryPlotter:
         bars1 = ax1.bar([0, 1], [d_m, i_m], yerr=[d_s, i_s], capsize=5, width=0.35, color=["#34495e", "#16a085"], edgecolor="#1c2833", alpha=0.9)
         y_max1 = max(d_m + d_s, i_m + i_s, 1.0)
         text_pad1 = y_max1 * 0.03
-        ax1.text(bars1[0].get_x() + bars1[0].get_width() / 2, d_m + d_s + text_pad1, f"{d_m:.2f} ± {d_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
-        ax1.text(bars1[1].get_x() + bars1[1].get_width() / 2, i_m + i_s + text_pad1, f"{i_m:.2f} ± {i_s:.2f} s", ha='center', va='bottom', fontsize=9, fontweight='bold')
+        _value_label(ax1, bars1[0].get_x() + bars1[0].get_width() / 2, d_m + d_s + text_pad1, f"{d_m:.2f} s", 'bottom', 9)
+        _value_label(ax1, bars1[1].get_x() + bars1[1].get_width() / 2, i_m + i_s + text_pad1, f"{i_m:.2f} s", 'bottom', 9)
         ax1.set_ylim(0, y_max1 * 1.35)
         ax1.set_xticks([0, 1])
         ax1.set_xticklabels(["Action Duration", "Selection Interval"], fontsize=9, fontweight='bold')
@@ -1268,8 +1350,8 @@ class SummaryPlotter:
         bars2 = ax2.bar([0, 1], [c_m, w_m], yerr=[c_s, w_s], capsize=5, width=0.35, color=["#27ae60", "#c0392b"], edgecolor="#1c2833", alpha=0.9)
         y_max2 = max(c_m + c_s, w_m + w_s, 1.0)
         text_pad2 = max(y_max2 * 0.03, 0.1)
-        ax2.text(bars2[0].get_x() + bars2[0].get_width() / 2, c_m + c_s + text_pad2, f"{c_m:.1f} ± {c_s:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
-        ax2.text(bars2[1].get_x() + bars2[1].get_width() / 2, w_m + w_s + text_pad2, f"{w_m:.1f} ± {w_s:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
+        _value_label(ax2, bars2[0].get_x() + bars2[0].get_width() / 2, c_m + c_s + text_pad2, f"{c_m:.1f}", 'bottom', 9)
+        _value_label(ax2, bars2[1].get_x() + bars2[1].get_width() / 2, w_m + w_s + text_pad2, f"{w_m:.1f}", 'bottom', 9)
         ax2.set_ylim(0, y_max2 * 1.35)
         ax2.set_xticks([0, 1])
         ax2.set_xticklabels(["Correct", "Wrong"], fontsize=9, fontweight='bold')
@@ -1328,15 +1410,18 @@ class SummaryPlotter:
                         fig.add_subplot(1, 1, 1), data, c_key, view_idx)
                 saved_files.append(_save_pdf(fig, output_dir / (prefix + fname)))
 
-        # 4. Comparison by background sound (Prefix: 4_sound_), only if defined
+        # 4. Comparison by background sound (Prefix: 4_sound_), only if defined,
+        #    in a folder of its own: <output_dir>/sound/
         if SummaryPlotter.has_sound_data(data):
+            sound_dir = output_dir / "sound"
+            sound_dir.mkdir(parents=True, exist_ok=True)
             for task, tag in (("calibration", "calibration"), ("visechallenge", "visetask")):
                 if not data["sound"].get(task):
                     continue
                 for view_key, _label in SOUND_VIEWS[task]:
                     fig = Figure(figsize=(8.5, 4.8), dpi=150)
                     SummaryPlotter.render_sound_plot(fig.add_subplot(1, 1, 1), data, task, view_key)
-                    saved_files.append(_save_pdf(fig, output_dir / f"4_sound_{tag}_{view_key}.pdf"))
+                    saved_files.append(_save_pdf(fig, sound_dir / f"4_sound_{tag}_{view_key}.pdf"))
 
         # 5. Change between consecutive NextMind sessions
         if data.get("transitions"):
@@ -1476,6 +1561,8 @@ class SummaryPlotsApp:
         self.entry_tasks_ylabel.insert(0, def_yl)
 
         self.fig_tasks.tight_layout()
+
+        _declutter_value_labels(self.fig_tasks)
         self.canvas_tasks.draw()
 
     def _apply_tasks_labels(self):
@@ -1484,6 +1571,7 @@ class SummaryPlotsApp:
         self.ax_tasks.set_xlabel(self.entry_tasks_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_tasks.set_ylabel(self.entry_tasks_ylabel.get(), fontsize=10, fontweight="bold")
         self.fig_tasks.tight_layout()
+        _declutter_value_labels(self.fig_tasks)
         self.canvas_tasks.draw()
         self.lbl_tasks_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_tasks_status.config(text=""))
@@ -1557,6 +1645,8 @@ class SummaryPlotsApp:
         self.entry_calib_ylabel.insert(0, def_yl)
 
         self.fig_calib.tight_layout()
+
+        _declutter_value_labels(self.fig_calib)
         self.canvas_calib.draw()
 
     def _apply_calib_labels(self):
@@ -1565,6 +1655,7 @@ class SummaryPlotsApp:
         self.ax_calib.set_xlabel(self.entry_calib_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_calib.set_ylabel(self.entry_calib_ylabel.get(), fontsize=10, fontweight="bold")
         self.fig_calib.tight_layout()
+        _declutter_value_labels(self.fig_calib)
         self.canvas_calib.draw()
         self.lbl_calib_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_calib_status.config(text=""))
@@ -1661,6 +1752,8 @@ class SummaryPlotsApp:
         self.entry_vise_ylabel.insert(0, def_yl)
 
         self.fig_vise.tight_layout()
+
+        _declutter_value_labels(self.fig_vise)
         self.canvas_vise.draw()
 
     def _apply_vise_labels(self):
@@ -1669,6 +1762,7 @@ class SummaryPlotsApp:
         self.ax_vise.set_xlabel(self.entry_vise_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_vise.set_ylabel(self.entry_vise_ylabel.get(), fontsize=10, fontweight="bold")
         self.fig_vise.tight_layout()
+        _declutter_value_labels(self.fig_vise)
         self.canvas_vise.draw()
         self.lbl_vise_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_vise_status.config(text=""))
@@ -1760,6 +1854,8 @@ class SummaryPlotsApp:
         self.entry_sound_ylabel.insert(0, def_yl)
 
         self.fig_sound.tight_layout()
+
+        _declutter_value_labels(self.fig_sound)
         self.canvas_sound.draw()
 
     def _apply_sound_labels(self):
@@ -1768,6 +1864,7 @@ class SummaryPlotsApp:
         self.ax_sound.set_xlabel(self.entry_sound_xlabel.get(), fontsize=10, fontweight="bold")
         self.ax_sound.set_ylabel(self.entry_sound_ylabel.get(), fontsize=10, fontweight="bold")
         self.fig_sound.tight_layout()
+        _declutter_value_labels(self.fig_sound)
         self.canvas_sound.draw()
         self.lbl_sound_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_sound_status.config(text=""))
@@ -1808,6 +1905,7 @@ class SummaryPlotsApp:
             entries[key].delete(0, 'end')
             entries[key].insert(0, val)
         self.fig_trans.tight_layout()
+        _declutter_value_labels(self.fig_trans)
         self.canvas_trans.draw()
 
     def _apply_transitions_labels(self):
@@ -1816,14 +1914,17 @@ class SummaryPlotsApp:
         self.ax_trans.set_xlabel(self.entries_trans["xlabel"].get(), fontsize=10, fontweight="bold")
         self.ax_trans.set_ylabel(self.entries_trans["ylabel"].get(), fontsize=10, fontweight="bold")
         self.fig_trans.tight_layout()
+        _declutter_value_labels(self.fig_trans)
         self.canvas_trans.draw()
         self.lbl_trans_status.config(text="✓ Plot labels updated!")
         self.root.after(3000, lambda: self.lbl_trans_status.config(text=""))
 
     def _export_pdf(self, fig, prefix):
-        """Ask for a file name (default under RESULTS/plots) and save the figure as PDF."""
+        """Ask for a file name (default under RESULTS/plots, RESULTS/plots/sound for the sound tab) and save the figure as PDF."""
         default_name = f"plot_summary_{prefix}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
         out_dir = Path(os.getcwd()) / "RESULTS" / "plots"
+        if prefix == "sound":
+            out_dir = out_dir / "sound"
         out_dir.mkdir(parents=True, exist_ok=True)
         file_path = filedialog.asksaveasfilename(
             parent=self.root,
@@ -1986,9 +2087,9 @@ class SubjectVariationsTab:
             warning(f"could not read the background sound of the sessions: {e}")
 
         def _session_label(base, sheet):
-            """``base`` plus the background sound of the session on a second line, if known."""
+            """Axis label of a session (the background sound is not shown on the axis)."""
             snd = sounds.get(sheet)
-            return f"{base}\n({snd})" if snd else base
+            return base
 
         res = {
             "biomarkers": bm_dict,
@@ -2067,7 +2168,6 @@ class SubjectVariationsTab:
                     "wrong": SummaryPlotter._extract_metric_ms(df_glob, ["wrong_selections", "wrong_selections_sum"]),
                 }
 
-        res["thresholds"] = self._load_thresholds(ar_dir, bm_dict)
         return res
 
     def _init_cog_tab(self):
@@ -2171,8 +2271,7 @@ class SubjectVariationsTab:
 
         ttk.Label(
             ctrl_frame,
-            text="Scostamento rispetto alla media di gruppo (RESULTS/variation_summary.xlsx); "
-                 "calibrazioni e Vise confrontate con le sessioni di coorte dello stesso suono:",
+            text="Scostamento rispetto alla media di gruppo (RESULTS/variation_summary.xlsx):",
             font=("Arial", 10, "bold")
         ).pack(side='left', padx=6)
 
@@ -2222,6 +2321,7 @@ class SubjectVariationsTab:
         else:
             draw(ax, v_idx)
         _safe_tight_layout(fig)
+        _declutter_value_labels(fig)
         canvas.draw()
         self._current_views[key] = v_idx if v_idx is not None else 0
 
@@ -2242,66 +2342,10 @@ class SubjectVariationsTab:
         self._redraw("dev", self._draw_dev)
 
     @staticmethod
-    def _load_thresholds(ar_dir, bm_dict):
-        """Thresholds of CL, CS and AT, computed exactly as in the metric plots.
+    def _format_bars_with_err(ax, b_lists, unit="%", fmt=None):
+        """Write the mean of every bar of ``(bars, means, stds)`` groups and fit the Y limits.
 
-        Reads the same task CSVs as ``DataLoader`` and passes them to
-        ``MetricPlotter.thresholds_from_tasks``. A metric without enough data
-        gets None and its bars are drawn without thresholds.
-        """
-        from .data_loader import DataLoader
-        from .metrics_plotter import MetricPlotter
-
-        tasks = {}
-        if ar_dir.is_dir():
-            for fld in ar_dir.iterdir():
-                if fld.is_dir():
-                    metric_data = DataLoader._load_task_metrics(str(fld), list(bm_dict.values()))
-                    if metric_data:
-                        tasks[fld.name] = {"metrics": metric_data}
-        clip_baseline = bool(getattr(cst, "BASELINE_PLOT_CLIP", False))
-        return {key: MetricPlotter.thresholds_from_tasks(tasks, bm, clip_baseline) for key, bm in bm_dict.items()}
-
-    def _format_bars_with_thresholds(self, ax, groups):
-        """Label ``(bars, means, stds, key)`` groups and mark the thresholds of each metric.
-
-        Every bar gets a short line at each threshold of its metric, in the
-        bar's edge color, and its label adds the level of the mean (the
-        nearest threshold). The Y limits grow to show all the thresholds.
-        """
-        from .metrics_plotter import MetricPlotter
-
-        thresholds = self.data.get("thresholds", {})
-        levels = [
-            [MetricPlotter.threshold_level(float(m), thresholds.get(key)) if pd.notna(m) else None for m in means]
-            for _, means, _, key in groups
-        ]
-        self._format_bars_with_err(ax, [(bars, means, stds) for bars, means, stds, _ in groups], unit="%", levels=levels)
-
-        marked = []
-        for bars, _, _, key in groups:
-            th = thresholds.get(key)
-            if th is None:
-                continue
-            marked.extend(th)
-            for rect in bars:
-                x0 = rect.get_x()
-                ax.hlines(th, x0, x0 + rect.get_width(), colors=[rect.get_edgecolor()],
-                          linewidth=1.6, alpha=0.9, zorder=4)
-        if marked:
-            y_lo, y_hi = ax.get_ylim()
-            low = min(y_lo, min(marked))
-            high = max(y_hi, max(marked))
-            span = high - low
-            # Room above the highest line, so the legend does not cover it.
-            ax.set_ylim(low - 0.03 * span, high + 0.22 * span)
-
-    @staticmethod
-    def _format_bars_with_err(ax, b_lists, unit="%", fmt=None, levels=None):
-        """Label ``(bars, means, stds)`` groups with ``mean ± std`` and fit the Y limits.
-
-        ``levels``, if given, holds one list of threshold labels per group, written
-        under the value of each bar (None skips a bar).
+        The deviation is the error bar, so the label holds only the mean.
         """
         all_vals = []
         all_stds = []
@@ -2314,9 +2358,8 @@ class SubjectVariationsTab:
         y_max = max(0.0, float(np.nanmax(np.array(all_vals) + np.array(all_stds))))
         y_range = max(1.0, y_max - y_min)
         text_pad = y_range * 0.04
-        for g_idx, (b_list, m_list, s_list) in enumerate(b_lists):
-            g_levels = levels[g_idx] if levels else [None] * len(m_list)
-            for rect, val, sval, level in zip(b_list, m_list, s_list, g_levels):
+        for b_list, m_list, s_list in b_lists:
+            for rect, val, sval in zip(b_list, m_list, s_list):
                 if pd.isna(val):
                     continue
                 sval_clean = 0.0 if pd.isna(sval) else float(sval)
@@ -2327,10 +2370,8 @@ class SubjectVariationsTab:
                 else:
                     y_pos = val - sval_clean - text_pad
                     va = 'top'
-                label = fmt.format(val=val, sval=sval_clean) if fmt else f"{val:+.2f} ± {sval_clean:.2f}{unit}"
-                if level:
-                    label = f"{label}\n{level}"
-                ax.text(rect.get_x() + rect.get_width() / 2, y_pos, label, ha='center', va=va, fontsize=8, fontweight='bold')
+                label = fmt.format(val=val, sval=sval_clean) if fmt else f"{val:+.1f}{unit}"
+                _value_label(ax, rect.get_x() + rect.get_width() / 2, y_pos, label, va)
         pad_top = max(y_range * 0.40, 2.0)
         pad_bottom = max(y_range * 0.15, 1.0)
         ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
@@ -2351,7 +2392,7 @@ class SubjectVariationsTab:
                     if pd.isna(val):
                         continue
                     val = float(val)
-                    ax.text(rect.get_x() + rect.get_width() / 2, val + text_pad, fmt.format(val=val), ha='center', va='bottom', fontsize=8, fontweight='bold')
+                    _value_label(ax, rect.get_x() + rect.get_width() / 2, val + text_pad, fmt.format(val=val), 'bottom')
             ax.set_ylim(0, y_max * 1.35)
         else:
             y_min = min(0.0, float(np.nanmin(all_vals)))
@@ -2369,7 +2410,7 @@ class SubjectVariationsTab:
                     else:
                         y_pos = val - text_pad
                         va = 'top'
-                    ax.text(rect.get_x() + rect.get_width() / 2, y_pos, fmt.format(val=val), ha='center', va=va, fontsize=8, fontweight='bold')
+                    _value_label(ax, rect.get_x() + rect.get_width() / 2, y_pos, fmt.format(val=val), va)
             pad_top = max(y_range * 0.40, 2.0)
             pad_bottom = max(y_range * 0.15, 1.0)
             ax.set_ylim(y_min - pad_bottom, y_max + pad_top)
@@ -2442,7 +2483,7 @@ class SubjectVariationsTab:
             axes[r][0].set_xlim(0, 100)
 
         fig.suptitle(f"{title}\nMediane di {TREND_BINS} blocchi temporali; classe da fit lineare/quadratico "
-                     f"(p < {TREND_ALPHA:g}, variazione ≥ {TREND_MIN_DELTA:g} punti %)",
+                     f"(p < {TREND_ALPHA:g}, variazione $\\geq$ {TREND_MIN_DELTA:g} punti %)",
                      fontsize=10.5, fontweight='bold')
 
     def _draw_cognitive_tasks(self, ax, view_idx):
@@ -2480,7 +2521,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
             ax.set_title(r"Task Cognitivi - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
@@ -2494,7 +2535,7 @@ class SubjectVariationsTab:
             rt_ms = [t_data[t]["rt"] for t in valid_tasks]
             rt_m, rt_s = [m for m, s in rt_ms], [s for m, s in rt_ms]
             b = ax.bar(x, rt_m, yerr=rt_s, width=0.35, capsize=4, color="#34495e", edgecolor="#1c2833", alpha=0.9)
-            self._format_bars_with_err(ax, [(b, rt_m, rt_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            self._format_bars_with_err(ax, [(b, rt_m, rt_s)], unit=" s", fmt="{val:.2f} s")
             ax.set_title(r"Task Cognitivi - Tempi di Risposta Medi ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
@@ -2523,7 +2564,7 @@ class SubjectVariationsTab:
 
         Views: 0 mean variation, 1 time course, 2 time to max confidence,
         3 trials reaching max confidence. Every calibration of the subject is
-        shown, labelled with its background sound.
+        shown.
         """
         ax.clear()
         cal_data = self.data["calibrations"]
@@ -2554,7 +2595,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
             ax.set_title(r"NextMind Calibrazione - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
@@ -2568,7 +2609,7 @@ class SubjectVariationsTab:
             t_ms = [cal_data[k]["time"] for k in valid_cals]
             t_m, t_s = [m for m, s in t_ms], [s for m, s in t_ms]
             b = ax.bar(x, t_m, yerr=t_s, width=0.35, capsize=4, color="#8e44ad", edgecolor="#512e5f", alpha=0.9)
-            self._format_bars_with_err(ax, [(b, t_m, t_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            self._format_bars_with_err(ax, [(b, t_m, t_s)], unit=" s", fmt="{val:.2f} s")
             ax.set_title(r"NextMind Calibrazione - Tempo a maxConfidence == 1 ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
@@ -2589,8 +2630,7 @@ class SubjectVariationsTab:
         """Draw the subject's Vise Task view.
 
         Views: 0 mean variation, 1 time course, 2 action duration,
-        3 correct-selection interval, 4 selections. Sessions are labelled
-        with their background sound.
+        3 correct-selection interval, 4 selections.
         """
         ax.clear()
         vise_data = self.data["visechallenges"]
@@ -2621,7 +2661,7 @@ class SubjectVariationsTab:
             b2 = ax.bar(x, cs_m, yerr=cs_s, width=w, capsize=4, label=lbl_cs, color="#c0392b", edgecolor="#78281f", alpha=0.9)
             b3 = ax.bar(x + w, at_m, yerr=at_s, width=w, capsize=4, label=lbl_at, color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-            self._format_bars_with_thresholds(ax, [(b1, cl_m, cl_s, "CL"), (b2, cs_m, cs_s, "CS"), (b3, at_m, at_s, "AT")])
+            self._format_bars_with_err(ax, [(b1, cl_m, cl_s), (b2, cs_m, cs_s), (b3, at_m, at_s)], unit="%")
             ax.set_title(r"Vise Challenge - Variazione Media ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Variazione (%)", fontsize=10, fontweight="bold")
             ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
@@ -2635,7 +2675,7 @@ class SubjectVariationsTab:
             dur_ms = [vise_data[k]["dur"] for k in valid_vises]
             dur_m, dur_s = [m for m, s in dur_ms], [s for m, s in dur_ms]
             b = ax.bar(x, dur_m, yerr=dur_s, width=0.35, capsize=4, color="#16a085", edgecolor="#0e6655", alpha=0.9)
-            self._format_bars_with_err(ax, [(b, dur_m, dur_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            self._format_bars_with_err(ax, [(b, dur_m, dur_s)], unit=" s", fmt="{val:.2f} s")
             ax.set_title(r"Vise Challenge - Durata Media Singola Azione ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
@@ -2643,7 +2683,7 @@ class SubjectVariationsTab:
             int_ms = [vise_data[k]["int"] for k in valid_vises]
             int_m, int_s = [m for m, s in int_ms], [s for m, s in int_ms]
             b = ax.bar(x, int_m, yerr=int_s, width=0.35, capsize=4, color="#d35400", edgecolor="#873600", alpha=0.9)
-            self._format_bars_with_err(ax, [(b, int_m, int_s)], unit=" s", fmt="{val:.2f} ± {sval:.2f} s")
+            self._format_bars_with_err(ax, [(b, int_m, int_s)], unit=" s", fmt="{val:.2f} s")
             ax.set_title(r"Vise Challenge - Intervallo tra Selezioni Corrette ($\mu \pm \sigma$)", fontsize=11, fontweight="bold", pad=12)
             ax.set_ylabel("Tempo (s)", fontsize=10, fontweight="bold")
 
@@ -2718,18 +2758,14 @@ class SubjectVariationsTab:
             for s_key, s_info in sessions.items():
                 snd = s_info.get("sound")
                 ref = sound_grp.get(task, {}).get(snd) if snd else None
-                if ref is not None:
-                    ref_txt = snd
-                elif task == "calibration":
+                if ref is None and task == "calibration":
                     ref = group_data.get("calibration") or None
-                    ref_txt = "tutti i suoni"
-                else:
+                elif ref is None:
                     ref = (vise_grp.get(s_key) or {}).get("global")
-                    ref_txt = f"cond. {s_info['index']}"
                 if not ref:
                     continue
                 task_keys.append(s_key)
-                task_labels.append(f"{base} {s_info['index']}\n(rif. {ref_txt})")
+                task_labels.append(f"{base} {s_info['index']}")
                 cl_deltas.append(s_info["cl"][0] - SummaryPlotter._get_mean_std(ref["cl"])[0])
                 cs_deltas.append(s_info["cs"][0] - SummaryPlotter._get_mean_std(ref["cs"])[0])
                 at_deltas.append(s_info["at"][0] - SummaryPlotter._get_mean_std(ref["at"])[0])
@@ -2745,8 +2781,8 @@ class SubjectVariationsTab:
         b2 = ax.bar(x, cs_deltas, width=w, label=f"{lbl_cs} (Δ%)", color="#c0392b", edgecolor="#78281f", alpha=0.9)
         b3 = ax.bar(x + w, at_deltas, width=w, label=f"{lbl_at} (Δ%)", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
-        self._format_bars_single(ax, [(b1, cl_deltas), (b2, cs_deltas), (b3, at_deltas)], fmt="{val:+.2f}%")
-        ax.set_title("Scostamento del Soggetto dalla Media di Coorte (Δ%) - NextMind a parità di suono", fontsize=11, fontweight="bold", pad=12)
+        self._format_bars_single(ax, [(b1, cl_deltas), (b2, cs_deltas), (b3, at_deltas)], fmt="{val:+.1f}%")
+        ax.set_title("Scostamento del Soggetto dalla Media di Coorte (Δ%)", fontsize=11, fontweight="bold", pad=12)
         ax.set_ylabel("Differenza dalla Media di Coorte (Δ%)", fontsize=10, fontweight="bold")
         ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
         ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
@@ -2818,6 +2854,7 @@ def export_subject_variation_plots(results_base, output_dir, records_base=None, 
             else:
                 draw(ax, view_idx)
             _safe_tight_layout(fig)
+            _declutter_value_labels(fig)
             out_p = output_dir / fname
             fig.savefig(out_p, format="pdf", bbox_inches="tight")
             saved_files.append(out_p)

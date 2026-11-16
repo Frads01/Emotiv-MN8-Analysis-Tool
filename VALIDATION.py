@@ -13,7 +13,7 @@ Operations:
   6 -- Print summary plots (multi-tab dashboard & vector PDF export)
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
-  9 -- Cohort summary workbook (cognitive tests, calibrations, Vise Challenge, correlations, SUS, extreme subjects)
+  9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, trends, SUS, correlations)
  10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
  11 -- Full validation (2, 3, 5, 6 headless, 7 in sequence: the validation phases of ANALYSIS_MULTI+STATS)
   0 -- Exit
@@ -44,12 +44,11 @@ from modules.validation import (
     export_all_summary_plots,
     run_questionnaire_summary,
     run_nextmind_settings_summary,
-    run_subject_extremes_summary,
+    run_subject_summary,
     run_single_subject_summary,
     list_available_subjects,
     _select_folder,
     BASE_DIR,
-    IGNORE_RECORDINGS,
 )
 
 
@@ -113,7 +112,7 @@ def main():
             print("  6 -- Print summary plots")
             print("  7 -- Print questionnaire data")
             print("  8 -- Print NextMind settings")
-            print("  9 -- Cohort summary and extreme subjects (xlsx)")
+            print("  9 -- Subject summary (subject_summary.xlsx)")
             print(" ---")
             print(" 10 -- Single subject summary")
             print(" 11 -- Full validation (2+3+5+6+7, as in ANALYSIS_MULTI+STATS)")
@@ -149,7 +148,7 @@ def main():
                     if not os.path.isdir(p_dir):
                         continue
                     for d in sorted(os.listdir(p_dir)):
-                        if d.startswith('Sub') and d not in IGNORE_RECORDINGS:
+                        if d.startswith('Sub'):
                             full_d = os.path.join(p_dir, d)
                             if os.path.isdir(full_d) and not d.startswith('.') and not d.startswith('__') and d.lower() != 'validation':
                                 if d not in [s[0] for s in sessions]:
@@ -215,7 +214,7 @@ def main():
         elif choice == '8':
             run_nextmind_settings_summary()
         elif choice == '9':
-            run_subject_extremes_summary()
+            run_subject_summary()
         elif choice == '10':
             subject_token = args.subject
             args.subject = None

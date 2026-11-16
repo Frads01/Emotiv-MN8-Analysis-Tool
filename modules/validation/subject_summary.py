@@ -1,25 +1,33 @@
 """
-subject_extremes.py
-===================
-Cohort summary workbook (Option 9): every subject-level figure of the
-experiment in one Excel file, ``RESULTS/subject_extremes_summary.xlsx``.
+subject_summary.py
+==================
+Subject summary workbook (Option 9): every subject-level figure of the
+experiment in one Excel file, ``RESULTS/subject_summary.xlsx``. One row is one
+subject, or one session of a subject. The group means are in
+``variation_summary.xlsx`` (Option 5).
 
-Sheets:
+Sheets, in the order of the protocol:
 
 - ``cognitive_tests``     one row per subject: SART, Stroop and Arithmetic.
 - ``calibration``         one row per subject and calibration session.
-- ``last_calibration``    one row per subject: the last calibration only.
+- ``calibration_mean``    one row per subject: mean over its calibrations.
 - ``visechallenge``       one row per subject and Vise Challenge session.
 - ``visechallenge_mean``  one row per subject: mean over the Vise sessions.
-- ``visechallenge_sound`` one row per subject and background sound (the
-  ``marker_value`` of ``*_intervalMarker.csv``, when different from 0).
-- ``correlations``        Spearman correlations between the subject metrics.
-- ``sus``                 System Usability Scale scores.
-- ``extremes``            minimum, maximum and outlier subjects per metric.
+- ``trends``              one row per subject and task: does each biomarker
+  rise or fall during the task.
+- ``sus``                 System Usability Scale: the ten answers and the score.
+- ``readme``              the last sheet: which sheet answers which question,
+  and what every column and calculation means.
 
-The figures come from the per-subject ``variations.xlsx`` (Option 2), the
-calibration CSVs and interval markers in ``RECORDS`` and
-``RESULTS/forms/forms_summary.xlsx`` (Option 7).
+The workbook holds values only: no statistical test is computed here.
+
+In every sheet a black medium line separates the groups of columns (one test
+from the next, the performance from the biomarkers) and, where a subject has
+more than one row, one subject from the next.
+
+The figures come from the per-subject ``variations.xlsx`` (Option 5), the
+calibration CSVs and interval markers in ``RECORDS``, the window series in
+``ANALYSIS_RES`` (trends) and the SUS answers in ``RECORDS/forms``.
 
 Also exposes build_cohort_dataframe(), the cohort-level metric table consumed
 by the single-subject summary (Option 10).
@@ -37,11 +45,19 @@ from openpyxl.utils import get_column_letter
 from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
 from .variation_evaluation import _parse_delimited_blocks, run_variation_evaluation
 from .sound_background import SOUND_LABELS, subject_session_sounds
-from .xlsx_style import autofit_columns
+from .task_trends import cohort_session_trends, trend_cells
+from .questionnaire_summary import sus_rating
+from .xlsx_style import (
+    GROUP_SIDE,
+    apply_border,
+    autofit_columns,
+    variation_definition,
+    write_readme_sheet,
+)
 from modules.processing.data_loader import DataManager
 from ..logging_utils import info, warning
 
-OUTPUT_FILENAME = "subject_extremes_summary.xlsx"
+OUTPUT_FILENAME = "subject_summary.xlsx"
 
 DEFAULT_BIOMARKERS = ("ratio.tli.avg", "band.betah.avg", "ratio.ei.avg")
 
@@ -52,19 +68,23 @@ _STANDARD_TASKS = (("sart", "SART"), ("stroop", "Stroop"),
 #: A calibration trial counts as a success from this ``maxConfidence`` up.
 _CONFIDENCE_SUCCESS = 0.999
 
-#: |z| from which a subject is listed as an outlier in the ``extremes`` sheet.
-_OUTLIER_Z = 2.0
-
-#: Significance threshold used to highlight and list the correlations.
-_ALPHA = 0.05
-
 _FONT_BOLD = Font(name="Calibri", size=11, bold=True)
 _FONT_NOTE = Font(name="Calibri", size=11, italic=True, color="595959")
 _FILL_HEADER = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
 _FILL_SUMMARY = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
-_FILL_SIGNIFICANT = PatternFill(start_color="FFE699", end_color="FFE699", fill_type="solid")
 
-_NUMBER_FORMATS = {"int": "0", "f2": "0.00", "f4": "0.0000"}
+#: Header colours of the column groups. One per cognitive test; in the NextMind
+#: sheets one for the performance columns and one for the three biomarkers.
+_FILL_SART = PatternFill(start_color="DDEBF7", end_color="DDEBF7", fill_type="solid")
+_FILL_STROOP = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+_FILL_ARITHMETIC = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+_FILL_PERFORMANCE = _FILL_SART
+_FILL_BIOMARKERS = PatternFill(start_color="FCE4D6", end_color="FCE4D6", fill_type="solid")
+_TASK_FILLS = {"sart": _FILL_SART, "stroop": _FILL_STROOP, "arithmetic": _FILL_ARITHMETIC}
+
+_FILL_POSITIVE = _FILL_STROOP
+
+_NUMBER_FORMATS = {"int": "0", "f2": "0.00", "f3": "0.000", "f4": "0.0000"}
 
 
 # =============================================================================
@@ -403,13 +423,14 @@ def _cell_value(value, kind):
     return value
 
 
-def _write_table(ws, columns, rows, summary_groups=None, start_row=1, label_col=0):
+def _write_table(ws, columns, rows, summary_groups=None, start_row=1, label_col=0,
+                 col_groups=None, row_block_key=None):
     """Write a table with a styled header, one row per record and summary rows.
 
     Args:
         ws: the openpyxl worksheet.
         columns: list of ``(header, key, kind)``; ``kind`` is ``"text"``,
-            ``"int"``, ``"f2"`` or ``"f4"``.
+            ``"int"``, ``"f2"``, ``"f3"`` or ``"f4"``.
         rows: list of dicts, one per record.
         summary_groups: list of ``(label, rows_subset)``. For each group five
             rows are added after the data (Mean, Std, Min, Max, N) over the
@@ -417,6 +438,14 @@ def _write_table(ws, columns, rows, summary_groups=None, start_row=1, label_col=
             an empty list means no summary.
         start_row: the row of the header.
         label_col: index of the column that hosts the summary labels.
+        col_groups: list of ``(first column, fill)``, columns 1-based. Each
+            entry opens a group of columns that runs up to the next entry: a
+            black medium line is drawn on its left from the header to the
+            last summary row, and its header cells take ``fill`` (``None``
+            keeps the default one).
+        row_block_key: key of the records; a black medium line is drawn above
+            the first row of every run of records that share its value (e.g.
+            ``"subject"`` separates the sessions of two subjects).
 
     Returns:
         int: the first free row after the table.
@@ -469,6 +498,24 @@ def _write_table(ws, columns, rows, summary_groups=None, start_row=1, label_col=
                 cell.number_format = forced_format or (
                     "0.00" if kind == "int" and stat_name in ("Mean", "Std")
                     else _NUMBER_FORMATS[kind])
+
+    # Lines between the groups of columns and between the blocks of rows
+    starts = sorted(col_groups or [], key=lambda g: g[0])
+    for i, (first_col, fill) in enumerate(starts):
+        last_col = starts[i + 1][0] - 1 if i + 1 < len(starts) else len(columns)
+        if fill is not None:
+            for c_idx in range(first_col, last_col + 1):
+                ws.cell(row=start_row, column=c_idx).fill = fill
+        for row in range(start_row, r_idx + 1):
+            apply_border(ws.cell(row=row, column=first_col), left=GROUP_SIDE)
+    if row_block_key:
+        previous = None
+        for offset, record in enumerate(rows, 1):
+            value = record.get(row_block_key)
+            if offset > 1 and value != previous:
+                for c_idx in range(1, len(columns) + 1):
+                    apply_border(ws.cell(row=start_row + offset, column=c_idx), top=GROUP_SIDE)
+            previous = value
     return r_idx + 1
 
 
@@ -494,7 +541,9 @@ def _sheet_cognitive_tests(wb, subjects, biomarkers):
     """``cognitive_tests``: one row per subject, one group of columns per test."""
     ws = wb.create_sheet("cognitive_tests")
     columns = [("Subject", "subject", "text")]
+    col_groups = []
     for code, label in _STANDARD_TASKS:
+        col_groups.append((len(columns) + 1, _TASK_FILLS.get(code)))
         columns += [
             (f"{label} RT mean (s)", f"{code}_rt", "f2"),
             (f"{label} RT std (s)", f"{code}_rt_std", "f2"),
@@ -510,7 +559,7 @@ def _sheet_cognitive_tests(wb, subjects, biomarkers):
         for code, _ in _STANDARD_TASKS:
             row.update({f"{code}_{k}": v for k, v in subj["tests"][code].items()})
         rows.append(row)
-    _write_table(ws, columns, rows)
+    _write_table(ws, columns, rows, col_groups=col_groups)
     _finish_sheet(ws)
     return rows
 
@@ -527,24 +576,64 @@ _CALIBRATION_COLUMNS = [
 ]
 
 
+#: Calibration figures averaged over the sessions of a subject.
+_CALIBRATION_MEAN_KEYS = ("trials", "succ", "succ_rate", "mean_conf", "onset_diff",
+                          "cl", "cs", "at")
+
+
+def _calibration_mean_row(subject, sessions):
+    """Mean of the calibration figures over the sessions of one subject.
+
+    Every session weighs the same, whatever its number of trials. The sessions
+    without a successful trial have no onset-to-maxConfidence time and are
+    skipped for that column only.
+    """
+    row = {
+        "subject": subject,
+        "n_sessions": len(sessions),
+        "succ_total": float(np.nansum([s["succ"] for s in sessions])),
+    }
+    row.update({key: _mean(s[key] for s in sessions) for key in _CALIBRATION_MEAN_KEYS})
+    return row
+
+
 def _sheet_calibration(wb, subjects, biomarkers):
-    """``calibration`` (every session) and ``last_calibration`` (the last one)."""
-    columns = _CALIBRATION_COLUMNS + _biomarker_columns(biomarkers)
-    all_rows, last_rows = [], []
+    """``calibration`` (every session) and ``calibration_mean`` (one row per subject).
+
+    Returns:
+        list[dict]: the rows of ``calibration_mean``, one per subject.
+    """
+    bm_columns = _biomarker_columns(biomarkers)
+    columns = _CALIBRATION_COLUMNS + bm_columns
+    # Subject, Session, Sound | performance | biomarkers
+    col_groups = [(4, _FILL_PERFORMANCE), (len(_CALIBRATION_COLUMNS) + 1, _FILL_BIOMARKERS)]
+    all_rows, mean_rows = [], []
     for subj in subjects:
         sessions = [{"subject": subj["subject"], **c} for c in subj["calibrations"]]
         all_rows += sessions
         if sessions:
-            last_rows.append(sessions[-1])
+            mean_rows.append(_calibration_mean_row(subj["subject"], sessions))
 
     ws = wb.create_sheet("calibration")
-    _write_table(ws, columns, all_rows)
+    _write_table(ws, columns, all_rows, col_groups=col_groups, row_block_key="subject")
     _finish_sheet(ws, freeze="C2")
 
-    ws = wb.create_sheet("last_calibration")
-    _write_table(ws, columns, last_rows)
-    _finish_sheet(ws, freeze="C2")
-    return last_rows
+    # Mean per subject. The counts keep the decimals of the mean.
+    ws = wb.create_sheet("calibration_mean")
+    mean_columns = [
+        ("Subject", "subject", "text"),
+        ("Sessions", "n_sessions", "int"),
+        ("Trials per session", "trials", "f2"),
+        (f"Successes per session (maxConfidence >= {_CONFIDENCE_SUCCESS})", "succ", "f2"),
+        ("Successes (total)", "succ_total", "int"),
+        ("Success rate (%)", "succ_rate", "f2"),
+        ("Mean maxConfidence", "mean_conf", "f4"),
+        ("Onset to maxConfidence (s)", "onset_diff", "f2"),
+    ]
+    _write_table(ws, mean_columns + bm_columns, mean_rows,
+                 col_groups=[(3, _FILL_PERFORMANCE), (len(mean_columns) + 1, _FILL_BIOMARKERS)])
+    _finish_sheet(ws)
+    return mean_rows
 
 
 _VISE_METRIC_COLUMNS = [
@@ -570,7 +659,11 @@ def _vise_mean_row(subject, sessions):
 
 
 def _sheet_vise(wb, subjects, biomarkers):
-    """The three Vise Challenge sheets: per session, per subject and per sound."""
+    """The two Vise Challenge sheets: per session and per subject.
+
+    Returns:
+        list[dict]: the rows of ``visechallenge_mean``, one per subject.
+    """
     bm_columns = _biomarker_columns(biomarkers)
 
     # Per session
@@ -578,8 +671,11 @@ def _sheet_vise(wb, subjects, biomarkers):
     columns = ([("Subject", "subject", "text"), ("Session", "session", "text"),
                 ("Sound", "sound", "text"), ("Actions", "n_actions", "int")]
                + _VISE_METRIC_COLUMNS + bm_columns)
+    # Subject, Session, Sound | performance | biomarkers
     _write_table(ws, columns,
-                 [{"subject": s["subject"], **v} for s in subjects for v in s["vise"]])
+                 [{"subject": s["subject"], **v} for s in subjects for v in s["vise"]],
+                 col_groups=[(4, _FILL_PERFORMANCE), (len(columns) - 2, _FILL_BIOMARKERS)],
+                 row_block_key="subject")
     _finish_sheet(ws, freeze="C2")
 
     # Mean per subject. The float columns of the counts keep the decimals of the mean.
@@ -589,286 +685,262 @@ def _sheet_vise(wb, subjects, biomarkers):
     columns = ([("Subject", "subject", "text"), ("Sessions", "n_sessions", "int")]
                + mean_metric_columns + bm_columns)
     mean_rows = [_vise_mean_row(s["subject"], s["vise"]) for s in subjects if s["vise"]]
-    _write_table(ws, columns, mean_rows)
+    _write_table(ws, columns, mean_rows,
+                 col_groups=[(3, _FILL_PERFORMANCE), (len(columns) - 2, _FILL_BIOMARKERS)])
     _finish_sheet(ws)
-
-    # Mean per subject and sound; sessions with an undefined sound (0) are left out
-    ws = wb.create_sheet("visechallenge_sound")
-    columns = ([("Subject", "subject", "text"), ("Sound", "sound", "text"),
-                ("Sessions", "n_sessions", "int"), ("Session names", "sessions", "text")]
-               + mean_metric_columns + bm_columns)
-    sound_rows = []
-    for subj in subjects:
-        for label in SOUND_LABELS.values():
-            sessions = [v for v in subj["vise"] if v["sound"] == label]
-            if sessions:
-                sound_rows.append({**_vise_mean_row(subj["subject"], sessions), "sound": label})
-    if sound_rows:
-        groups = [(label, [r for r in sound_rows if r["sound"] == label])
-                  for label in SOUND_LABELS.values()]
-        _write_table(ws, columns, sound_rows, summary_groups=groups)
-    else:
-        _write_table(ws, columns, [], summary_groups=[])
-        ws.cell(row=2, column=1,
-                value="No background sound defined in the interval markers "
-                      "(marker_value is 0 everywhere).").font = _FONT_NOTE
-    _finish_sheet(ws, freeze="C2")
     return mean_rows
 
 
-def _load_sus(results_root):
-    """The ``sus`` sheet of ``forms/forms_summary.xlsx`` as a list of dicts.
+def _sheet_trends(wb, subjects, biomarkers, results_root):
+    """``trends``: direction of CL, CS and AT inside every task of every subject.
 
-    The questionnaire summary (Option 7) is run when the file is missing.
-    Returns an empty list if the scores are still not available.
+    One row per subject and task (cognitive tests, calibrations, Vise
+    sessions). For each biomarker: the class of its time course, the fitted
+    change from the start to the end of the task and the p-value of the term
+    that decides the class (see ``modules.plotter.trend``); then the same
+    p-value corrected for multiple tests with Holm and the class that is left
+    after the correction (see ``task_trends.cohort_session_trends``).
     """
-    forms_file = results_root / "forms" / "forms_summary.xlsx"
-    if not forms_file.is_file():
-        info("forms_summary.xlsx missing. Running the questionnaire summary...")
-        try:
-            from .questionnaire_summary import run_questionnaire_summary
-            run_questionnaire_summary(results_root=results_root)
-        except Exception as e:
-            warning(f"Could not run the questionnaire summary: {e}")
-    if not forms_file.is_file():
-        return []
+    ws = wb.create_sheet("trends")
+    columns = [("Subject", "subject", "text"), ("Task", "task", "text")]
+    col_groups = []
+    fills = (_FILL_SART, _FILL_BIOMARKERS, _FILL_STROOP)
+    for (name, code, bm), fill in zip(zip(("CL", "CS", "AT"), ("cl", "cs", "at"), biomarkers), fills):
+        col_groups.append((len(columns) + 1, fill))
+        columns += [
+            (f"{name} trend ({bm})", f"{code}_trend", "text"),
+            (f"{name} change start → end", f"{code}_change", "f2"),
+            (f"{name} p", f"{code}_p", "f3"),
+            (f"{name} p Holm", f"{code}_p_holm", "f3"),
+            (f"{name} trend after Holm", f"{code}_trend_holm", "text"),
+        ]
+    cohort = cohort_session_trends(results_root, [s["rec"] for s in subjects], biomarkers)
+    rows = []
+    for subj in subjects:
+        for entry in cohort[subj["rec"]]:
+            row = {"subject": subj["subject"], "task": entry["label"]}
+            for code, bm in zip(("cl", "cs", "at"), biomarkers):
+                text, change, p, p_holm, text_holm = trend_cells(
+                    entry["trends"].get(bm), entry["holm"].get(bm))
+                row.update({f"{code}_trend": text, f"{code}_change": change, f"{code}_p": p,
+                            f"{code}_p_holm": p_holm, f"{code}_trend_holm": text_holm})
+            rows.append(row)
+    _write_table(ws, columns, rows, summary_groups=[], col_groups=col_groups,
+                 row_block_key="subject")
+    if not rows:
+        ws.cell(row=2, column=1,
+                value="No ANALYSIS_RES window series found for the subjects.").font = _FONT_NOTE
+    _finish_sheet(ws, freeze="C2")
+
+
+def _load_sus(records_root):
+    """SUS answers and scores of every subject, from the raw questionnaire CSV.
+
+    The file is ``RECORDS/forms/*SUS*.csv``: one row per subject, the ten
+    answers (1-5) after the timestamp and the ``ID Tester`` column. The score
+    uses the same formula as the questionnaire summary (Option 7).
+
+    Returns:
+        tuple[list[dict], list[str]]: one dict per subject (``subject``,
+        ``q1`` ... ``q10``, ``positive``, ``negative``, ``sus``, ``rating``,
+        ``z``) and the ten item texts. Two empty lists if the file is missing
+        or has no valid row.
+    """
+    forms_dir = Path(records_root) / "forms"
+    candidates = sorted(forms_dir.glob("*SUS*.csv")) if forms_dir.is_dir() else []
+    if not candidates:
+        warning(f"SUS answers not found in {forms_dir}.")
+        return [], []
     try:
-        df = pd.read_excel(forms_file, sheet_name="sus", dtype={"Subject": str})
+        df = pd.read_csv(candidates[0])
     except Exception as e:
-        warning(f"Could not read the SUS sheet of {forms_file.name}: {e}")
-        return []
+        warning(f"Could not read {candidates[0].name}: {e}")
+        return [], []
+    item_cols = [c for c in df.columns if c not in ("Informazioni cronologiche", "ID Tester")]
+    if len(item_cols) != 10 or "ID Tester" not in df.columns:
+        warning(f"{candidates[0].name}: expected 'ID Tester' and 10 items, found {len(item_cols)}.")
+        return [], []
 
     rows = []
     for _, r in df.iterrows():
-        sid = str(r.get("Subject", "")).strip()
-        if not sid or not sid.replace(".", "", 1).isdigit():
-            continue  # the "Overall" row
+        answers = pd.to_numeric(r[item_cols], errors="coerce")
+        sid = str(r["ID Tester"]).strip()
+        if answers.isna().any() or not sid.replace(".", "", 1).isdigit():
+            warning(f"{candidates[0].name}: row of subject '{sid}' skipped (missing or invalid answers).")
+            continue
+        answers = answers.astype(int).tolist()
+        positive = sum(a - 1 for a in answers[0::2])
+        negative = sum(5 - a for a in answers[1::2])
+        score = 2.5 * (positive + negative)
         rows.append({
             "subject": f"Sub{int(float(sid))}",
-            "positive": r.get("Positive Score (odd items)"),
-            "negative": r.get("Negative Score (even items)"),
-            "sus": r.get("SUS Score"),
-            "rating": r.get("Rating"),
+            **{f"q{i}": a for i, a in enumerate(answers, 1)},
+            "positive": positive, "negative": negative,
+            "sus": score, "rating": sus_rating(score),
         })
-    scores = pd.to_numeric(pd.Series([r["sus"] for r in rows]), errors="coerce")
+    rows.sort(key=lambda row: row["subject"])
+    scores = pd.Series([row["sus"] for row in rows], dtype=float)
     mean, std = scores.mean(), scores.std(ddof=1)
     for row, score in zip(rows, scores):
-        row["z"] = (score - mean) / std if pd.notna(score) and std and pd.notna(std) else np.nan
-    return rows
+        row["z"] = (score - mean) / std if std and pd.notna(std) else np.nan
+    return rows, [str(c).strip() for c in item_cols]
 
 
-def _sheet_sus(wb, sus_rows):
-    """``sus``: one row per subject with the SUS score and its z-score."""
+def _sheet_sus(wb, sus_rows, sus_items):
+    """``sus``: one row per subject with the ten answers, the scores and the z-score.
+
+    The rows under the table give the mean answer to every item. The texts of
+    the items are listed below: the odd ones are positive statements (5 is the
+    best answer), the even ones negative (1 is the best answer).
+    """
     ws = wb.create_sheet("sus")
-    columns = [
-        ("Subject", "subject", "text"),
-        ("Positive score (odd items)", "positive", "int"),
-        ("Negative score (even items)", "negative", "int"),
-        ("SUS score (0-100)", "sus", "f2"),
-        ("Rating", "rating", "text"),
-        ("Z-score", "z", "f2"),
-    ]
-    if sus_rows:
-        _write_table(ws, columns, sus_rows)
-    else:
+    columns = ([("Subject", "subject", "text")]
+               + [(f"Q{i}", f"q{i}", "int") for i in range(1, 11)]
+               + [("Positive score (odd items)", "positive", "int"),
+                  ("Negative score (even items)", "negative", "int"),
+                  ("SUS score (0-100)", "sus", "f2"),
+                  ("Rating", "rating", "text"),
+                  ("Z-score", "z", "f2")])
+    if not sus_rows:
         _write_table(ws, columns, [], summary_groups=[])
         ws.cell(row=2, column=1,
-                value="SUS scores not available (RESULTS/forms/forms_summary.xlsx).").font = _FONT_NOTE
+                value="SUS answers not available (RECORDS/forms/*SUS*.csv).").font = _FONT_NOTE
+        _finish_sheet(ws)
+        return
+    # Subject | the ten answers | the scores
+    row = _write_table(ws, columns, sus_rows, col_groups=[(2, None), (12, _FILL_PERFORMANCE)])
+    for i in range(1, 11):  # green = positive statement, orange = negative statement
+        ws.cell(row=1, column=1 + i).fill = _FILL_POSITIVE if i % 2 else _FILL_BIOMARKERS
     _finish_sheet(ws)
 
+    row += 1
+    ws.cell(row=row, column=1,
+            value="Items (answers from 1 = strongly disagree to 5 = strongly agree)").font = _FONT_BOLD
+    for i, text in enumerate(sus_items, 1):
+        row += 1
+        ws.cell(row=row, column=1, value=f"Q{i}")
+        kind = "positive statement: 5 is the best answer" if i % 2 else \
+            "negative statement: 1 is the best answer"
+        ws.cell(row=row, column=2, value=f"{text}  [{kind}]")
 
-def _build_metric_table(subjects, test_rows, last_cal_rows, vise_mean_rows, sus_rows,
-                        biomarkers):
-    """The subject-level metrics used by ``correlations`` and ``extremes``.
+
+def _readme_sections(sheet_names, biomarkers):
+    """Text of the ``readme`` sheet of ``subject_summary.xlsx``.
+
+    Args:
+        sheet_names: the sheets written in the workbook; only these are described.
+        biomarkers: the three biomarkers (CL, CS, AT).
 
     Returns:
-        tuple[pd.DataFrame, list[tuple[str, str, str]]]: the table indexed by
-        subject, and the ``(group, label, kind)`` of each of its columns.
+        list: ``(heading, [(item, explanation), ...])`` for ``write_readme_sheet``.
     """
-    index = [s["subject"] for s in subjects]
-    data, meta = {}, []
-
-    def add(group, label, kind, source_rows, key):
-        by_subject = {r["subject"]: r.get(key) for r in source_rows}
-        data[label] = [_num(by_subject.get(s)) for s in index]
-        meta.append((group, label, kind))
-
-    names = dict(zip(("cl", "cs", "at"), ("CL", "CS", "AT")))
-    for code, task in _STANDARD_TASKS:
-        add("Cognitive tests", f"{task} RT (s)", "f2", test_rows, f"{code}_rt")
-        add("Cognitive tests", f"{task} errors", "int", test_rows, f"{code}_err")
-        for bm_code, bm_name in names.items():
-            add("Cognitive tests", f"{task} {bm_name} Δ%", "f2", test_rows, f"{code}_{bm_code}")
-
-    add("Last calibration", "Calibration successes", "int", last_cal_rows, "succ")
-    add("Last calibration", "Calibration mean maxConfidence", "f4", last_cal_rows, "mean_conf")
-    add("Last calibration", "Calibration onset to maxConfidence (s)", "f2", last_cal_rows, "onset_diff")
-    for bm_code, bm_name in names.items():
-        add("Last calibration", f"Calibration {bm_name} Δ%", "f2", last_cal_rows, bm_code)
-
-    add("Vise Challenge (mean)", "Vise task duration (s)", "f2", vise_mean_rows, "task_duration")
-    # The correct selection interval is left out: with a fixed number of
-    # selections it is the task duration divided by a constant.
-    add("Vise Challenge (mean)", "Vise wrong selections (total)", "int", vise_mean_rows, "wrong_total")
-    for bm_code, bm_name in names.items():
-        add("Vise Challenge (mean)", f"Vise {bm_name} Δ%", "f2", vise_mean_rows, bm_code)
-
-    add("Questionnaires", "SUS score", "f2", sus_rows, "sus")
-    return pd.DataFrame(data, index=index), meta
-
-
-def _spearman_matrices(df):
-    """Pairwise-complete Spearman rho, p-value and N between the columns."""
-    from scipy.stats import spearmanr
-
-    cols = list(df.columns)
-    rho = pd.DataFrame(np.nan, index=cols, columns=cols)
-    pval = pd.DataFrame(np.nan, index=cols, columns=cols)
-    n_obs = pd.DataFrame(0, index=cols, columns=cols)
-    for i, a in enumerate(cols):
-        for b in cols[i:]:
-            pair = df[[a, b]].dropna() if a != b else df[[a]].dropna()
-            n = len(pair)
-            n_obs.loc[a, b] = n_obs.loc[b, a] = n
-            if a == b:
-                rho.loc[a, a] = 1.0 if n else np.nan
-                continue
-            # rho is undefined with fewer than 4 points or a constant column
-            if n < 4 or pair[a].nunique() < 2 or pair[b].nunique() < 2:
-                continue
-            res = spearmanr(pair[a], pair[b])
-            rho.loc[a, b] = rho.loc[b, a] = float(res[0])
-            pval.loc[a, b] = pval.loc[b, a] = float(res[1])
-    return rho, pval, n_obs
-
-
-def _write_matrix(ws, start_row, title, matrix, number_format, highlight=None):
-    """Write a square matrix with its row and column labels; returns the next free row."""
-    ws.cell(row=start_row, column=1, value=title).font = _FONT_BOLD
-    header_row = start_row + 1
-    for c_idx, col in enumerate(matrix.columns, 2):
-        cell = ws.cell(row=header_row, column=c_idx, value=col)
-        cell.font = _FONT_BOLD
-        cell.fill = _FILL_HEADER
-        cell.alignment = Alignment(horizontal="center", vertical="center",
-                                   wrap_text=True, text_rotation=90)
-    for r_off, name in enumerate(matrix.index, 1):
-        label = ws.cell(row=header_row + r_off, column=1, value=name)
-        label.font = _FONT_BOLD
-        label.fill = _FILL_HEADER
-        for c_idx, col in enumerate(matrix.columns, 2):
-            value = matrix.loc[name, col]
-            cell = ws.cell(row=header_row + r_off, column=c_idx,
-                           value=None if pd.isna(value) else float(value))
-            cell.number_format = number_format
-            if highlight is not None and name != col and bool(highlight.loc[name, col]):
-                cell.fill = _FILL_SIGNIFICANT
-                cell.font = _FONT_BOLD
-    return header_row + len(matrix.index) + 2
-
-
-def _sheet_correlations(wb, df_metrics):
-    """``correlations``: Spearman matrices and the list of the significant pairs."""
-    ws = wb.create_sheet("correlations")
-    rho, pval, n_obs = _spearman_matrices(df_metrics)
-    significant = pval < _ALPHA
-
-    ws.cell(row=1, column=1,
-            value=f"Spearman rank correlation between subject-level metrics "
-                  f"(N up to {len(df_metrics)} subjects, pairwise complete). "
-                  f"Highlighted: p < {_ALPHA}, NOT corrected for multiple "
-                  f"comparisons ({len(rho) * (len(rho) - 1) // 2} pairs).").font = _FONT_NOTE
-    row = _write_matrix(ws, 3, "Spearman rho", rho, "0.00", highlight=significant)
-    row = _write_matrix(ws, row, "p-value (uncorrected)", pval, "0.000", highlight=significant)
-    row = _write_matrix(ws, row, "N (subjects with both metrics)", n_obs, "0")
-
-    pairs = []
-    cols = list(rho.columns)
-    for i, a in enumerate(cols):
-        for b in cols[i + 1:]:
-            if pd.notna(pval.loc[a, b]) and pval.loc[a, b] < _ALPHA:
-                pairs.append({"a": a, "b": b, "rho": rho.loc[a, b],
-                              "p": pval.loc[a, b], "n": n_obs.loc[a, b]})
-    pairs.sort(key=lambda p: -abs(p["rho"]))
-
-    ws.cell(row=row, column=1,
-            value=f"Pairs with p < {_ALPHA} (uncorrected), by |rho|").font = _FONT_BOLD
-    headers = ["Metric A", "Metric B", "rho", "p-value", "N"]
-    for c_idx, header in enumerate(headers, 1):
-        cell = ws.cell(row=row + 1, column=c_idx, value=header)
-        cell.font = _FONT_BOLD
-        cell.fill = _FILL_HEADER
-    for r_off, pair in enumerate(pairs, 2):
-        ws.cell(row=row + r_off, column=1, value=pair["a"])
-        ws.cell(row=row + r_off, column=2, value=pair["b"])
-        ws.cell(row=row + r_off, column=3, value=float(pair["rho"])).number_format = "0.00"
-        ws.cell(row=row + r_off, column=4, value=float(pair["p"])).number_format = "0.000"
-        ws.cell(row=row + r_off, column=5, value=int(pair["n"]))
-
-    ws.freeze_panes = "B5"
-    ws.row_dimensions[4].height = 190
-    ws.column_dimensions["A"].width = 40
-    for c_idx in range(2, len(cols) + 2):
-        ws.column_dimensions[get_column_letter(c_idx)].width = 9
-    ws.column_dimensions["B"].width = max(ws.column_dimensions["B"].width, 9)
-    return len(pairs)
-
-
-def _sheet_extremes(wb, df_metrics, meta):
-    """``extremes``: who holds the minimum and maximum of each metric, and the outliers."""
-    ws = wb.create_sheet("extremes")
-    columns = [
-        ("Group", "group", "text"), ("Metric", "metric", "text"), ("N", "n", "int"),
-        ("Mean", "mean", "f2"), ("Std", "std", "f2"),
-        ("Min", "min", "f2"), ("Min subject(s)", "min_subjects", "text"),
-        ("Max", "max", "f2"), ("Max subject(s)", "max_subjects", "text"),
-        (f"Outliers (|z| >= {_OUTLIER_Z:g})", "outliers", "text"),
+    cl_bm, cs_bm, at_bm = biomarkers
+    start = [
+        ("What this file is",
+         "The values of every single SUBJECT: one row is one subject, or one session "
+         "of a subject. The means of the whole group are in variation_summary.xlsx."),
+        ("Cognitive tests (Stroop, SART, Arithmetic)", "Sheet 'cognitive_tests'."),
+        ("NextMind calibration",
+         "'calibration': every calibration session. 'calibration_mean': one row per "
+         "subject, the mean of its calibrations."),
+        ("NextMind assembly (Vise Challenge)",
+         "'visechallenge': every assembly session. 'visechallenge_mean': one row per "
+         "subject, the mean of its sessions."),
+        ("Does a biomarker rise or fall DURING a task?", "Sheet 'trends'."),
+        ("Usability questionnaire", "Sheet 'sus': the ten answers and the score."),
+        ("Statistical tests", "None in this file: it holds the values only."),
     ]
-    rows = []
-    for group, label, kind in meta:
-        series = df_metrics[label].dropna()
-        if series.empty:
-            rows.append({"group": group, "metric": label, "n": 0})
-            continue
-        mean = float(series.mean())
-        std = float(series.std(ddof=1)) if len(series) > 1 else np.nan
-        outliers = []
-        if pd.notna(std) and std > 0:
-            z = (series - mean) / std
-            flagged = z[z.abs() >= _OUTLIER_Z]
-            outliers = [f"{subj} (z={val:+.2f})"
-                        for subj, val in flagged.sort_values(key=abs, ascending=False).items()]
-        rows.append({
-            "group": group, "metric": label, "n": len(series),
-            "mean": mean, "std": std,
-            "min": float(series.min()),
-            "min_subjects": ", ".join(series[series == series.min()].index),
-            "max": float(series.max()),
-            "max_subjects": ", ".join(series[series == series.max()].index),
-            "outliers": ", ".join(outliers),
-            "kind": kind,
-        })
-    _write_table(ws, columns, rows, summary_groups=[])
-    # Min and Max keep the precision of their metric (e.g. 4 decimals for maxConfidence)
-    for r_idx, record in enumerate(rows, 2):
-        if record.get("kind") in ("int", "f4"):
-            for c_idx in (6, 8):
-                ws.cell(row=r_idx, column=c_idx).number_format = _NUMBER_FORMATS[record["kind"]]
-            if record["kind"] == "f4":
-                for c_idx in (4, 5):
-                    ws.cell(row=r_idx, column=c_idx).number_format = "0.0000"
-    _finish_sheet(ws, freeze="C2")
+    general = [
+        ("CL, CS, AT",
+         f"The three EEG biomarkers chosen by the validation: CL = cognitive load "
+         f"({cl_bm}), CS = cognitive stress ({cs_bm}), AT = attention ({at_bm})."),
+        ("Δ%", variation_definition()),
+        ("Rows under each table",
+         "Mean, Std (sample standard deviation), Min, Max and N over the rows of the "
+         "table. N is the number of rows that have a value in that column."),
+        ("Lines and colours",
+         "A black vertical line separates two groups of columns: one cognitive test "
+         "from the next, or the performance columns (blue header) from the biomarkers "
+         "(orange header). A black horizontal line separates one subject from the "
+         "next where a subject has more than one row."),
+        ("Empty cell", "The value does not exist for that subject (task not done or not recorded)."),
+    ]
+    sheets = {
+        "cognitive_tests":
+            "One row per subject, one group of columns per test. RT mean / RT std: "
+            "reaction time in seconds over the answered trials of the subject "
+            "(timeouts excluded). correct / errors / timeouts: number of trials. "
+            "accuracy (%) = correct / (correct + errors + timeouts) * 100.",
+        "calibration":
+            "One row per calibration session. Trials: trials of the session. "
+            f"Successes: trials whose maxConfidence reaches {_CONFIDENCE_SUCCESS}. "
+            "Success rate (%) = successes / trials * 100. Mean maxConfidence: mean, "
+            "over all the trials, of the highest confidence reached in each trial. "
+            "Onset to maxConfidence (s): seconds from the start of a trial to its "
+            "highest confidence, mean over the successful trials only (empty when no "
+            "trial succeeds). Sound: background sound read from the interval markers.",
+        "calibration_mean":
+            "The same figures averaged over all the calibration sessions of the "
+            "subject. Every session weighs the same. Sessions: how many calibrations "
+            "the subject did. Successes (total): sum over the sessions.",
+        "visechallenge":
+            "One row per assembly session. Task duration (s) = action duration * "
+            "number of actions: the time spent inside the assembly actions, pauses "
+            "between actions excluded. Action duration (s): mean seconds per action. "
+            "Correct / Wrong selections: selections in the session. Correct selection "
+            "interval (s): mean seconds between two correct selections in a row.",
+        "visechallenge_mean":
+            "Mean of the assembly sessions of each subject. Wrong selections (total): "
+            "sum over the sessions.",
+        "trends":
+            "One row per subject and task. For each biomarker the windows of the task "
+            "are split into 10 consecutive blocks; the median of each block is fitted "
+            "with a line and with a parabola. Trend: rising / falling when the slope "
+            "of the line is significant (p < 0.05) and the change is at least 5 "
+            "points; rises then falls / falls then rises when the bend of the "
+            "parabola is significant and its turning point is inside the task; flat "
+            "otherwise; n/a with too few windows. Change start -> end: fitted value "
+            "at the end of the task minus fitted value at the start, in Δ% points. "
+            "p: p-value of the term that decides the class, NOT corrected. p Holm: "
+            "the same p-value corrected for multiple tests with the Holm method; the "
+            "tests corrected together are those of one task and one biomarker over "
+            "all the subjects (e.g. CL in the Stroop: one test per subject). Trend "
+            "after Holm: the same class if p Holm is still below 0.05, otherwise "
+            "flat. Read 'trend' as what each subject shows, 'trend after Holm' as "
+            "what holds once the number of tests is taken into account. A short task (a "
+            "calibration lasts about 70 s) has little data: 'flat' there means 'no "
+            "trend could be shown', not 'no trend'. Δ% in the other sheets is the "
+            "mean level over the task; this sheet is its direction.",
+        "sus":
+            "System Usability Scale, from the raw answers in RECORDS/forms. Q1 ... "
+            "Q10: the answer to each item, from 1 (strongly disagree) to 5 (strongly "
+            "agree); the texts are under the table. Odd items (green) are positive "
+            "statements, even items (orange) negative ones. Positive score: sum of "
+            "(answer - 1) over the odd items. Negative score: sum of (5 - answer) "
+            "over the even items. SUS score = (positive + negative) * 2.5, from 0 to "
+            "100. Z-score = (SUS of the subject - group mean) / group standard "
+            "deviation. The 'Mean' row under the table is the mean answer per item.",
+    }
+    return [
+        ("Start here: which sheet answers which question", start),
+        ("How the numbers are computed", general),
+        ("Sheets", [(name, text) for name, text in sheets.items() if name in sheet_names]),
+    ]
 
 
 # =============================================================================
 # ENTRYPOINT (OPTION 9)
 # =============================================================================
 
-def run_subject_extremes_summary(results_root=None, records_root=None):
+def run_subject_summary(results_root=None, records_root=None):
     """
-    Main entrypoint for Option 9: write the cohort summary workbook
-    ``RESULTS/subject_extremes_summary.xlsx`` (cognitive tests, calibrations,
-    Vise Challenge sessions, correlations, SUS and extreme subjects).
+    Main entrypoint for Option 9: write the subject summary workbook
+    ``RESULTS/subject_summary.xlsx`` (see the module docstring for its sheets).
+
+    Args:
+        results_root: the ``RESULTS`` folder; defaults to the project one.
+        records_root: the ``RECORDS`` folder, read for the SUS answers;
+            defaults to the one next to ``results_root``.
 
     Returns:
         Path | None: the workbook path, or None if no subject could be read.
@@ -876,9 +948,10 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
     results_root = Path(results_root or _get_recordings_root())
     if not results_root.is_dir():
         results_root = Path(RESULTS_DIR)
+    records_root = Path(records_root) if records_root else results_root.parent / "RECORDS"
 
     print("\n" + "=" * 70)
-    print("  COHORT SUMMARY AND EXTREME SUBJECTS (Option 9)")
+    print("  SUBJECT SUMMARY (Option 9)")
     print("=" * 70)
     print(f"Reading subjects from: {results_root}")
 
@@ -889,16 +962,15 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
     wb = Workbook()
     wb.remove(wb.active)
 
-    test_rows = _sheet_cognitive_tests(wb, subjects, biomarkers)
-    last_cal_rows = _sheet_calibration(wb, subjects, biomarkers)
-    vise_mean_rows = _sheet_vise(wb, subjects, biomarkers)
+    _sheet_cognitive_tests(wb, subjects, biomarkers)
+    _sheet_calibration(wb, subjects, biomarkers)
+    _sheet_vise(wb, subjects, biomarkers)
+    _sheet_trends(wb, subjects, biomarkers, results_root)
 
-    sus_rows = _load_sus(results_root)
-    df_metrics, meta = _build_metric_table(
-        subjects, test_rows, last_cal_rows, vise_mean_rows, sus_rows, biomarkers)
-    n_pairs = _sheet_correlations(wb, df_metrics)
-    _sheet_sus(wb, sus_rows)
-    _sheet_extremes(wb, df_metrics, meta)
+    sus_rows, sus_items = _load_sus(records_root)
+    _sheet_sus(wb, sus_rows, sus_items)
+    write_readme_sheet(wb, f"{Path(OUTPUT_FILENAME).name}: how to read this file",
+                       _readme_sections(wb.sheetnames, biomarkers))
 
     out_file = results_root / OUTPUT_FILENAME
     try:
@@ -909,10 +981,10 @@ def run_subject_extremes_summary(results_root=None, records_root=None):
 
     print(f"Subjects: {len(subjects)} | calibrations: "
           f"{sum(len(s['calibrations']) for s in subjects)} | Vise sessions: "
-          f"{sum(len(s['vise']) for s in subjects)} | correlations with p < {_ALPHA}: {n_pairs}")
+          f"{sum(len(s['vise']) for s in subjects)}")
     print(f"\n[OK] Workbook saved to: {out_file}")
     return out_file
 
 
 if __name__ == "__main__":
-    run_subject_extremes_summary()
+    run_subject_summary()

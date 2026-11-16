@@ -688,6 +688,20 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir)
 
 
+def sus_rating(score):
+    """Adjective rating of a SUS score (Bangor et al. thresholds)."""
+    if score >= 84.1:
+        return "Best imaginable"
+    elif score >= 77.2:
+        return "Excellent"
+    elif score >= 71.1:
+        return "Good"
+    elif score >= 51.7:
+        return "Okay"
+    else:
+        return "Poor"
+
+
 def _process_sus(forms_dir, wb, out_dir):
     """
     Process System Usability Scale (SUS): compute positive, negative, and overall scores,
@@ -707,19 +721,6 @@ def _process_sus(forms_dir, wb, out_dir):
     if len(item_cols) != 10:
         warning(f"Expected 10 items in SUS ({sus_file.name}), found {len(item_cols)}")
 
-    def get_sus_rating(score):
-        """Adjective rating of a SUS score (Bangor et al. thresholds)."""
-        if score >= 84.1:
-            return "Best imaginable"
-        elif score >= 77.2:
-            return "Excellent"
-        elif score >= 71.1:
-            return "Good"
-        elif score >= 51.7:
-            return "Okay"
-        else:
-            return "Poor"
-
     sus_results = []
     for _, row in df_sus.iterrows():
         sub_id = str(row['ID Tester'])
@@ -731,7 +732,7 @@ def _process_sus(forms_dir, wb, out_dir):
         pos_score = sum(int(row[item_cols[i]]) - 1 for i in range(0, 10, 2))
         neg_score = sum(5 - int(row[item_cols[i]]) for i in range(1, 10, 2))
         sus_score = 2.5 * (pos_score + neg_score)
-        rating_label = get_sus_rating(sus_score)
+        rating_label = sus_rating(sus_score)
 
         sus_results.append({
             "Subject": sub_id,
@@ -743,7 +744,7 @@ def _process_sus(forms_dir, wb, out_dir):
 
     mean_sus_raw = np.mean([sr["SUS Score"] for sr in sus_results])
     int_mean_sus = int(round(mean_sus_raw))
-    overall_rating = get_sus_rating(int_mean_sus)
+    overall_rating = sus_rating(int_mean_sus)
 
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
@@ -849,6 +850,12 @@ def _process_geq(forms_dir, wb, out_dir):
     geq_results = []
     for _, row in df_geq.iterrows():
         sub_id = str(row['ID Tester'])
+        # A subject with a non-numeric answer (e.g. "xxx" from who did not play
+        # the Vise Challenge) has no GEQ: left out instead of stopping option 7.
+        answers = pd.to_numeric(row[item_cols], errors='coerce')
+        if answers.isna().any():
+            warning(f"GEQ of subject {sub_id} left out: {int(answers.isna().sum())} non-numeric answers")
+            continue
         comp_vals = {"Subject": sub_id}
         for comp_name, items in geq_components.items():
             vals = [float(row[item_cols[i-1]]) for i in items if (i-1) < len(item_cols)]
