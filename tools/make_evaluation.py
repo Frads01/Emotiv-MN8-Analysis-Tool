@@ -69,8 +69,8 @@ SETTINGS = (("shape", "Forma dei tag (shape)"), ("feedback", "Feedback visivo (f
             ("scaleLevel", "Dimensione dei tag: livello (scaleLevel)"),
             ("scaleMultiplier", "Dimensione dei tag: moltiplicatore (scaleMultiplier)"),
             ("confidence", "Confidenza (confidence)"),
-            ("distanceLevel", "Distanza: livello (distanceLevel)"),
-            ("distanceMultiplier", "Distanza: moltiplicatore (distanceMultiplier)"),
+            ("distanceLevel", "Distanza dei tag dal centro: livello (distanceLevel)"),
+            ("distanceMultiplier", "Distanza dei tag dal centro: moltiplicatore (distanceMultiplier)"),
             ("neuroTagQtyLevel", "Tag visibili insieme per ogni Assemble (neuroTagQtyLevel)"))
 
 
