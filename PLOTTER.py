@@ -77,21 +77,38 @@ def load_subjects(paths):
 
 
 def main(y_range=None, subject_names=None):
-    """Launch interactive Tkinter notebook displaying per-task and summary metric plots."""
+    """Ask for recordings and show their plots, until 0 is entered at the menu.
+
+    Closing the plot window goes back to the selection menu. The recordings
+    given with ``subject_names`` are opened first, without asking.
+    """
     if y_range:
         cst.Y_PLOT_RANGE = y_range
 
     print("--- SELECTED METRICS PLOTTER ---")
-    try:
-        paths = DataLoader.resolve_records(subject_names) if subject_names else DataLoader.select_records_cli()
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        return
-    subjects = load_subjects(paths)
-    if not subjects:
-        print("Error: no recording could be loaded.")
-        return
+    while True:
+        try:
+            if subject_names:
+                paths = DataLoader.resolve_records(subject_names)
+            else:
+                paths = DataLoader.select_records_cli()  # entering 0 exits the program
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            if not subject_names:
+                return  # RECORDS/ missing or empty: the menu cannot be shown
+            paths = []
+        subject_names = None  # only the first round uses the command-line names
 
+        subjects = load_subjects(paths)
+        if not subjects:
+            print("Error: no recording could be loaded.")
+            continue
+        show_window(subjects)
+        print("\nWindow closed, back to the recording selection.")
+
+
+def show_window(subjects):
+    """Open the plot window of ``subjects`` and return when it is closed."""
     names = ", ".join(s.name for s in subjects)
     root = tk.Tk()
 
@@ -356,7 +373,8 @@ def main(y_range=None, subject_names=None):
     ttk.Button(top_frame, text="Salva tutti i PNG", command=save_all_png).pack(side="right", padx=5, pady=2)
 
     rebuild_tabs()
-    print(f"\nUI generated successfully ({len(subjects)} subject(s)).")
+    print(f"\nUI generated successfully ({len(subjects)} subject(s)). "
+          f"Close the window to go back to the recording selection.")
 
     def _on_close():
         """Handle window close event and terminate Tkinter main loop."""
