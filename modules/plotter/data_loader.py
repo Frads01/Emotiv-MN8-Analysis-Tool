@@ -24,23 +24,31 @@ class DataLoader:
     """Loads selected EEG and PM metrics for task and recording plots."""
 
     METRIC_DIR_RE = re.compile(r"^\d+_")
-    @classmethod
-    def _select_record_cli(cls) -> str:
-        """Ask on the terminal which recording of ``RECORDS/`` to open.
 
-        Secondary folders of split sessions are hidden (their primary folder
-        lists them). Entering 0 exits the program.
+    @classmethod
+    def _list_records(cls) -> tuple[str, list[str], list[str]]:
+        """List the recordings of ``RECORDS/`` that can be opened.
+
+        Only folders holding an Emotiv export (``*.pm.bp*.csv`` or
+        ``*.edf``) are listed, so service folders such as ``forms`` (the
+        questionnaire answers) are left out. Secondary folders of split
+        sessions are hidden too (their primary folder lists them).
 
         Returns:
-            str: path of the selected recording folder.
+            tuple: ``(records_dir, entries, labels)``, the folder names and
+            the labels to show on the terminal.
         """
         records_dir = os.path.join(os.getcwd(), "RECORDS")
         if not os.path.isdir(records_dir):
             raise ValueError(f"RECORDS folder not found: {records_dir}")
 
+        def is_recording(folder: Path) -> bool:
+            return any(True for _ in folder.glob("*.pm.bp*.csv")) or any(True for _ in folder.glob("*.edf"))
+
         entries = sorted([
             d for d in os.listdir(records_dir)
             if os.path.isdir(os.path.join(records_dir, d)) and not d.startswith((".", "_"))
+            and is_recording(Path(records_dir, d))
         ])
 
         if not entries:
@@ -65,10 +73,19 @@ class DataLoader:
             else:
                 display_labels.append(entry)
 
-        print("\n--- RECORDING SELECTION ---")
-        for i, label in enumerate(display_labels, start=1):
-            print(f"[{i}] {label}")
-        print("[0] Exit")
+        return records_dir, filtered_entries, display_labels
+
+    @classmethod
+    def _select_record_cli(cls) -> str:
+        """Ask on the terminal which recording of ``RECORDS/`` to open.
+
+        Entering 0 exits the program.
+
+        Returns:
+            str: path of the selected recording folder.
+        """
+        records_dir, entries, labels = cls._list_records()
+        cls._print_record_menu(labels)
 
         while True:
             choice = input("\nSelect a recording (number): ").strip()
@@ -77,10 +94,124 @@ class DataLoader:
                 sys.exit(0)
             if choice.isdigit():
                 idx = int(choice)
-                if 1 <= idx <= len(filtered_entries):
-                    selected = os.path.join(records_dir, filtered_entries[idx - 1])
-                    return selected
-            print(f"Invalid choice. Enter a number between 1 and {len(filtered_entries)} (or 0 to exit).")
+                if 1 <= idx <= len(entries):
+                    return os.path.join(records_dir, entries[idx - 1])
+            print(f"Invalid choice. Enter a number between 1 and {len(entries)} (or 0 to exit).")
+
+    @classmethod
+    def select_records_cli(cls) -> list[str]:
+        """Ask on the terminal which recordings of ``RECORDS/`` to open.
+
+        Accepts numbers separated by commas or spaces, ranges (``2-5``) and
+        ``all``. Entering 0 exits the program.
+
+        Returns:
+            list[str]: paths of the selected recording folders, in the order
+            they were entered and without duplicates.
+        """
+        records_dir, entries, labels = cls._list_records()
+        cls._print_record_menu(labels)
+        print("Several recordings: 1,4,7 or 2-5 or all")
+        print("By subject number: Sub145, 145, 145-150 (a number above the list size is a subject)")
+
+        while True:
+            choice = input("\nSelect the recordings (numbers): ").strip().lower()
+            if choice == "0":
+                print("Exiting the application.")
+                sys.exit(0)
+            indices = cls._parse_record_choice(choice, entries)
+            if indices:
+                return [os.path.join(records_dir, entries[i - 1]) for i in indices]
+            print(f"Invalid choice. Enter list numbers between 1 and {len(entries)}, "
+                  f"subject numbers (Sub145 or 145), ranges such as 2-5, 'all' (or 0 to exit).")
+
+    @classmethod
+    def resolve_records(cls, names: list[str]) -> list[str]:
+        """Map recording names given on the command line to their folders.
+
+        A name matches a folder of ``RECORDS/`` with the same name, ignoring
+        case, or the folder of the same subject number (``Sub101`` or
+        ``101``).
+
+        Raises:
+            ValueError: if a name matches no folder or more than one.
+        """
+        records_dir, entries, _ = cls._list_records()
+        resolved = []
+        for name in names:
+            wanted = name.strip().lower()
+            matches = [e for e in entries if e.lower() == wanted]
+            if not matches:
+                num = re.sub(r"^sub", "", wanted)
+                matches = [e for e in entries
+                           if (m := re.search(r"Sub(\d+)", e, re.IGNORECASE)) and m.group(1) == num]
+            if len(matches) != 1:
+                found = ", ".join(matches) if matches else "none"
+                raise ValueError(f"Recording '{name}' must match exactly one folder of {records_dir} (found: {found})")
+            path = os.path.join(records_dir, matches[0])
+            if path not in resolved:
+                resolved.append(path)
+        return resolved
+
+    @staticmethod
+    def _print_record_menu(labels: list[str]) -> None:
+        print("\n--- RECORDING SELECTION ---")
+        for i, label in enumerate(labels, start=1):
+            print(f"[{i}] {label}")
+        print("[0] Exit")
+
+    @staticmethod
+    def _parse_record_choice(choice: str, entries: list[str]) -> list[int]:
+        """Turn the terminal answer into 1-based indices of ``entries``; empty list if invalid.
+
+        Accepted tokens, separated by commas, spaces or semicolons:
+
+        - ``all``: every recording;
+        - list numbers and ranges (``4``, ``2-5``);
+        - subject numbers, with the ``Sub`` prefix (``Sub145``,
+          ``Sub145-150``) or bare when larger than the list
+          (``145``, ``145-150``). A subject range takes the subjects of the
+          range that exist; a single subject must exist.
+        """
+        n_entries = len(entries)
+        if choice in {"all", "*", "tutti"}:
+            return list(range(1, n_entries + 1))
+
+        by_subject = {}
+        for i, entry in enumerate(entries, start=1):
+            m = re.search(r"Sub(\d+)", entry, re.IGNORECASE)
+            if m:
+                by_subject.setdefault(int(m.group(1)), i)
+
+        indices = []
+        for token in re.split(r"[,\s;]+", choice.strip().lower()):
+            if not token:
+                continue
+            m = re.fullmatch(r"(sub)?(\d+)(?:-(?:sub)?(\d+))?", token)
+            if not m:
+                return []
+            lo = int(m.group(2))
+            hi = int(m.group(3)) if m.group(3) else lo
+            if lo > hi:
+                return []
+
+            if not m.group(1) and hi <= n_entries:
+                if lo < 1:
+                    return []
+                span = list(range(lo, hi + 1))
+            elif m.group(1) or lo > n_entries:
+                span = [by_subject[s] for s in range(lo, hi + 1) if s in by_subject]
+                if not span or (lo == hi and lo not in by_subject):
+                    print(f"No recording of subject {token} in the list "
+                          f"(the second folder of a split session opens with the first one).")
+                    return []
+            else:
+                return []  # bare range mixing list numbers and subject numbers
+
+            for idx in span:
+                if idx not in indices:
+                    indices.append(idx)
+        return indices
 
     @classmethod
     def load_all(cls, records_base: str | None = None):
