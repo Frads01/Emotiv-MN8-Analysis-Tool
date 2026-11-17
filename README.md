@@ -205,10 +205,14 @@ See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 ### Interactive plotter
 
 ```bash
-python PLOTTER.py [--y-range threshold|continue|discrete]
+python PLOTTER.py [--y-range threshold|continue|discrete] [--subjects Sub113 Sub116 ...]
 ```
 
 `--y-range` sets the starting Y-axis mode of the metric plots; it can also be changed from the window ("Scala asse Y" menu at the top), without restarting.
+
+Several subjects can be opened in the same window: list them with `--subjects` (folder name, `Sub113` or `113`), or, without the option, enter several numbers at the terminal prompt (`1,4,7`, `2-5` or `all`). The prompt also takes subject numbers: `Sub145`, `Sub145-150`, or bare `145` / `145-150` when the number is larger than the list (smaller bare numbers are list positions). Each subject gets its own tab; changing task or metric in one subject changes it in all of them, so the same plot can be compared by switching subject tab.
+
+Plots are drawn when their tab is first opened, and their PNG is saved to `RESULTS/<Subject>/TASK_RECORD/PLOTS/metrics/` at that moment. The "Salva tutti i PNG" button saves every plot of every open subject.
 
 ### Rebuilding the training datasets (optional)
 

@@ -1,4 +1,12 @@
-"""GUI application for visualizing computed EEG metrics and band variations across tasks."""
+"""GUI application for visualizing computed EEG metrics and band variations across tasks.
+
+Several subjects can be opened in the same window, one tab each. Switching
+task or metric in one subject switches it in all of them, so the same plot of
+different subjects can be compared by switching subject tab.
+
+Plots are drawn only when their tab is shown for the first time; the "Salva
+tutti i PNG" button writes every plot of every open subject to disk.
+"""
 
 import argparse
 import os
@@ -10,32 +18,87 @@ from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
 from modules.logging_utils import debug, warning
 
 
-def main(y_range=None):
+class Subject:
+    """Data and plotter of one opened recording."""
+
+    def __init__(self, records_base):
+        all_tasks_data, records_base, selected_metrics, metric_labels = DataLoader.load_all(records_base)
+        self.name = os.path.basename(records_base)
+        self.records_base = records_base
+        self.all_tasks_data = all_tasks_data
+        self.selected_metrics = selected_metrics
+        self.metric_labels = metric_labels
+        self.results_base = DataLoader._resolve_results_session_dir(records_base)
+        self.plots_dir = os.path.join(self.results_base, "TASK_RECORD", "PLOTS", "metrics")
+        self.plotter = MetricPlotter(
+            save_dir=self.plots_dir,
+            all_tasks_data=all_tasks_data,
+            selected_metrics=selected_metrics,
+            metric_labels=metric_labels,
+            records_base=records_base,
+            results_base=self.results_base,
+        )
+
+    def grouped_tasks(self, single_nextmind):
+        """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
+
+        NextMind calibration and Vise trials share one tab each, or a single
+        "NEXTMIND" tab when ``single_nextmind`` is set.
+        """
+        grouped = {}
+        nextmind_tuples = []
+        for task_name, task_data in self.all_tasks_data.items():
+            t_lower = str(task_name).lower()
+            if "calibration" in t_lower or "calibrazione" in t_lower:
+                group, prefix = "NEXTMIND CALIBRATION", "C"
+            elif "vise" in t_lower:
+                group, prefix = "VISE CHALLENGE", "V"
+            else:
+                group, prefix = self.plotter._task_label(task_name, task_data).upper(), ""
+            if prefix and single_nextmind:
+                nextmind_tuples.append((task_name, task_data, prefix))
+            else:
+                grouped.setdefault(group, []).append((task_name, task_data, prefix))
+        if single_nextmind and nextmind_tuples:
+            grouped["NEXTMIND"] = nextmind_tuples
+        return grouped
+
+
+def load_subjects(paths):
+    """Load every selected recording, skipping (with a warning) the ones that fail."""
+    subjects = []
+    for i, path in enumerate(paths, start=1):
+        print(f"\n[{i}/{len(paths)}] Loading {os.path.basename(path)}")
+        try:
+            subjects.append(Subject(path))
+        except (ValueError, RuntimeError) as exc:
+            print(f"Error: {exc} - recording skipped")
+    return subjects
+
+
+def main(y_range=None, subject_names=None):
     """Launch interactive Tkinter notebook displaying per-task and summary metric plots."""
     if y_range:
         cst.Y_PLOT_RANGE = y_range
 
     print("--- SELECTED METRICS PLOTTER ---")
     try:
-        all_tasks_data, records_base, selected_metrics, metric_labels = DataLoader.load_all()
+        paths = DataLoader.resolve_records(subject_names) if subject_names else DataLoader.select_records_cli()
     except ValueError as exc:
         print(f"Error: {exc}")
         return
+    subjects = load_subjects(paths)
+    if not subjects:
+        print("Error: no recording could be loaded.")
+        return
 
-    results_base = DataLoader._resolve_results_session_dir(records_base)
-    plots_dir = os.path.join(results_base, "TASK_RECORD", "PLOTS", "metrics")
-    plotter = MetricPlotter(
-        save_dir=plots_dir,
-        all_tasks_data=all_tasks_data,
-        selected_metrics=selected_metrics,
-        metric_labels=metric_labels,
-        records_base=records_base,
-        results_base=results_base,
-    )
-
-    recording_name = os.path.basename(records_base)
+    names = ", ".join(s.name for s in subjects)
     root = tk.Tk()
-    root.title(f"EEG Analysis: {recording_name} (Mode: {cst.Y_PLOT_RANGE})")
+
+    def _set_title():
+        root.title(f"EEG Analysis: {names} (Mode: {cst.Y_PLOT_RANGE})")
+
+    _set_title()
     root.geometry("1400x900")
 
     top_frame = tk.Frame(root)
@@ -45,182 +108,226 @@ def main(y_range=None):
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
 
-    notebook = ttk.Notebook(root)
-    notebook.pack(fill="both", expand=True, padx=10, pady=10)
-
-    active_metric_index = [0]
-    all_metric_notebooks = []
+    content = [None]        # frame holding the notebooks, recreated by rebuild_tabs
+    top_notebook = [None]   # subject notebook, or the task notebook with one subject
+    pending = {}            # tab frame path -> function drawing it, until first shown
+    child_notebook = {}     # tab frame path -> notebook inside that tab
+    notebook_level = {}     # notebook path -> "group" or "metric"
+    savable = []            # (subject, drawing function) of every metric plot
+    active = {"subject": 0, "group": None, "metric": None}
     is_syncing = [False]
 
-    def _sync_all_tabs(event=None):
-        """Synchronize active sub-tab index across all task metric notebooks."""
-        if is_syncing[0]:
+    def _selected_text(nb):
+        try:
+            return nb.tab(nb.select(), "text")
+        except tk.TclError:
+            return None
+
+    def _sync_level(level):
+        """Select the active tab of ``level`` in every notebook of that level that has it."""
+        text = active[level]
+        if text is None:
             return
         is_syncing[0] = True
         try:
-            m_idx = active_metric_index[0]
-            for mn in all_metric_notebooks:
-                try:
-                    if len(mn.tabs()) > m_idx and mn.index(mn.select()) != m_idx:
-                        mn.select(m_idx)
-                except Exception as e:
-                    debug(f"could not synchronize the tabs: {e}")
+            for path, lvl in notebook_level.items():
+                if lvl != level:
+                    continue
+                nb = root.nametowidget(path)
+                for tab_id in nb.tabs():
+                    if nb.tab(tab_id, "text") == text:
+                        if nb.select() != tab_id:
+                            nb.select(tab_id)
+                        break
+        except tk.TclError as e:
+            debug(f"could not synchronize the tabs: {e}")
         finally:
             is_syncing[0] = False
 
-    def _on_metric_tab_changed(event):
-        """Handle sub-tab change event to synchronize across notebook widgets."""
+    def _render_visible():
+        """Draw the tabs on the visible path (subject > task > metric) not drawn yet."""
+        nb = top_notebook[0]
+        while nb is not None:
+            sel = nb.select()
+            if not sel:
+                break
+            draw = pending.pop(sel, None)
+            if draw is not None:
+                frame = root.nametowidget(sel)
+                root.config(cursor="watch")
+                root.update_idletasks()
+                try:
+                    draw(frame)
+                except Exception as e:
+                    warning(f"could not draw the tab '{nb.tab(sel, 'text')}': {e}")
+                    ttk.Label(frame, text=f"Errore nel disegno del grafico: {e}").pack(pady=20)
+                finally:
+                    root.config(cursor="")
+            nb = child_notebook.get(sel)
+
+    def _on_tab_changed(event):
         if is_syncing[0]:
             return
         nb = event.widget
-        try:
-            active_metric_index[0] = nb.index(nb.select())
-        except Exception as e:
-            debug(f"could not read the active tab: {e}")
-        _sync_all_tabs()
+        level = notebook_level.get(str(nb))
+        if level is not None:
+            active[level] = _selected_text(nb)
+            _sync_level(level)
+        elif nb is top_notebook[0] and len(subjects) > 1:
+            try:
+                active["subject"] = nb.index(nb.select())
+            except tk.TclError:
+                pass
+        _render_visible()
 
-    notebook.bind("<<NotebookTabChanged>>", _sync_all_tabs)
+    def _new_notebook(parent, level=None):
+        nb = ttk.Notebook(parent)
+        nb.pack(fill="both", expand=True, padx=5, pady=5)
+        nb.bind("<<NotebookTabChanged>>", _on_tab_changed)
+        if level is not None:
+            notebook_level[str(nb)] = level
+        return nb
+
+    def _add_lazy_tab(nb, text, draw):
+        frame = tk.Frame(nb)
+        nb.add(frame, text=text)
+        pending[str(frame)] = draw
+        return frame
+
+    def _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind):
+        """Add one task tab with a sub-tab per metric, plus PM METRICS and INFERENCES."""
+        plotter = subject.plotter
+        main_tab = tk.Frame(group_nb)
+        group_nb.add(main_tab, text=group_name)
+        metric_nb = _new_notebook(main_tab, level="metric")
+        child_notebook[str(main_tab)] = metric_nb
+
+        unified = group_name == "NEXTMIND" and single_nextmind
+        multi = (len(trial_tuples) > 1 or bool(trial_tuples[0][2])) and not unified
+        t_name, t_data, _ = trial_tuples[0]
+
+        def metric_draw(metric):
+            if unified:
+                return lambda f: plotter.plot_unified_nextmind_metric(group_name, trial_tuples, metric, parent_frame=f)
+            if multi:
+                return lambda f: plotter.plot_multi_trial_metric(group_name, trial_tuples, metric, parent_frame=f)
+            return lambda f: plotter.plot_single_metric(t_name, t_data, metric, parent_frame=f)
+
+        if unified:
+            pm_draw = lambda f: plotter.plot_unified_nextmind_pm(group_name, trial_tuples, parent_frame=f)
+            inf_draw = lambda f: plotter.plot_unified_nextmind_inferences(group_name, trial_tuples, parent_frame=f)
+        elif multi:
+            pm_draw = lambda f: plotter.plot_multi_trial_pm(group_name, trial_tuples, parent_frame=f)
+            inf_draw = lambda f: plotter.plot_multi_trial_inferences(group_name, trial_tuples, parent_frame=f)
+        else:
+            pm_draw = lambda f: plotter.plot_single_pm(t_name, t_data, parent_frame=f)
+            inf_draw = lambda f: plotter.plot_single_inferences(t_name, t_data, parent_frame=f)
+
+        tabs = [(subject.metric_labels.get(m, m).upper(), metric_draw(m)) for m in subject.selected_metrics]
+        tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw)]
+        for text, draw in tabs:
+            _add_lazy_tab(metric_nb, text, draw)
+            savable.append((subject, draw))
+
+    def _build_subject(parent, subject, single_nextmind):
+        """Build the task notebook of one subject, returning it."""
+        group_nb = _new_notebook(parent, level="group")
+        for group_name, trial_tuples in subject.grouped_tasks(single_nextmind).items():
+            _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
+
+        def draw_variations(frame, subject=subject):
+            SubjectVariationsTab(
+                parent_frame=frame,
+                results_base=subject.results_base,
+                records_base=subject.records_base,
+                selected_metrics=subject.selected_metrics,
+                metric_labels=subject.metric_labels,
+            )
+
+        _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
+        return group_nb
 
     def rebuild_tabs():
-        """Construct notebook hierarchy and render per-task matplotlib canvases."""
-        current_main_tab_idx = 0
-        try:
-            current_main_tab_idx = notebook.index(notebook.select())
-        except Exception as e:
-            debug(f"could not read the active main tab: {e}")
-
-        for tab_id in notebook.tabs():
-            notebook.forget(tab_id)
-        all_metric_notebooks.clear()
+        """Recreate the notebooks (drawing only the visible tab), keeping the selection."""
+        if content[0] is not None:
+            content[0].destroy()
+        pending.clear()
+        child_notebook.clear()
+        notebook_level.clear()
+        savable.clear()
 
         single_nextmind = plot_nextmind_single_var.get()
-        plotter.clip_plotted_data = clip_baseline_var.get()
-        plotter.show_scaled = show_scaled_var.get()
         cst.BASELINE_PLOT_CLIP = clip_baseline_var.get()
-        grouped_tasks = {}
-        nextmind_tuples = []
+        for subject in subjects:
+            subject.plotter.clip_plotted_data = clip_baseline_var.get()
+            subject.plotter.show_scaled = show_scaled_var.get()
 
-        for task_name, task_data in all_tasks_data.items():
-            t_lower = str(task_name).lower()
-            if "calibration" in t_lower or "calibrazione" in t_lower:
-                if single_nextmind:
-                    nextmind_tuples.append((task_name, task_data, "C"))
-                else:
-                    group = "NEXTMIND CALIBRATION"
-                    prefix = "C"
-                    if group not in grouped_tasks:
-                        grouped_tasks[group] = []
-                    grouped_tasks[group].append((task_name, task_data, prefix))
-            elif "vise" in t_lower:
-                if single_nextmind:
-                    nextmind_tuples.append((task_name, task_data, "V"))
-                else:
-                    group = "VISE CHALLENGE"
-                    prefix = "V"
-                    if group not in grouped_tasks:
-                        grouped_tasks[group] = []
-                    grouped_tasks[group].append((task_name, task_data, prefix))
-            else:
-                group = plotter._task_label(task_name, task_data).upper()
-                prefix = ""
-                if group not in grouped_tasks:
-                    grouped_tasks[group] = []
-                grouped_tasks[group].append((task_name, task_data, prefix))
+        content[0] = tk.Frame(root)
+        content[0].pack(fill="both", expand=True, padx=5, pady=5)
 
-        if single_nextmind and nextmind_tuples:
-            grouped_tasks["NEXTMIND"] = nextmind_tuples
-
-        for group_name, trial_tuples in grouped_tasks.items():
-            main_tab = tk.Frame(notebook)
-            notebook.add(main_tab, text=group_name)
-
-            metric_notebook = ttk.Notebook(main_tab)
-            metric_notebook.pack(fill="both", expand=True, padx=5, pady=5)
-            metric_notebook.bind("<<NotebookTabChanged>>", _on_metric_tab_changed)
-            all_metric_notebooks.append(metric_notebook)
-
-            is_unified_nextmind = (group_name == "NEXTMIND" and single_nextmind)
-            is_multi_trial = (len(trial_tuples) > 1 or bool(trial_tuples[0][2])) and not is_unified_nextmind
-
-            for metric in selected_metrics:
-                metric_tab = tk.Frame(metric_notebook)
-                formatted_metric = metric_labels.get(metric, metric).upper()
-                metric_notebook.add(metric_tab, text=formatted_metric)
-
-                if is_unified_nextmind:
-                    plotter.plot_unified_nextmind_metric(group_name, trial_tuples, metric, parent_frame=metric_tab)
-                elif is_multi_trial:
-                    plotter.plot_multi_trial_metric(group_name, trial_tuples, metric, parent_frame=metric_tab)
-                else:
-                    t_name, t_data, _ = trial_tuples[0]
-                    plotter.plot_single_metric(t_name, t_data, metric, parent_frame=metric_tab)
-
-            # PM Metrics tab (Cognitive Stress & Attention)
-            pm_tab = tk.Frame(metric_notebook)
-            metric_notebook.add(pm_tab, text="PM METRICS")
-            if is_unified_nextmind:
-                plotter.plot_unified_nextmind_pm(group_name, trial_tuples, parent_frame=pm_tab)
-            elif is_multi_trial:
-                plotter.plot_multi_trial_pm(group_name, trial_tuples, parent_frame=pm_tab)
-            else:
-                t_name, t_data, _ = trial_tuples[0]
-                plotter.plot_single_pm(t_name, t_data, parent_frame=pm_tab)
-
-            # Inferences tab (MSD & STEW)
-            inf_tab = tk.Frame(metric_notebook)
-            metric_notebook.add(inf_tab, text="INFERENCES")
-            if is_unified_nextmind:
-                plotter.plot_unified_nextmind_inferences(group_name, trial_tuples, parent_frame=inf_tab)
-            elif is_multi_trial:
-                plotter.plot_multi_trial_inferences(group_name, trial_tuples, parent_frame=inf_tab)
-            else:
-                t_name, t_data, _ = trial_tuples[0]
-                plotter.plot_single_inferences(t_name, t_data, parent_frame=inf_tab)
-
-        # Subject variations summary tab
+        is_syncing[0] = True
         try:
-            var_main_tab = tk.Frame(notebook)
-            notebook.add(var_main_tab, text="RIASSUNTO VARIAZIONI")
-            SubjectVariationsTab(
-                parent_frame=var_main_tab,
-                results_base=results_base,
-                records_base=records_base,
-                selected_metrics=selected_metrics,
-                metric_labels=metric_labels,
-            )
-        except Exception as e:
-            warning(f"Could not initialize RIASSUNTO VARIAZIONI tab: {e}")
+            if len(subjects) == 1:
+                top_notebook[0] = _build_subject(content[0], subjects[0], single_nextmind)
+            else:
+                subject_nb = ttk.Notebook(content[0])
+                subject_nb.pack(fill="both", expand=True, padx=5, pady=5)
+                subject_nb.bind("<<NotebookTabChanged>>", _on_tab_changed)
+                top_notebook[0] = subject_nb
+                for subject in subjects:
+                    frame = tk.Frame(subject_nb)
+                    subject_nb.add(frame, text=subject.name)
+                    child_notebook[str(frame)] = _build_subject(frame, subject, single_nextmind)
+                subject_nb.select(min(active["subject"], len(subjects) - 1))
+        finally:
+            is_syncing[0] = False
 
+        _sync_level("group")
+        _sync_level("metric")
+        _render_visible()
+
+    def save_all_png():
+        """Draw every metric/PM/inference plot of every subject, saving the PNG files."""
+        total = len(savable)
+        root.config(cursor="watch")
         try:
-            if len(notebook.tabs()) > current_main_tab_idx:
-                notebook.select(current_main_tab_idx)
-        except Exception as e:
-            debug(f"could not restore the selected tab: {e}")
-        _sync_all_tabs()
+            for i, (subject, draw) in enumerate(savable, start=1):
+                root.title(f"Salvataggio PNG {i}/{total} ({subject.name})...")
+                root.update()
+                scratch = tk.Frame(root)
+                try:
+                    draw(scratch)
+                except Exception as e:
+                    warning(f"could not save a plot of {subject.name}: {e}")
+                finally:
+                    scratch.destroy()
+        finally:
+            root.config(cursor="")
+            _set_title()
+        print("\nPlots saved in:")
+        for subject in subjects:
+            print(f"  {subject.plots_dir}")
 
-    chk_nextmind = ttk.Checkbutton(
+    ttk.Checkbutton(
         top_frame,
         text="Compatta NextMind (Calibrazione + Vise) in unico plot",
         variable=plot_nextmind_single_var,
         command=rebuild_tabs,
-    )
-    chk_nextmind.pack(side="left", padx=5, pady=2)
+    ).pack(side="left", padx=5, pady=2)
 
-    chk_clip = ttk.Checkbutton(
+    ttk.Checkbutton(
         top_frame,
         text="Baseline Clipping",
         variable=clip_baseline_var,
         command=rebuild_tabs,
-    )
-    chk_clip.pack(side="left", padx=15, pady=2)
+    ).pack(side="left", padx=15, pady=2)
 
-    chk_scaled = ttk.Checkbutton(
+    ttk.Checkbutton(
         top_frame,
         text="Mostra PM/TSC Scaled",
         variable=show_scaled_var,
         command=rebuild_tabs,
-    )
-    chk_scaled.pack(side="left", padx=15, pady=2)
+    ).pack(side="left", padx=15, pady=2)
 
     # Y-axis mode of the metric plots (cst.Y_PLOT_RANGE), changeable without restarting
     y_modes = {
@@ -235,17 +342,17 @@ def main(y_range=None):
 
     def _on_y_mode_changed(event=None):
         """Apply the selected Y-axis mode and redraw every tab."""
-        mode = next(k for k, v in y_modes.items() if v == y_mode_var.get())
-        cst.Y_PLOT_RANGE = mode
-        root.title(f"EEG Analysis: {recording_name} (Mode: {mode})")
+        cst.Y_PLOT_RANGE = next(k for k, v in y_modes.items() if v == y_mode_var.get())
+        _set_title()
         rebuild_tabs()
 
     combo_y_mode.bind("<<ComboboxSelected>>", _on_y_mode_changed)
     combo_y_mode.pack(side="left", padx=4, pady=2)
 
-    rebuild_tabs()
+    ttk.Button(top_frame, text="Salva tutti i PNG", command=save_all_png).pack(side="right", padx=5, pady=2)
 
-    print(f"\nUI generated successfully. Plots saved in: {plots_dir}")
+    rebuild_tabs()
+    print(f"\nUI generated successfully ({len(subjects)} subject(s)).")
 
     def _on_close():
         """Handle window close event and terminate Tkinter main loop."""
@@ -270,5 +377,11 @@ if __name__ == "__main__":
         default=cst.Y_PLOT_RANGE,
         help="Common Y-axis scaling mode across bands and ratios",
     )
+    parser.add_argument(
+        "--subjects",
+        nargs="+",
+        metavar="NAME",
+        help="Recordings to open (folder name in RECORDS/, Sub101 or 101); asked on the terminal if omitted",
+    )
     args = parser.parse_args()
-    main(y_range=args.y_range)
+    main(y_range=args.y_range, subject_names=args.subjects)
