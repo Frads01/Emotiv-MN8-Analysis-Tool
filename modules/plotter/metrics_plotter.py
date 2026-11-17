@@ -950,6 +950,165 @@ class MetricPlotter:
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
+    # ------------------------------------------------------------------
+    # Signal quality (Emotiv EQ and CQ from the raw recording)
+    # ------------------------------------------------------------------
+    QUALITY_PANELS = (
+        ("EQ", "EQ.OVERALL", ("EQ.T7", "EQ.T8")),
+        ("CQ", "CQ.Overall", ("CQ.T7", "CQ.T8")),
+    )
+    QUALITY_CHANNEL_COLORS = {"T7": "#3B82C4", "T8": "#E68632"}
+
+    def plot_signal_quality(self, group_name, trial_tuples, unified=False, parent_frame=None):
+        """Plot EQ and CQ over the time window of each trial of a task group.
+
+        One column per trial (a single one spanning all trials when
+        ``unified``), with EQ on top and CQ below. The X axis is the same as
+        in the metric plots, the red bands are the intervals with
+        ``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH``.
+        """
+        if unified:
+            starts = [t["start_timestamp"] for _, t, _ in trial_tuples if np.isfinite(t["start_timestamp"])]
+            ends = [t["end_timestamp"] for _, t, _ in trial_tuples if np.isfinite(t["end_timestamp"])]
+            first = min(trial_tuples, key=lambda tt: tt[1]["start_timestamp"])[1]
+            windows = [(group_name, first, min(starts, default=np.nan), max(ends, default=np.nan))]
+        else:
+            windows = []
+            multi = len(trial_tuples) > 1 or bool(trial_tuples[0][2])
+            for idx, (_, t_data, prefix) in enumerate(trial_tuples):
+                label = (f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}") if multi else group_name
+                windows.append((label, t_data, t_data["start_timestamp"], t_data["end_timestamp"]))
+
+        n = len(windows)
+        blocks_per_row = n if n <= 3 else int(np.ceil(n / 2))
+        block_rows = 1 if n <= 3 else 2
+        fig, axes = plt.subplots(2 * block_rows, blocks_per_row, squeeze=False,
+                                 figsize=(max(5.5 * blocks_per_row, 16 if n == 1 else 12), 5.5 * block_rows))
+
+        legend = None
+        for idx, (label, t_data, t_start, t_end) in enumerate(windows):
+            r, c = 2 * (idx // blocks_per_row), idx % blocks_per_row
+            ax_eq, ax_cq = axes[r, c], axes[r + 1, c]
+            ax_cq.sharex(ax_eq)
+            t0 = self._task_time_origin(t_data, t_start)
+            share = self._draw_quality_panels(
+                ax_eq, ax_cq, t_data.get("signal_quality"), t0, t_start, t_end,
+                t_data.get("dirty_intervals"),
+            )
+            title = label if share is None else f"{label}  -  EQ < {self._eq_threshold():g}: {share:.0%} del tempo"
+            ax_eq.set_title(title, loc="left", fontweight="bold")
+            if legend is None:
+                legend = (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels())
+        if block_rows == 2:
+            # Hide the unused columns of the second block row (odd number of trials)
+            for c in range(n - blocks_per_row, blocks_per_row):
+                axes[2, c].set_visible(False)
+                axes[3, c].set_visible(False)
+
+        self._quality_legends(fig, axes, legend)
+        fig.suptitle(f"{group_name} - QUALITÀ SEGNALE", fontsize=14, fontweight="bold", y=0.995)
+        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        filename = f"{self._safe_name(group_name)}_signal_quality.png"
+        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
+    def plot_session_quality(self, title, parent_frame=None):
+        """Plot EQ and CQ over the whole session, with the tasks shaded and named."""
+        tasks = list(self.all_tasks_data.values())
+        quality = next((t.get("signal_quality") for t in tasks if t.get("signal_quality") is not None), None)
+        dirty = tasks[0].get("dirty_intervals") if tasks else None
+        fig, (ax_eq, ax_cq) = plt.subplots(2, 1, figsize=(16, 7), sharex=True)
+        if quality is None or quality.empty:
+            share = self._draw_quality_panels(ax_eq, ax_cq, None, 0.0, np.nan, np.nan, None)
+        else:
+            t0 = float(quality["Timestamp"].iloc[0])
+            share = self._draw_quality_panels(ax_eq, ax_cq, quality, t0, -np.inf, np.inf, dirty)
+            for i, (task_name, t_data) in enumerate(self.all_tasks_data.items()):
+                s, e = t_data["start_timestamp"], t_data["end_timestamp"]
+                if not (np.isfinite(s) and np.isfinite(e)):
+                    continue
+                for ax in (ax_eq, ax_cq):
+                    ax.axvspan(s - t0, e - t0, color="#7F7F7F", alpha=0.10 if i % 2 else 0.18, lw=0, zorder=0)
+                ax_eq.text((s + e) / 2 - t0, 1.01, self._task_label(task_name, t_data), rotation=90,
+                           transform=ax_eq.get_xaxis_transform(), ha="center", va="bottom", fontsize=7)
+        suffix = "" if share is None else f"  -  EQ < {self._eq_threshold():g}: {share:.0%} del tempo"
+        fig.suptitle(f"{title} - QUALITÀ SEGNALE SESSIONE{suffix}", fontsize=14, fontweight="bold")
+        self._quality_legends(fig, np.array([[ax_eq], [ax_cq]]),
+                              (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels()))
+        fig.tight_layout(rect=(0, 0, 1, 0.93))
+        fig.savefig(os.path.join(self.save_dir, "session_signal_quality.png"), dpi=300, bbox_inches="tight")
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
+    @staticmethod
+    def _eq_threshold():
+        return float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
+
+    def _task_time_origin(self, task_data, fallback):
+        """Unix time of x = 0 in the metric plots of a task, so the quality plot shares their axis."""
+        for payload in task_data.get("metrics", {}).values():
+            _, t0 = self._time_axis(payload["df"])
+            if t0 is not None:
+                return t0
+        return fallback
+
+    def _draw_quality_panels(self, ax_eq, ax_cq, quality, t0, t_start, t_end, dirty_intervals):
+        """Draw EQ on ``ax_eq`` and CQ on ``ax_cq`` between ``t_start`` and ``t_end`` (Unix time).
+
+        Per-channel values (0-4) are multiplied by 25 to share the 0-100 axis
+        of the overall ones.
+
+        Returns:
+            float | None: fraction of the window with ``EQ.OVERALL`` below
+            the rejection threshold, None if there is no data.
+        """
+        thresh = self._eq_threshold()
+        window = None
+        if quality is not None and not quality.empty:
+            ts = quality["Timestamp"]
+            window = quality[(ts >= t_start) & (ts <= t_end)]
+        if window is None or window.empty:
+            for ax in (ax_eq, ax_cq):
+                ax.text(0.5, 0.5, "EQ/CQ non disponibili per questo intervallo",
+                        transform=ax.transAxes, ha="center", va="center", color="gray")
+                ax.set_yticks([])
+            return None
+
+        x = window["Timestamp"].to_numpy(dtype=float) - t0
+        for ax, (name, overall_col, channel_cols) in zip((ax_eq, ax_cq), self.QUALITY_PANELS):
+            for col in channel_cols:
+                if col in window.columns:
+                    ch = col.split(".")[-1]
+                    ax.step(x, window[col].to_numpy(dtype=float) * 25, where="post", lw=0.9, alpha=0.75,
+                            color=self.QUALITY_CHANNEL_COLORS.get(ch), label=f"{ch} (0-4 ×25)")
+            if overall_col in window.columns:
+                ax.step(x, window[overall_col].to_numpy(dtype=float), where="post", lw=1.6,
+                        color="#222222", label=f"{name} overall")
+            for s, e in dirty_intervals or []:
+                if e >= t_start and s <= t_end:
+                    ax.axvspan(max(s, t_start) - t0, min(e, t_end) - t0 + 0.5, color="#C44E52",
+                               alpha=0.15, lw=0, zorder=0)
+            ax.set_ylim(-5, 105)
+            ax.set_ylabel(f"{name} (%)")
+            self._format_axis(ax, show_x_label=ax is ax_cq)
+        ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1, label=f"soglia scarto ({thresh:g})")
+        ax_eq.set_xlim(x[0], x[-1] + 0.5)
+
+        eq = window["EQ.OVERALL"].to_numpy(dtype=float)
+        return float(np.mean(eq < thresh)) if len(eq) else None
+
+    @staticmethod
+    def _quality_legends(fig, axes, legend):
+        """One legend for the EQ panels and one for the CQ panels, at the right of the first block."""
+        if not legend:
+            return
+        (h_eq, l_eq), (h_cq, l_cq) = legend
+        if h_eq:
+            axes[0, -1].legend(h_eq, l_eq, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize="small")
+        if h_cq:
+            axes[1, -1].legend(h_cq, l_cq, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize="small")
+
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
         """Draw the channels of a metric on ``ax`` and set up its Y axis.
 

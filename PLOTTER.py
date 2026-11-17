@@ -224,7 +224,8 @@ def main(y_range=None, subject_names=None):
             inf_draw = lambda f: plotter.plot_single_inferences(t_name, t_data, parent_frame=f)
 
         tabs = [(subject.metric_labels.get(m, m).upper(), metric_draw(m)) for m in subject.selected_metrics]
-        tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw)]
+        quality_draw = lambda f: plotter.plot_signal_quality(group_name, trial_tuples, unified=unified, parent_frame=f)
+        tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw), ("QUALITÀ SEGNALE", quality_draw)]
         for text, draw in tabs:
             _add_lazy_tab(metric_nb, text, draw)
             savable.append((subject, draw))
@@ -245,6 +246,9 @@ def main(y_range=None, subject_names=None):
             )
 
         _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
+        session_quality_draw = lambda f: subject.plotter.plot_session_quality(subject.name, parent_frame=f)
+        _add_lazy_tab(group_nb, "QUALITÀ SESSIONE", session_quality_draw)
+        savable.append((subject, session_quality_draw))
         return group_nb
 
     def rebuild_tabs():
