@@ -88,8 +88,8 @@ DO_REJECT = True
 REJECT_VOLT_V = 200e-6
 
 # Minimum Emotiv EEG quality (%), used by PLOTTER to mark the samples to discard:
-# a sample is discarded when EQ.OVERALL or a single channel (EQ.T7, EQ.T8, 0-4
-# scaled x25) is below it. The analysis pipeline does not use it.
+# a sample is discarded when EQ.OVERALL is below it, or when one of the two
+# channels (EQ.T7, EQ.T8, 0-4) is 0. The analysis pipeline does not use it.
 # Values: float in [0.0, 100.0] (e.g. 50.0)
 EQ_REJECT_THRESH = 50.0
 

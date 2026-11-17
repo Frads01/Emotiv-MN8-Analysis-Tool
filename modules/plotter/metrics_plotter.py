@@ -965,8 +965,8 @@ class MetricPlotter:
         One column per trial (a single one spanning all trials when
         ``unified``), with EQ on top and CQ below. The X axis is the same as
         in the metric plots, the red bands are the intervals to discard
-        (``EQ.OVERALL``, T7 or T8 below ``cst.EQ_REJECT_THRESH``, see
-        ``DataLoader.eq_below_threshold``).
+        (``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH`` or one channel at 0;
+        see ``DataLoader.eq_below_threshold``).
         """
         if unified:
             starts = [t["start_timestamp"] for _, t, _ in trial_tuples if np.isfinite(t["start_timestamp"])]
@@ -1061,8 +1061,8 @@ class MetricPlotter:
         of the overall ones.
 
         Returns:
-            float | None: fraction of the window to discard (overall or one
-            channel below the rejection threshold), None if there is no data.
+            float | None: fraction of the window to discard (see
+            ``DataLoader.eq_below_threshold``), None if there is no data.
         """
         thresh = self._eq_threshold()
         window = None
@@ -1094,7 +1094,7 @@ class MetricPlotter:
             ax.set_ylabel(f"{name} (%)")
             self._format_axis(ax, show_x_label=ax is ax_cq)
         ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1,
-                      label=f"soglia scarto ({thresh:g}, anche per T7/T8)")
+                      label=f"soglia scarto ({thresh:g}; scarto anche con T7 o T8 = 0)")
         ax_eq.set_xlim(x[0], x[-1] + 0.5)
 
         from .data_loader import DataLoader
