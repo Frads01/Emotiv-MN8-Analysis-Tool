@@ -115,7 +115,8 @@ class DataLoader:
             raise ValueError(f"TASK_RECORD not found: {task_record_root}")
 
         selected_metrics, metric_labels = cls._load_selected_metrics(results_base)
-        dirty_intervals = cls._load_raw_dirty_intervals(records_base)
+        signal_quality = cls._load_signal_quality(records_base)
+        dirty_intervals = cls._dirty_intervals_from_quality(signal_quality)
         tasks = cls._discover_tasks(task_record_root)
         all_tasks_data = {}
 
@@ -149,6 +150,7 @@ class DataLoader:
                 "trial_index": trial_idx,
                 "is_trial_split": trial_idx is not None,
                 "dirty_intervals": dirty_intervals,
+                "signal_quality": signal_quality,
                 "task_dir": task_dir,
             }
 
@@ -706,89 +708,115 @@ class DataLoader:
         match = re.match(r"^\s*(\d+)_", str(task_name))
         return int(match.group(1)) if match else 10**9
 
+    # Emotiv contact quality (CQ, every EEG sample) and EEG signal quality
+    # (EQ, 2 Hz). Overall columns are 0-100, per-channel columns 0-4.
+    QUALITY_COLUMNS = ("EQ.OVERALL", "EQ.T7", "EQ.T8", "EQ.SampleRateQuality",
+                       "CQ.Overall", "CQ.T7", "CQ.T8")
+
     @classmethod
-    def _load_raw_dirty_intervals(cls, records_base: str | None) -> list[tuple[float, float]]:
-        """Merged low-contact-quality intervals over all the folders of the subject."""
+    def _load_signal_quality(cls, records_base: str | None) -> pd.DataFrame | None:
+        """EQ and CQ of the subject over all its recording folders, at the EQ rate.
+
+        Returns:
+            DataFrame with ``Timestamp`` and the available
+            :attr:`QUALITY_COLUMNS`, one row per EQ sample (2 Hz; CQ is the
+            value at that sample), sorted by time; None if no folder has them.
+        """
         if not records_base or not os.path.exists(records_base):
-            return []
+            return None
 
         from modules.processing.data_loader import DataManager
         folders, _ = DataManager.get_subject_recording_folders(records_base)
-
-        all_raw_intervals = []
-        for folder in folders:
-            folder_intervals = cls._load_dirty_intervals_from_folder(folder)
-            all_raw_intervals.extend(folder_intervals)
-
-        return cls._merge_intervals(all_raw_intervals, tolerance=1.0)
+        frames = [df for df in (cls._load_quality_from_folder(f) for f in folders) if df is not None]
+        if not frames:
+            return None
+        quality = pd.concat(frames, ignore_index=True)
+        return quality.sort_values("Timestamp").drop_duplicates("Timestamp").reset_index(drop=True)
 
     @classmethod
-    def _load_dirty_intervals_from_folder(cls, folder: str) -> list[tuple[float, float]]:
-        """Time intervals where the Emotiv ``EQ.OVERALL`` contact quality is low.
+    def _find_raw_file(cls, folder: str) -> Path | None:
+        """Return the raw Emotiv export of a folder: the first file that has ``EQ.OVERALL``.
 
-        Reads the raw recording of the folder and returns the runs of samples
-        below ``cst.EQ_REJECT_THRESH`` as ``(start, end)`` timestamps.
+        The ``*.pm.bp*.csv`` exports are tried first. Other CSV files of the
+        folder (results, NextMind logs, markers) are skipped by checking their
+        header, since their names do not follow a single pattern.
         """
-        if not folder or not os.path.exists(folder):
-            return []
-        
-        all_candidates = list(Path(folder).glob("*.pm.bp.fe.csv")) + list(Path(folder).glob("*_record.csv")) + list(Path(folder).glob("*.csv")) + list(Path(folder).glob("*.parquet"))
-        
-        raw_file = None
-        for f in all_candidates:
-            name_lower = f.name.lower()
-            if any(name_lower.endswith(s) for s in ["_intervalmarker.csv", "_results.csv", "_result.csv", "_info.csv", "_settings.csv"]):
+        root = Path(folder)
+        ordered = (sorted(root.glob("*.pm.bp.fe.csv")) + sorted(root.glob("*.pm.bp.csv"))
+                   + sorted(root.glob("*_record.csv")) + sorted(root.glob("*.csv")))
+        seen = set()
+        for path in ordered:
+            if path in seen:
                 continue
-            raw_file = f
-            break
-        
-        if not raw_file:
-            return []
-        
+            seen.add(path)
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as fp:
+                    head = fp.readline() + fp.readline()
+            except OSError:
+                continue
+            if "EQ.OVERALL" in head:
+                return path
+        for path in sorted(root.glob("*.parquet")):
+            try:
+                pd.read_parquet(path, columns=["EQ.OVERALL"])
+                return path
+            except Exception:
+                continue
+        return None
+
+    @classmethod
+    def _load_quality_from_folder(cls, folder: str) -> pd.DataFrame | None:
+        """EQ/CQ columns of the raw export of one folder (see :meth:`_load_signal_quality`)."""
+        if not folder or not os.path.isdir(folder):
+            return None
+        raw_file = cls._find_raw_file(folder)
+        if raw_file is None:
+            print(f"Warning: no raw Emotiv export with EQ/CQ found in {folder}")
+            return None
+
+        wanted = {"Timestamp", "OriginalTimestamp", *cls.QUALITY_COLUMNS}
         try:
             if raw_file.suffix.lower() == ".parquet":
                 df = pd.read_parquet(raw_file)
+                df = df[[c for c in df.columns if c in wanted]]
             else:
                 with open(raw_file, "r", encoding="utf-8", errors="ignore") as fp:
                     first_line = fp.readline()
                 skip = 1 if first_line.strip().startswith("title:") or "timestamp:" in first_line.lower() else 0
-                df = pd.read_csv(raw_file, skiprows=skip, low_memory=False)
-
-            time_col = "Timestamp" if "Timestamp" in df.columns else ("OriginalTimestamp" if "OriginalTimestamp" in df.columns else None)
-            if not time_col or "EQ.OVERALL" not in df.columns:
-                return []
-
-            timestamps = pd.to_numeric(df[time_col], errors="coerce").to_numpy(dtype=float)
-            eq_overall = pd.to_numeric(df["EQ.OVERALL"], errors="coerce").to_numpy(dtype=float)
-
-            valid_mask = np.isfinite(timestamps) & np.isfinite(eq_overall)
-            if not valid_mask.any():
-                return []
-
-            timestamps = timestamps[valid_mask]
-            eq_overall = eq_overall[valid_mask]
-
-            thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
-            is_dirty = eq_overall < thresh
-
-            raw_intervals = []
-            i = 0
-            n = len(timestamps)
-            while i < n:
-                if is_dirty[i]:
-                    start_t = float(timestamps[i])
-                    while i < n and is_dirty[i]:
-                        i += 1
-                    end_idx = min(i - 1, n - 1)
-                    end_t = float(timestamps[end_idx])
-                    raw_intervals.append((start_t, end_t))
-                else:
-                    i += 1
-
-            return raw_intervals
+                df = pd.read_csv(raw_file, skiprows=skip, low_memory=False, usecols=lambda c: c in wanted)
         except Exception as exc:
-            print(f"Warning: could not compute raw dirty intervals for {folder}: {exc}")
+            print(f"Warning: could not read EQ/CQ from {raw_file}: {exc}")
+            return None
+
+        if "Timestamp" not in df.columns and "OriginalTimestamp" in df.columns:
+            df = df.rename(columns={"OriginalTimestamp": "Timestamp"})
+        if "Timestamp" not in df.columns or "EQ.OVERALL" not in df.columns:
+            return None
+        df = df.drop(columns=["OriginalTimestamp"], errors="ignore").apply(pd.to_numeric, errors="coerce")
+        df = df[df["Timestamp"].notna() & df["EQ.OVERALL"].notna()]
+        return df.reset_index(drop=True) if not df.empty else None
+
+    @classmethod
+    def _dirty_intervals_from_quality(cls, quality: pd.DataFrame | None) -> list[tuple[float, float]]:
+        """Merged runs of samples with ``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH``, as ``(start, end)``."""
+        if quality is None or quality.empty:
             return []
+        timestamps = quality["Timestamp"].to_numpy(dtype=float)
+        thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
+        is_dirty = quality["EQ.OVERALL"].to_numpy(dtype=float) < thresh
+
+        raw_intervals = []
+        i = 0
+        n = len(timestamps)
+        while i < n:
+            if is_dirty[i]:
+                start_t = float(timestamps[i])
+                while i < n and is_dirty[i]:
+                    i += 1
+                raw_intervals.append((start_t, float(timestamps[i - 1])))
+            else:
+                i += 1
+        return cls._merge_intervals(raw_intervals, tolerance=1.0)
 
 
     @staticmethod
