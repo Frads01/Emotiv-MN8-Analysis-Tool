@@ -933,12 +933,12 @@ class DataLoader:
     def eq_below_threshold(cls, quality: pd.DataFrame) -> np.ndarray:
         """Boolean mask of the samples to discard for low EEG quality.
 
-        A sample is discarded when ``EQ.OVERALL`` is below
-        ``cst.EQ_REJECT_THRESH``, or when one of the two channels (T7, T8)
+        A sample is discarded when ``EQ.OVERALL`` is at or below
+        ``cst.EQ_REJECT_THRESH`` (50 included), or when one of the two channels (T7, T8)
         is 0, i.e. no usable signal on that electrode, whatever the overall.
         """
         thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
-        discard = quality["EQ.OVERALL"].to_numpy(dtype=float) < thresh
+        discard = quality["EQ.OVERALL"].to_numpy(dtype=float) <= thresh
         for col in cls.EQ_CHANNELS:
             if col in quality.columns:
                 discard |= quality[col].to_numpy(dtype=float) == 0

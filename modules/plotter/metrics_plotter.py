@@ -965,8 +965,11 @@ class MetricPlotter:
         One column per trial (a single one spanning all trials when
         ``unified``), with EQ on top and CQ below. The X axis is the same as
         in the metric plots, the red bands are the intervals to discard
-        (``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH`` or one channel at 0;
-        see ``DataLoader.eq_below_threshold``).
+        (``EQ.OVERALL`` at or below ``cst.EQ_REJECT_THRESH`` or one channel at 0;
+        see ``DataLoader.eq_below_threshold``). The task markers are the same
+        as in the metric plots: the trials of each task (correct, wrong,
+        timeout; NextMind trials, selections and max confidence), or the
+        calibration and Vise Challenge intervals when ``unified``.
         """
         if unified:
             starts = [t["start_timestamp"] for _, t, _ in trial_tuples if np.isfinite(t["start_timestamp"])]
@@ -996,6 +999,15 @@ class MetricPlotter:
                 ax_eq, ax_cq, t_data.get("signal_quality"), t0, t_start, t_end,
                 t_data.get("dirty_intervals"),
             )
+            if share is not None:
+                for ax in (ax_eq, ax_cq):
+                    if unified:
+                        self._plot_nextmind_marker_intervals(ax, t0, records_base=self.records_base)
+                    else:
+                        self._plot_test_results(ax, t_data.get("df_test_res"), t0)
+                    # The legends are drawn once for the whole figure (_quality_legends)
+                    if ax.get_legend() is not None:
+                        ax.get_legend().remove()
             title = label if share is None else f"{label}  -  da scartare: {share:.0%} del tempo"
             ax_eq.set_title(title, loc="left", fontweight="bold")
             if legend is None:
@@ -1094,7 +1106,7 @@ class MetricPlotter:
             ax.set_ylabel(f"{name} (%)")
             self._format_axis(ax, show_x_label=ax is ax_cq)
         ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1,
-                      label=f"soglia scarto ({thresh:g}; scarto anche con T7 o T8 = 0)")
+                      label=f"soglia scarto ($\\leq$ {thresh:g}; scarto anche con T7 o T8 = 0)")
         ax_eq.set_xlim(x[0], x[-1] + 0.5)
 
         from .data_loader import DataLoader
@@ -1191,11 +1203,11 @@ class MetricPlotter:
         # Baseline and axes
         ax.axhline(
             0.0,
-            color="gray",
+            color="#4D4D4D",
             linestyle="--",
-            linewidth=0.8,
-            alpha=0.6,
-            zorder=1,
+            linewidth=1.2,
+            alpha=0.85,
+            zorder=2,
             label="Baseline",
         )
         if getattr(cst, "USE_LOG_FOR_VARIATION", True):

@@ -729,6 +729,12 @@ def _process_sus(forms_dir, wb, out_dir):
             if pd.isna(v) or v < 1 or v > 5:
                 warning(f"Invalid SUS item value in {sus_file.name} for subject {sub_id}, item {col}: {row[col]}")
 
+        # A subject with a non-numeric answer (e.g. "xxx" from who did not do
+        # the assembly) has no SUS: left out, as in subject_summary.xlsx.
+        if pd.to_numeric(row[item_cols], errors='coerce').isna().any():
+            warning(f"SUS of subject {sub_id} left out: non-numeric answers")
+            continue
+
         pos_score = sum(int(row[item_cols[i]]) - 1 for i in range(0, 10, 2))
         neg_score = sum(5 - int(row[item_cols[i]]) for i in range(1, 10, 2))
         sus_score = 2.5 * (pos_score + neg_score)
