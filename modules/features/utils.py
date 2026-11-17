@@ -1,11 +1,13 @@
 """High-level feature extraction: band powers, ratios, statistics and variations per task."""
 
 import numpy as np
+import pandas as pd
 
 from .. import CONSTANTS as cst
 # Renamed: in this module ``info`` is already the name of the dict that
 # describes the task, so the log function cannot use the same name.
 from ..logging_utils import info as log_info
+from ..logging_utils import warning
 from .bandpowers import Bandpower
 from .indexes import Indexes
 from .variations import Variations
@@ -75,6 +77,32 @@ def _get_stats(data):
     }
 
 
+def _interpolate_epoch_values(values):
+    """Fill the ``NaN`` of a per-epoch series (band power or ratio of one channel).
+
+    The method is ``cst.MISSING_EPOCHS_INTERPOLATION``:
+
+    - ``pchip``: inside a gap, a monotone cubic curve through the epochs around
+      it, which never goes beyond their values (no invented peaks);
+    - ``linear``: inside a gap, a straight line.
+
+    With both methods the epochs after the last valid one take its value and
+    the ones before the first valid one stay ``NaN``, as pandas' linear
+    interpolation does: PCHIP is not used to extrapolate.
+    """
+    series = pd.Series(values, dtype=float)
+    linear = series.interpolate('linear')
+    method = str(getattr(cst, "MISSING_EPOCHS_INTERPOLATION", "linear")).lower()
+    if method == "linear" or series.notna().sum() < 2:
+        return linear
+    try:
+        inside = series.interpolate(method, limit_area='inside')
+    except Exception as e:
+        warning(f"{method} interpolation of the missing epochs failed, linear used instead: {e}")
+        return linear
+    return inside.fillna(linear)
+
+
 def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
     """Fill the gaps left by dropped epochs with linearly interpolated values.
 
@@ -88,8 +116,6 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
         list[dict]: one entry per epoch index, in order. The input list is
         returned unchanged if it has no gaps.
     """
-    import pandas as pd
-
     if not data_list:
         return data_list
 
@@ -179,7 +205,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
         for ch in chans_present:
             for band in bands_present:
                 vals = [e['bandpower'][ch].get(band, np.nan) for e in complete_data]
-                vals_interp = pd.Series(vals, dtype=float).interpolate('linear')
+                vals_interp = _interpolate_epoch_values(vals)
                 for i, e in enumerate(complete_data):
                     if pd.isna(vals[i]):
                         e['bandpower'].setdefault(ch, {})[band] = (
@@ -194,7 +220,7 @@ def _interpolate_missing_epochs(data_list, data_type, pm_row_ctx=None):
                 if complete_data[0]['ratios'][r].get(ch) is None:
                     continue
                 vals = [e['ratios'][r].get(ch, np.nan) for e in complete_data]
-                vals_interp = pd.Series(vals, dtype=float).interpolate('linear')
+                vals_interp = _interpolate_epoch_values(vals)
                 for i, e in enumerate(complete_data):
                     if pd.isna(vals[i]):
                         e['ratios'][r][ch] = (

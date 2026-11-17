@@ -228,9 +228,16 @@ FILTER_COEFFS = {
 # NORMALIZATION AND PREPROCESSING PARAMETERS
 # =============================================================================
 
-# Linearly interpolate the epochs that are missing or dropped by artifact rejection.
+# Interpolate the epochs that are missing or dropped by artifact rejection.
 # Values: bool (True, False)
 INTERPOLATE_MISSING_EPOCHS = True
+
+# How the missing epochs are filled when INTERPOLATE_MISSING_EPOCHS is True.
+# The epochs after the last valid one take its value with both methods.
+# Values: "pchip" | "linear"
+#   - "pchip": monotone cubic curve through the epochs around the gap, never beyond their values
+#   - "linear": straight line between the epochs around the gap
+MISSING_EPOCHS_INTERPOLATION = "pchip"
 
 # If True, dedicated parameters are applied to the whole session (FULL_RECORD)
 # and to the single tasks (TASK_RECORD).
