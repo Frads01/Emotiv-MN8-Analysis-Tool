@@ -927,14 +927,32 @@ class DataLoader:
         df = df[df["Timestamp"].notna() & df["EQ.OVERALL"].notna()]
         return df.reset_index(drop=True) if not df.empty else None
 
+    # EQ columns checked against cst.EQ_REJECT_THRESH, with the factor that
+    # brings them to 0-100 (per-channel values are 0-4).
+    EQ_REJECT_COLUMNS = (("EQ.OVERALL", 1.0), ("EQ.T7", 25.0), ("EQ.T8", 25.0))
+
+    @classmethod
+    def eq_below_threshold(cls, quality: pd.DataFrame) -> np.ndarray:
+        """Boolean mask of the samples to discard for low EEG quality.
+
+        A sample is discarded when ``EQ.OVERALL`` or any single channel
+        (T7, T8, scaled to 0-100) is below ``cst.EQ_REJECT_THRESH``: one bad
+        channel is enough.
+        """
+        thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
+        below = np.zeros(len(quality), dtype=bool)
+        for col, scale in cls.EQ_REJECT_COLUMNS:
+            if col in quality.columns:
+                below |= quality[col].to_numpy(dtype=float) * scale < thresh
+        return below
+
     @classmethod
     def _dirty_intervals_from_quality(cls, quality: pd.DataFrame | None) -> list[tuple[float, float]]:
-        """Merged runs of samples with ``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH``, as ``(start, end)``."""
+        """Merged runs of samples to discard (see :meth:`eq_below_threshold`), as ``(start, end)``."""
         if quality is None or quality.empty:
             return []
         timestamps = quality["Timestamp"].to_numpy(dtype=float)
-        thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
-        is_dirty = quality["EQ.OVERALL"].to_numpy(dtype=float) < thresh
+        is_dirty = cls.eq_below_threshold(quality)
 
         raw_intervals = []
         i = 0

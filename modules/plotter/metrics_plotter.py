@@ -964,8 +964,9 @@ class MetricPlotter:
 
         One column per trial (a single one spanning all trials when
         ``unified``), with EQ on top and CQ below. The X axis is the same as
-        in the metric plots, the red bands are the intervals with
-        ``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH``.
+        in the metric plots, the red bands are the intervals to discard
+        (``EQ.OVERALL``, T7 or T8 below ``cst.EQ_REJECT_THRESH``, see
+        ``DataLoader.eq_below_threshold``).
         """
         if unified:
             starts = [t["start_timestamp"] for _, t, _ in trial_tuples if np.isfinite(t["start_timestamp"])]
@@ -995,7 +996,7 @@ class MetricPlotter:
                 ax_eq, ax_cq, t_data.get("signal_quality"), t0, t_start, t_end,
                 t_data.get("dirty_intervals"),
             )
-            title = label if share is None else f"{label}  -  EQ < {self._eq_threshold():g}: {share:.0%} del tempo"
+            title = label if share is None else f"{label}  -  da scartare: {share:.0%} del tempo"
             ax_eq.set_title(title, loc="left", fontweight="bold")
             if legend is None:
                 legend = (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels())
@@ -1032,7 +1033,7 @@ class MetricPlotter:
                     ax.axvspan(s - t0, e - t0, color="#7F7F7F", alpha=0.10 if i % 2 else 0.18, lw=0, zorder=0)
                 ax_eq.text((s + e) / 2 - t0, 1.01, self._task_label(task_name, t_data), rotation=90,
                            transform=ax_eq.get_xaxis_transform(), ha="center", va="bottom", fontsize=7)
-        suffix = "" if share is None else f"  -  EQ < {self._eq_threshold():g}: {share:.0%} del tempo"
+        suffix = "" if share is None else f"  -  da scartare: {share:.0%} del tempo"
         fig.suptitle(f"{title} - QUALITÀ SEGNALE SESSIONE{suffix}", fontsize=14, fontweight="bold")
         self._quality_legends(fig, np.array([[ax_eq], [ax_cq]]),
                               (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels()))
@@ -1060,8 +1061,8 @@ class MetricPlotter:
         of the overall ones.
 
         Returns:
-            float | None: fraction of the window with ``EQ.OVERALL`` below
-            the rejection threshold, None if there is no data.
+            float | None: fraction of the window to discard (overall or one
+            channel below the rejection threshold), None if there is no data.
         """
         thresh = self._eq_threshold()
         window = None
@@ -1092,11 +1093,12 @@ class MetricPlotter:
             ax.set_ylim(-5, 105)
             ax.set_ylabel(f"{name} (%)")
             self._format_axis(ax, show_x_label=ax is ax_cq)
-        ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1, label=f"soglia scarto ({thresh:g})")
+        ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1,
+                      label=f"soglia scarto ({thresh:g}, anche per T7/T8)")
         ax_eq.set_xlim(x[0], x[-1] + 0.5)
 
-        eq = window["EQ.OVERALL"].to_numpy(dtype=float)
-        return float(np.mean(eq < thresh)) if len(eq) else None
+        from .data_loader import DataLoader
+        return float(np.mean(DataLoader.eq_below_threshold(window)))
 
     @staticmethod
     def _quality_legends(fig, axes, legend):
