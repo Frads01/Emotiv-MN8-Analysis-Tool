@@ -24,6 +24,8 @@ include/
 /network/models/
 # Cartella unica del codice archiviato (vedi LEGACY/README.md).
 /LEGACY/
+# Local tools and their outputs (evaluation, release zip): not versioned.
+/tools/
 
 # --- 3. REGOLE DI ACCESSO ---
 # !**/
