@@ -1,13 +1,20 @@
 """Whole validation pipeline in one run (VALIDATION option 11).
 
 The same validation phases that ``ANALYSIS_MULTI+STATS.py`` runs after the
-batch analysis, on the subjects already in ``RESULTS``:
+batch analysis, on the subjects already in ``RESULTS``. Together they write
+every result of the project:
 
 1. per-subject evaluation (option 2);
 2. global evaluation (option 3);
-3. summary of changes/trends, ``variations.xlsx`` and ``variation_summary.xlsx`` (option 5);
+3. summary of changes/trends: ``variations.xlsx``, ``variation_summary.xlsx``
+   and ``trends.xlsx`` (options 5 and 12);
 4. group summary plots exported to PDF in ``RESULTS/plots`` (option 6, headless);
-5. questionnaire summary (option 7).
+5. questionnaire summary (option 7);
+6. NextMind settings (option 8);
+7. subject summary, ``subject_summary.xlsx`` (option 9).
+
+Left out: option 1 (an interactive window) and option 10 (one subject at a
+time, run it from the menu when needed).
 
 Each phase is timed and isolated: an exception or a warning is reported and
 the next phase still runs.
@@ -81,8 +88,10 @@ def validation_phases():
     from . import (
         export_all_summary_plots,
         run_global_evaluation,
+        run_nextmind_settings_summary,
         run_questionnaire_summary,
         run_subject_evaluation,
+        run_subject_summary,
         run_trends_summary,
         run_variation_evaluation,
     )
@@ -98,6 +107,8 @@ def validation_phases():
         ("EEG VARIATIONS SUMMARY EXCEL AND TRENDS (VALIDATION OPTION 5)", variations_and_trends),
         ("GROUP SUMMARY PLOTS PDF (VALIDATION OPTION 6)", export_all_summary_plots),
         ("QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", run_questionnaire_summary),
+        ("NEXTMIND SETTINGS (VALIDATION OPTION 8)", run_nextmind_settings_summary),
+        ("SUBJECT SUMMARY EXCEL (VALIDATION OPTION 9)", run_subject_summary),
     ]
 
 

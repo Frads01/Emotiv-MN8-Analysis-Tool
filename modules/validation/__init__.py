@@ -14,7 +14,8 @@ Exposed operations:
 - Option 8: run_nextmind_settings_summary (from .nextmind_settings)
 - Option 9: run_subject_summary (from .subject_summary)
 - Option 10: run_single_subject_summary (from .single_summary)
-- Option 11: run_full_validation (from .full_run): options 2, 3, 5, 6 (headless) and 7
+- Option 11: run_full_validation (from .full_run): options 2, 3, 5 (+12), 6 (headless), 7, 8
+  and 9
 - Option 12: run_trends_summary (``trends.xlsx``; Option 5 writes it too)
 """
 

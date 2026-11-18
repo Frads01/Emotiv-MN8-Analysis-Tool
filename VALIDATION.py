@@ -15,7 +15,7 @@ Operations:
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
   9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, SUS, correlations)
  10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
- 11 -- Full validation (2, 3, 5, 6 headless, 7 in sequence: the validation phases of ANALYSIS_MULTI+STATS)
+ 11 -- Full validation (2, 3, 5+12, 6 headless, 7, 8, 9: the validation phases of ANALYSIS_MULTI+STATS)
  12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
   0 -- Exit
 """
@@ -118,7 +118,7 @@ def main():
             print("  9 -- Subject summary (subject_summary.xlsx)")
             print(" ---")
             print(" 10 -- Single subject summary")
-            print(" 11 -- Full validation (2+3+5+6+7, as in ANALYSIS_MULTI+STATS)")
+            print(" 11 -- Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)")
             print(" 12 -- Trends workbook (trends.xlsx)")
             print(" ---")
             print("  0 -- Exit\n")

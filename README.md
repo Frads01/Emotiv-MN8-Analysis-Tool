@@ -159,7 +159,7 @@ python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weigh
 python ANALYSIS_MULTI+STATS.py [--force]
 ```
 
-`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the whole validation; `python VALIDATION.py --mode 11 --non-interactive` runs only the validation part.
+`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the whole validation, so one run gives every group result (all the `VALIDATION.py` options except 1, the interactive window, and 10, the single-subject summary); `python VALIDATION.py --mode 11 --non-interactive` runs only the validation part.
 
 The recordings are processed in parallel, each in its own process: at most `MAX_WORKERS` (4) at a time, or the value of `--workers`. Lower it if the RAM runs out.
 
@@ -199,7 +199,7 @@ python VALIDATION.py --mode 10 --subject Sub146
 | 8 | NextMind settings |
 | 9 | Subject summary (`RESULTS/subject_summary.xlsx`) |
 | 10 | Single-subject summary (`--subject`, `--no-plots`) |
-| 11 | Full validation (2, 3, 5, 6 headless, 7) |
+| 11 | Full validation: every option except 1 and 10 |
 | 12 | Trends workbook (`RESULTS/trends.xlsx`; mode 5 writes it too) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.

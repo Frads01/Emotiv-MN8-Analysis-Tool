@@ -54,7 +54,7 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 8 | NextMind settings summary | `RESULTS/nextmind_settings.*` |
 | 9 | Subject summary | `RESULTS/subject_summary.xlsx` |
 | 10 | Single-subject summary | `RESULTS/SINGLE_SUMMARY/<SubXXX>/` |
-| 11 | Full validation: options 2, 3, 5, 6 (headless PDF export) and 7 in sequence | all the files of those options |
+| 11 | Full validation: options 2, 3, 5 (with 12), 6 (headless PDF export), 7, 8 and 9, in sequence | the files of those options |
 | 12 | Trends workbook (`run_trends_summary`; option 5 writes it too) | `RESULTS/trends.xlsx` |
 
 Options that need the output of a previous one (e.g. 5 needs `global.xlsx`) run it automatically when it is missing.
@@ -202,7 +202,7 @@ Data is read back from the files of the global options (regenerated if missing),
 
 ### Option 11: full validation
 
-Runs on its own the validation part of `ANALYSIS_MULTI+STATS.py`, i.e. everything after the batch analysis, on the subjects already in `RESULTS/`: option 2, option 3, option 5 (with `trends.xlsx`), the headless export of option 6 and option 7, in this order. Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase. Both entry points use `modules/validation/full_run.py`, so they always run the same phases.
+Runs on its own the validation part of `ANALYSIS_MULTI+STATS.py`, i.e. everything after the batch analysis, on the subjects already in `RESULTS/`: option 2, option 3, option 5 (with `trends.xlsx`), the headless export of option 6, option 7, option 8 and option 9, in this order. Left out: option 1 (an interactive window) and option 10 (one subject at a time, run from the menu when needed). Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase. Both entry points use `modules/validation/full_run.py`, so they always run the same phases.
 
 ```bash
 python VALIDATION.py --mode 11 --non-interactive
