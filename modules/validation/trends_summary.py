@@ -25,6 +25,9 @@ Sheets:
   over the subjects of the changes of the previous sheet (two-sided Wilcoxon
   signed-rank test against 0, Holm correction over the three biomarkers of
   the same comparison).
+- ``subject_vise_actions``  one row per subject, Vise session and biomarker:
+  the level of each of the four actions, in order (Explode, Left, Center,
+  Right): how the assembly goes action by action. A description.
 
 The mean Δ% of a session is the one of ``variations.xlsx`` (read as in
 ``subject_summary``); the mean of the calibrations gives every calibration the
@@ -36,6 +39,7 @@ only; the cognitive tests keep every subject.
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from openpyxl import Workbook
 
 from .. import CONSTANTS as cst
@@ -45,9 +49,11 @@ from .subject_summary import (
     _FILL_SART,
     _FILL_STROOP,
     _FONT_NOTE,
+    _block_value,
     _collect_subjects,
     _finish_sheet,
     _mean,
+    _read_blocks,
     _write_table,
 )
 from .task_trends import cohort_trends, holm_adjust, trend_cells
@@ -77,6 +83,67 @@ COMPARISONS = (
     ("cal1_vise2", "Calibration 1 → Vise Task 2", "cal1", "vise2"),
     ("calmean_vise2", "Calibrations mean → Vise Task 2", "cal_mean", "vise2"),
 )
+
+
+#: The four actions of an assembly, in order, with their short names.
+_ACTIONS = (("Explode Vise", "Explode"), ("Assemble Left", "Left"),
+            ("Assemble Center", "Center"), ("Assemble Right", "Right"))
+
+def subject_action_levels(results_root, subj, biomarkers):
+    """Mean Δ% of each action of each Vise session of one subject.
+
+    Read from the ``Action: ...`` tables of the subject's ``variations.xlsx``.
+    There an action keeps only the EEG windows that lie entirely inside it;
+    one shorter than a window (Explode Vise) keeps the window that starts at
+    its onset (see ``variation_evaluation._calc_biomarkers_summary``).
+
+    Returns:
+        dict: ``{"visechallenge_<n>": {"n_explode": windows of Explode,
+        code: {action: level}}}``; empty without ``variations.xlsx``.
+    """
+    path = Path(results_root) / subj["rec"] / "variations.xlsx"
+    out = {}
+    if not path.is_file():
+        return out
+    with pd.ExcelFile(path) as xls:
+        for sheet in sorted(s for s in xls.sheet_names if s.startswith("visechallenge_")):
+            blocks = {title.replace("Action:", "").strip(): block
+                      for title, block in _read_blocks(xls, sheet) if title.startswith("Action:")}
+            entry = {"n_explode": _block_value(blocks.get("Explode Vise", {}), biomarkers[0], 2)}
+            for (_, code), bm in zip(_CODES, biomarkers):
+                entry[code] = {a: (_block_value(blocks[a], bm) if a in blocks else np.nan)
+                               for a, _ in _ACTIONS}
+            out[sheet] = entry
+    return out
+
+
+def _sheet_subject_actions(wb, subjects, biomarkers, levels):
+    """``subject_vise_actions``: level of every action of the assembly, in order."""
+    ws = wb.create_sheet("subject_vise_actions")
+    notes = [
+        "How does each biomarker go through the assembly, action by action? One row per subject, Vise session and biomarker, with the level of the four actions in order: a description, not a test.",
+        "Level: mean Δ% of the EEG windows (4 s) that lie entirely inside the action, as in the 'Action:' tables of variations.xlsx. Between two actions there is a fixed pause (3.6 s after Explode, 2.2 s after Left and Center): it is left out.",
+        "Explode Vise lasts about 3.4 s, less than one window: it keeps the window that starts at its onset (mostly Explode, then the pause, never Left). 'Explode windows' says how many windows it has: with 1, its level is one window only.",
+        "The trend of the whole assembly, cut into 10 equal pieces of time instead of the four actions, is in the sheet 'subject_task_trends' (rows 'Vise Task 1' and 'Vise Task 2').",
+    ]
+    start = len(notes) + 2
+    columns = [("Subject", "subject", "text"), ("Vise Task", "vise", "text"),
+               ("Biomarker", "biomarker", "text"), ("Explode windows", "n_explode", "int")]
+    first_level = len(columns) + 1
+    columns += [(f"{short} (Δ%)", f"lvl_{short}", "f2") for _, short in _ACTIONS]
+    rows = []
+    for subj in subjects:
+        for sheet, entry in levels.get(subj["rec"], {}).items():
+            for (name, code), bm in zip(_CODES, biomarkers):
+                lv = entry[code]
+                row = {"subject": subj["subject"], "vise": f"Vise Task {sheet.rsplit('_', 1)[1]}",
+                       "biomarker": f"{name} ({bm})", "n_explode": entry["n_explode"]}
+                row.update({f"lvl_{short}": lv[a] for a, short in _ACTIONS})
+                rows.append(row)
+    _write_table(ws, columns, rows, summary_groups=[], start_row=start,
+                 col_groups=[(first_level, _FILL_BIOMARKERS)], row_block_key="subject")
+    _finish_sheet(ws, freeze=f"D{start + 1}")
+    _write_notes(ws, notes)
 
 
 def _write_notes(ws, lines):
@@ -430,6 +497,8 @@ def run_trends_summary(results_root=None):
     _sheet_group_cognitive(wb, subjects, biomarkers, cohort)
     _sheet_subject_levels(wb, subjects, biomarkers)
     _sheet_group(wb, subjects, biomarkers)
+    levels = {s["rec"]: subject_action_levels(results_root, s, biomarkers) for s in subjects}
+    _sheet_subject_actions(wb, subjects, biomarkers, levels)
 
     out_file = results_root / OUTPUT_FILENAME
     try:
