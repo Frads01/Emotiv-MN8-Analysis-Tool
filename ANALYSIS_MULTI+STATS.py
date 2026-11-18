@@ -28,7 +28,7 @@ WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\
 ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
 
 
-def main(force=False):
+def main(force=False, max_workers=None):
     """Execute end-to-end multi-subject analysis and validation phases."""
     total_start = time.perf_counter()
     print("\n" + "#" * 80)
@@ -37,7 +37,8 @@ def main(force=False):
     print("#" * 80)
 
     # Phase 1: Batch processing (ANALYSIS_MULTI)
-    phase_reports = [run_phase("PHASE 1/6: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main, force=force)]
+    phase_reports = [run_phase("PHASE 1/6: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main, force=force,
+                                max_workers=max_workers)]
 
     # Phases 2-6: the whole validation (same as VALIDATION option 11)
     phase_reports += run_full_validation(first_phase=2, total_phases=6)
@@ -49,5 +50,8 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Multi-subject analysis and statistical pipeline.")
     parser.add_argument("--force", action="store_true", help="Force recomputation of all subject records.")
+    parser.add_argument("--workers", type=int, default=None,
+                        help=f"Recordings processed at the same time (default: {ANALYSIS_MULTI.MAX_WORKERS}). "
+                             "Lower it if Windows reports WinError 1455 (paging file too small).")
     args = parser.parse_args()
-    main(force=args.force)
+    main(force=args.force, max_workers=args.workers)

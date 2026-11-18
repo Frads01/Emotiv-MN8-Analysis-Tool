@@ -49,7 +49,7 @@ EPOCH_SEC = 4.0
 
 # Step (stride) of the sliding window, in seconds.
 # Values: float > 0, typically <= EPOCH_SEC (e.g. 0.5, 1.0, 2.0, 4.0)
-STEP_SEC = 0.25 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ
+STEP_SEC = 0.5 if not USE_EMOTIV_BANDS else 1/EMOTIV_BANDS_SFREQ_HZ
 
 # Overlap between consecutive windows (seconds).
 # Values: float >= 0 (computed as EPOCH_SEC - STEP_SEC)
@@ -85,7 +85,7 @@ DO_REJECT = True
 
 # Peak-to-peak amplitude threshold for artifact rejection (volts).
 # Values: float > 0 (e.g. 250e-6 = 250 µV, 300e-6 = 300 µV)
-REJECT_VOLT_V = 200e-6
+REJECT_VOLT_V = 175e-6
 
 # Minimum Emotiv EEG quality (%), used by PLOTTER to mark the samples to discard:
 # a sample is discarded when EQ.OVERALL is at or below it, or when one of the two
