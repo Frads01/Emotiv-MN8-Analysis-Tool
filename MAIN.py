@@ -502,7 +502,11 @@ def main(raw_path_csv=None, checkpoint_dir=None, preloaded_models=None):
             w_end = epoch.get('tmax', w_start + getattr(cst, 'EPOCH_SEC', 4.0))
             if 'start_timestamp_rel' in epoch:
                 w_end = w_start + (w_end - epoch.get('tmin', w_start))
-            if w_end > tmin + 1e-5 and w_start < tmax - 1e-5:
+            # Only the epochs that lie entirely inside the segment. An epoch
+            # that starts before tmin would be re-sampled at tmin, so all of
+            # them became copies of the same epoch; one that ends after tmax
+            # would carry signal from after the segment.
+            if w_start >= tmin - 1e-5 and w_end <= tmax + 1e-5:
                 clamped_start = max(w_start, tmin)
                 clamped_end = min(w_end, tmax)
 
