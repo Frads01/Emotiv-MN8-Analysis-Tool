@@ -194,9 +194,11 @@ Collects, for one subject, everything the options above produce at group level a
 ```
 single_summary.xlsx      info, metrics, metrics_vs_group, variation tables, forms,
                          nextmind_settings, cohort_position, legend
-plots/                   per-subject summary plots (PDF)
+plots/                   the 16 group plots of option 6, drawn on this subject only (PDF)
 extremes_position.txt    where the subject sits in the cohort
 ```
+
+The plots of `plots/` are the same files as `RESULTS/plots/` (option 6), with the same names and layout, computed on a `variation_summary.xlsx` of the subject alone (built in a temporary folder, without the `IGNORE_RECORDINGS` rule): each bar is the mean ± std of the windows of the subject; `5_nextmind_transitions.pdf` has one change per transition, so no std. The background-sound plots are not made.
 
 Data is read back from the files of the global options (regenerated if missing), so the single-subject figures match the group reports. B\*, Wilcoxon and Friedman are cohort-level by definition and always come from `global.xlsx`.
 

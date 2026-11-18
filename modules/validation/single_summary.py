@@ -10,7 +10,7 @@ group level, and writes it to RESULTS/SINGLE_SUMMARY/{SubXXX}:
         single_summary.xlsx      multi-sheet workbook (info, metrics, metrics_vs_group,
                                  variation tables, forms, nextmind_settings,
                                  cohort_position, legend)
-        plots/                   per-subject summary plots as vector PDFs
+        plots/                   the group plots of Option 6 drawn on this subject, vector PDFs
         extremes_position.txt    where the subject sits in the cohort, per metric family
 
 Data is read back from the artefacts the global options already generate
@@ -879,7 +879,7 @@ def _build_legend_sheet(wb, biomarkers):
         ("nextmind_settings", "The NextMind parameters used for this subject and how common each value is."),
         ("cohort_position", "Rank, percentile and z-score of the subject for every metric of the "
                             "extreme/outlier analysis (option 9)."),
-        ("plots/", "Per-subject summary plots as vector PDFs, including the deviation from the cohort mean."),
+        ("plots/", "The same plots as RESULTS/plots (Option 6), drawn on this subject only, as vector PDFs."),
         ("extremes_position.txt", "Narrative version of cohort_position, following the sections of option 9."),
         ("B* (CL)", cl_bm),
         ("B* (CS)", cs_bm),

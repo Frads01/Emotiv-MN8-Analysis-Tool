@@ -1154,7 +1154,7 @@ def _summary_readme_sections(sheet_names):
     ]
 
 
-def build_global_report(results_root, out_file):
+def build_global_report(results_root, out_file, recordings=None, apply_ignore=True, with_sound=True):
     """
     Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
     using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
@@ -1177,12 +1177,24 @@ def build_global_report(results_root, out_file):
     ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
     count in the cognitive tasks,
     'CalibrationMean', 'ViseChallengeMean' and the transitions.
+
+    Args:
+        results_root: the ``RESULTS`` folder.
+        out_file: the workbook to write.
+        recordings: subject folders to put together; default every ``Sub*``
+            folder of ``results_root``. The single-subject plots (Option 10)
+            pass one folder, so the "group" is that subject alone.
+        apply_ignore: leave the IGNORE_RECORDINGS subjects out of the
+            per-session groups, as described above. False for one subject.
+        with_sound: also write the background-sound workbook.
     """
 
-    recordings = sorted([
-        d for d in results_root.iterdir()
-        if d.is_dir() and d.name.startswith("Sub")
-    ])
+    if recordings is None:
+        recordings = sorted([
+            d for d in results_root.iterdir()
+            if d.is_dir() and d.name.startswith("Sub")
+        ])
+    recordings = [Path(d) for d in recordings]
 
     parsed_subjects = []
     for subj_dir in recordings:
@@ -1197,7 +1209,7 @@ def build_global_report(results_root, out_file):
         subj_data = {
             "subj_id": subj_dir.name,
             # IGNORE_RECORDINGS subjects stay out of the per-session groups only
-            "ignored": is_ignored_recording(subj_dir.name),
+            "ignored": apply_ignore and is_ignored_recording(subj_dir.name),
             "sheets": {},
             # Background sound of each calibration_<n> / visechallenge_<n>, read
             # from RECORDS so the per-subject workbooks need no regeneration.
@@ -1457,7 +1469,8 @@ def build_global_report(results_root, out_file):
 
     # 8. Comparison by background sound, in a workbook of its own (only if
     # some session has a category)
-    sound_file = _build_sound_workbook(parsed_subjects, out_file.with_name(SOUND_SUMMARY_FILENAME))
+    sound_file = (_build_sound_workbook(parsed_subjects, out_file.with_name(SOUND_SUMMARY_FILENAME))
+                  if with_sound else None)
     if sound_file is not None:
         print(f"[OK] Background sound comparison saved to: {sound_file}")
 

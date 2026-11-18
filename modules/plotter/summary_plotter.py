@@ -383,7 +383,8 @@ class SummaryPlotter:
         return cond_key.replace("visechallenge_", "Vise Task ").title()
 
     @staticmethod
-    def load_summary_data(results_root=None, validation_dir=None):
+    def load_summary_data(results_root=None, validation_dir=None, summary_file=None,
+                          subjects=None, include_sound=True):
         """Load the group summary data directly from ``RESULTS/variation_summary.xlsx``.
 
         Reading the report instead of recomputing the variations keeps the
@@ -395,6 +396,13 @@ class SummaryPlotter:
             results_root: the ``RESULTS`` folder; defaults to ``./RESULTS``.
             validation_dir: the validation folder; defaults to
                 ``<results_root>/validation``.
+            summary_file: the workbook to read instead of
+                ``<results_root>/variation_summary.xlsx``; it is not built
+                when missing (the single-subject plots pass a workbook of
+                one subject, see ``export_subject_variation_plots``).
+            subjects: the subject folders the workbook covers; default every
+                ``Sub*`` folder of ``results_root``.
+            include_sound: read the background-sound workbook.
 
         Returns:
             dict | None: subjects, biomarkers and the mean/std values of the
@@ -412,8 +420,9 @@ class SummaryPlotter:
         else:
             validation_dir = Path(validation_dir)
 
-        summary_file = results_root / "variation_summary.xlsx"
-        if not summary_file.is_file():
+        own_file = summary_file is not None
+        summary_file = Path(summary_file) if own_file else results_root / "variation_summary.xlsx"
+        if not summary_file.is_file() and not own_file:
             try:
                 from modules.validation.variation_evaluation import build_global_report
                 build_global_report(results_root, summary_file)
@@ -424,7 +433,7 @@ class SummaryPlotter:
             error(f"Summary file not found: {summary_file}")
             return None
 
-        recordings = sorted([
+        recordings = list(subjects) if subjects is not None else sorted([
             d for d in os.listdir(results_root)
             if (results_root / d).is_dir() and d.startswith("Sub")
         ])
@@ -535,9 +544,12 @@ class SummaryPlotter:
         # 5. Comparison by background sound: a workbook of its own, written
         # only if a sound is defined (older summaries keep the two sheets in
         # variation_summary.xlsx itself)
-        sound_file = results_root / "variation_summary_sound.xlsx"
-        wb_sound = openpyxl.load_workbook(sound_file, data_only=True) if sound_file.is_file() else wb
-        summary_data["sound"] = SummaryPlotter._load_sound_data(wb_sound, cl_bm, cs_bm, at_bm)
+        if include_sound:
+            sound_file = results_root / "variation_summary_sound.xlsx"
+            wb_sound = openpyxl.load_workbook(sound_file, data_only=True) if sound_file.is_file() else wb
+            summary_data["sound"] = SummaryPlotter._load_sound_data(wb_sound, cl_bm, cs_bm, at_bm)
+        else:
+            summary_data["sound"] = {"calibration": {}, "visechallenge": {}}
 
         return summary_data
 
@@ -1363,10 +1375,15 @@ class SummaryPlotter:
         ax2.set_axisbelow(True)
 
     @staticmethod
-    def export_all_summary_plots(output_dir=None, results_root=None):
+    def export_all_summary_plots(output_dir=None, results_root=None, summary_file=None,
+                                 subjects=None, include_sound=True, verbose=True):
         """
         Headless exporter: generate and save all group-level summary bar plots as vector PDFs.
-        Saves 13 academic-grade PDF files to output_dir (default: RESULTS/plots).
+        Saves the PDF files to output_dir (default: RESULTS/plots).
+
+        ``summary_file``, ``subjects`` and ``include_sound`` go to
+        :meth:`load_summary_data`: with a workbook of one subject the same
+        plots describe that subject (see ``export_subject_variation_plots``).
         """
         if output_dir is None:
             output_dir = Path(os.getcwd()) / "RESULTS" / "plots"
@@ -1374,13 +1391,15 @@ class SummaryPlotter:
             output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        data = SummaryPlotter.load_summary_data(results_root=results_root)
+        data = SummaryPlotter.load_summary_data(results_root=results_root, summary_file=summary_file,
+                                                subjects=subjects, include_sound=include_sound)
         if not data or not data["subjects"]:
             warning("No summary data available to export plots.")
             return []
 
         saved_files = []
-        print(f"\n[INFO] Exporting summary bar plots to PDF in: {output_dir}")
+        if verbose:
+            print(f"\n[INFO] Exporting summary bar plots to PDF in: {output_dir}")
 
         # 1. Cognitive Tasks (Prefix: 1_tasks_)
         for view_idx, fname, figsize in _TASKS_PDF:
@@ -1429,7 +1448,8 @@ class SummaryPlotter:
             SummaryPlotter.render_transitions_plot(fig.add_subplot(1, 1, 1), data)
             saved_files.append(_save_pdf(fig, output_dir / "5_nextmind_transitions.pdf"))
 
-        print(f"[OK] Successfully exported {len(saved_files)} summary plot PDFs to: {output_dir}\n")
+        if verbose:
+            print(f"[OK] Successfully exported {len(saved_files)} summary plot PDFs to: {output_dir}\n")
         return saved_files
 
 
@@ -1954,25 +1974,6 @@ class SubjectVariationsTab:
     Renders per-subject summary plots for cognitive variations, time course,
     behavioral metrics, and cohort deviation across tasks in PLOTTER.py.
     """
-
-    @classmethod
-    def build_headless(cls, results_base, records_base=None, selected_metrics=None, metric_labels=None):
-        """
-        Build a data-only instance (no Tkinter widgets, no mainloop) whose _draw_* methods
-        can render the per-subject plots onto plain matplotlib Figures.
-        Used by export_subject_variation_plots() for the single-subject summary (Option 10).
-        """
-        obj = cls.__new__(cls)
-        obj.parent = None
-        obj.results_base = Path(results_base)
-        obj.records_base = Path(records_base) if records_base else None
-        obj.selected_metrics = selected_metrics or []
-        obj.metric_labels = metric_labels or {}
-        obj.results_root = obj.results_base.parent
-        obj._canvases = {}
-        obj._current_views = {}
-        obj.data = obj._load_data()
-        return obj
 
     def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None):
         """
@@ -2797,77 +2798,48 @@ class SubjectVariationsTab:
 
 
 
-# Per-subject plot catalogue: (draw method name, view index, output filename, figure size).
-# A view index of None means the draw method takes no view argument.
-SUBJECT_PLOT_SPECS = [
-    ("_draw_cognitive_tasks", 0, "1_tasks_cognitive_variations.pdf", (8.5, 4.8)),
-    ("_draw_cognitive_tasks", 1, "1_tasks_time_course.pdf", (10.0, 7.5)),
-    ("_draw_cognitive_tasks", 2, "1_tasks_reaction_times.pdf", (7.0, 4.5)),
-    ("_draw_cognitive_tasks", 3, "1_tasks_responses_accuracy.pdf", (8.5, 4.8)),
-    ("_draw_calibration", 0, "2_calibration_cognitive_variations.pdf", (7.5, 4.8)),
-    ("_draw_calibration", 1, "2_calibration_time_course.pdf", (10.0, 7.5)),
-    ("_draw_calibration", 2, "2_calibration_time_to_maxconfidence.pdf", (7.0, 4.5)),
-    ("_draw_calibration", 3, "2_calibration_trials_maxconfidence.pdf", (7.0, 4.5)),
-    ("_draw_vise", 0, "3_visetask_cognitive_variations.pdf", (7.5, 4.8)),
-    ("_draw_vise", 1, "3_visetask_time_course.pdf", (8.0, 7.5)),
-    ("_draw_vise", 2, "3_visetask_action_duration.pdf", (7.0, 4.5)),
-    ("_draw_vise", 3, "3_visetask_selection_interval.pdf", (7.0, 4.5)),
-    ("_draw_vise", 4, "3_visetask_selections_accuracy.pdf", (7.5, 4.8)),
-    ("_draw_dev", None, "4_deviation_from_cohort_mean.pdf", (11.0, 5.2)),
-]
-
-
 def export_subject_variation_plots(results_base, output_dir, records_base=None, verbose=True):
     """
-    Headless exporter: render every per-subject summary bar plot of SubjectVariationsTab
-    as a vector PDF, without opening any Tkinter window.
+    Headless exporter of the single-subject summary (Option 10): the same plots
+    as the group summary (Option 6, ``RESULTS/plots``), drawn on one subject.
+
+    A ``variation_summary.xlsx`` of this subject alone is built in a temporary
+    folder with ``build_global_report`` (the IGNORE_RECORDINGS rule is not
+    applied: the subject is the whole group) and drawn with
+    ``SummaryPlotter.export_all_summary_plots``. Mean and std of a bar are the
+    mean and std of the windows of the subject; the transitions have one
+    change only, so no std. The background-sound plots are left out.
 
     Args:
         results_base: the subject RESULTS directory (e.g. RESULTS/Sub146__112124_26nov02).
         output_dir: destination directory for the PDF files.
-        records_base: optional matching RECORDS directory for the subject.
+        records_base: not used; kept for the callers.
+        verbose: print the progress.
 
     Returns:
         list[Path]: the PDF files written.
     """
+    import contextlib
+    import io
+    import tempfile
+    from modules.validation.variation_evaluation import build_global_report
+
     results_base = Path(results_base)
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    try:
-        tab = SubjectVariationsTab.build_headless(results_base, records_base=records_base)
-    except Exception as exc:
-        warning(f"Could not load per-subject plot data for {results_base.name}: {exc}")
-        return []
-
-    saved_files = []
-    if verbose:
-        info(f"Exporting per-subject plots to PDF in: {output_dir}")
-
-    for method_name, view_idx, fname, fsize in SUBJECT_PLOT_SPECS:
-        draw = getattr(tab, method_name, None)
-        if draw is None:
-            continue
+    with tempfile.TemporaryDirectory() as tmp:
+        summary_file = Path(tmp) / "variation_summary.xlsx"
         try:
-            fig = Figure(figsize=fsize, dpi=150)
-            ax = fig.add_subplot(1, 1, 1)
-            if view_idx is None:
-                draw(ax)
-            else:
-                draw(ax, view_idx)
-            _safe_tight_layout(fig)
-            _declutter_value_labels(fig)
-            out_p = output_dir / fname
-            fig.savefig(out_p, format="pdf", bbox_inches="tight")
-            saved_files.append(out_p)
-            if verbose:
-                print(f"  -> Saved {out_p.name}")
+            # Quiet: the workbook is temporary, its "saved to" lines would mislead
+            with contextlib.redirect_stdout(io.StringIO()):
+                build_global_report(results_base.parent, summary_file, recordings=[results_base],
+                                    apply_ignore=False, with_sound=False)
         except Exception as exc:
-            print(f"  [WARNING] Could not render {fname}: {exc}")
-
-    if verbose:
-        print(f"[OK] Exported {len(saved_files)} per-subject plot PDFs to: {output_dir}")
-    return saved_files
+            warning(f"Could not build the summary of {results_base.name}: {exc}")
+            return []
+        saved = SummaryPlotter.export_all_summary_plots(
+            output_dir=output_dir, results_root=results_base.parent, summary_file=summary_file,
+            subjects=[results_base.name], include_sound=False, verbose=verbose)
+    return saved
 
 
 def export_all_summary_plots(output_dir=None, results_root=None):
