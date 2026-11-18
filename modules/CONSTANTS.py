@@ -520,6 +520,13 @@ RATIO_METRIC_CFG = {
 # Values: bool (True, False)
 PLOT_NEXTMIND_AS_SINGLE_PLOT = False
 
+# PLOTTER tabs of the NextMind tasks (ignored when PLOT_NEXTMIND_AS_SINGLE_PLOT is True):
+# if True, every calibration / Vise Challenge gets its own tab, otherwise all the
+# calibrations share one tab and all the challenges share another one.
+# Values: bool (True, False)
+PLOT_NEXTMIND_SPLIT_CALIBRATION = False
+PLOT_NEXTMIND_SPLIT_VISE = False
+
 # Mapping from internal task identifier to the short label used in the plots.
 # Values: dict[str, str]
 TASK_SHORT_LABELS = {

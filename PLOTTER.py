@@ -39,24 +39,32 @@ class Subject:
             results_base=self.results_base,
         )
 
-    def grouped_tasks(self, single_nextmind):
+    def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False):
         """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
 
-        NextMind calibration and Vise trials share one tab each, or a single
-        "NEXTMIND" tab when ``single_nextmind`` is set.
+        With ``single_nextmind`` every NextMind task goes in one "NEXTMIND" tab.
+        Otherwise the calibrations share the "NEXTMIND CALIBRATION" tab and the
+        Vise trials the "VISE CHALLENGE" tab, unless ``split_calibration`` /
+        ``split_vise`` give each of them its own numbered tab
+        ("NEXTMIND CALIBRATION 1", "VISE CHALLENGE 2", ...). A split task has
+        no prefix, so it is drawn like any other single task.
         """
         grouped = {}
         nextmind_tuples = []
+        counts = {}
         for task_name, task_data in self.all_tasks_data.items():
             t_lower = str(task_name).lower()
             if "calibration" in t_lower or "calibrazione" in t_lower:
-                group, prefix = "NEXTMIND CALIBRATION", "C"
+                group, prefix, split = "NEXTMIND CALIBRATION", "C", split_calibration
             elif "vise" in t_lower:
-                group, prefix = "VISE CHALLENGE", "V"
+                group, prefix, split = "VISE CHALLENGE", "V", split_vise
             else:
-                group, prefix = self.plotter._task_label(task_name, task_data).upper(), ""
+                group, prefix, split = self.plotter._task_label(task_name, task_data).upper(), "", False
             if prefix and single_nextmind:
                 nextmind_tuples.append((task_name, task_data, prefix))
+            elif split:
+                counts[group] = counts.get(group, 0) + 1
+                grouped[f"{group} {counts[group]}"] = [(task_name, task_data, "")]
             else:
                 grouped.setdefault(group, []).append((task_name, task_data, prefix))
         if single_nextmind and nextmind_tuples:
@@ -120,8 +128,12 @@ def show_window(subjects):
 
     top_frame = tk.Frame(root)
     top_frame.pack(fill="x", padx=10, pady=(10, 0))
+    nextmind_frame = tk.Frame(root)  # second row: layout of the NextMind tabs
+    nextmind_frame.pack(fill="x", padx=10)
 
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
+    split_calibration_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_CALIBRATION", False))
+    split_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_VISE", False))
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
 
@@ -250,7 +262,8 @@ def show_window(subjects):
     def _build_subject(parent, subject, single_nextmind):
         """Build the task notebook of one subject, returning it."""
         group_nb = _new_notebook(parent, level="group")
-        for group_name, trial_tuples in subject.grouped_tasks(single_nextmind).items():
+        groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get())
+        for group_name, trial_tuples in groups.items():
             _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
 
         def draw_variations(frame, subject=subject):
@@ -329,12 +342,31 @@ def show_window(subjects):
         for subject in subjects:
             print(f"  {subject.plots_dir}")
 
+    split_checks = []
+
+    def _on_nextmind_layout_changed():
+        """Rebuild the tabs; the split options do nothing while NextMind is compacted."""
+        state = "disabled" if plot_nextmind_single_var.get() else "normal"
+        for check in split_checks:
+            check.config(state=state)
+        rebuild_tabs()
+
+    ttk.Label(nextmind_frame, text="Schede NextMind:").pack(side="left", padx=(5, 4), pady=2)
     ttk.Checkbutton(
-        top_frame,
+        nextmind_frame,
         text="Compatta NextMind (Calibrazione + Vise) in unico plot",
         variable=plot_nextmind_single_var,
-        command=rebuild_tabs,
+        command=_on_nextmind_layout_changed,
     ).pack(side="left", padx=5, pady=2)
+
+    for text, var in (("Scheda per ogni calibrazione", split_calibration_var),
+                      ("Scheda per ogni Vise Challenge", split_vise_var)):
+        check = ttk.Checkbutton(nextmind_frame, text=text, variable=var, command=_on_nextmind_layout_changed)
+        check.pack(side="left", padx=15, pady=2)
+        split_checks.append(check)
+    if plot_nextmind_single_var.get():
+        for check in split_checks:
+            check.config(state="disabled")
 
     ttk.Checkbutton(
         top_frame,
