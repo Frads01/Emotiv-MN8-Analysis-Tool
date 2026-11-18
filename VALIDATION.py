@@ -14,13 +14,14 @@ Operations:
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
   9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, SUS, correlations)
- 10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
+ 10 -- Single subject summary (all stats, tables and plots of one or more subjects -> RESULTS/SINGLE_SUMMARY/{SubXXX})
  11 -- Full validation (2, 3, 5+12, 6 headless, 7, 8, 9: the validation phases of ANALYSIS_MULTI+STATS)
  12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
   0 -- Exit
 """
 
 import os
+import re
 import sys
 import argparse
 from pathlib import Path
@@ -53,6 +54,42 @@ from modules.validation import (
     BASE_DIR,
 )
 
+#: Words that select every subject in option 10.
+ALL_SUBJECTS_WORDS = ("all", "tutti")
+
+
+def _option10_subjects(tokens, subjects):
+    """The subjects chosen for option 10.
+
+    Args:
+        tokens: what the user gave, one item per subject: a position in the
+            list (``1``, ``2`` ...), a range of positions (``2-5``), a subject
+            id (``Sub146``, ``146``), a recording folder name or a path;
+            ``all`` / ``tutti`` selects every subject. Positions and ranges
+            work as in the PLOTTER prompt.
+        subjects: ``list_available_subjects()``, the ``(short id, folder)`` pairs.
+
+    Returns:
+        list[str]: the subjects to process, in the given order, without repeats.
+    """
+    out = []
+    for token in tokens:
+        token = str(token).strip()
+        if not token:
+            continue
+        if token.lower() in ALL_SUBJECTS_WORDS:
+            picked = [folder for _, folder in subjects]
+        elif re.fullmatch(r"\d+-\d+", token):
+            first, last = (int(x) for x in token.split("-"))
+            picked = [subjects[i - 1][1] for i in range(first, last + 1) if 1 <= i <= len(subjects)]
+        elif token.isdigit() and 1 <= int(token) <= len(subjects):
+            # Small numbers are list positions; anything else is a subject id
+            picked = [subjects[int(token) - 1][1]]
+        else:
+            picked = [token]
+        out += [p for p in picked if p not in out]
+    return out
+
 
 def main():
     """
@@ -65,8 +102,9 @@ def main():
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument(
-        "--subject", default=None,
-        help="Subject for option 10: 'Sub146', '146', the full recording folder name, or a path",
+        "--subject", nargs="+", default=None,
+        help="Option 10: one or more subjects ('Sub146', '146', the full recording folder name "
+             "or a path), or 'all' for every subject in RESULTS",
     )
     parser.add_argument(
         "--no-plots", dest="single_plots", action="store_false", default=True,
@@ -221,15 +259,15 @@ def main():
         elif choice == '9':
             run_subject_summary()
         elif choice == '10':
-            subject_token = args.subject
+            subject_tokens = args.subject
             args.subject = None
+            subjects = list_available_subjects()
 
-            if not subject_token:
+            if not subject_tokens:
                 if args.non_interactive:
                     print("  [SKIP] Option 10 requires --subject in --non-interactive mode")
                     break
 
-                subjects = list_available_subjects()
                 print("\n[OPTION 10] Single subject summary")
                 if not subjects:
                     print("No subject recordings found in RESULTS.")
@@ -239,22 +277,33 @@ def main():
                 for idx, (_s_short, s_folder) in enumerate(subjects, 1):
                     print(f"  {idx:>2} -- {s_folder}")
                 print("  ---")
-                print("   0 -- Cancel and return to menu\n")
+                print("   all -- Every subject")
+                print("     0 -- Cancel and return to menu\n")
 
-                user_pick = input("Choose subject [default 1, or type Sub id]: ").strip()
+                user_pick = input("Choose one or more subjects (e.g. 1,4,7 or 2-5 or Sub146) "
+                                  "[default 1; 'all' for every subject]: ").strip()
                 if not user_pick:
                     user_pick = "1"
                 if user_pick.lower() in ('0', 'q', 'exit', 'annulla', 'cancel'):
                     print("Returning to menu.")
                     continue
-                subject_token = user_pick
-                if user_pick.isdigit():
-                    s_idx = int(user_pick) - 1
-                    if 0 <= s_idx < len(subjects):
-                        # Small numbers are list positions; anything else is a subject id
-                        subject_token = subjects[s_idx][1]
+                subject_tokens = user_pick.replace(",", " ").split()
 
-            run_single_subject_summary(subject_token, export_plots=args.single_plots)
+            chosen = _option10_subjects(subject_tokens, subjects)
+            failed = []
+            for n, subject_token in enumerate(chosen, 1):
+                if len(chosen) > 1:
+                    print(f"\n[OPTION 10] Subject {n}/{len(chosen)}: {subject_token}")
+                try:
+                    if run_single_subject_summary(subject_token, export_plots=args.single_plots) is None:
+                        failed.append(subject_token)
+                except Exception as e:
+                    # One subject that fails does not stop the others
+                    print(f"  [ERROR] {subject_token}: {e}")
+                    failed.append(subject_token)
+            if len(chosen) > 1:
+                print(f"\n[OPTION 10] Done: {len(chosen) - len(failed)}/{len(chosen)} subjects"
+                      + (f"; failed: {', '.join(failed)}" if failed else ""))
         elif choice == '11':
             import time
             from datetime import datetime

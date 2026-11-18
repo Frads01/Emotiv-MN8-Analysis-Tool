@@ -38,7 +38,7 @@ Cognitive load, stress and attention are later summarized by one winning biomark
 ```bash
 python VALIDATION.py                                  # interactive menu
 python VALIDATION.py --mode <1-12> [--non-interactive]
-python VALIDATION.py --mode 10 --subject Sub146 [--no-plots]
+python VALIDATION.py --mode 10 --subject Sub146 [Sub147 ...|all] [--no-plots]
 python VALIDATION.py --mode 1 --show-norm | --raw
 ```
 
@@ -189,7 +189,7 @@ The sound comparison is written to a workbook of its own, `variation_summary_sou
 
 ### Option 10: single-subject summary
 
-Collects, for one subject, everything the options above produce at group level and writes it to `RESULTS/SINGLE_SUMMARY/<SubXXX>/`:
+Collects, for one subject, everything the options above produce at group level and writes it to `RESULTS/SINGLE_SUMMARY/<SubXXX>/`. Several subjects can be done in one run: list them after `--subject` (`Sub146 Sub147`, `146`, a folder name, or `all` for every subject in `RESULTS/`), or, at the menu prompt, enter positions as in PLOTTER (`1,4,7`, `2-5`, `all`). A subject that fails does not stop the others; the subjects that failed are listed at the end.
 
 ```
 single_summary.xlsx      info, metrics, metrics_vs_group, variation tables, forms,

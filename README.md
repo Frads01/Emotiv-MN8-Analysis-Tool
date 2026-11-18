@@ -184,7 +184,7 @@ Other options: `--window <seconds>` (default 4.0), `--non-interactive`. Use `--d
 ```bash
 python VALIDATION.py                 # interactive menu
 python VALIDATION.py --mode 4 --non-interactive
-python VALIDATION.py --mode 10 --subject Sub146
+python VALIDATION.py --mode 10 --subject Sub146 Sub147   # or --subject all
 ```
 
 | Mode | Operation |
@@ -198,7 +198,7 @@ python VALIDATION.py --mode 10 --subject Sub146
 | 7 | Questionnaire data |
 | 8 | NextMind settings |
 | 9 | Subject summary (`RESULTS/subject_summary.xlsx`) |
-| 10 | Single-subject summary (`--subject`, `--no-plots`) |
+| 10 | Single-subject summary of one or more subjects (`--subject Sub146 Sub147` or `all`, `--no-plots`) |
 | 11 | Full validation: every option except 1 and 10 |
 | 12 | Trends workbook (`RESULTS/trends.xlsx`; mode 5 writes it too) |
 
