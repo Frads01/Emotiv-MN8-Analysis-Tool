@@ -29,7 +29,8 @@ class Subject:
         self.selected_metrics = selected_metrics
         self.metric_labels = metric_labels
         self.results_base = DataLoader._resolve_results_session_dir(records_base)
-        self.plots_dir = os.path.join(self.results_base, "TASK_RECORD", "PLOTS", "metrics")
+        # RESULTS/plots/<subject>/, next to the group-level summary PDFs
+        self.plots_dir = os.path.join(os.path.dirname(self.results_base), "plots", self.name)
         self.plotter = MetricPlotter(
             save_dir=self.plots_dir,
             all_tasks_data=all_tasks_data,

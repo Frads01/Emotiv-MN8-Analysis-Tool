@@ -216,7 +216,7 @@ Several subjects can be opened in the same window: list them with `--subjects` (
 
 Signal quality from the raw Emotiv export (`*.pm.bp.csv`): every task has a "QUALITÀ SEGNALE" sub-tab with EQ (top) and CQ (bottom) over the task window, on the same time axis as the metric plots, and the "QUALITÀ SESSIONE" tab shows the whole session with the tasks shaded. Overall values are 0-100, per-channel T7/T8 values (0-4) are multiplied by 25; red bands mark the samples to discard, where `EQ.OVERALL` is at or below `EQ_REJECT_THRESH` (`modules/CONSTANTS.py`) or T7 or T8 is 0; the same intervals are faded in the metric curves.
 
-Plots are drawn when their tab is first opened. The "Salva in PDF" button saves the plot currently shown as a PDF in `RESULTS/<Subject>/TASK_RECORD/PLOTS/metrics/`.
+Plots are drawn when their tab is first opened. The "Salva in PDF" button saves the plot currently shown as a PDF in `RESULTS/plots/<Subject>/`.
 
 ### Rebuilding the training datasets (optional)
 

@@ -3,8 +3,8 @@ questionnaire_summary.py
 ========================
 Pre- and post-experience questionnaire data processing, statistical aggregation,
 and publication-quality vector PDF chart generation (Option 7).
-Produces RESULTS/forms/forms_summary.xlsx and PDF plots for Demographics,
-NASA-TLX, SUS, and GEQ.
+Produces RESULTS/forms_summary.xlsx and the PDF plots (in RESULTS/plots/forms/)
+for Demographics, NASA-TLX, SUS, and GEQ.
 """
 
 import os
@@ -198,7 +198,7 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
     ``plots/pdf`` in the project root and ``out_dir``) and under two
     different names, because the thesis cites them in both forms.
     """
-    plots_pdf_dir = out_dir.parent / "plots" / "pdf"
+    plots_pdf_dir = out_dir.parent / "pdf"
     plots_pdf_dir.mkdir(parents=True, exist_ok=True)
     root_plots_pdf_dir = BASE_DIR / "plots" / "pdf"
     root_plots_pdf_dir.mkdir(parents=True, exist_ok=True)
@@ -346,7 +346,7 @@ def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
 
     fig.tight_layout()
     file_name = "demographics_bci_vision_hbar.pdf"
-    for dest_dir in (out_dir, out_dir.parent / "plots" / "pdf", BASE_DIR / "plots" / "pdf"):
+    for dest_dir in (out_dir, out_dir.parent / "pdf", BASE_DIR / "plots" / "pdf"):
         dest_dir.mkdir(parents=True, exist_ok=True)
         fig.savefig(dest_dir / file_name, format="pdf", bbox_inches="tight")
     plt.close(fig)
@@ -950,13 +950,11 @@ def run_questionnaire_summary(records_root=None, results_root=None):
     if not forms_dir.is_dir():
         forms_dir = Path(os.getcwd()) / "RECORDS" / "forms"
 
-    if results_root is not None:
-        out_dir = Path(results_root) / "forms"
-    else:
-        out_dir = RESULTS_DIR / "forms"
+    results_dir = Path(results_root) if results_root is not None else RESULTS_DIR
+    out_dir = results_dir / "plots" / "forms"  # PDF plots; out_dir.parent is RESULTS/plots
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_excel = out_dir / "forms_summary.xlsx"
+    out_excel = results_dir / "forms_summary.xlsx"
 
     info(f"Source forms directory: {forms_dir}")
     info(f"Output forms directory: {out_dir}")

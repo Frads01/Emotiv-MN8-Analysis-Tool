@@ -15,7 +15,7 @@ group level, and writes it to RESULTS/SINGLE_SUMMARY/{SubXXX}:
 
 Data is read back from the artefacts the global options already generate
 (validation/global.xlsx, validation/per_subject.xlsx, the subject's variations.xlsx,
-variation_summary.xlsx, forms/forms_summary.xlsx), regenerating any that are missing.
+variation_summary.xlsx, forms_summary.xlsx), regenerating any that are missing.
 That keeps the single-subject figures numerically identical to the group reports.
 Winning biomarkers (B*), Wilcoxon and Friedman are cohort-level by definition and are
 always taken from validation/global.xlsx.
@@ -34,7 +34,6 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 from .utils import (
     BASE_DIR,
-    RESULTS_DIR,
     VALIDATION_DIR,
     EVALUATION_MODE,
     _get_recordings_root,
@@ -241,7 +240,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
         "per_subject": VALIDATION_DIR / "per_subject.xlsx",
         "variations": results_root / rec / "variations.xlsx",
         "variation_summary": results_root / "variation_summary.xlsx",
-        "forms_summary": RESULTS_DIR / "forms" / "forms_summary.xlsx",
+        "forms_summary": results_root / "forms_summary.xlsx",
         "nextmind": results_root / "nextmind_settings.xlsx",
     }
 
