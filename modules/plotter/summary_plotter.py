@@ -2060,13 +2060,15 @@ class SubjectVariationsTab:
         def _trends(fld):
             """Time-course class of CL, CS and AT over the epochs of a task folder."""
             out = {k: None for k in bm_dict}
-            csvs = list((fld / "variations").glob("*_variations.csv")) if fld else []
-            if not csvs:
+            if not fld:
                 return out
+            # Same files as the levels of variations.xlsx and the trends sheets:
+            # 1_cognitive_load, 2_attention, 3_stress.
+            from modules.validation.variation_evaluation import _load_task_eeg
             try:
-                df_v = pd.read_csv(csvs[0])
+                df_v = _load_task_eeg(fld)
             except Exception as e:
-                warning(f"could not read the variations CSV {csvs[0].name}: {e}")
+                warning(f"could not read the biomarker files of {fld.name}: {e}")
                 return out
             for bm_k, bm_code in bm_dict.items():
                 col = next((c for c in df_v.columns if c.lower() == bm_code.lower()), None)
