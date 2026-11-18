@@ -4,8 +4,8 @@ Several subjects can be opened in the same window, one tab each. Switching
 task or metric in one subject switches it in all of them, so the same plot of
 different subjects can be compared by switching subject tab.
 
-Plots are drawn only when their tab is shown for the first time; the "Salva
-tutti i PNG" button writes every plot of every open subject to disk.
+Plots are drawn only when their tab is shown for the first time and are not
+written to disk; the "Salva in PDF" button saves the plot currently shown.
 """
 
 import argparse
@@ -38,6 +38,7 @@ class Subject:
             records_base=records_base,
             results_base=self.results_base,
         )
+        self.plotter.auto_save = False  # saved only with the "Salva in PDF" button
 
     def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False):
         """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
@@ -142,7 +143,6 @@ def show_window(subjects):
     pending = {}            # tab frame path -> function drawing it, until first shown
     child_notebook = {}     # tab frame path -> notebook inside that tab
     notebook_level = {}     # notebook path -> "group" or "metric"
-    savable = []            # (subject, drawing function) of every metric plot
     active = {"subject": 0, "group": None, "metric": None}
     is_syncing = [False]
 
@@ -257,7 +257,6 @@ def show_window(subjects):
         tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw), ("QUALITÀ SEGNALE", quality_draw)]
         for text, draw in tabs:
             _add_lazy_tab(metric_nb, text, draw)
-            savable.append((subject, draw))
 
     def _build_subject(parent, subject, single_nextmind):
         """Build the task notebook of one subject, returning it."""
@@ -278,7 +277,6 @@ def show_window(subjects):
         _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
         session_quality_draw = lambda f: subject.plotter.plot_session_quality(subject.name, parent_frame=f)
         _add_lazy_tab(group_nb, "QUALITÀ SESSIONE", session_quality_draw)
-        savable.append((subject, session_quality_draw))
         return group_nb
 
     def rebuild_tabs():
@@ -288,7 +286,6 @@ def show_window(subjects):
         pending.clear()
         child_notebook.clear()
         notebook_level.clear()
-        savable.clear()
 
         single_nextmind = plot_nextmind_single_var.get()
         cst.BASELINE_PLOT_CLIP = clip_baseline_var.get()
@@ -320,27 +317,28 @@ def show_window(subjects):
         _sync_level("metric")
         _render_visible()
 
-    def save_all_png():
-        """Draw every metric/PM/inference plot of every subject, saving the PNG files."""
-        total = len(savable)
-        root.config(cursor="watch")
+    def _shown_frame():
+        """Innermost tab frame on the visible path (subject > task > metric)."""
+        nb, frame = top_notebook[0], None
+        while nb is not None and nb.select():
+            frame = root.nametowidget(nb.select())
+            nb = child_notebook.get(str(frame))
+        return frame
+
+    def save_shown_pdf():
+        """Save as PDF the plot shown in the window."""
+        frame = _shown_frame()
         try:
-            for i, (subject, draw) in enumerate(savable, start=1):
-                root.title(f"Salvataggio PNG {i}/{total} ({subject.name})...")
-                root.update()
-                scratch = tk.Frame(root)
-                try:
-                    draw(scratch)
-                except Exception as e:
-                    warning(f"could not save a plot of {subject.name}: {e}")
-                finally:
-                    scratch.destroy()
-        finally:
-            root.config(cursor="")
-            _set_title()
-        print("\nPlots saved in:")
-        for subject in subjects:
-            print(f"  {subject.plots_dir}")
+            path = MetricPlotter.save_shown_figure(frame) if frame is not None else None
+        except Exception as e:
+            warning(f"could not save the plot: {e}")
+            save_status.config(text=f"Errore nel salvataggio: {e}")
+            return
+        if path is None:
+            save_status.config(text="Questa scheda non ha un grafico da salvare")
+            return
+        print(f"Plot saved: {path}")
+        save_status.config(text=f"Salvato: {os.path.basename(path)}")
 
     split_checks = []
 
@@ -402,7 +400,9 @@ def show_window(subjects):
     combo_y_mode.bind("<<ComboboxSelected>>", _on_y_mode_changed)
     combo_y_mode.pack(side="left", padx=4, pady=2)
 
-    ttk.Button(top_frame, text="Salva tutti i PNG", command=save_all_png).pack(side="right", padx=5, pady=2)
+    ttk.Button(top_frame, text="Salva in PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
+    save_status = ttk.Label(nextmind_frame, text="")  # result of the last "Salva in PDF"
+    save_status.pack(side="right", padx=5, pady=2)
 
     rebuild_tabs()
     print(f"\nUI generated successfully ({len(subjects)} subject(s)). "

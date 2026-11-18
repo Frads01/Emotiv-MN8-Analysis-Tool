@@ -51,7 +51,7 @@ class MetricPlotter:
     def __init__(self, save_dir, all_tasks_data, selected_metrics, metric_labels=None, records_base=None, results_base=None, clip_plotted_data=None, show_scaled=False):
         """
         Args:
-            save_dir: folder where the PNG files are saved.
+            save_dir: folder where the PDF files are saved.
             all_tasks_data: output of ``DataLoader.load_all`` (per-task data).
             selected_metrics: metric names to plot; each gets a palette color.
             metric_labels: optional ``{metric: label}`` for the titles.
@@ -83,10 +83,29 @@ class MetricPlotter:
         }
         self._threshold_cache = {}
         self._continuous_range_cache = {}
+        # False: the figures are not written when drawn, only remembered with
+        # their PDF path, so the GUI can save the one shown (see save_shown_figure).
+        self.auto_save = True
         os.makedirs(self.save_dir, exist_ok=True)
 
+    def _save_figure(self, fig, filename):
+        """Remember the PDF path of ``fig``, writing the file if ``auto_save`` is set."""
+        fig.pdf_path = os.path.join(self.save_dir, filename)
+        if self.auto_save:
+            fig.savefig(fig.pdf_path, bbox_inches="tight")
+
+    @staticmethod
+    def save_shown_figure(frame):
+        """Save as PDF the figure embedded in ``frame``; return its path, or None if there is none."""
+        fig = getattr(frame, "figure", None)
+        path = getattr(fig, "pdf_path", None)
+        if path is None:
+            return None
+        fig.savefig(path, bbox_inches="tight")
+        return path
+
     def plot_single_metric(self, task_name, task_data, metric, parent_frame=None):
-        """Plot one metric (average channel plus T7/T8) for one task and save it as PNG.
+        """Plot one metric (average channel plus T7/T8) for one task and save it as PDF.
 
         Behavioral trials are shaded in the background and low-quality
         contact intervals are shown as gaps in the main curve.
@@ -115,8 +134,8 @@ class MetricPlotter:
             ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -197,8 +216,8 @@ class MetricPlotter:
             )
 
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
-        filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -247,8 +266,8 @@ class MetricPlotter:
             ax.set_title(f"{group_name.upper()} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -592,7 +611,7 @@ class MetricPlotter:
         return None, None, t_global_start
 
     def plot_single_pm(self, task_name, task_data, parent_frame=None):
-        """Plot the Emotiv stress and attention indexes of one task and save it as PNG."""
+        """Plot the Emotiv stress and attention indexes of one task and save it as PDF."""
         fig, ax = plt.subplots(figsize=(16, 5))
         stress_data, att_data, t_global_start = self._slice_pm_for_task(task_data)
 
@@ -620,8 +639,8 @@ class MetricPlotter:
             ax.set_title(f"{task_formatted} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(task_name)}_pm_metrics.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(task_name)}_pm_metrics.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -706,8 +725,8 @@ class MetricPlotter:
             )
 
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
-        filename = f"{self._safe_name(group_name)}_pm_metrics.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_pm_metrics.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -761,8 +780,8 @@ class MetricPlotter:
             ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(group_name)}_pm_metrics_unified.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_pm_metrics_unified.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -771,7 +790,7 @@ class MetricPlotter:
         self._display_figure(fig, parent_frame)
 
     def plot_single_inferences(self, task_name, task_data, parent_frame=None):
-        """Plot the MSD (stress) and STEW (workload) predictions of one task and save it as PNG."""
+        """Plot the MSD (stress) and STEW (workload) predictions of one task and save it as PDF."""
         fig, ax = plt.subplots(figsize=(16, 5))
         x_msd, y_msd, t_gs_m = self._load_inference_series_for_task(task_name, task_data, "msd")
         x_stew, y_stew, t_gs_s = self._load_inference_series_for_task(task_name, task_data, "stew")
@@ -799,8 +818,8 @@ class MetricPlotter:
             ax.set_title(f"{task_formatted} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(task_name)}_inferences.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(task_name)}_inferences.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -885,8 +904,8 @@ class MetricPlotter:
             )
 
         fig.tight_layout(rect=(0, 0.02, 1, 0.94))
-        filename = f"{self._safe_name(group_name)}_inferences.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_inferences.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -941,8 +960,8 @@ class MetricPlotter:
             ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
 
         fig.tight_layout()
-        filename = f"{self._safe_name(group_name)}_inferences_unified.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_inferences_unified.pdf"
+        self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
         # so without this line it stays in memory even after saving. With one
         # figure per metric per task, Matplotlib's 20-open-figures warning is
@@ -1021,8 +1040,8 @@ class MetricPlotter:
         self._quality_legends(fig, axes, legend)
         fig.suptitle(f"{group_name} - QUALITÀ SEGNALE", fontsize=14, fontweight="bold", y=0.995)
         fig.tight_layout(rect=(0, 0, 1, 0.97))
-        filename = f"{self._safe_name(group_name)}_signal_quality.png"
-        fig.savefig(os.path.join(self.save_dir, filename), dpi=300, bbox_inches="tight")
+        filename = f"{self._safe_name(group_name)}_signal_quality.pdf"
+        self._save_figure(fig, filename)
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
@@ -1050,7 +1069,7 @@ class MetricPlotter:
         self._quality_legends(fig, np.array([[ax_eq], [ax_cq]]),
                               (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels()))
         fig.tight_layout(rect=(0, 0, 1, 0.93))
-        fig.savefig(os.path.join(self.save_dir, "session_signal_quality.png"), dpi=300, bbox_inches="tight")
+        self._save_figure(fig, "session_signal_quality.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
@@ -1719,6 +1738,7 @@ class MetricPlotter:
 
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
+        parent_frame.figure = fig  # used by save_shown_figure
         canvas = FigureCanvasTkAgg(fig, master=parent_frame)
         canvas.draw()
         toolbar = NavigationToolbar2Tk(canvas, parent_frame)
