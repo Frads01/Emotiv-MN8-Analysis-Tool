@@ -112,9 +112,18 @@ def _load_task_eeg(task_dir):
     return res.sort_values("start_timestamp")
 
 
-def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=None):
+def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=None, whole_windows=False):
     """
     Compute mean, sample standard deviation, and epoch count for requested biomarkers within an optional time window.
+
+    By default a window belongs to the interval when it STARTS inside it. With
+    ``whole_windows`` (the actions of the Vise Challenge) only the windows that
+    lie entirely inside the interval are kept: a window lasts ``EPOCH_SEC``
+    (4 s), so one that starts near the end of an action would carry the pause
+    after it (2.2-3.6 s between two actions) and the start of the next action.
+    An action shorter than one window (Explode Vise lasts about 3.4 s) keeps
+    the window that starts at its onset: mostly the action, then the pause,
+    never the next action.
     """
     rows = []
     if df_eeg.empty or (t_start is not None and t_end is not None and (pd.isna(t_start) or pd.isna(t_end))):
@@ -123,7 +132,22 @@ def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=No
         return pd.DataFrame(rows)
 
     df_sub = df_eeg
-    if t_start is not None and t_end is not None:
+    if t_start is not None and t_end is not None and whole_windows:
+        win = float(getattr(cst, "EPOCH_SEC", 4.0))
+        starts = df_eeg["start_timestamp"]
+        mask = (starts >= t_start) & (starts + win <= t_end + 1e-6)
+        if not mask.any():
+            # Shorter than one window: the first window that starts at or after the onset
+            mask = (starts >= t_start) & (starts <= t_end)
+            if mask.any():
+                mask = starts == starts[mask].min()
+        if mask.sum() > 0:
+            df_sub = df_eeg[mask]
+        else:
+            mid = (t_start + t_end) / 2.0
+            idx = (df_eeg["start_timestamp"] - mid).abs().idxmin()
+            df_sub = df_eeg.loc[[idx]]
+    elif t_start is not None and t_end is not None:
         mask = (df_eeg["start_timestamp"] >= t_start) & (df_eeg["start_timestamp"] <= t_end)
         if mask.sum() > 0:
             df_sub = df_eeg[mask]
@@ -574,7 +598,8 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 corr_cnt, wrong_cnt, trig_m, trig_s, trig_n, discrete_intervals = _parse_vise_action_triggers(
                     onset, action_row.get("selectionTriggers"), err_val
                 )
-                df_action_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, onset, resp)
+                df_action_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, onset, resp,
+                                                         whole_windows=True)
 
                 for item in discrete_intervals:
                     all_condition_deltas.append(item[1])
