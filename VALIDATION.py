@@ -9,13 +9,14 @@ Operations:
   2 -- Per-subject evaluation (cosine, Spearman, Euclidean, DTW)
   3 -- Global evaluation (closest B*, Wilcoxon + Holm, Friedman)
   4 -- Run per-subject and global evaluation (2+3)
-  5 -- Summary of changes/trends (EEG variations.xlsx and variation_summary.xlsx)
+  5 -- Summary of changes/trends (EEG variations.xlsx, variation_summary.xlsx and trends.xlsx)
   6 -- Print summary plots (multi-tab dashboard & vector PDF export)
   7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
-  9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, trends, SUS, correlations)
+  9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, SUS, correlations)
  10 -- Single subject summary (all stats, tables and plots for one subject -> RESULTS/SINGLE_SUMMARY/{SubXXX})
  11 -- Full validation (2, 3, 5, 6 headless, 7 in sequence: the validation phases of ANALYSIS_MULTI+STATS)
+ 12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
   0 -- Exit
 """
 
@@ -45,6 +46,7 @@ from modules.validation import (
     run_questionnaire_summary,
     run_nextmind_settings_summary,
     run_subject_summary,
+    run_trends_summary,
     run_single_subject_summary,
     list_available_subjects,
     _select_folder,
@@ -59,7 +61,7 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
+        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument(
@@ -93,6 +95,7 @@ def main():
         "9": "9",
         "10": "10",
         "11": "11",
+        "12": "12",
     }
 
     print("=" * 60)
@@ -116,6 +119,7 @@ def main():
             print(" ---")
             print(" 10 -- Single subject summary")
             print(" 11 -- Full validation (2+3+5+6+7, as in ANALYSIS_MULTI+STATS)")
+            print(" 12 -- Trends workbook (trends.xlsx)")
             print(" ---")
             print("  0 -- Exit\n")
 
@@ -132,7 +136,7 @@ def main():
             print("Exiting...")
             break
 
-        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'):
+        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'):
             print("Invalid choice.")
             continue
 
@@ -204,6 +208,7 @@ def main():
             run_global_evaluation()
         elif choice == '5':
             run_variation_evaluation()
+            run_trends_summary()
         elif choice == '6':
             if args.non_interactive:
                 export_all_summary_plots()
@@ -257,6 +262,8 @@ def main():
             t0 = time.perf_counter()
             reports = run_full_validation()
             print_phase_summary(reports, time.perf_counter() - t0, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+        elif choice == '12':
+            run_trends_summary()
 
         if args.non_interactive:
             break

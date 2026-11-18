@@ -37,7 +37,7 @@ Cognitive load, stress and attention are later summarized by one winning biomark
 
 ```bash
 python VALIDATION.py                                  # interactive menu
-python VALIDATION.py --mode <1-11> [--non-interactive]
+python VALIDATION.py --mode <1-12> [--non-interactive]
 python VALIDATION.py --mode 10 --subject Sub146 [--no-plots]
 python VALIDATION.py --mode 1 --show-norm | --raw
 ```
@@ -48,13 +48,14 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 2 | Per-subject evaluation (`run_subject_evaluation`) | `RESULTS/validation/per_subject.xlsx` |
 | 3 | Global evaluation (`run_global_evaluation`) | `RESULTS/validation/global.xlsx` |
 | 4 | Options 2 + 3 in sequence | both files |
-| 5 | Summary of changes/trends (`run_variation_evaluation`) | `RESULTS/<sub>/variations.xlsx`, `RESULTS/variation_summary.xlsx`, `RESULTS/variation_summary_sound.xlsx` |
+| 5 | Summary of changes/trends (`run_variation_evaluation`, then `run_trends_summary`) | `RESULTS/<sub>/variations.xlsx`, `RESULTS/variation_summary.xlsx`, `RESULTS/variation_summary_sound.xlsx`, `RESULTS/trends.xlsx` |
 | 6 | Summary plots (GUI and PDF export) | `RESULTS/plots/*.pdf` |
 | 7 | Questionnaire data (demographics, NASA-TLX, SUS, GEQ) | `RESULTS/forms_summary.xlsx` and PDFs in `RESULTS/plots/forms/` |
 | 8 | NextMind settings summary | `RESULTS/nextmind_settings.*` |
 | 9 | Subject summary | `RESULTS/subject_summary.xlsx` |
 | 10 | Single-subject summary | `RESULTS/SINGLE_SUMMARY/<SubXXX>/` |
 | 11 | Full validation: options 2, 3, 5, 6 (headless PDF export) and 7 in sequence | all the files of those options |
+| 12 | Trends workbook (`run_trends_summary`; option 5 writes it too) | `RESULTS/trends.xlsx` |
 
 Options that need the output of a previous one (e.g. 5 needs `global.xlsx`) run it automatically when it is missing.
 
@@ -155,7 +156,6 @@ The subject tables have the columns `Metric` | `Mean` | `Std`. In the group file
 | `visechallenge_N` (subject) | the assembly interval (`Global`) and each action (`Action: ...`: Explode Vise, Assemble Left/Center/Right) | biomarkers, correct and wrong selections, `action_duration`, `correct_selection_interval` |
 | `visechallenge` (group) | as `visechallenge_N`; column groups `ViseChallengeMean` \| `Vise Task 1` \| `Vise Task 2` \| ... in every section | every Vise session of every subject, then the Vise sessions of each condition (subjects of `IGNORE_RECORDINGS` excluded) |
 | `nextmind_transitions` (group) | consecutive NextMind sessions of each subject, in three tables one under the other: `Calibration → Calibration` (column groups `Calibration 1 → Calibration 2` \| ...), `Last calibration → Vise Task` and `Vise Task → Vise Task`; each group has `Mean` \| `Std` \| `N` \| `p` | change of every metric from one session to the next (see below) |
-| `trends` (group) | every session of every subject; one row per task and biomarker | how many sessions have a rising, falling, flat, rises-then-falls or falls-then-rises biomarker inside the task, and the median change from start to end (see below) |
 | `calibration_sound` (file `variation_summary_sound.xlsx`) | as `calibration`; column groups `No sound` \| `Ambient` \| `Office` | the calibration sessions with each background sound |
 | `vise_sound` (file `variation_summary_sound.xlsx`) | as `visechallenge`; column groups `No sound` \| `Ambient` \| `Office` | the Vise sessions with each background sound |
 
@@ -165,7 +165,6 @@ The calibration and Vise sessions are detected dynamically from the `========` s
 
 **`nextmind_transitions`.** It measures how each metric changes from one NextMind session to the next. The sessions of every subject run in the order `calibration_1` … `calibration_n`, `visechallenge_1`, `visechallenge_2` (checked on the interval markers of all the recordings), so the transitions are *Calibration i → Calibration i+1*, *Last calibration → Vise Task 1* (whatever the number of calibrations of the subject) and *Vise Task 1 → Vise Task 2*. For each subject the change is the session mean of the next session minus that of the previous one, for every metric the two sessions share: the three biomarkers always, the calibration or Vise metrics only between sessions of the same task. `Mean` and `Std` are the mean and the sample standard deviation of the changes over the subjects, `N` is the number of subjects, and `p` is the two-sided Wilcoxon signed-rank test of the changes against 0 (not corrected for multiple comparisons, N/A with fewer than two subjects). A positive `Mean` means the metric is higher in the later session. Each of the three tables lists only the metrics its sessions share, and a metric whose change is 0 for every subject (`correct_selections`: the task ends only when every selection is done) is left out.
 
-**`trends`.** The mean of a biomarker over a task is a level and says nothing about its direction. `modules/validation/task_trends.py` classifies the time course of each biomarker in every task with the classifier of the single-subject plots (`modules/plotter/trend.py`: the windows are split into 10 blocks, the block medians are fitted with a line and a parabola; rising / falling = significant slope and a change of at least 5 points, rises-then-falls / falls-then-rises = significant bend with the turning point inside the task, flat otherwise). Each trend is one test, so a cohort gives hundreds of tests: every class is reported twice, as classified and after the Holm correction (`cohort_session_trends`; the tests corrected together are those of one task and one biomarker over all the subjects; after the correction a trend keeps its class only if its corrected p is below 0.05, otherwise it is flat). The group sheet counts the classes per task in two column groups, `Without correction` and `After Holm correction`; the per-subject classes, with `p` and `p Holm`, are in the `trends` sheet of `subject_summary.xlsx`. The subjects of `IGNORE_RECORDINGS` are left out of the calibration and Vise rows. A short session (a calibration lasts about 70 s) has little data, so `flat` there means that no trend could be shown.
 
 The sound comparison is written to a workbook of its own, `variation_summary_sound.xlsx` (sheets `calibration_sound`, `vise_sound`, `readme`), only if at least one session has a background sound defined: the code is read from the `marker_value` column of the `NextmindCalibration` / `ViseChallenge` rows of `RECORDS/<rec>/*_intervalMarker.csv` (1 = no sound, 2 = ambient, 3 = office, 0 = not defined, set with `RECORDS/set_sound_background.py`); the n-th marker with a positive duration is session `calibration_n` / `visechallenge_n`. As in the `calibration` sheet, every session with a defined sound counts as one entry, here of its category; sessions with code 0 and the subjects of `IGNORE_RECORDINGS` are left out, so the sound columns can add up to fewer sessions than `CalibrationMean` / `ViseChallengeMean`.
 
@@ -181,7 +180,6 @@ The sound comparison is written to a workbook of its own, `variation_summary_sou
   - `cognitive_tests`: response times, correct/error/timeout counts, accuracy and CL/CS/AT variations of SART, Stroop and Arithmetic;
   - `calibration` and `calibration_mean`: trials, `maxConfidence` successes, mean `maxConfidence`, onset-to-maxConfidence time and CL/CS/AT variations of every calibration session, and averaged over the sessions of each subject (with the number of sessions and the total successes);
   - `visechallenge` and `visechallenge_mean`: duration, selections and CL/CS/AT variations per session and averaged per subject;
-  - `trends`: for every subject and task, the class of the time course of CL, CS and AT inside the task, the fitted change from start to end, its p-value, the Holm-corrected p-value and the class left after the correction (see `trends` under option 5);
   - `sus`: the ten SUS answers of every subject read from `RECORDS/forms/*SUS*.csv`, the positive and negative scores, the SUS score, its adjective rating and z-score; the rows under the table give the mean answer per item and the item texts follow;
   - `readme` (last sheet): which sheet answers which question, and what every column and calculation means, including the definition of the CL/CS/AT `Δ%` (mean level of the task with respect to the baseline, not a slope).
 
@@ -204,11 +202,34 @@ Data is read back from the files of the global options (regenerated if missing),
 
 ### Option 11: full validation
 
-Runs on its own the validation part of `ANALYSIS_MULTI+STATS.py`, i.e. everything after the batch analysis, on the subjects already in `RESULTS/`: option 2, option 3, option 5, the headless export of option 6 and option 7, in this order. Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase. Both entry points use `modules/validation/full_run.py`, so they always run the same phases.
+Runs on its own the validation part of `ANALYSIS_MULTI+STATS.py`, i.e. everything after the batch analysis, on the subjects already in `RESULTS/`: option 2, option 3, option 5 (with `trends.xlsx`), the headless export of option 6 and option 7, in this order. Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase. Both entry points use `modules/validation/full_run.py`, so they always run the same phases.
 
 ```bash
 python VALIDATION.py --mode 11 --non-interactive
 ```
+
+### Option 12: trends workbook (`run_trends_summary`)
+
+`RESULTS/trends.xlsx` (`modules/validation/trends_summary.py`; option 5 writes it too, after `variation_summary.xlsx`). How the three winning biomarkers change during each task and from the calibration to the assembly. Each sheet opens with a few lines that explain it.
+
+| Sheet | One row per | Content |
+| :--- | :--- | :--- |
+| `subject_task_trends` | subject and task (cognitive tests, every calibration, every Vise session) | the class of the time course of CL, CS and AT inside the task, the fitted change from start to end and the p-value that decides the class |
+| `subject_cognitive_trends` | subject and cognitive test (Stroop, SART, Arithmetic) | the level of CL, CS and AT in the test (mean Δ% of `variations.xlsx`) and what each one does during the test: class, fitted change from start to end, p-value |
+| `group_cognitive_trends` | cognitive test and biomarker | how many subjects show each class (description), median level, then the group test: median change from start to end, subjects that fall / rise, Wilcoxon signed-rank test of the changes against 0, Holm over the three biomarkers of the test. Every subject is kept |
+| `subject_calib_to_vise` | subject and biomarker | the mean Δ% of every calibration, of all the calibrations (each one weighs the same, as `calibration_mean` of `subject_summary.xlsx`), of Vise Task 1 and of Vise Task 2; then the change (Vise level minus calibration level) for `Calibration 1 → Vise Task 1`, `Calibrations mean → Vise Task 1`, `Calibration 1 → Vise Task 2`, `Calibrations mean → Vise Task 2` |
+| `group_calib_to_vise` | comparison and biomarker | the test over the subjects of the changes of the previous sheet |
+
+**Trend inside a task.** `modules/validation/task_trends.py` classifies the time course with the classifier of the single-subject plots (`modules/plotter/trend.py`): the windows of the task (the same as `variations.xlsx`) are split into 10 blocks, the block medians are fitted with a line and a parabola; rising / falling = significant slope (p < 0.05) and a change of at least 5 points, rises-then-falls / falls-then-rises = significant bend with the turning point between 20% and 80% of the task and both arms of at least 5 points, flat otherwise, `n/a` with fewer than 30 windows. The class of a subject depends on the windows of that subject only and is a DESCRIPTION: the windows overlap by 87.5%, so neighbouring block medians are alike and the p-value of one subject comes out smaller than it should; no multiple-test correction is applied. A short session (a calibration lasts about 70 s) has little data, so `flat` there means that no trend could be shown.
+
+**Cognitive tests.** `group_cognitive_trends` uses the change from start to end of every subject (the same of `subject_cognitive_trends`) as one number per subject, with the same test and correction as the calibration-to-Vise sheets (below). Note: in the recordings of Sub127 (Sub128) and Sub139 the SART marker appears twice, the second time after Arithmetic. The pipeline uses the last one, which is the right one (confirmed on 18 November 2026); this is why their folders are `2_arithmetic`, `3_sart`. The test order of the protocol is always Stroop, SART, Arithmetic.
+
+**Calibration → Vise.** The levels are the mean Δ% of the whole sessions, read from `variations.xlsx`. In `group_calib_to_vise` each subject gives one number per comparison and biomarker, its change; the two-sided Wilcoxon signed-rank test checks whether the changes tend to one side of 0. It needs at least 6 subjects (`MIN_WILCOXON_SUBJECTS`: with 5 the p-value cannot go below 0.0625). The changes are rounded to 8 decimals first, so two changes of the same size (the levels have two decimals) count as a tie. The three p-values of a comparison (CL, CS, AT) are corrected together with Holm; `Group result` is higher / lower (sign of the median change) when the corrected p is below 0.05. The subjects of `IGNORE_RECORDINGS` are left out of the group test only.
+
+```bash
+python VALIDATION.py --mode 12 --non-interactive
+```
+
 
 ---
 

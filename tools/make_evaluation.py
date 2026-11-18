@@ -4,7 +4,9 @@ Build ``tools/evaluation.xlsx`` from the files the pipeline has already written.
 Nothing is recomputed from the EEG: every value is read from
 
 - ``RESULTS/subject_summary.xlsx``   (one row per subject or session),
-- ``RESULTS/variation_summary.xlsx`` (group counts of the trends),
+- ``RESULTS/variation_summary.xlsx`` (group means of the assembly actions),
+- ``RESULTS/trends.xlsx``            (sheet ``subject_task_trends``: the trend of
+  every subject and task; the group counts are made here from it),
 - ``RESULTS/<subject>/variations.xlsx`` (the four actions of the assembly).
 
 Computed here, because no file holds them:
@@ -48,6 +50,7 @@ RESULTS = ROOT / "RESULTS"
 RECORDS = ROOT / "RECORDS"
 SUBJECTS_FILE = RESULTS / "subject_summary.xlsx"
 GROUP_FILE = RESULTS / "variation_summary.xlsx"
+TRENDS_FILE = RESULTS / "trends.xlsx"
 OUTPUT = Path(__file__).resolve().parent / "evaluation.xlsx"
 
 
@@ -92,6 +95,19 @@ def read_sheet(name):
     return rows, stats
 
 
+def read_trends():
+    """Sheet ``subject_task_trends`` of trends.xlsx: one row per subject and task.
+
+    The sheet opens with a few lines of notes; the table starts at the row
+    whose first cell is ``Subject``.
+    """
+    raw = pd.read_excel(TRENDS_FILE, sheet_name="subject_task_trends", header=None)
+    head = raw.index[raw[0] == "Subject"][0]
+    df = raw.iloc[head + 1:].copy()
+    df.columns = [str(c) for c in raw.iloc[head]]
+    return df[df["Subject"].astype(str).str.match(r"^Sub\d+$")].reset_index(drop=True)
+
+
 def col(df, start):
     """Name of the first column that starts with ``start``."""
     return next(c for c in df.columns if str(c).startswith(start))
@@ -122,30 +138,45 @@ def holders(rows, column, value):
     return ", ".join(rows.loc[(rows[column] - value).abs() < 1e-9, "Subject"])
 
 
-def group_trend_counts():
-    """The ``trends`` sheet of variation_summary.xlsx.
+def _task_rank(task):
+    """Protocol order of a task name: the cognitive tests, the calibrations, the Vise sessions."""
+    task = str(task)
+    if task in TESTS:
+        return 0, TESTS.index(task)
+    return (1 if task.startswith("Calibration") else 2), int(task.rsplit(" ", 1)[1])
+
+
+def group_trend_counts(trends):
+    """How many subjects have each trend class, per task and biomarker.
+
+    Counted on the ``subject_task_trends`` sheet of trends.xlsx. As in the
+    group tables of the pipeline, the subjects of IGNORE_RECORDINGS are left
+    out of the calibration and Vise tasks; a subject without a class (``n/a``)
+    is not counted.
 
     Returns:
-        dict: ``{(task, biomarker code): {"n": sessions, "raw": [5 counts],
-        "holm": [5 counts], "median": median change}}``, tasks as in the sheet
-        (``Stroop``, ``Calibration 1``, ``Vise Task 2`` ...).
+        dict: ``{(task, biomarker code): {"n": subjects, "raw": [5 counts],
+        "median": median change}}``, tasks in protocol order (``Stroop``,
+        ``Calibration 1``, ``Vise Task 2`` ...).
     """
-    df = pd.read_excel(GROUP_FILE, sheet_name="trends", header=None)
-    out, task = {}, None
-    for r in df.iloc[2:].itertuples(index=False):
-        task = r[0] if isinstance(r[0], str) else task
-        code = next(c for c, _ in BIOMARKERS if c == _biomarker_code(str(r[1])))
-        out[(task, code)] = {"n": int(r[2]), "raw": [int(x) for x in r[3:8]],
-                             "holm": [int(x) for x in r[8:13]], "median": r[13]}
+    ignored = set(ignored_recordings())
+    out = {}
+    for task in sorted(dict.fromkeys(trends["Task"]), key=_task_rank):
+        sub = trends[trends["Task"] == task]
+        if str(task).startswith(("Calibration", "Vise Task")):
+            sub = sub[~sub["Subject"].isin(ignored)]
+        if sub.empty:  # e.g. a 4th calibration done only by a left-out subject
+            continue
+        for code, _ in BIOMARKERS:
+            classes = sub[col(sub, f"{code} trend (")]
+            classes = classes[classes.isin(TREND_ORDER)]
+            change = pd.to_numeric(sub.loc[classes.index, f"{code} change start → end"], errors="coerce")
+            out[(task, code)] = {"n": len(classes), "raw": [int((classes == t).sum()) for t in TREND_ORDER],
+                                 "median": round(float(change.median()), 2) if len(classes) else None}
     return out
 
 
 _BIOMARKER_NAMES = {}
-
-
-def _biomarker_code(name):
-    """``CL`` / ``CS`` / ``AT`` of a biomarker name (``ratio.tli.avg`` ...)."""
-    return _BIOMARKER_NAMES[name.lower()]
 
 
 def action_tables(subject, session):
@@ -361,20 +392,19 @@ def write_readme(wb, sections):
 # =============================================================================
 
 def trend_rows(counts, tasks, labels):
-    """Rows of a trend table: task, biomarker, sessions, 5 counts, 5 counts after Holm, median change."""
+    """Rows of a trend table: task, biomarker, subjects, 5 counts, median change."""
     rows = []
     for task, label in zip(tasks, labels):
         for code, name in BIOMARKERS:
             c = counts.get((task, code))
             if c:
-                rows.append([label, name, c["n"], *c["raw"], *c["holm"], c["median"]])
+                rows.append([label, name, c["n"], *c["raw"], c["median"]])
     return rows
 
 
 def trend_headers(unit):
     """Headers of a trend table after the first two columns; ``unit`` is ``Soggetti`` or ``Sessioni``."""
     return ([unit] + [TREND_IT[t] for t in TREND_ORDER]
-            + [f"{TREND_IT[t]} (dopo Holm)" for t in TREND_ORDER]
             + ["Variazione mediana inizio → fine"])
 
 
@@ -389,9 +419,9 @@ def sheet_cognitive(wb, cog, cog_stats, trends, counts):
              ["Test", "Biomarcatore", "Soggetti", "Media (Δ%)", "Mediana (Δ%)", "Minimo (Δ%)", "Massimo (Δ%)"], rows, block_col=0)
 
     sh.table("1.2 Andamento dei biomarcatori durante il test",
-             "Quanti soggetti hanno il biomarcatore che cresce, cala, resta fermo o fa una curva durante il test. A sinistra come risulta, a destra dopo la correzione di Holm.",
+             "Quanti soggetti hanno il biomarcatore che cresce, cala, resta fermo o fa una curva durante il test. Ogni soggetto è descritto da solo: è un conteggio, non un test.",
              ["Test", "Biomarcatore"] + trend_headers("Soggetti"), trend_rows(counts, TESTS, TESTS),
-             block_col=0, group_starts=(3, 8, 13))
+             block_col=0, group_starts=(3, 8))
 
     rows = [[test, *summary(cog, cog_stats, col(cog, f"{test} RT mean"))] for test in TESTS]
     sh.table("1.3 Tempi di risposta",
@@ -423,11 +453,10 @@ def sheet_cognitive(wb, cog, cog_stats, trends, counts):
         sub = trends[trends["Task"] == test]
         for code, name in BIOMARKERS:
             raw = sub.loc[sub[col(sub, f"{code} trend (")] == "∩ rises then falls", "Subject"]
-            holm = sub.loc[sub[f"{code} trend after Holm"] == "∩ rises then falls", "Subject"]
-            rows.append([test, name, len(raw), ", ".join(raw) or "nessuno", ", ".join(holm) or "nessuno"])
+            rows.append([test, name, len(raw), ", ".join(raw) or "nessuno"])
     sh.table("1.6 Casi particolari: picchi durante il test",
              "Soggetti in cui il biomarcatore sale, tocca un massimo a metà test e poi scende (andamento \"sale poi scende\").",
-             ["Test", "Biomarcatore", "Soggetti con un picco", "Chi", "Chi resta dopo la correzione di Holm"],
+             ["Test", "Biomarcatore", "Soggetti con un picco", "Chi"],
              rows, block_col=0)
     sh.finish()
 
@@ -475,9 +504,9 @@ def sheet_nextmind(wb, data, counts):
     tasks = [t for t in dict.fromkeys(k[0] for k in counts) if t.startswith(("Calibration", "Vise Task"))]
     labels = [t.replace("Calibration", "Calibrazione").replace("Vise Task", "Montaggio") for t in tasks]
     sh.table("2.2 Andamento dei biomarcatori durante il task",
-             "Quante sessioni hanno il biomarcatore che cresce, cala, resta fermo o fa una curva. A sinistra come risulta, a destra dopo la correzione di Holm.",
+             "Quante sessioni hanno il biomarcatore che cresce, cala, resta fermo o fa una curva. Ogni sessione è descritta da sola: è un conteggio, non un test.",
              ["Sessione", "Biomarcatore"] + trend_headers("Sessioni"), trend_rows(counts, tasks, labels),
-             block_col=0, group_starts=(3, 8, 13))
+             block_col=0, group_starts=(3, 8))
 
     trends = data["trends"]
     rows = []
@@ -590,13 +619,12 @@ def sheet_cases(wb, data, cases):
                     out.append([role, subject, int(n), name, value,
                                 float(group_stats.loc["Mean", gcol]), median(group, gcol),
                                 TREND_IT.get(t[col(tr, f"{code} trend (")], "n/d") if t is not None else "n/d",
-                                float(t[f"{code} change start → end"]) if t is not None else None,
-                                TREND_IT.get(t[f"{code} trend after Holm"], "n/d") if t is not None else "n/d"])
+                                float(t[f"{code} change start → end"]) if t is not None else None])
         return out
 
     bio_headers = ["Caso", "Soggetto", "Sessione", "Biomarcatore", "Livello (Δ%)",
                    "Media del gruppo (Δ%)", "Mediana del gruppo (Δ%)",
-                   "Andamento", "Variazione inizio → fine", "Andamento dopo Holm"]
+                   "Andamento", "Variazione inizio → fine"]
     sh.table("3.2 Calibrazione intera: biomarcatori",
              "Una riga per ogni calibrazione del soggetto e per ogni biomarcatore. Livello: % rispetto al riposo. Media e mediana del gruppo: un valore per soggetto. Andamento: cosa fa durante la calibrazione.",
              bio_headers, biomarker_rows(cal, cal_mean, cal_mean_stats, "Calibration"),
@@ -763,10 +791,10 @@ def readme_sections(n_subjects, n_vise, inclusion):
              "traccia la linea che segue meglio questi 10 punti (una curva, se il biomarcatore sale e poi "
              "scende o il contrario); la variazione è il valore della linea alla fine meno quello all'inizio. Esempio: inizio +40%, fine +10% → variazione -30 punti. "
              "Negativa = cala, positiva = sale. Già calcolata nell'analisi (subject_summary.xlsx, scheda trends)."),
-            ("Dopo Holm",
-             "Gli andamenti sono tanti test, e con tanti test qualcuno risulta per caso. La correzione di Holm "
-             "tiene conto del numero di test: un andamento resta tale solo se supera anche questa "
-             "correzione, altrimenti è contato come \"fermo\"."),
+            ("Andamento di un soggetto",
+             "Descrive quel soggetto e basta: usa solo i suoi dati. Non è una prova: le finestre EEG si "
+             "sovrappongono, quindi il p di un soggetto viene più piccolo del vero. Per questo non si "
+             "corregge e le tabelle contano i soggetti, senza test (trends.xlsx, scheda subject_task_trends)."),
             ("Media, Mediana, Minimo, Massimo",
              "Calcolati fra i soggetti, con un valore per soggetto. Se il soggetto ha più sessioni (per "
              "esempio 3 calibrazioni), il suo valore è la media delle sue sessioni, già salvata in "
@@ -828,7 +856,7 @@ def readme_sections(n_subjects, n_vise, inclusion):
 # =============================================================================
 
 def main():
-    for f in (SUBJECTS_FILE, GROUP_FILE):
+    for f in (SUBJECTS_FILE, GROUP_FILE, TRENDS_FILE):
         if not f.is_file():
             raise SystemExit(f"{f} non trovato: eseguire prima le opzioni 5 e 9 di VALIDATION.py.")
 
@@ -837,7 +865,7 @@ def main():
     cal_mean, cal_mean_stats = read_sheet("calibration_mean")
     vise, vise_stats = read_sheet("visechallenge")
     vise_mean, vise_mean_stats = read_sheet("visechallenge_mean")
-    trends, _ = read_sheet("trends")
+    trends = read_trends()
     sus_raw = pd.read_excel(SUBJECTS_FILE, sheet_name="sus")
     sus, sus_stats = read_sheet("sus")
     items = {str(r["Subject"]): re.sub(r"\s*\[.*\]\s*$", "", str(r["Q1"]))
@@ -847,7 +875,7 @@ def main():
     for code, _ in BIOMARKERS:
         name = re.search(r"\((.+)\)", col(cal, f"{code} ")).group(1)
         _BIOMARKER_NAMES[name.lower()] = code
-    counts = group_trend_counts()
+    counts = group_trend_counts(trends)
 
     # ITR: one value per session, then the mean of the sessions of each subject
     settings = {s: nextmind_settings(s) for s in vise_mean["Subject"]}

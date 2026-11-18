@@ -13,8 +13,6 @@ Sheets, in the order of the protocol:
 - ``calibration_mean``    one row per subject: mean over its calibrations.
 - ``visechallenge``       one row per subject and Vise Challenge session.
 - ``visechallenge_mean``  one row per subject: mean over the Vise sessions.
-- ``trends``              one row per subject and task: does each biomarker
-  rise or fall during the task.
 - ``sus``                 System Usability Scale: the ten answers and the score.
 - ``readme``              the last sheet: which sheet answers which question,
   and what every column and calculation means.
@@ -26,8 +24,8 @@ from the next, the performance from the biomarkers) and, where a subject has
 more than one row, one subject from the next.
 
 The figures come from the per-subject ``variations.xlsx`` (Option 5), the
-calibration CSVs and interval markers in ``RECORDS``, the window series in
-``ANALYSIS_RES`` (trends) and the SUS answers in ``RECORDS/forms``.
+calibration CSVs and interval markers in ``RECORDS`` and the SUS answers in
+``RECORDS/forms``. The trends are in ``trends.xlsx`` (``trends_summary``).
 
 Also exposes build_cohort_dataframe(), the cohort-level metric table consumed
 by the single-subject summary (Option 10).
@@ -45,7 +43,6 @@ from openpyxl.utils import get_column_letter
 from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
 from .variation_evaluation import _parse_delimited_blocks, run_variation_evaluation
 from .sound_background import SOUND_LABELS, subject_session_sounds
-from .task_trends import cohort_session_trends, trend_cells
 from .questionnaire_summary import sus_rating
 from .xlsx_style import (
     GROUP_SIDE,
@@ -691,48 +688,6 @@ def _sheet_vise(wb, subjects, biomarkers):
     return mean_rows
 
 
-def _sheet_trends(wb, subjects, biomarkers, results_root):
-    """``trends``: direction of CL, CS and AT inside every task of every subject.
-
-    One row per subject and task (cognitive tests, calibrations, Vise
-    sessions). For each biomarker: the class of its time course, the fitted
-    change from the start to the end of the task and the p-value of the term
-    that decides the class (see ``modules.plotter.trend``); then the same
-    p-value corrected for multiple tests with Holm and the class that is left
-    after the correction (see ``task_trends.cohort_session_trends``).
-    """
-    ws = wb.create_sheet("trends")
-    columns = [("Subject", "subject", "text"), ("Task", "task", "text")]
-    col_groups = []
-    fills = (_FILL_SART, _FILL_BIOMARKERS, _FILL_STROOP)
-    for (name, code, bm), fill in zip(zip(("CL", "CS", "AT"), ("cl", "cs", "at"), biomarkers), fills):
-        col_groups.append((len(columns) + 1, fill))
-        columns += [
-            (f"{name} trend ({bm})", f"{code}_trend", "text"),
-            (f"{name} change start → end", f"{code}_change", "f2"),
-            (f"{name} p", f"{code}_p", "f3"),
-            (f"{name} p Holm", f"{code}_p_holm", "f3"),
-            (f"{name} trend after Holm", f"{code}_trend_holm", "text"),
-        ]
-    cohort = cohort_session_trends(results_root, [s["rec"] for s in subjects], biomarkers)
-    rows = []
-    for subj in subjects:
-        for entry in cohort[subj["rec"]]:
-            row = {"subject": subj["subject"], "task": entry["label"]}
-            for code, bm in zip(("cl", "cs", "at"), biomarkers):
-                text, change, p, p_holm, text_holm = trend_cells(
-                    entry["trends"].get(bm), entry["holm"].get(bm))
-                row.update({f"{code}_trend": text, f"{code}_change": change, f"{code}_p": p,
-                            f"{code}_p_holm": p_holm, f"{code}_trend_holm": text_holm})
-            rows.append(row)
-    _write_table(ws, columns, rows, summary_groups=[], col_groups=col_groups,
-                 row_block_key="subject")
-    if not rows:
-        ws.cell(row=2, column=1,
-                value="No ANALYSIS_RES window series found for the subjects.").font = _FONT_NOTE
-    _finish_sheet(ws, freeze="C2")
-
-
 def _load_sus(records_root):
     """SUS answers and scores of every subject, from the raw questionnaire CSV.
 
@@ -846,7 +801,7 @@ def _readme_sections(sheet_names, biomarkers):
         ("NextMind assembly (Vise Challenge)",
          "'visechallenge': every assembly session. 'visechallenge_mean': one row per "
          "subject, the mean of its sessions."),
-        ("Does a biomarker rise or fall DURING a task?", "Sheet 'trends'."),
+        ("Does a biomarker rise or fall DURING a task?", "Not here: see trends.xlsx."),
         ("Usability questionnaire", "Sheet 'sus': the ten answers and the score."),
         ("Statistical tests", "None in this file: it holds the values only."),
     ]
@@ -892,25 +847,6 @@ def _readme_sections(sheet_names, biomarkers):
         "visechallenge_mean":
             "Mean of the assembly sessions of each subject. Wrong selections (total): "
             "sum over the sessions.",
-        "trends":
-            "One row per subject and task. For each biomarker the windows of the task "
-            "are split into 10 consecutive blocks; the median of each block is fitted "
-            "with a line and with a parabola. Trend: rising / falling when the slope "
-            "of the line is significant (p < 0.05) and the change is at least 5 "
-            "points; rises then falls / falls then rises when the bend of the "
-            "parabola is significant and its turning point is inside the task; flat "
-            "otherwise; n/a with too few windows. Change start -> end: fitted value "
-            "at the end of the task minus fitted value at the start, in Δ% points. "
-            "p: p-value of the term that decides the class, NOT corrected. p Holm: "
-            "the same p-value corrected for multiple tests with the Holm method; the "
-            "tests corrected together are those of one task and one biomarker over "
-            "all the subjects (e.g. CL in the Stroop: one test per subject). Trend "
-            "after Holm: the same class if p Holm is still below 0.05, otherwise "
-            "flat. Read 'trend' as what each subject shows, 'trend after Holm' as "
-            "what holds once the number of tests is taken into account. A short task (a "
-            "calibration lasts about 70 s) has little data: 'flat' there means 'no "
-            "trend could be shown', not 'no trend'. Δ% in the other sheets is the "
-            "mean level over the task; this sheet is its direction.",
         "sus":
             "System Usability Scale, from the raw answers in RECORDS/forms. Q1 ... "
             "Q10: the answer to each item, from 1 (strongly disagree) to 5 (strongly "
@@ -965,7 +901,6 @@ def run_subject_summary(results_root=None, records_root=None):
     _sheet_cognitive_tests(wb, subjects, biomarkers)
     _sheet_calibration(wb, subjects, biomarkers)
     _sheet_vise(wb, subjects, biomarkers)
-    _sheet_trends(wb, subjects, biomarkers, results_root)
 
     sus_rows, sus_items = _load_sus(records_root)
     _sheet_sus(wb, sus_rows, sus_items)

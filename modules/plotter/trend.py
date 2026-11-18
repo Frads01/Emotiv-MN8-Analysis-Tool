@@ -57,30 +57,41 @@ def _fit(t, y, degree):
     return beta, p
 
 
-def classify_trend(values, n_bins=TREND_BINS, alpha=TREND_ALPHA, min_delta=TREND_MIN_DELTA):
-    """Classify the time course of one metric over a task.
+def bin_medians(values, n_bins=TREND_BINS):
+    """Medians of ``n_bins`` consecutive blocks of an epoch series.
 
     Args:
         values: the metric value of every epoch, in time order (NaN skipped).
         n_bins: number of time blocks.
-        alpha: significance level of the fitted terms.
-        min_delta: smallest change, in the units of ``values``, that counts.
 
     Returns:
-        dict | None: None with fewer than three epochs per block, otherwise
-        ``code`` (a ``TREND_LABELS`` key), ``t`` and ``y`` (block centres in
-        [0, 1] and block medians), ``fit`` (polynomial coefficients, low to
-        high, of the curve that supports the class), ``delta`` (fitted end
-        minus start), ``arms`` (rise/fall before and after the vertex, only
-        for the parabolic classes) and ``p`` (p-value of the deciding term).
+        numpy.ndarray | None: the ``n_bins`` block medians, in time order;
+        None with fewer than three epochs per block.
     """
     vals = np.asarray(values, dtype=float)
     vals = vals[np.isfinite(vals)]
     if len(vals) < 3 * n_bins:
         return None
+    return np.array([np.median(c) for c in np.array_split(vals, n_bins)])
 
-    y = np.array([np.median(c) for c in np.array_split(vals, n_bins)])
-    t = (np.arange(n_bins) + 0.5) / n_bins
+
+def classify_points(y, alpha=TREND_ALPHA, min_delta=TREND_MIN_DELTA):
+    """Classify a series of block medians.
+
+    The points are placed evenly in [0, 1], each at the centre of its block.
+    ``classify_trend`` calls it on the medians of one task; it can also take
+    the medians of several tasks put one after the other.
+
+    Args:
+        y: the block medians, in time order.
+        alpha: significance level of the fitted terms.
+        min_delta: smallest change, in the units of ``y``, that counts.
+
+    Returns:
+        dict: see :func:`classify_trend`.
+    """
+    y = np.asarray(y, dtype=float)
+    t = (np.arange(len(y)) + 0.5) / len(y)
 
     quad, p_quad = _fit(t, y, 2)
     a, b, c = quad
@@ -102,6 +113,29 @@ def classify_trend(values, n_bins=TREND_BINS, alpha=TREND_ALPHA, min_delta=TREND
     else:
         code = "flat"
     return {"code": code, "t": t, "y": y, "fit": lin, "delta": delta, "arms": None, "p": p_lin}
+
+
+def classify_trend(values, n_bins=TREND_BINS, alpha=TREND_ALPHA, min_delta=TREND_MIN_DELTA):
+    """Classify the time course of one metric over a task.
+
+    Args:
+        values: the metric value of every epoch, in time order (NaN skipped).
+        n_bins: number of time blocks.
+        alpha: significance level of the fitted terms.
+        min_delta: smallest change, in the units of ``values``, that counts.
+
+    Returns:
+        dict | None: None with fewer than three epochs per block, otherwise
+        ``code`` (a ``TREND_LABELS`` key), ``t`` and ``y`` (block centres in
+        [0, 1] and block medians), ``fit`` (polynomial coefficients, low to
+        high, of the curve that supports the class), ``delta`` (fitted end
+        minus start), ``arms`` (rise/fall before and after the vertex, only
+        for the parabolic classes) and ``p`` (p-value of the deciding term).
+    """
+    y = bin_medians(values, n_bins)
+    if y is None:
+        return None
+    return classify_points(y, alpha, min_delta)
 
 
 def trend_text(result, unit="%"):

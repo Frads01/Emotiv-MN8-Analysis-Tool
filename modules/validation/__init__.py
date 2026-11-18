@@ -15,6 +15,7 @@ Exposed operations:
 - Option 9: run_subject_summary (from .subject_summary)
 - Option 10: run_single_subject_summary (from .single_summary)
 - Option 11: run_full_validation (from .full_run): options 2, 3, 5, 6 (headless) and 7
+- Option 12: run_trends_summary (``trends.xlsx``; Option 5 writes it too)
 """
 
 # Imported first: it sets the font of all the figures before any is created.
@@ -68,6 +69,7 @@ from .summary_plots import run_summary_plots, export_all_summary_plots, export_s
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import run_nextmind_settings_summary
 from .subject_summary import run_subject_summary, build_cohort_dataframe
+from .trends_summary import run_trends_summary
 from .single_summary import (
     run_single_subject_summary,
     list_available_subjects,
@@ -133,5 +135,6 @@ __all__ = [
     "run_subject_evaluation",
     "run_subject_summary",
     "run_summary_plots",
+    "run_trends_summary",
     "run_variation_evaluation",
 ]

@@ -193,12 +193,14 @@ python VALIDATION.py --mode 10 --subject Sub146
 | 2 | Per-subject evaluation |
 | 3 | Global evaluation |
 | 4 | Per-subject + global evaluation (2 + 3) |
-| 5 | Summary of changes/trends |
+| 5 | Summary of changes/trends (`variation_summary.xlsx`, `trends.xlsx`) |
 | 6 | Summary plots |
 | 7 | Questionnaire data |
 | 8 | NextMind settings |
 | 9 | Subject summary (`RESULTS/subject_summary.xlsx`) |
 | 10 | Single-subject summary (`--subject`, `--no-plots`) |
+| 11 | Full validation (2, 3, 5, 6 headless, 7) |
+| 12 | Trends workbook (`RESULTS/trends.xlsx`; mode 5 writes it too) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 

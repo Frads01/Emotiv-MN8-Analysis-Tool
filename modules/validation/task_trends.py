@@ -7,13 +7,15 @@ flat, or bend, from the start to the end of the task?
 The summary workbooks report the mean level of a biomarker over a task, which
 says nothing about its direction. This module adds the direction. It uses the
 same classifier as the single-subject plots (``modules.plotter.trend``) on the
-same data (the ``*_variations.csv`` of the task folder), so the class written
-in the workbooks is the one drawn in those plots.
+same data as the levels of ``variations.xlsx``: the files of the
+``1_cognitive_load``, ``2_attention`` and ``3_stress`` folders of the task,
+read by ``variation_evaluation._load_task_eeg``. So the class written in the
+workbooks is the one drawn in those plots, and levels and trends come from the
+same values.
 
-Every session gives one test per biomarker, so a cohort gives hundreds of
-tests and some of them pass the threshold by chance. The workbooks therefore
-report each trend twice: as classified, and after the Holm correction (see
-:func:`cohort_session_trends`).
+The class of one subject is a DESCRIPTION of that subject: it depends only on
+the windows of that subject. The workbook is ``trends.xlsx``
+(``trends_summary``).
 """
 
 import re
@@ -22,9 +24,8 @@ import pandas as pd
 
 from ..logging_utils import warning
 
-__all__ = ["TREND_CODES", "TREND_NAMES", "cohort_session_trends", "holm_adjust",
-           "session_key", "session_label", "session_order", "subject_session_trends",
-           "trend_cells"]
+__all__ = ["TREND_CODES", "TREND_NAMES", "cohort_trends", "holm_adjust", "session_key",
+           "session_label", "session_order", "subject_session_trends", "trend_cells"]
 
 #: Trend codes of ``classify_trend``, in the order used by the tables.
 TREND_CODES = ("up", "down", "flat", "peak", "valley")
@@ -88,13 +89,16 @@ def subject_session_trends(results_dir, biomarkers):
         biomarkers: the biomarker columns to classify (e.g. the three winners).
 
     Returns:
-        list[dict]: one entry per session, in protocol order, with ``session``
-        (key), ``label`` and ``trends`` (``{biomarker: classify_trend result
-        or None}``; None when the task has too few windows or the column is
-        missing). Empty if the subject has no ``ANALYSIS_RES`` folder.
+        list[dict]: one entry per session, in protocol order,
+        with ``session`` (key), ``label`` and ``trends`` (``{biomarker:
+        classify_trend result or None}``; None when the task has too few
+        windows or the column is missing). Empty if the subject has no
+        ``ANALYSIS_RES`` folder.
     """
-    # Imported here: modules.plotter builds Tk widgets at import time
+    # Imported here: modules.plotter builds Tk widgets at import time, and
+    # variation_evaluation imports this module.
     from modules.plotter.trend import classify_trend
+    from .variation_evaluation import _load_task_eeg
 
     ar_dir = results_dir / "TASK_RECORD" / "ANALYSIS_RES"
     if not ar_dir.is_dir():
@@ -105,13 +109,12 @@ def subject_session_trends(results_dir, biomarkers):
         if key is None or key in sessions:
             continue
         trends = {bm: None for bm in biomarkers}
-        csvs = sorted((task_dir / "variations").glob("*_variations.csv"))
-        if csvs:
-            try:
-                df = pd.read_csv(csvs[0])
-            except Exception as e:
-                warning(f"could not read the variations CSV {csvs[0].name}: {e}")
-                df = pd.DataFrame()
+        try:
+            df = _load_task_eeg(task_dir)
+        except Exception as e:
+            warning(f"could not read the biomarker files of {task_dir.name}: {e}")
+            df = pd.DataFrame()
+        if not df.empty:
             columns = {c.lower(): c for c in df.columns}
             for bm in biomarkers:
                 col = columns.get(str(bm).lower())
@@ -120,6 +123,11 @@ def subject_session_trends(results_dir, biomarkers):
         sessions[key] = trends
     return [{"session": key, "label": session_label(key), "trends": sessions[key]}
             for key in sorted(sessions, key=session_order)]
+
+
+def cohort_trends(results_root, recordings, biomarkers):
+    """:func:`subject_session_trends` of every subject: ``{recording: [entry, ...]}``."""
+    return {rec: subject_session_trends(results_root / rec, biomarkers) for rec in recordings}
 
 
 def holm_adjust(p_values):
@@ -138,53 +146,12 @@ def holm_adjust(p_values):
     return adjusted
 
 
-def cohort_session_trends(results_root, recordings, biomarkers):
-    """Trends of every subject, with the Holm correction for multiple tests.
-
-    A family of tests is one task and one biomarker over all the subjects
-    (e.g. the cognitive load in the Stroop of the 20 subjects: 20 tests). The
-    p-values of a family are corrected together. After the correction a trend
-    keeps its class only if its corrected p is still below the threshold of
-    the classifier; otherwise it becomes ``flat``.
-
-    Args:
-        results_root: the ``RESULTS`` folder.
-        recordings: the subject folder names to read.
-        biomarkers: the biomarker columns to classify.
+def trend_cells(result):
+    """The cells of a trend: class, change from start to end, p-value.
 
     Returns:
-        dict: ``{recording: [entry, ...]}``, the entries of
-        :func:`subject_session_trends` with ``holm`` added:
-        ``{biomarker: (corrected p, class after the correction) or None}``.
-    """
-    from modules.plotter.trend import TREND_ALPHA
-
-    cohort = {rec: subject_session_trends(results_root / rec, biomarkers) for rec in recordings}
-    families = {}  # (session, biomarker) -> [(entry, classify_trend result)]
-    for entries in cohort.values():
-        for entry in entries:
-            entry["holm"] = {bm: None for bm in biomarkers}
-            for bm, res in entry["trends"].items():
-                if res is not None:
-                    families.setdefault((entry["session"], bm), []).append((entry, res))
-    for (_, bm), members in families.items():
-        corrected = holm_adjust([float(res["p"]) for _, res in members])
-        for (entry, res), p_holm in zip(members, corrected):
-            code = res["code"] if p_holm < TREND_ALPHA else "flat"
-            entry["holm"][bm] = (p_holm, code)
-    return cohort
-
-
-def trend_cells(result, holm=None):
-    """The cells of a trend: class, change from start to end, p-value, and the
-    corrected p-value with the class after the Holm correction.
-
-    Returns:
-        tuple: ``(text, change, p, p_holm, text_after_holm)``;
-        ``("n/a", None, None, None, "n/a")`` without a result.
+        tuple: ``(text, change, p)``; ``("n/a", None, None)`` without a result.
     """
     if result is None:
-        return "n/a", None, None, None, "n/a"
-    p_holm, code_holm = holm if holm is not None else (None, None)
-    return (TREND_NAMES[result["code"]], float(result["delta"]), float(result["p"]),
-            p_holm, TREND_NAMES[code_holm] if code_holm else "n/a")
+        return "n/a", None, None
+    return TREND_NAMES[result["code"]], float(result["delta"]), float(result["p"])

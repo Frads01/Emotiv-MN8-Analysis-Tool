@@ -24,13 +24,6 @@ from .utils import (
 )
 from .global_evaluation import run_global_evaluation
 from .sound_background import SOUND_KEYS, SOUND_LABELS, subject_session_sounds
-from .task_trends import (
-    TREND_CODES,
-    TREND_NAMES,
-    cohort_session_trends,
-    session_label,
-    session_order,
-)
 from ..logging_utils import error, info, warning
 # This module skips column D and uses a minimum width of 16: both are
 # parameters of the shared function.
@@ -1056,92 +1049,6 @@ def _build_sound_workbook(parsed_subjects, out_file):
     return out_file
 
 
-def _build_trends_sheet(wb_out, parsed_subjects, results_root):
-    """Direction of the biomarkers inside each task, counted over the sessions.
-
-    For every session of every subject each biomarker gets a class (rising,
-    falling, flat, rises then falls, falls then rises; see
-    ``modules.plotter.trend``). The sheet counts the classes per task and
-    biomarker, twice: as classified, and after the Holm correction for
-    multiple tests (see ``task_trends.cohort_session_trends``). It also gives
-    the median change from the start to the end of the task. As in the
-    single-session groups of the other sheets, the subjects of
-    IGNORE_RECORDINGS are left out of the calibration and Vise rows.
-
-    Sheet: ``trends`` (one row per task and biomarker; two column groups of
-    counts, ``Without correction`` and ``After Holm correction``).
-    """
-    biomarkers = next(
-        ([r["Metric"] for r in sd["sheets"]["baseline"]["table"]]
-         for sd in parsed_subjects if "baseline" in sd["sheets"]), [])
-    if not biomarkers:
-        return
-
-    cohort = cohort_session_trends(results_root, [sd["subj_id"] for sd in parsed_subjects], biomarkers)
-    results = {}  # session key -> {biomarker: [(classify_trend result, class after Holm)]}
-    order = []
-    for sd in parsed_subjects:
-        for entry in cohort[sd["subj_id"]]:
-            key = entry["session"]
-            if sd["ignored"] and "_" in key:  # calibration_<n> / visechallenge_<n>
-                continue
-            if key not in order:
-                order.append(key)
-            for bm, res in entry["trends"].items():
-                if res is not None:
-                    results.setdefault(key, {}).setdefault(bm, []).append((res, entry["holm"][bm][1]))
-    if not results:
-        return
-    order.sort(key=session_order)  # cognitive tests, calibrations, Vise sessions
-
-    ws = wb_out.create_sheet(title="trends")
-    font_bold = Font(name="Calibri", size=11, bold=True)
-    fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
-    grey = Side(style="thin", color="D9D9D9")
-    n_codes = len(TREND_CODES)
-    first_raw, first_holm, col_median = 4, 4 + n_codes, 4 + 2 * n_codes
-    group_starts = (3, first_raw, first_holm, col_median)  # a medium line opens each group
-
-    def _border(c_idx, top=grey):
-        return Border(left=GROUP_SIDE if c_idx in group_starts else grey,
-                      right=GROUP_SIDE if c_idx == col_median else grey, top=top, bottom=grey)
-
-    # Two header rows: the group of the counts, then the class
-    headers = (["Task", "Biomarker", "N sessions"] + [TREND_NAMES[c] for c in TREND_CODES] * 2
-               + ["Median change start → end"])
-    for c_idx, header in enumerate(headers, 1):
-        for r_idx in (1, 2):
-            cell = ws.cell(row=r_idx, column=c_idx)
-            cell.font, cell.fill, cell.border = font_bold, fill_header, _border(c_idx)
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.cell(row=2, column=c_idx, value=header)
-    for first, label in ((first_raw, "Without correction"), (first_holm, "After Holm correction")):
-        ws.cell(row=1, column=first, value=label)
-        ws.merge_cells(start_row=1, start_column=first, end_row=1, end_column=first + n_codes - 1)
-
-    row = 2
-    for key in order:
-        for b_idx, bm in enumerate(biomarkers):
-            found = results.get(key, {}).get(bm, [])
-            row += 1
-            values = [session_label(key) if b_idx == 0 else None, bm, len(found)]
-            values += [sum(1 for res, _ in found if res["code"] == code) for code in TREND_CODES]
-            values += [sum(1 for _, after in found if after == code) for code in TREND_CODES]
-            values.append(round(float(np.median([res["delta"] for res, _ in found])), 2) if found else "N/A")
-            for c_idx, value in enumerate(values, 1):
-                cell = ws.cell(row=row, column=c_idx, value=value)
-                cell.border = _border(c_idx, top=GROUP_SIDE if b_idx == 0 else grey)
-                if c_idx == 1:
-                    cell.font = font_bold
-                if c_idx == len(values) and found:
-                    cell.number_format = "0.00"
-    ws.freeze_panes = "C3"
-    ws.row_dimensions[2].height = 32
-    widths = [16, 18, 12] + [12, 12, 12, 14, 14] * 2 + [16]
-    for c_idx, width in enumerate(widths, 1):
-        ws.column_dimensions[openpyxl.utils.get_column_letter(c_idx)].width = width
-
-
 def _summary_readme_sections(sheet_names):
     """Text of the ``readme`` sheet of ``variation_summary.xlsx``.
 
@@ -1165,7 +1072,7 @@ def _summary_readme_sections(sheet_names):
          "Sheet 'visechallenge': the 'Global' table is the whole session; the tables "
          "below it are the four actions of the assembly."),
         ("Does a value change from one session to the next?", "Sheet 'nextmind_transitions'."),
-        ("Does a value rise or fall DURING a task?", "Sheet 'trends'."),
+        ("Does a value rise or fall DURING a task?", "Not here: see trends.xlsx."),
         ("Background sound", "A file of its own: variation_summary_sound.xlsx."),
     ]
     general = [
@@ -1196,9 +1103,9 @@ def _summary_readme_sections(sheet_names):
          "different subjects, are pooled in the three columns below."),
         ("Subjects left out of some groups",
          f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are left out of the "
-         f"single-session groups ('Calibration <n>', 'Vise Task <n>') and of the "
-         f"calibration and Vise rows of 'trends'. They count in 'cognitive_task', "
-         f"'CalibrationMean', 'ViseChallengeMean' and 'nextmind_transitions'. So "
+         f"single-session groups ('Calibration <n>', 'Vise Task <n>'). They count in "
+         f"'cognitive_task', 'CalibrationMean', 'ViseChallengeMean' and "
+         f"'nextmind_transitions'. So "
          f"'ViseChallengeMean' is not the average of 'Vise Task 1' and 'Vise Task 2': "
          f"it holds more sessions."),
         ("Lines and bands",
@@ -1239,25 +1146,6 @@ def _summary_readme_sections(sheet_names):
             "fewer than 2 subjects. Three tables: calibration -> calibration, last "
             "calibration -> first Vise, Vise -> Vise; each has only the metrics its "
             "sessions share. A metric that never changes is left out.",
-        "trends":
-            "Direction of each biomarker INSIDE a task. The windows of a session are "
-            "split into 10 consecutive blocks; the median of each block is fitted "
-            "with a line and with a parabola. Rising / falling: the slope of the line "
-            "is significant (p < 0.05) and the change from start to end is at least 5 "
-            "points. Rises then falls / falls then rises: the bend of the parabola is "
-            "significant and its turning point is inside the task. Flat: none of "
-            "these. The columns count how many sessions fall in each class, twice. "
-            "'Without correction': the classes as they come out, one test per session. "
-            "'After Holm correction': with many tests some pass the 0.05 threshold by "
-            "chance, so the p-values of each row (one task, one biomarker, all the "
-            "subjects) are corrected together with the Holm method; a session keeps "
-            "its class only if its corrected p is still below 0.05, otherwise it is "
-            "counted as flat. The single p-values are in the 'trends' sheet of "
-            "subject_summary.xlsx. Median "
-            "change: median, over the sessions, of the fitted value at the end minus "
-            "the fitted value at the start, in the units of the biomarker. A short "
-            "session (a calibration lasts about 70 s) has little data: 'flat' there "
-            "means 'no trend could be shown', not 'no trend'.",
     }
     return [
         ("Start here: which sheet answers which question", start),
@@ -1279,8 +1167,6 @@ def build_global_report(results_root, out_file):
       the sessions, then the n-th session).
     - 'nextmind_transitions': change between consecutive NextMind sessions
       (see ``_build_transitions_sheet``).
-    - 'trends': direction of the biomarkers inside each task (see
-      ``_build_trends_sheet``).
     - 'readme', the last sheet: which sheet answers which question, and how
       every number is computed (see ``_summary_readme_sections``).
 
@@ -1288,8 +1174,8 @@ def build_global_report(results_root, out_file):
     one, ``variation_summary_sound.xlsx`` (see ``_build_sound_workbook``).
 
     The subjects of IGNORE_RECORDINGS are left out of the per-session groups
-    ('Calibration <n>', 'Vise Task <n>'), of the calibration and Vise rows of
-    'trends' and of the sound workbook; they do count in the cognitive tasks,
+    ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
+    count in the cognitive tasks,
     'CalibrationMean', 'ViseChallengeMean' and the transitions.
     """
 
@@ -1560,10 +1446,7 @@ def build_global_report(results_root, out_file):
     # 5. Change between consecutive NextMind sessions (calibration_1 -> ... -> visechallenge_2)
     _build_transitions_sheet(wb_out, parsed_subjects)
 
-    # 6. Direction of the biomarkers inside each task
-    _build_trends_sheet(wb_out, parsed_subjects, results_root)
-
-    # 7. Explanatory sheet, last in the workbook
+    # 6. Explanatory sheet, last in the workbook
     write_readme_sheet(
         wb_out, "variation_summary.xlsx: how to read this file",
         _summary_readme_sections(wb_out.sheetnames))

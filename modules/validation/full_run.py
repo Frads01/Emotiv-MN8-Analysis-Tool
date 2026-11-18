@@ -83,12 +83,19 @@ def validation_phases():
         run_global_evaluation,
         run_questionnaire_summary,
         run_subject_evaluation,
+        run_trends_summary,
         run_variation_evaluation,
     )
+
+    def variations_and_trends():
+        """Option 5 as in the menu: variations.xlsx, variation_summary.xlsx, then trends.xlsx."""
+        run_variation_evaluation()
+        run_trends_summary()
+
     return [
         ("PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", run_subject_evaluation),
         ("GLOBAL STATISTICAL AGGREGATION (VALIDATION OPTION 3)", run_global_evaluation),
-        ("EEG VARIATIONS SUMMARY EXCEL (VALIDATION OPTION 5)", run_variation_evaluation),
+        ("EEG VARIATIONS SUMMARY EXCEL AND TRENDS (VALIDATION OPTION 5)", variations_and_trends),
         ("GROUP SUMMARY PLOTS PDF (VALIDATION OPTION 6)", export_all_summary_plots),
         ("QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", run_questionnaire_summary),
     ]
