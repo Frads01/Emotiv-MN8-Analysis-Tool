@@ -138,6 +138,7 @@ def show_window(subjects):
     split_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_VISE", False))
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
+    combined_var = tk.BooleanVar(value=getattr(cst, "PLOT_METRICS_COMBINED", False))
 
     content = [None]        # frame holding the notebooks, recreated by rebuild_tabs
     top_notebook = [None]   # subject notebook, or the task notebook with one subject
@@ -253,7 +254,17 @@ def show_window(subjects):
             pm_draw = lambda f: plotter.plot_single_pm(t_name, t_data, parent_frame=f)
             inf_draw = lambda f: plotter.plot_single_inferences(t_name, t_data, parent_frame=f)
 
-        tabs = [(subject.metric_labels.get(m, m).upper(), metric_draw(m)) for m in subject.selected_metrics]
+        if combined_var.get():
+            # One tab with every metric (main channel only), instead of one tab per metric
+            if unified:
+                combined_draw = lambda f: plotter.plot_unified_nextmind_combined(group_name, trial_tuples, parent_frame=f)
+            elif multi:
+                combined_draw = lambda f: plotter.plot_multi_trial_combined(group_name, trial_tuples, parent_frame=f)
+            else:
+                combined_draw = lambda f: plotter.plot_single_combined(t_name, t_data, parent_frame=f)
+            tabs = [(plotter.combined_title(), combined_draw)]
+        else:
+            tabs = [(subject.metric_labels.get(m, m).upper(), metric_draw(m)) for m in subject.selected_metrics]
         quality_draw = lambda f: plotter.plot_signal_quality(group_name, trial_tuples, unified=unified, parent_frame=f)
         tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw), ("QUALITÀ SEGNALE", quality_draw)]
         for text, draw in tabs:
@@ -378,6 +389,13 @@ def show_window(subjects):
         top_frame,
         text="Mostra PM/TSC Scaled",
         variable=show_scaled_var,
+        command=rebuild_tabs,
+    ).pack(side="left", padx=15, pady=2)
+
+    ttk.Checkbutton(
+        top_frame,
+        text="Unisci CL, CS, ATT in un grafico",
+        variable=combined_var,
         command=rebuild_tabs,
     ).pack(side="left", padx=15, pady=2)
 

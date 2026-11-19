@@ -318,7 +318,7 @@ N_THRESH = 4
 # Values: "all" | "cognitive"
 #   - "all": every task (cognitive and NextMind)
 #   - "cognitive": only the tasks in VALIDATION_TASKS
-THRESH_TASKS = "all"
+THRESH_TASKS = "cognitive"
 
 # Y-axis mode of the metric plots. The axis always stays in the unit of the metric.
 # Values: "threshold" | "continue" | "discrete"
@@ -526,6 +526,12 @@ PLOT_NEXTMIND_AS_SINGLE_PLOT = False
 # Values: bool (True, False)
 PLOT_NEXTMIND_SPLIT_CALIBRATION = False
 PLOT_NEXTMIND_SPLIT_VISE = False
+
+# PLOTTER: if True, the selected metrics (CL, CS, ATT) share one plot per task, main
+# channel only (T7/T8 hidden), each scaled on its own thresholds so that the
+# N_THRESH threshold levels coincide. Also switchable from the PLOTTER window.
+# Values: bool (True, False)
+PLOT_METRICS_COMBINED = False
 
 # Mapping from internal task identifier to the short label used in the plots.
 # Values: dict[str, str]

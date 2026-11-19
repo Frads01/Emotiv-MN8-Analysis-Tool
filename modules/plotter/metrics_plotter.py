@@ -133,7 +133,9 @@ class MetricPlotter:
             task_formatted = self._task_label(task_name, task_data).upper()
             ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
-        fig.tight_layout()
+        right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
+                                            for _ in [0] if self._is_calibration(task_name)])
+        fig.tight_layout(rect=(0, 0, right, 1))
         filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -215,7 +217,8 @@ class MetricPlotter:
                 frameon=True,
             )
 
-        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
+        fig.tight_layout(rect=(0, 0.02, right, 0.94))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -229,26 +232,11 @@ class MetricPlotter:
         """Plot a metric over the NextMind tasks (calibration + Vise) as one continuous curve."""
         fig, ax = plt.subplots(figsize=(16, 5))
 
-        dfs = []
-        col_map = None
-        dirty_intervals = None
-        for _, t_data, _ in trial_tuples:
-            if dirty_intervals is None and "dirty_intervals" in t_data:
-                dirty_intervals = t_data.get("dirty_intervals")
-            payload = t_data.get("metrics", {}).get(metric)
-            if payload is not None:
-                dfs.append(payload["df"])
-                if col_map is None:
-                    col_map = payload.get("columns")
-
-        if not dfs or col_map is None:
+        unified_payload, dirty_intervals = self._unified_payload(trial_tuples, metric)
+        if unified_payload is None:
             self._empty_axis(ax, metric)
         else:
-            combined_df = pd.concat(dfs, ignore_index=True)
-            if "start_timestamp" in combined_df.columns:
-                combined_df = combined_df.drop_duplicates(subset=["start_timestamp"]).sort_values("start_timestamp").reset_index(drop=True)
-
-            unified_payload = {"df": combined_df, "columns": col_map}
+            combined_df = unified_payload["df"]
             x, t_global_start = self._time_axis(combined_df)
             self._plot_metric_components(
                 ax, x, unified_payload, metric,
@@ -265,7 +253,8 @@ class MetricPlotter:
             metric_formatted = self.metric_labels.get(metric, metric).upper()
             ax.set_title(f"{group_name.upper()} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
-        fig.tight_layout()
+        right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
+        fig.tight_layout(rect=(0, 0, right, 1))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -274,6 +263,280 @@ class MetricPlotter:
         # reached quickly.
         plt.close(fig)
         self._display_figure(fig, parent_frame)
+
+    @staticmethod
+    def _unified_payload(trial_tuples, metric):
+        """One payload of ``metric`` over all the trials, sorted by time, and the dirty intervals.
+
+        Returns:
+            tuple: ``(payload, dirty_intervals)``; the payload is None if no
+            trial has the metric.
+        """
+        dfs, col_map, dirty_intervals = [], None, None
+        for _, t_data, _ in trial_tuples:
+            if dirty_intervals is None and "dirty_intervals" in t_data:
+                dirty_intervals = t_data.get("dirty_intervals")
+            payload = t_data.get("metrics", {}).get(metric)
+            if payload is not None:
+                dfs.append(payload["df"])
+                if col_map is None:
+                    col_map = payload.get("columns")
+        if not dfs or col_map is None:
+            return None, dirty_intervals
+        combined_df = pd.concat(dfs, ignore_index=True)
+        if "start_timestamp" in combined_df.columns:
+            combined_df = (combined_df.drop_duplicates(subset=["start_timestamp"])
+                           .sort_values("start_timestamp").reset_index(drop=True))
+        return {"df": combined_df, "columns": col_map}, dirty_intervals
+
+    # ------------------------------------------------------------------
+    # All the selected metrics in one plot
+    # ------------------------------------------------------------------
+    def combined_title(self):
+        """Title part of the combined plot: the short labels of the selected metrics."""
+        return " + ".join(self._short_metric_label(m).upper() for m in self.selected_metrics)
+
+    def _short_metric_label(self, metric):
+        """Label of a metric without the metric code (``Cognitive Load - ratio.tli.avg`` -> ``Cognitive Load``)."""
+        return str(self.metric_labels.get(metric, metric)).split(" - ")[0]
+
+    def _plot_combined_components(self, ax, payloads, dirty_intervals=None):
+        """Draw the main channel of every metric of ``payloads`` on one axis, T7/T8 left out.
+
+        Each metric has its own ``N_THRESH`` thresholds (evenly spaced, see
+        ``_compute_thresholds``), so every curve is moved linearly onto a
+        common scale where its thresholds fall on the levels 0, 1, ...,
+        ``N_THRESH - 1``: the k-th threshold of every metric is the same Y
+        value, labeled as in the single-metric plots. ``cst.Y_PLOT_RANGE``
+        acts as there: ``threshold`` clips to the first and last level,
+        ``discrete`` also snaps to the nearest level, ``continue`` keeps the
+        whole curve. The baseline (variation 0) of every metric falls at a
+        different level, drawn as a dashed line of the metric color. A metric
+        without thresholds (too few values) is left out.
+
+        Args:
+            ax: the axes to draw on.
+            payloads: ``{metric: payload or None}``.
+            dirty_intervals: low-quality intervals (Unix time), drawn faded.
+
+        Returns:
+            tuple: ``(drawn, t_global_start, first payload drawn)``.
+        """
+        mode = getattr(cst, "Y_PLOT_RANGE", "continue")
+        clip_enabled = getattr(self, "clip_plotted_data", getattr(cst, "BASELINE_PLOT_CLIP", False))
+        n_levels = int(cst.N_THRESH)
+        levels = np.arange(n_levels, dtype=float)
+        bounded = mode in {"threshold", "discrete"}
+
+        t_global_start, first_payload, all_y = None, None, []
+        for metric, payload in payloads.items():
+            if payload is None:
+                continue
+            thresholds = self._metric_thresholds(metric, clip_enabled)
+            _base, primary, _secondaries = get_metric_components(metric)
+            column = payload["columns"].get(primary)
+            if thresholds is None or column is None:
+                debug(f"{metric}: no thresholds or no '{primary}' channel, left out of the combined plot")
+                continue
+            x, t_start = self._time_axis(payload["df"])
+            if first_payload is None:
+                t_global_start, first_payload = t_start, payload
+
+            y = pd.to_numeric(payload["df"][column], errors="coerce").to_numpy(dtype=float)
+            if clip_enabled:
+                y = np.maximum(y, 0.0)
+            scale = (n_levels - 1) / float(thresholds[-1] - thresholds[0])
+            y = (y - float(thresholds[0])) * scale
+            if bounded:
+                y = np.clip(y, levels[0], levels[-1])
+                if mode == "discrete":
+                    y = self._snap_to_thresholds(y, levels)
+            all_y.extend(y[np.isfinite(y)])
+
+            color = self._darken(self.metric_colors[metric], 0.65)
+            kwargs = {"color": color, "alpha": 1.0, "linewidth": 2.0, "linestyle": "-",
+                      "label": self._short_metric_label(metric), "zorder": 4}
+            x_arr = np.asarray(x, dtype=float)
+            if dirty_intervals:
+                self._plot_segmented_primary_curve(ax, x_arr, y, dirty_intervals, t_start, mode,
+                                                   levels if bounded else None, kwargs)
+            elif mode == "discrete":
+                x_plot, y_plot = _extend_step(x_arr, y)
+                ax.step(x_plot, y_plot, where="post", **kwargs)
+            else:
+                plot_smooth_line(ax, x_arr, y, **kwargs)
+            ax.axhline((0.0 - float(thresholds[0])) * scale, color=color, linestyle="--",
+                       linewidth=0.6, alpha=0.45, zorder=2, label="_nolegend_")
+
+        if first_payload is None:
+            return False, None, None
+
+        ax.plot([], [], color="#4D4D4D", linestyle="--", linewidth=0.6, alpha=0.6, label="Baseline (one per metric)")
+        for value in levels:
+            ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
+        ax.set_yticks(levels)
+        ax.set_yticklabels(self.THRESHOLD_LABELS[n_levels])
+        ax.set_ylabel("Threshold level")
+        lo, hi = levels[0], levels[-1]
+        if not bounded and all_y:
+            lo, hi = min(lo, float(np.min(all_y))), max(hi, float(np.max(all_y)))
+        pad = (hi - lo) * 0.08
+        ax.set_ylim(lo - pad, hi + pad)
+        return True, t_global_start, first_payload
+
+    def plot_single_combined(self, task_name, task_data, parent_frame=None):
+        """Plot every selected metric of one task in one axis (see ``_plot_combined_components``)."""
+        fig, ax = plt.subplots(figsize=(16, 5))
+        payloads = {m: task_data["metrics"].get(m) for m in self.selected_metrics}
+        drawn, t_global_start, first = self._plot_combined_components(ax, payloads, task_data.get("dirty_intervals"))
+        if not drawn:
+            self._empty_axis(ax, "metrics")
+        else:
+            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            if self._is_baseline(task_name) and t_global_start is not None:
+                self._plot_baseline_reference_window(ax, first["df"], self._time_axis(first["df"])[0])
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            task_formatted = self._task_label(task_name, task_data).upper()
+            ax.set_title(f"{task_formatted} - {self.combined_title()}", loc="left", fontweight="bold")
+
+        right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
+                                            for _ in [0] if self._is_calibration(task_name)])
+        fig.tight_layout(rect=(0, 0, right, 1))
+        self._save_figure(fig, f"{self._safe_name(task_name)}_combined.pdf")
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
+    def plot_multi_trial_combined(self, group_name, trial_tuples, parent_frame=None):
+        """Every selected metric in one axis, one subplot per trial."""
+        import math
+        n_trials = len(trial_tuples)
+        if n_trials <= 3:
+            nrows, ncols = 1, max(n_trials, 1)
+            figsize = (max(5.5 * ncols, 12), 6.5)
+        else:
+            nrows, ncols = 2, math.ceil(n_trials / 2)
+            figsize = (max(5.0 * ncols, 12), 9.0)
+        fig, axes = plt.subplots(nrows, ncols, figsize=figsize, sharey=True, squeeze=False)
+        axes_flat = axes.ravel()
+
+        legend_handles, legend_labels = [], []
+        for idx, (_t_name, t_data, prefix) in enumerate(trial_tuples):
+            ax = axes_flat[idx]
+            payloads = {m: t_data["metrics"].get(m) for m in self.selected_metrics}
+            drawn, t_global_start, _ = self._plot_combined_components(ax, payloads, t_data.get("dirty_intervals"))
+            if not drawn:
+                self._empty_axis(ax, "metrics")
+            else:
+                self._plot_test_results(ax, t_data.get("df_test_res"), t_global_start)
+                self._format_axis(ax, show_x_label=True)
+                ax.set_title(f"{prefix}{idx + 1}" if prefix else f"Trial {idx + 1}",
+                             loc="center", fontsize=11, fontweight="bold")
+                if not legend_handles:
+                    legend_handles, legend_labels = ax.get_legend_handles_labels()
+            leg = ax.get_legend()
+            if leg is not None:
+                leg.remove()
+        for extra_ax in axes_flat[n_trials:]:
+            extra_ax.set_visible(False)
+
+        fig.suptitle(f"{group_name} - {self.combined_title()}", fontsize=14, fontweight="bold", y=0.98)
+        if legend_handles:
+            fig.legend(legend_handles, legend_labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
+                       ncol=min(len(legend_handles), 4), fontsize="small", frameon=True)
+        right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
+        fig.tight_layout(rect=(0, 0.02, right, 0.94))
+        self._save_figure(fig, f"{self._safe_name(group_name)}_combined.pdf")
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
+    def plot_unified_nextmind_combined(self, group_name, trial_tuples, parent_frame=None, records_base=None):
+        """Every selected metric over the NextMind tasks (calibration + Vise) as continuous curves."""
+        fig, ax = plt.subplots(figsize=(16, 5))
+        payloads, dirty_intervals = {}, None
+        for metric in self.selected_metrics:
+            payloads[metric], dirty = self._unified_payload(trial_tuples, metric)
+            dirty_intervals = dirty_intervals if dirty_intervals is not None else dirty
+        drawn, t_global_start, _ = self._plot_combined_components(ax, payloads, dirty_intervals)
+        if not drawn:
+            self._empty_axis(ax, "metrics")
+        else:
+            self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=records_base or self.records_base)
+            self._format_axis(ax, show_x_label=True)
+            self._refresh_legend(ax)
+            ax.set_title(f"{group_name.upper()} - {self.combined_title()}", loc="left", fontweight="bold")
+
+        right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
+        fig.tight_layout(rect=(0, 0, right, 1))
+        self._save_figure(fig, f"{self._safe_name(group_name)}_combined_unified.pdf")
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
+    # ------------------------------------------------------------------
+    # Max and mean of every calibration, next to the plot
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_calibration(task_name):
+        """True for a NextMind calibration task."""
+        name = str(task_name).lower()
+        return "calibration" in name or "calibrazione" in name
+
+    def _calibration_trials(self, trial_tuples):
+        """``(label, task data)`` of the calibrations among ``trial_tuples``, labeled as in the subplots."""
+        multi = len(trial_tuples) > 1 or bool(trial_tuples and trial_tuples[0][2])
+        out = []
+        for idx, (t_name, t_data, prefix) in enumerate(trial_tuples):
+            if not self._is_calibration(t_name):
+                continue
+            if prefix:
+                # Numbered among the calibrations only, as C1, C2, ... in the subplots
+                label = f"{prefix}{sum(1 for t in trial_tuples[:idx + 1] if t[2] == prefix)}"
+            else:
+                label = f"Trial {idx + 1}" if multi else self._task_label(t_name, t_data)
+            out.append((label, t_data))
+        return out
+
+    @staticmethod
+    def _trial_confidences(task_data):
+        """Max confidence of every trial of a calibration, in trial order (empty if none)."""
+        df = task_data.get("df_test_res")
+        if df is None or df.empty or "maxConfidence" not in df.columns:
+            return np.array([], dtype=float)
+        if "onsetTime" in df.columns:
+            df = df.assign(_t=pd.to_numeric(df["onsetTime"], errors="coerce")).sort_values("_t")
+        return pd.to_numeric(df["maxConfidence"], errors="coerce").to_numpy(dtype=float)
+
+    def _calibration_box(self, fig, trials):
+        """Write, on the right of ``fig``, the max confidence of every trial of every calibration.
+
+        One block per calibration session: the max confidence reached in each
+        trial (T1, T2, ... as numbered on the shaded trials of the plot) and
+        their mean over the session.
+
+        Args:
+            fig: the figure.
+            trials: ``(label, task data)`` of the calibrations; nothing is
+                written if empty or without results.
+
+        Returns:
+            float: the right edge to pass to ``tight_layout`` (1.0 without box).
+        """
+        blocks = [(label, self._trial_confidences(t_data)) for label, t_data in trials]
+        blocks = [(label, conf) for label, conf in blocks if conf.size]
+        if not blocks:
+            return 1.0
+        lines = ["MAX CONFIDENCE", "per trial", ""]
+        for label, conf in blocks:
+            lines.append(str(label))
+            cells = [f"T{i + 1:<2} {c:4.2f}" if np.isfinite(c) else f"T{i + 1:<2}  n.d." for i, c in enumerate(conf)]
+            lines += ["  " + "   ".join(cells[i:i + 2]) for i in range(0, len(cells), 2)]
+            mean = np.nanmean(conf) if np.isfinite(conf).any() else np.nan
+            lines.append(f"  media sessione {mean:4.2f}" if np.isfinite(mean) else "  media sessione n.d.")
+            lines.append("")
+        fig.text(0.81, 0.5, "\n".join(lines).rstrip(), ha="left", va="center", fontsize=8.5,
+                 family="monospace", bbox=dict(boxstyle="round,pad=0.5", facecolor="#F4F6F7",
+                                               edgecolor="#AAB7B8"))
+        return 0.80
 
     def _baseline_offsets(self):
         """Seconds discarded at the start and at the end of the baseline.
@@ -1579,12 +1842,18 @@ class MetricPlotter:
 
     @staticmethod
     def _plot_nextmind_calibration_results(ax, df, t_global_start):
-        """Shade the calibration trials and mark the max-confidence instants; True if anything was drawn."""
+        """Shade and number the calibration trials and mark the max-confidence instants; True if anything was drawn.
+
+        Trial band and line share the color of the max confidence, red (0) to green (1).
+        """
         has_label_interval = False
         has_label_confidence = False
         changed_legend = False
+        top = ax.get_xaxis_transform()  # x in data, y in axes fraction
 
-        for _, row in df.iterrows():
+        if "onsetTime" in df.columns:
+            df = df.assign(_t=pd.to_numeric(df["onsetTime"], errors="coerce")).sort_values("_t")
+        for trial_no, (_, row) in enumerate(df.iterrows(), start=1):
             onset = MetricPlotter._numeric_time(row, "onsetTime", fallback="effectiveOnsetTime")
             response = MetricPlotter._numeric_time(row, "responseTime")
             if not np.isfinite(onset) or not np.isfinite(response):
@@ -1596,7 +1865,13 @@ class MetricPlotter:
 
             start, end = sorted((float(onset), float(response)))
             interval_label = "NextMind calibration trial" if not has_label_interval else "_nolegend_"
-            ax.axvspan(start, end, color="gray", alpha=0.1, zorder=0, label=interval_label)
+            # Same red-to-green color as the max confidence line of the trial, lighter
+            confidence = pd.to_numeric(row.get("maxConfidence"), errors="coerce")
+            ax.axvspan(start, end, color=MetricPlotter._confidence_color(confidence), alpha=0.08,
+                       zorder=0, label=interval_label)
+            # Trial number, as in the max confidence box next to the plot
+            ax.text((start + end) / 2, 0.985, f"T{trial_no}", transform=top, ha="center", va="top",
+                    fontsize=7, color="#566573")
             has_label_interval = True
             changed_legend = True
 
@@ -1606,7 +1881,6 @@ class MetricPlotter:
             if t_global_start is not None:
                 confidence_time -= t_global_start
 
-            confidence = pd.to_numeric(row.get("maxConfidence"), errors="coerce")
             confidence_label = "Max confidence" if not has_label_confidence else "_nolegend_"
             ax.axvline(
                 float(confidence_time),

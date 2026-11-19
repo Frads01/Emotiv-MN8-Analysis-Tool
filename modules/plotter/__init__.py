@@ -11,7 +11,8 @@ Plots and interactive windows, used by ``PLOTTER.py`` and by the options of
   components, comparison with the Emotiv indexes.
 - :class:`ComparisonPlotter` - overlay of EEG curves, Emotiv indexes and
   network predictions on the same time axis.
-- :class:`SummaryPlotter` - summary plots over the whole cohort;
+- :class:`SummaryPlotter` - box plots of CL, CS and AT per task (group: one
+  value per subject; one subject: its windows);
   :class:`SummaryPlotsApp` and :class:`SubjectVariationsTab` are the Tkinter
   windows that show them, ``run_summary_plots`` starts them.
 

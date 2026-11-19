@@ -112,7 +112,22 @@ def _load_task_eeg(task_dir):
     return res.sort_values("start_timestamp")
 
 
-def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=None, whole_windows=False):
+#: Distribution columns written after Mean | Std | N (N hidden) in every table.
+STAT_COLS = ("Median", "IQR", "Min", "Max")
+
+
+def _dist_stats(values):
+    """Median, interquartile range, min and max of ``values`` (NaN ignored; all NaN if none)."""
+    arr = np.asarray(list(values) if values is not None else [], dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if not arr.size:
+        return {c: np.nan for c in STAT_COLS}
+    q1, q3 = np.percentile(arr, [25, 75])
+    return {"Median": float(np.median(arr)), "IQR": float(q3 - q1), "Min": float(arr.min()), "Max": float(arr.max())}
+
+
+def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=None, whole_windows=False,
+                             samples_out=None):
     """
     Compute mean, sample standard deviation, and epoch count for requested biomarkers within an optional time window.
 
@@ -124,11 +139,17 @@ def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=No
     An action shorter than one window (Explode Vise lasts about 3.4 s) keeps
     the window that starts at its onset: mostly the action, then the pause,
     never the next action.
+
+    With ``samples_out`` (a dict), the window values of every biomarker are
+    also stored there (``{biomarker: array}``, empty when there are none):
+    the box plots show their distribution.
     """
     rows = []
     if df_eeg.empty or (t_start is not None and t_end is not None and (pd.isna(t_start) or pd.isna(t_end))):
         for bm in selected_biomarkers:
             rows.append({"Metric": bm, "Mean": np.nan, "Std": np.nan, "N": 0})
+            if samples_out is not None:
+                samples_out[bm] = np.array([])
         return pd.DataFrame(rows)
 
     df_sub = df_eeg
@@ -165,10 +186,13 @@ def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=No
             std_val = float(vals.std(ddof=1)) if len(vals) > 1 else (0.0 if len(vals) == 1 else np.nan)
             n_val = int(len(vals))
         else:
+            vals = pd.Series(dtype=float)
             mean_val = np.nan
             std_val = np.nan
             n_val = 0
-        rows.append({"Metric": bm, "Mean": mean_val, "Std": std_val, "N": n_val})
+        if samples_out is not None:
+            samples_out[bm] = vals.to_numpy(dtype=float)
+        rows.append({"Metric": bm, "Mean": mean_val, "Std": std_val, "N": n_val, **_dist_stats(vals)})
     return pd.DataFrame(rows)
 
 
@@ -281,10 +305,13 @@ def _calc_pooled_stats(subj_stats_list):
 
 def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric=None):
     """
-    Append formatted 3-column table (Metric | Mean | Std) to an openpyxl worksheet, returning next starting row.
-    Column D stores N (hidden from view). Applies 2 decimal places to numeric values and draws
-    a horizontal separator before sep_before_metric if specified.
+    Append formatted table (Metric | Mean | Std, N hidden in D, then Median | IQR | Min | Max)
+    to an openpyxl worksheet, returning next starting row. Applies 2 decimal places to numeric
+    values and draws a horizontal separator before sep_before_metric if specified. A column
+    missing from ``df_data`` (or a NaN value) is written as N/A.
     """
+    stat_first = 5  # column E: Median, then IQR, Min, Max
+    visible_cols = [1, 2, 3] + list(range(stat_first, stat_first + len(STAT_COLS)))
 
     row = start_row
     font_bold = Font(name="Calibri", size=11, bold=True)
@@ -302,7 +329,7 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
         # Dark band over the three visible columns: where the table of a task
         # or of an action starts
         ws.cell(row=row, column=1, value=title)
-        paint_title_band(ws, row, 1, 3)
+        paint_title_band(ws, row, 1, visible_cols[-1])
         row += 1
 
     headers = ["Metric", "Mean", "Std"]
@@ -316,6 +343,12 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
     # Hidden column 4 header
     c_n = ws.cell(row=row, column=4, value="N")
     c_n.font = font_bold
+    for k, h in enumerate(STAT_COLS):
+        cell = ws.cell(row=row, column=stat_first + k, value=h)
+        cell.font = font_bold
+        cell.fill = fill_header
+        cell.alignment = Alignment(horizontal="center")
+        cell.border = border_thin
 
     row += 1
 
@@ -329,7 +362,7 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
                 matches_sep = (metric_name == sep_before_metric) if isinstance(sep_before_metric, str) else (metric_name in sep_before_metric)
                 if matches_sep:
                     is_sep_row = True
-                    for col_idx in [1, 2, 3]:
+                    for col_idx in visible_cols:
                         c_prev = ws.cell(row=prev_row, column=col_idx)
                         cur_b = c_prev.border
                         c_prev.border = Border(
@@ -384,6 +417,18 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
             if pd.notna(n_val):
                 c4.value = int(n_val)
 
+            for k, col_name in enumerate(STAT_COLS):
+                val = pd.to_numeric(r.get(col_name, np.nan), errors="coerce")
+                cell = ws.cell(row=row, column=stat_first + k)
+                cell.font = font_regular
+                cell.border = border_current
+                cell.alignment = Alignment(horizontal="right")
+                if pd.isna(val):
+                    cell.value = "N/A"
+                else:
+                    cell.value = round(float(val), 2)
+                    cell.number_format = "0.00"
+
             prev_row = row
             row += 1
 
@@ -391,10 +436,17 @@ def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric
     return row
 
 
-def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biomarkers):
+def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biomarkers, samples=None):
     """
     Build multi-sheet openpyxl Workbook containing task-level summaries, calibration and assembly metrics.
+
+    With ``samples`` (a dict), the values every Mean of the workbook is
+    computed from are also stored there, keyed like the sheets (see
+    ``collect_subject_samples``).
     """
+    def _store(key):
+        """The dict of the samples of a session (a throwaway one without ``samples``)."""
+        return samples.setdefault(key, {}) if samples is not None else {}
 
     wb = openpyxl.Workbook()
     default_sheet = wb.active
@@ -454,9 +506,12 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
             if not m.empty:
                 t_start = float(m.iloc[-1]["timestamp"])
                 t_end = t_start + float(m.iloc[-1]["duration"])
-        df_summary = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start, t_end)
+        task_samples = _store(task_name)
+        df_summary = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start, t_end,
+                                              samples_out=task_samples.setdefault("bio", {}))
 
         rt_mean, rt_std, rt_n = np.nan, np.nan, 0
+        rts = pd.Series(dtype=float)
         corr_cnt, err_cnt, to_cnt = 0, 0, 0
         if folders:
             for fld in reversed(folders):
@@ -477,8 +532,10 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                     except Exception as e:
                         warning(f"could not read the behavioral CSV: {e}")
 
+        task_samples.update({"rt": rts.to_numpy(dtype=float), "corr": corr_cnt, "err": err_cnt,
+                             "timeout": to_cnt})
         extra_rows = pd.DataFrame([
-            {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
+            {"Metric": "reactionTime", "Mean": rt_mean, "Std": rt_std, "N": rt_n, **_dist_stats(rts)},
             {"Metric": "correct_responses", "Mean": corr_cnt, "Std": np.nan, "N": 1},
             {"Metric": "error_responses", "Mean": err_cnt, "Std": np.nan, "N": 1},
             {"Metric": "timeout_responses", "Mean": to_cnt, "Std": np.nan, "N": 1},
@@ -523,7 +580,9 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 t_glob_start = float(df_blk["effectiveOnsetTime"].min()) if "effectiveOnsetTime" in df_blk.columns else None
                 t_glob_end = float(df_blk["responseTime"].max()) if "responseTime" in df_blk.columns else None
 
-            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end)
+            cal_samples = _store(sheet_title)
+            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end,
+                                                       samples_out=cal_samples.setdefault("bio", {}))
 
             triggered_mask = (df_blk["maxConfidence"] >= 0.999) if "maxConfidence" in df_blk.columns else pd.Series(False, index=df_blk.index)
             if triggered_mask.any() and "effectiveOnsetTime" in df_blk.columns and "maxConfidenceTime" in df_blk.columns:
@@ -532,12 +591,15 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 diff_std = float(diffs.std(ddof=1)) if len(diffs) > 1 else (0.0 if len(diffs) == 1 else np.nan)
                 diff_n = len(diffs)
             else:
+                diffs = pd.Series(dtype=float)
                 diff_mean, diff_std, diff_n = np.nan, np.nan, 0
 
             triggered_count = int(triggered_mask.sum())
+            cal_samples.update({"time": diffs.to_numpy(dtype=float), "succ": triggered_count})
 
             extra_rows = pd.DataFrame([
-                {"Metric": "diff_onset_maxconf_sec", "Mean": diff_mean, "Std": diff_std, "N": diff_n},
+                {"Metric": "diff_onset_maxconf_sec", "Mean": diff_mean, "Std": diff_std, "N": diff_n,
+                 **_dist_stats(diffs)},
                 {"Metric": "maxConfidence_success_count", "Mean": triggered_count, "Std": np.nan, "N": 1},
             ])
             df_cal = pd.concat([df_summary_glob, extra_rows], ignore_index=True)
@@ -582,7 +644,9 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 t_glob_start = float(df_blk["onsetTime"].min()) if "onsetTime" in df_blk.columns else None
                 t_glob_end = float(df_blk["responseTime"].max()) if "responseTime" in df_blk.columns else None
 
-            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end)
+            vise_samples = _store(sheet_title)
+            df_summary_glob = _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_glob_start, t_glob_end,
+                                                       samples_out=vise_samples.setdefault("bio", {}))
 
             actions_info = []
             all_condition_deltas = []
@@ -598,8 +662,9 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 corr_cnt, wrong_cnt, trig_m, trig_s, trig_n, discrete_intervals = _parse_vise_action_triggers(
                     onset, action_row.get("selectionTriggers"), err_val
                 )
+                action_bio = {}
                 df_action_eeg = _calc_biomarkers_summary(df_eeg, selected_biomarkers, onset, resp,
-                                                         whole_windows=True)
+                                                         whole_windows=True, samples_out=action_bio)
 
                 for item in discrete_intervals:
                     all_condition_deltas.append(item[1])
@@ -614,6 +679,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                     "trig_s": trig_s,
                     "trig_n": trig_n,
                     "discrete_intervals": discrete_intervals,
+                    "bio": action_bio,
                 })
 
             rts = [a["rt"] for a in actions_info if pd.notna(a["rt"])]
@@ -638,13 +704,29 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
             else:
                 cond_trig_m, cond_trig_s, cond_trig_n = np.nan, np.nan, 0
 
+            vise_samples.update({
+                "dur": np.array(rts, dtype=float),
+                "int": np.array(all_condition_deltas, dtype=float),
+                "corr": total_corr,
+                "wrong": total_wrong,
+                "actions": {a["action_name"]: {
+                    "bio": a["bio"],
+                    "int": np.array([d for _, d in a["discrete_intervals"]], dtype=float),
+                    "corr": a["corr_cnt"],
+                    "wrong": a["wrong_cnt"],
+                } for a in actions_info},
+            })
+
             extra_cond_rows = pd.DataFrame([
                 {"Metric": "correct_selections", "Mean": total_corr, "Std": np.nan, "N": 1},
-                {"Metric": "correct_selections_per_action", "Mean": corr_mean, "Std": corr_std, "N": len(corr_counts)},
+                {"Metric": "correct_selections_per_action", "Mean": corr_mean, "Std": corr_std, "N": len(corr_counts),
+                 **_dist_stats(corr_counts)},
                 {"Metric": "wrong_selections", "Mean": total_wrong, "Std": np.nan, "N": 1},
-                {"Metric": "wrong_selections_per_action", "Mean": wrong_mean, "Std": wrong_std, "N": len(wrong_counts)},
-                {"Metric": "action_duration", "Mean": rt_mean, "Std": rt_std, "N": rt_n},
-                {"Metric": "correct_selection_interval", "Mean": cond_trig_m, "Std": cond_trig_s, "N": cond_trig_n},
+                {"Metric": "wrong_selections_per_action", "Mean": wrong_mean, "Std": wrong_std, "N": len(wrong_counts),
+                 **_dist_stats(wrong_counts)},
+                {"Metric": "action_duration", "Mean": rt_mean, "Std": rt_std, "N": rt_n, **_dist_stats(rts)},
+                {"Metric": "correct_selection_interval", "Mean": cond_trig_m, "Std": cond_trig_s, "N": cond_trig_n,
+                 **_dist_stats(all_condition_deltas)},
             ])
             df_cond_glob = pd.concat([df_summary_glob, extra_cond_rows], ignore_index=True)
 
@@ -661,7 +743,8 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
                 act_rows = [
                     {"Metric": "correct_selections", "Mean": act["corr_cnt"], "Std": np.nan, "N": 1},
                     {"Metric": "wrong_selections", "Mean": act["wrong_cnt"], "Std": np.nan, "N": 1},
-                    {"Metric": "correct_selection_interval", "Mean": act["trig_m"], "Std": act["trig_s"], "N": act["trig_n"]},
+                    {"Metric": "correct_selection_interval", "Mean": act["trig_m"], "Std": act["trig_s"], "N": act["trig_n"],
+                     **_dist_stats(d for _, d in act["discrete_intervals"])},
                 ]
                 for lbl, val in act["discrete_intervals"]:
                     act_rows.append({"Metric": lbl, "Mean": val, "Std": np.nan, "N": 1})
@@ -679,6 +762,30 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
     return wb
 
 
+def collect_subject_samples(rec_results_dir, rec_records_dir, selected_biomarkers):
+    """The values behind every Mean of the subject's ``variations.xlsx``.
+
+    Same windows and trials as ``_build_subject_workbook`` (it is the same
+    code, run without saving the workbook), for the box plots of one subject.
+
+    Returns:
+        dict: keyed like the sheets. ``sart`` / ``stroop`` / ``arithmetic``:
+        ``bio`` (``{biomarker: window values}``), ``rt`` (reaction time of
+        every answer) and the ``corr`` / ``err`` / ``timeout`` counts.
+        ``calibration_<n>``: ``bio``, ``time`` (onset to max confidence of
+        every successful trial) and the ``succ`` count. ``visechallenge_<n>``:
+        ``bio``, ``dur`` (every action), ``int`` (every interval between
+        correct selections), the ``corr`` / ``wrong`` totals and ``actions``
+        (``{action: {"bio", "int", "corr", "wrong"}}``). Empty if the subject
+        has no analysis folder.
+    """
+    rec_results_dir = Path(rec_results_dir)
+    samples = {}
+    _build_subject_workbook(rec_results_dir.name, rec_results_dir, rec_records_dir,
+                            selected_biomarkers, samples=samples)
+    return samples
+
+
 def _sheet_idx(sheet_name):
     """Sort key: the trailing number of a ``calibration_<n>`` / ``visechallenge_<n>`` sheet."""
     m = re.search(r"_(\d+)$", sheet_name)
@@ -689,7 +796,9 @@ def _pool_tables(tables):
     """Pool several Metric/Mean/Std/N tables (one per session) into one DataFrame.
 
     Metrics keep their first-seen order; every metric is pooled with
-    :func:`_calc_pooled_stats` over the tables that contain it.
+    :func:`_calc_pooled_stats` over the tables that contain it. Median, IQR,
+    Min and Max describe the session medians (one per table), the values of
+    the group box plots.
     """
     tables = list(tables)
     metrics_order = []
@@ -708,7 +817,8 @@ def _pool_tables(tables):
         m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
         # N: sessions that have a value for the metric
         n_sessions = sum(1 for mean, _, _ in sub_stats if pd.notna(mean))
-        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, "N": n_sessions})
+        medians = [x.get("Median", np.nan) for tbl in tables for x in tbl if x["Metric"] == m]
+        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, "N": n_sessions, **_dist_stats(medians)})
     return pd.DataFrame(rows_agg)
 
 
@@ -721,8 +831,12 @@ def _group_header(label, sessions):
     return f"{label} (sessions: {len(sessions)}, subjects: {n_subj})"
 
 
-def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None, sub_cols=("Mean", "Std", "N")):
-    """Write tables side by side: one ``sub_cols`` column group (default Mean | Std | N) per table.
+#: Columns of each group of the calibration, Vise and sound sheets.
+WIDE_COLS = ("Mean", "Std", "N") + STAT_COLS
+
+
+def _append_wide_table(ws, start_row, groups, title=None, sep_before_metric=None, sub_cols=WIDE_COLS):
+    """Write tables side by side: one ``sub_cols`` column group (default ``WIDE_COLS``) per table.
 
     Layout: optional ``title`` row, a header row (``Metric`` and the group
     labels, each merged over its three columns), a sub-header row
@@ -863,7 +977,7 @@ def _wide_vise_sheet(ws, groups):
     _fit_wide_columns(ws, [label for label, _ in groups])
 
 
-def _fit_wide_columns(ws, labels, width=3):
+def _fit_wide_columns(ws, labels, width=len(WIDE_COLS)):
     """Column widths of a side-by-side sheet.
 
     Column A fits the metric names; the ``width`` columns of a group share
@@ -882,6 +996,36 @@ def _session_means(sheet):
     """``{metric: session mean}`` of a parsed calibration / Vise sheet (Vise: the Global table)."""
     table = sheet.get("table", sheet.get("global_table", []))
     return {r["Metric"]: r["Mean"] for r in table if pd.notna(r["Mean"])}
+
+
+def transition_changes(parsed_subjects):
+    """Change of every metric between consecutive NextMind sessions, per subject.
+
+    The pairs are those of ``_build_transitions_sheet``; the change is the
+    next session mean minus the previous one, for every metric both sessions
+    have.
+
+    Returns:
+        dict: ``{transition label: {metric: [change of every subject]}}``.
+    """
+    changes = {}  # label -> {metric: [change per subject]}
+    for sd in parsed_subjects:
+        cals = sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
+        vises = sorted((k for k in sd["sheets"] if k.startswith("visechallenge_")), key=_sheet_idx)
+        pairs = [(f"Calibration {_sheet_idx(a)} → Calibration {_sheet_idx(b)}", a, b)
+                 for a, b in zip(cals, cals[1:])]
+        if cals and vises:
+            pairs.append((f"Last calibration → Vise Task {_sheet_idx(vises[0])}", cals[-1], vises[0]))
+        pairs += [(f"Vise Task {_sheet_idx(a)} → Vise Task {_sheet_idx(b)}", a, b)
+                  for a, b in zip(vises, vises[1:])]
+        for label, prev, nxt in pairs:
+            m_prev, m_next = _session_means(sd["sheets"][prev]), _session_means(sd["sheets"][nxt])
+            store = changes.setdefault(label, {})
+            for metric, v_prev in m_prev.items():
+                if metric in m_next:
+                    store.setdefault(metric, []).append(float(m_next[metric]) - float(v_prev))
+
+    return changes
 
 
 def _build_transitions_sheet(wb_out, parsed_subjects):
@@ -912,23 +1056,7 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
     """
     from scipy.stats import wilcoxon
 
-    changes = {}  # label -> {metric: [change per subject]}
-    for sd in parsed_subjects:
-        cals = sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
-        vises = sorted((k for k in sd["sheets"] if k.startswith("visechallenge_")), key=_sheet_idx)
-        pairs = [(f"Calibration {_sheet_idx(a)} → Calibration {_sheet_idx(b)}", a, b)
-                 for a, b in zip(cals, cals[1:])]
-        if cals and vises:
-            pairs.append((f"Last calibration → Vise Task {_sheet_idx(vises[0])}", cals[-1], vises[0]))
-        pairs += [(f"Vise Task {_sheet_idx(a)} → Vise Task {_sheet_idx(b)}", a, b)
-                  for a, b in zip(vises, vises[1:])]
-        for label, prev, nxt in pairs:
-            m_prev, m_next = _session_means(sd["sheets"][prev]), _session_means(sd["sheets"][nxt])
-            store = changes.setdefault(label, {})
-            for metric, v_prev in m_prev.items():
-                if metric in m_next:
-                    store.setdefault(metric, []).append(float(m_next[metric]) - float(v_prev))
-
+    changes = transition_changes(parsed_subjects)
     if not changes:
         return
 
@@ -1118,6 +1246,14 @@ def _summary_readme_sections(sheet_names):
          "For the metrics that are one number per session (responses, selections, "
          "successes, interval_01 ...): plain mean and sample standard deviation "
          "over the sessions."),
+        ("Median, IQR, Min, Max",
+         "The distribution of the session medians in the column: every session gives "
+         "one value, the median of its EEG windows (or of its trials) in the subject's "
+         "variations.xlsx; Median is their median, IQR the third minus the first "
+         "quartile, Min and Max the lowest and highest. These are the values the "
+         "group box plots are drawn from (where the box plots leave out the "
+         "IGNORE_RECORDINGS subjects, the columns that keep them can differ a little). "
+         "N/A for the metrics that are one number per session (counts)."),
         ("N",
          "In 'calibration' and 'visechallenge': the number of SESSIONS that have a "
          "value for that metric. It is not a number of EEG windows. In "
@@ -1179,41 +1315,29 @@ def _summary_readme_sections(sheet_names):
     ]
 
 
-def build_global_report(results_root, out_file, recordings=None, apply_ignore=True, with_sound=True):
-    """
-    Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
-    using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
+def _row_median(r):
+    """Median column (E) of a table row of a subject workbook, NaN if missing."""
+    val = pd.to_numeric(r[4], errors="coerce") if len(r) > 4 and r[4] is not None else np.nan
+    return float(val) if pd.notna(val) else np.nan
 
-    Sheets, in order:
 
-    - 'cognitive_task': one table per cognitive test.
-    - 'calibration' and 'visechallenge': tables side by side, one Mean | Std |
-      N column group each ('CalibrationMean' / 'ViseChallengeMean' with all
-      the sessions, then the n-th session).
-    - 'nextmind_transitions': change between consecutive NextMind sessions
-      (see ``_build_transitions_sheet``).
-    - 'readme', the last sheet: which sheet answers which question, and how
-      every number is computed (see ``_summary_readme_sections``).
-
-    The comparison by background sound goes to a second workbook next to this
-    one, ``variation_summary_sound.xlsx`` (see ``_build_sound_workbook``).
-
-    The subjects of IGNORE_RECORDINGS are left out of the per-session groups
-    ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
-    count in the cognitive tasks,
-    'CalibrationMean', 'ViseChallengeMean' and the transitions.
+def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
+    """Read the ``variations.xlsx`` of every subject, as ``build_global_report`` does.
 
     Args:
         results_root: the ``RESULTS`` folder.
-        out_file: the workbook to write.
-        recordings: subject folders to put together; default every ``Sub*``
-            folder of ``results_root``. The single-subject plots (Option 10)
-            pass one folder, so the "group" is that subject alone.
-        apply_ignore: leave the IGNORE_RECORDINGS subjects out of the
-            per-session groups, as described above. False for one subject.
-        with_sound: also write the background-sound workbook.
-    """
+        recordings: subject folders; default every ``Sub*`` folder of ``results_root``.
+        apply_ignore: mark the IGNORE_RECORDINGS subjects as ``ignored``.
 
+    Returns:
+        list[dict]: one dict per subject with a workbook: ``subj_id``,
+        ``ignored``, ``sounds`` (``{session sheet: sound code}``) and
+        ``sheets``. ``sheets`` maps ``sart`` / ``stroop`` / ``arithmetic`` /
+        ``baseline`` / ``calibration_<n>`` to ``{"table": rows}`` and
+        ``visechallenge_<n>`` to ``{"global_table": rows, "actions": {action:
+        rows}}``, every row a ``{"Metric", "Mean", "Std", "N", "Median"}`` dict.
+    """
+    results_root = Path(results_root)
     if recordings is None:
         recordings = sorted([
             d for d in results_root.iterdir()
@@ -1260,6 +1384,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                         "Mean": float(mval) if pd.notna(mval) else np.nan,
                         "Std": float(sval) if pd.notna(sval) else np.nan,
                         "N": int(nval) if pd.notna(nval) else 1,
+                        "Median": _row_median(r),
                     })
                 subj_data["sheets"]["baseline"] = {"table": table_rows}
 
@@ -1304,6 +1429,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                         "Mean": float(mval) if pd.notna(mval) else np.nan,
                         "Std": float(sval) if pd.notna(sval) else np.nan,
                         "N": int(nval) if pd.notna(nval) else 1,
+                        "Median": _row_median(r),
                     })
                 if current_task and task_rows:
                     subj_data["sheets"].setdefault(current_task, {})["table"] = task_rows
@@ -1324,6 +1450,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                         "Mean": float(mval) if pd.notna(mval) else np.nan,
                         "Std": float(sval) if pd.notna(sval) else np.nan,
                         "N": int(nval) if pd.notna(nval) else 1,
+                        "Median": _row_median(r),
                     })
                 subj_data["sheets"][sname] = {"table": table_rows}
 
@@ -1341,6 +1468,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                         "Mean": float(mval) if pd.notna(mval) else np.nan,
                         "Std": float(sval) if pd.notna(sval) else np.nan,
                         "N": int(nval) if pd.notna(nval) else 1,
+                        "Median": _row_median(r),
                     })
                 subj_data["sheets"][sname] = {"table": table_rows}
 
@@ -1375,6 +1503,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                         "Mean": float(mval) if pd.notna(mval) else np.nan,
                         "Std": float(sval) if pd.notna(sval) else np.nan,
                         "N": int(nval) if pd.notna(nval) else 1,
+                        "Median": _row_median(r),
                     }
 
                     if in_global:
@@ -1396,6 +1525,46 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                 subj_data["sheets"][sname] = {"global_table": global_table, "actions": actions}
 
         parsed_subjects.append(subj_data)
+
+    return parsed_subjects
+
+
+def build_global_report(results_root, out_file, recordings=None, apply_ignore=True, with_sound=True):
+    """
+    Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
+    using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
+
+    Sheets, in order:
+
+    - 'cognitive_task': one table per cognitive test.
+    - 'calibration' and 'visechallenge': tables side by side, one Mean | Std |
+      N column group each ('CalibrationMean' / 'ViseChallengeMean' with all
+      the sessions, then the n-th session).
+    - 'nextmind_transitions': change between consecutive NextMind sessions
+      (see ``_build_transitions_sheet``).
+    - 'readme', the last sheet: which sheet answers which question, and how
+      every number is computed (see ``_summary_readme_sections``).
+
+    The comparison by background sound goes to a second workbook next to this
+    one, ``variation_summary_sound.xlsx`` (see ``_build_sound_workbook``).
+
+    The subjects of IGNORE_RECORDINGS are left out of the per-session groups
+    ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
+    count in the cognitive tasks,
+    'CalibrationMean', 'ViseChallengeMean' and the transitions.
+
+    Args:
+        results_root: the ``RESULTS`` folder.
+        out_file: the workbook to write.
+        recordings: subject folders to put together; default every ``Sub*``
+            folder of ``results_root``. The single-subject plots (Option 10)
+            pass one folder, so the "group" is that subject alone.
+        apply_ignore: leave the IGNORE_RECORDINGS subjects out of the
+            per-session groups, as described above. False for one subject.
+        with_sound: also write the background-sound workbook.
+    """
+
+    parsed_subjects = parse_subject_reports(results_root, recordings, apply_ignore)
 
     if not parsed_subjects:
         warning("No variations.xlsx or variation_summary.xlsx found to generate group variation summary.")
@@ -1432,7 +1601,9 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
                     if match:
                         sub_stats.append((match["Mean"], match["Std"], match["N"]))
             m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-            rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled})
+            medians = [x.get("Median", np.nan) for sd in parsed_subjects if task_name in sd["sheets"]
+                       for x in sd["sheets"][task_name]["table"] if x["Metric"] == m]
+            rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, **_dist_stats(medians)})
 
         task_title = "Arithmetic" if task_name.lower() == "arithmetic" else TASK_SHORT_LABELS.get(task_name, task_name.title())
         curr_row_cog = _append_table_to_sheet(

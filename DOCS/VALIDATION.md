@@ -145,7 +145,7 @@ Extracts the physiological and behavioral values per experimental task and aggre
 - **`RESULTS/<sub>/variations.xlsx`**: one workbook per subject.
 - **`RESULTS/variation_summary.xlsx`**: the same tables aggregated over the sessions of all the subjects. Continuous metrics are pooled with the law of total variance (mean weighted by the epochs of each session, std = within-session + between-session variance); counts use the mean and sample std across sessions. N is the number of sessions with a value.
 
-The subject tables have the columns `Metric` | `Mean` | `Std`. In the group file the calibration, Vise and sound sheets put their tables side by side: `Metric`, then one `Mean` | `Std` | `N` column group per session or sound, with the group header `<name> (sessions: n, subjects: k)`.
+The subject tables have the columns `Metric` | `Mean` | `Std` | `Median` | `IQR` | `Min` | `Max` (a hidden column D holds `N`): the four distribution columns describe the same EEG windows or trials as the mean, and are N/A for the metrics that are one number per session (counts). In the group file the calibration, Vise and sound sheets put their tables side by side: `Metric`, then one `Mean` | `Std` | `N` | `Median` | `IQR` | `Min` | `Max` column group per session or sound, with the group header `<name> (sessions: n, subjects: k)`; there, and in `cognitive_task`, `Median` … `Max` describe the session medians of the column, the values of the group box plots.
 
 | Sheet | Time window | Content |
 | :--- | :--- | :--- |
@@ -170,7 +170,15 @@ The sound comparison is written to a workbook of its own, `variation_summary_sou
 
 ### Option 6: summary plots
 
-`SummaryPlotsApp` shows the group summaries of `variation_summary.xlsx` in three tabs (cognitive tasks, calibration, Vise Task) with editable titles and PDF export, plus a fourth tab (background sound) comparing the sound categories when the `calibration_sound` / `vise_sound` sheets exist and a fifth tab (NextMind transitions) with the change of CL, CS and AT between consecutive sessions (bars with p < 0.05 have a thick black edge); the headless export writes all the PDFs to `RESULTS/plots/` (`sound/4_sound_*.pdf` for the sound comparison, in a subfolder of their own, `5_nextmind_transitions.pdf` for the transitions).
+Box plots of the cognitive variations (CL, CS, AT), one per task, three boxes each:
+
+- `1_cognitive_tasks.pdf`: the cognitive tasks (sart, stroop, arithmetic);
+- `2_nextmind_tasks.pdf`: the nextmind tasks, calibration 1 … N and vise1;
+- `3_vise1_actions.pdf`: the actions of vise1 (Explode Vise, Assemble Left / Center / Right).
+
+Each value of a box is a subject: the median of the windows of CL, CS or AT the subject recorded during that task (`variation_evaluation.collect_subject_samples`, the same windows as `variations.xlsx`). Calibration n collects the subjects who did an n-th calibration, so its `n` under the axis label can be smaller than the group. The subjects of `IGNORE_RECORDINGS` are left out of every box. The box spans the first to third quartile, the line and the number above it are the median of the subjects, the whiskers reach the last value within 1.5 IQR and the dots are the values beyond. `SummaryPlotsApp` shows the same figures, one tab each, with editable titles and PDF export; the headless export writes them to `RESULTS/plots/`.
+
+The behavioral metrics (reaction times, counts, time to max confidence, action durations, selection intervals) are not plotted: they stay in the tables of the report. The plots of the background sound, of the transitions between nextmind tasks and of the assembly phase differences are in `LEGACY/removed_2026-11-19/`.
 
 ### Options 7–9
 
@@ -194,11 +202,11 @@ Collects, for one subject, everything the options above produce at group level a
 ```
 single_summary.xlsx      info, metrics, metrics_vs_group, variation tables, forms,
                          nextmind_settings, cohort_position, legend
-plots/                   the 16 group plots of option 6, drawn on this subject only (PDF)
+plots/                   the box plots of option 6, drawn on this subject only (PDF)
 extremes_position.txt    where the subject sits in the cohort
 ```
 
-The plots of `plots/` are the same files as `RESULTS/plots/` (option 6), with the same names and layout, computed on a `variation_summary.xlsx` of the subject alone (built in a temporary folder, without the `IGNORE_RECORDINGS` rule): each bar is the mean ± std of the windows of the subject; `5_nextmind_transitions.pdf` has one change per transition, so no std. The background-sound plots are not made.
+The plots of `plots/` have the same names and layout as `RESULTS/plots/` (option 6), but each box is drawn from the windows the subject recorded during the task (`variation_evaluation.collect_subject_samples`), with one box per calibration of the subject.
 
 Data is read back from the files of the global options (regenerated if missing), so the single-subject figures match the group reports. B\*, Wilcoxon and Friedman are cohort-level by definition and always come from `global.xlsx`.
 
