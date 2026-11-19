@@ -1116,51 +1116,40 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
 
 
 def _build_sound_workbook(parsed_subjects, out_file):
-    """Write the comparison of calibrations and Vise sessions by background sound.
+    """Write the comparison of the viseX by background sound.
 
     It is a workbook of its own (``variation_summary_sound.xlsx``): the sound
-    is a side question, and its tables repeat the layout of ``calibration``
-    and ``visechallenge`` with other column groups.
+    is a side question, and its tables repeat the layout of ``visechallenge``
+    with one column group per sound.
 
-    The category of every session comes from ``subj_data["sounds"]`` (read
-    from the ``marker_value`` column of the RECORDS interval markers).
-    As in the ``calibration`` sheet, every session counts as one entry, here
-    of its sound category; the subjects of IGNORE_RECORDINGS are left out.
-    Nothing is written if no category is defined.
+    The category of every viseX comes from ``subj_data["sounds"]`` (read from
+    the ``marker_value`` column of the RECORDS interval markers); the subjects
+    of IGNORE_RECORDINGS are left out. The calibrations are not compared: a
+    subject with several calibrations with the same sound would count several
+    times. Nothing is written if no viseX has a category.
 
-    Sheets: ``calibration_sound`` and ``vise_sound`` (one Mean | Std | N
-    column group per sound, side by side, the header with the number of
-    sessions and subjects), then ``readme``.
+    Sheets: ``vise_sound`` (column groups per sound, side by side, the header
+    with the number of viseX and subjects), then ``readme``.
 
     Returns:
         Path | None: the workbook, or None when no sound is defined.
     """
-    groups = {code: {"calibration": [], "visechallenge": []} for code in SOUND_LABELS}
+    groups = {code: {"visechallenge": []} for code in SOUND_LABELS}
     for sd in parsed_subjects:
         if sd.get("ignored"):  # IGNORE_RECORDINGS subjects stay out of the sound comparison
             continue
         for sess_key, code in sorted(sd.get("sounds", {}).items()):
             if sess_key not in sd["sheets"]:
                 continue
-            task = "calibration" if sess_key.startswith("calibration_") else "visechallenge"
-            groups[code][task].append((sd, sess_key))
+            if sess_key.startswith("visechallenge_"):
+                groups[code]["visechallenge"].append((sd, sess_key))
 
-    if not any(g["calibration"] or g["visechallenge"] for g in groups.values()):
+    if not any(g["visechallenge"] for g in groups.values()):
         info("No background sound defined in the interval markers: sound comparison skipped.")
         return None
 
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
-
-    # Calibration: one column group per sound
-    ws_cal = wb.create_sheet(title="calibration_sound")
-    cal_groups = []
-    for code, label in SOUND_LABELS.items():
-        sessions = groups[code]["calibration"]
-        table = _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions) if sessions else None
-        cal_groups.append((_group_header(label, sessions), table))
-    _append_wide_table(ws_cal, 1, cal_groups, sep_before_metric="diff_onset_maxconf_sec")
-    _fit_wide_columns(ws_cal, [label for label, _ in cal_groups])
 
     # Vise Challenge: same, with the Global and per-action sections
     _wide_vise_sheet(wb.create_sheet(title="vise_sound"), [
@@ -1173,8 +1162,8 @@ def _build_sound_workbook(parsed_subjects, out_file):
     write_readme_sheet(wb, f"{SOUND_SUMMARY_FILENAME}: how to read this file", [
         ("General", [
             ("What this file is",
-             "The calibrations and the assembly sessions of the whole group, split by the "
-             "background sound that was playing: no sound, ambient music, office noise. "
+             "The assembly tasks (viseX) of the whole group, split by the background "
+             "sound that was playing: no sound, ambient music, office noise. "
              "The same tables without the split are in variation_summary.xlsx, whose "
              "'readme' sheet explains every metric, Mean, Std and N."),
             ("Where the sound comes from",
@@ -1190,8 +1179,6 @@ def _build_sound_workbook(parsed_subjects, out_file):
              "cannot be told apart."),
         ]),
         ("Sheets", [
-            ("calibration_sound",
-             "The rows of 'calibration', one group of columns per sound."),
             ("vise_sound",
              "The tables of 'visechallenge' ('Global', then one per action), one group of "
              "columns per sound."),
@@ -1220,7 +1207,7 @@ def _summary_readme_sections(sheet_names):
          "number puts together the variations.xlsx files of the subjects. The "
          "values of each subject are in subject_summary.xlsx."),
         ("Cognitive tests (Stroop, SART, Arithmetic)", "Sheet 'cognitive_task': one table per test."),
-        ("NextMind calibration", "Sheet 'calibration': all the calibrations, then the 1st, the 2nd ..."),
+        ("NextMind calibration", "Sheet 'calibration': the 1st calibration, the 2nd, ... (one subject per value)."),
         ("NextMind assembly (Vise Challenge)",
          "Sheet 'visechallenge': the 'Global' table is the whole session; the tables "
          "below it are the four actions of the assembly."),
@@ -1264,11 +1251,8 @@ def _summary_readme_sections(sheet_names):
          "different subjects, are pooled in the three columns below."),
         ("Subjects left out of some groups",
          f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are left out of the "
-         f"single-session groups ('Calibration <n>', 'Vise Task <n>'). They count in "
-         f"'cognitive_task', 'CalibrationMean', 'ViseChallengeMean' and "
-         f"'nextmind_transitions'. So "
-         f"'ViseChallengeMean' is not the average of 'Vise Task 1' and 'Vise Task 2': "
-         f"it holds more sessions."),
+         f"groups 'Calibration <n>' and 'Vise Task <n>'. They count in "
+         f"'cognitive_task' and 'nextmind_transitions'."),
         ("Lines and bands",
          "A dark band opens the table of a task, of an action or of a kind of "
          "transition. A black vertical line separates two groups of columns. A thin "
@@ -1282,15 +1266,14 @@ def _summary_readme_sections(sheet_names):
             "error_responses (a wrong answer was given), timeout_responses (no answer "
             "in time): number of trials per subject.",
         "calibration":
-            "NextMind calibration. 'CalibrationMean' pools every calibration session "
-            "of every subject; 'Calibration <n>' only the n-th session of the "
-            "subjects that have one. diff_onset_maxconf_sec: seconds from the start "
+            "NextMind calibration. 'Calibration <n>': the n-th calibration of the "
+            "subjects that did one, one per subject. diff_onset_maxconf_sec: seconds from the start "
             "of a trial to the moment its highest confidence is reached, successful "
             "trials only. maxConfidence_success_count: successful trials of the "
             "session (maxConfidence >= 0.999), out of the trials of the session.",
         "visechallenge":
-            "NextMind assembly (Vise Challenge). 'ViseChallengeMean' pools every "
-            "session; 'Vise Task <n>' only the n-th. The 'Global' table is the whole "
+            "NextMind assembly (Vise Challenge). 'Vise Task <n>': the vise<n> of "
+            "every subject, one per subject. The 'Global' table is the whole "
             "session, then one table per action. correct_selections / "
             "wrong_selections: selections in the session. ..._per_action: the same, "
             "per action. action_duration: seconds from the start to the end of an "
@@ -1537,9 +1520,10 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
     Sheets, in order:
 
     - 'cognitive_task': one table per cognitive test.
-    - 'calibration' and 'visechallenge': tables side by side, one Mean | Std |
-      N column group each ('CalibrationMean' / 'ViseChallengeMean' with all
-      the sessions, then the n-th session).
+    - 'calibration': tables side by side, one column group per calibration
+      index ('Calibration <n>', the n-th calibration of the subjects that did one).
+    - 'visechallenge': tables side by side, one column group per viseX
+      ('Vise Task <n>').
     - 'nextmind_transitions': change between consecutive NextMind sessions
       (see ``_build_transitions_sheet``).
     - 'readme', the last sheet: which sheet answers which question, and how
@@ -1550,8 +1534,7 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
 
     The subjects of IGNORE_RECORDINGS are left out of the per-session groups
     ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
-    count in the cognitive tasks,
-    'CalibrationMean', 'ViseChallengeMean' and the transitions.
+    count in the cognitive tasks and the transitions.
 
     Args:
         results_root: the ``RESULTS`` folder.
@@ -1615,38 +1598,39 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
 
     autofit_columns(ws_cog)
 
-    # 3. Calibration: one sheet, column groups side by side: every calibration
-    # session of every subject pooled (one entry per session), then the n-th
-    # session of the subjects that have one (IGNORE_RECORDINGS subjects excluded).
+    # 3. Calibration: one sheet, one column group per calibration index: the n-th
+    # calibration of the subjects that did one (IGNORE_RECORDINGS subjects excluded).
+    # No pooled column: a subject with several calibrations would count several times.
     cal_sessions = [
         (sd, s)
         for sd in parsed_subjects
         for s in sorted((k for k in sd["sheets"] if k.startswith("calibration_")), key=_sheet_idx)
     ]
     if cal_sessions:
-        cal_groups = [(_group_header("CalibrationMean", cal_sessions),
-                       _pool_tables(sd["sheets"][s]["table"] for sd, s in cal_sessions))]
+        cal_groups = []
         for cal_sheet in sorted({s for _, s in cal_sessions}, key=_sheet_idx):
             sessions = [(sd, s) for sd, s in cal_sessions if s == cal_sheet and not sd["ignored"]]
+            if not sessions:  # only IGNORE_RECORDINGS subjects did this calibration
+                continue
             cal_groups.append((_group_header(f"Calibration {_sheet_idx(cal_sheet)}", sessions),
                                _pool_tables(sd["sheets"][s]["table"] for sd, s in sessions)))
         ws = wb_out.create_sheet(title="calibration")
         _append_wide_table(ws, 1, cal_groups, sep_before_metric="diff_onset_maxconf_sec")
         _fit_wide_columns(ws, [label for label, _ in cal_groups])
 
-    # 4. Vise Challenge: one sheet, every Vise session of every subject pooled
-    # ("ViseChallengeMean"), then one column group per condition (visechallenge_<n>,
-    # IGNORE_RECORDINGS subjects excluded)
+    # 4. Vise Challenge: one sheet, one column group per viseX: the vise<n> of every
+    # subject (IGNORE_RECORDINGS subjects excluded), one per subject.
     vise_sessions = [
         (sd, s)
         for sd in parsed_subjects
         for s in sorted((k for k in sd["sheets"] if k.startswith("visechallenge_")), key=_sheet_idx)
     ]
     if vise_sessions:
-        vise_groups = [(_group_header("ViseChallengeMean", vise_sessions),
-                        [sd["sheets"][s] for sd, s in vise_sessions])]
+        vise_groups = []
         for cond_sheet in sorted({s for _, s in vise_sessions}, key=_sheet_idx):
             sessions = [(sd, s) for sd, s in vise_sessions if s == cond_sheet and not sd["ignored"]]
+            if not sessions:
+                continue
             vise_groups.append((_group_header(f"Vise Task {_sheet_idx(cond_sheet)}", sessions),
                                 [sd["sheets"][s] for sd, s in sessions]))
         _wide_vise_sheet(wb_out.create_sheet(title="visechallenge"), vise_groups)

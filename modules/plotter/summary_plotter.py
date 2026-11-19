@@ -477,18 +477,21 @@ class SummaryPlotter:
                     "at": SummaryPlotter._extract_metric_ms(df_task, at_bm),
                 }
 
-        # 2. Calibration: the "CalibrationMean" group of the side-by-side sheet
+        # 2. Calibration: one "Calibration <n>" group per calibration index
         if "calibration" in wb.sheetnames:
             cal_groups = SummaryPlotter._parse_wide_sheet(wb["calibration"]).get("_default_", {})
-            df_cal = (cal_groups.get("CalibrationMean") or {}).get("df")
             summary_data["calibration"] = {
-                "cl": SummaryPlotter._extract_metric_ms(df_cal, cl_bm),
-                "cs": SummaryPlotter._extract_metric_ms(df_cal, cs_bm),
-                "at": SummaryPlotter._extract_metric_ms(df_cal, at_bm),
+                f"calibration_{m.group(1)}": {
+                    "cl": SummaryPlotter._extract_metric_ms(g["df"], cl_bm),
+                    "cs": SummaryPlotter._extract_metric_ms(g["df"], cs_bm),
+                    "at": SummaryPlotter._extract_metric_ms(g["df"], at_bm),
+                }
+                for name, g in cal_groups.items()
+                for m in [re.match(r"^Calibration (\d+)$", name)] if m and g["sessions"]
             }
 
         # 3. Vise Task conditions: one column group "Vise Task <n>" per condition
-        # (the pooled "ViseChallengeMean" group is not a condition)
+        # (older files also have a pooled "ViseChallengeMean" group: not a condition)
         if "visechallenge" in wb.sheetnames:
             conds = SummaryPlotter._vise_conditions(
                 SummaryPlotter._parse_wide_sheet(wb["visechallenge"]), cl_bm, cs_bm, at_bm,
@@ -1413,9 +1416,8 @@ class SubjectVariationsTab:
 
         # Calibrations and Vise sessions: every session of the subject, each one
         # against the cohort sessions with the same background sound
-        # (sound_* sheets). Without a sound, the reference is the cohort
-        # 'calibration' sheet (every calibration of every subject) or the Vise
-        # condition with the same index.
+        # (sound_* sheets). Without a sound, the reference is the cohort column
+        # with the same index ('Calibration <n>' or 'Vise Task <n>').
         sound_grp = group_data.get("sound") or {}
         vise_grp = group_data.get("visechallenge", {})
         for task, sessions, base in (
@@ -1426,7 +1428,7 @@ class SubjectVariationsTab:
                 snd = s_info.get("sound")
                 ref = sound_grp.get(task, {}).get(snd) if snd else None
                 if ref is None and task == "calibration":
-                    ref = group_data.get("calibration") or None
+                    ref = (group_data.get("calibration") or {}).get(s_key)
                 elif ref is None:
                     ref = (vise_grp.get(s_key) or {}).get("global")
                 if not ref:
