@@ -75,7 +75,6 @@ from .single_summary import (
     run_single_subject_summary,
     list_available_subjects,
     resolve_subject,
-    SINGLE_SUMMARY_DIRNAME,
 )
 
 # Backward-compatible aliases
@@ -98,7 +97,6 @@ __all__ = [
     "RATIO_METRIC_CFG",
     "RATIO_STATS_MEDIAN_COL",
     "RESULTS_DIR",
-    "SINGLE_SUMMARY_DIRNAME",
     "TARGET_CANDIDATES",
     "TASKS",
     "TASK_MAPPING",

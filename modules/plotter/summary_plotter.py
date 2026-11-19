@@ -6,13 +6,14 @@ and the actions of vise1.
 
 - One subject: the box is drawn from the windows the subject recorded during
   the task (``variation_evaluation.collect_subject_samples``, the same windows
-  as ``variations.xlsx``).
+  as ``variations_<n>.xlsx``).
 - Group: one value per subject, the median of those windows; the subjects of
   IGNORE_RECORDINGS are left out.
 
 The behavioral metrics are only in the report tables. Older versions (bars,
-then one box value per session, with the background-sound, transition and
-assembly-phase plots) are in ``LEGACY/removed_2026-11-19/modules/plotter/``.
+then one box value per session, with the transition and assembly-phase
+plots) are in ``LEGACY/removed_2026-11-19/modules/plotter/``; the background
+sound in ``LEGACY/SOUND/``.
 """
 
 from .. import CONSTANTS as cst
@@ -386,7 +387,7 @@ class SummaryPlotter:
 
     @staticmethod
     def load_summary_data(results_root=None, validation_dir=None, summary_file=None,
-                          subjects=None, include_sound=True):
+                          subjects=None):
         """Load the group summary data directly from ``RESULTS/variation_summary.xlsx``.
 
         Reading the report instead of recomputing the variations keeps the
@@ -404,11 +405,10 @@ class SummaryPlotter:
                 one subject, see ``export_subject_variation_plots``).
             subjects: the subject folders the workbook covers; default every
                 ``Sub*`` folder of ``results_root``.
-            include_sound: read the background-sound workbook.
 
         Returns:
             dict | None: subjects, biomarkers and the mean/std values of the
-            cognitive tasks, calibration, Vise conditions and background-sound groups;
+            cognitive tasks, calibration and Vise conditions;
             None if the report cannot be found or built.
         """
         if results_root is None:
@@ -501,16 +501,6 @@ class SummaryPlotter:
                 for name, cond in conds.items() if re.match(r"^Vise Task \d+$", name)
             }
 
-        # 5. Comparison by background sound: a workbook of its own, written
-        # only if a sound is defined (older summaries keep the two sheets in
-        # variation_summary.xlsx itself)
-        if include_sound:
-            sound_file = results_root / "variation_summary_sound.xlsx"
-            wb_sound = openpyxl.load_workbook(sound_file, data_only=True) if sound_file.is_file() else wb
-            summary_data["sound"] = SummaryPlotter._load_sound_data(wb_sound, cl_bm, cs_bm, at_bm)
-        else:
-            summary_data["sound"] = {"calibration": {}, "visechallenge": {}}
-
         return summary_data
 
     @staticmethod
@@ -538,52 +528,7 @@ class SummaryPlotter:
             result[key(name)] = cond
         return result
 
-    @staticmethod
-    def _load_sound_data(wb, cl_bm, cs_bm, at_bm):
-        """Read ``calibration_sound`` and ``vise_sound`` of ``variation_summary_sound.xlsx``.
-
-        Returns:
-            dict: ``{"calibration": {label: values}, "visechallenge": {label:
-            values}}``, categories in code order (no sound,
-            ambient, office) and each ``values`` dict with the session count
-            under ``"n"``. Empty dicts if the sheets are missing.
-        """
-        from modules.validation.sound_background import SOUND_LABELS
-        sound = {"calibration": {}, "visechallenge": {}}
-        order = list(SOUND_LABELS.values())
-
-        def _cog(df):
-            """The three cognitive biomarkers of a section."""
-            return {
-                "cl": SummaryPlotter._extract_metric_ms(df, cl_bm),
-                "cs": SummaryPlotter._extract_metric_ms(df, cs_bm),
-                "at": SummaryPlotter._extract_metric_ms(df, at_bm),
-            }
-
-        # Calibration: one column group per sound (empty categories skipped)
-        if "calibration_sound" in wb.sheetnames:
-            for label, g in SummaryPlotter._parse_wide_sheet(wb["calibration_sound"]).get("_default_", {}).items():
-                if not g["sessions"]:
-                    continue
-                sound["calibration"][label] = {
-                    **_cog(g["df"]), "n": g["sessions"],
-                }
-
-        # Vise Challenge: the Global section of the side-by-side sheet
-        if "vise_sound" in wb.sheetnames:
-            for label, cond in SummaryPlotter._vise_conditions(
-                    SummaryPlotter._parse_wide_sheet(wb["vise_sound"]), cl_bm, cs_bm, at_bm).items():
-                sound["visechallenge"][label] = {**cond["global"], "n": cond["n"]}
-
-        def _sorted(d):
-            """Same dict, keys in category order."""
-            return {k: d[k] for k in sorted(d, key=lambda x: order.index(x) if x in order else len(order))}
-
-        sound["calibration"] = _sorted(sound["calibration"])
-        sound["visechallenge"] = _sorted(sound["visechallenge"])
-        return sound
-
-    #: Edge color of the boxes, whiskers, medians and mean markers.
+    #: Edge color of the boxes, whiskers and medians.
     BOX_EDGE = "#1c2833"
 
     @staticmethod
@@ -697,7 +642,7 @@ def subject_task_windows(samples, biomarkers):
 
     Args:
         samples: ``variation_evaluation.collect_subject_samples`` of the
-            subject (the windows ``variations.xlsx`` is computed from).
+            subject (the windows ``variations_<n>.xlsx`` is computed from).
         biomarkers: ``{"cl", "cs", "at": biomarker code}``.
 
     Returns:
@@ -1031,7 +976,7 @@ class SubjectVariationsTab:
 
     def _load_data(self):
         """
-        Load subject variations from variations.xlsx and task time-series CSVs,
+        Load subject variations from variations_<n>.xlsx and task time-series CSVs,
         and group-level summary data from variation_summary.xlsx.
         """
         group_data = SummaryPlotter.load_summary_data(self.results_root)
@@ -1040,7 +985,8 @@ class SubjectVariationsTab:
         at_bm = group_data.get("biomarkers", {}).get("AT", "ratio.ei.avg") if group_data else "ratio.ei.avg"
         bm_dict = {"CL": cl_bm, "CS": cs_bm, "AT": at_bm}
 
-        var_file = self.results_base / "variations.xlsx"
+        from modules.validation.utils import variations_file
+        var_file = variations_file(self.results_base)
         if not var_file.is_file():
             for alt_name in ["variation_summary.xlsx", "report.xlsx"]:
                 alt_p = self.results_base / alt_name
@@ -1072,7 +1018,7 @@ class SubjectVariationsTab:
             out = {k: None for k in bm_dict}
             if not fld:
                 return out
-            # Same files as the levels of variations.xlsx and the trends sheets:
+            # Same files as the levels of variations_<n>.xlsx and the trends sheets:
             # 1_cognitive_load, 2_attention, 3_stress.
             from modules.validation.variation_evaluation import _load_task_eeg
             try:
@@ -1086,30 +1032,12 @@ class SubjectVariationsTab:
                     out[bm_k] = classify_trend(pd.to_numeric(df_v[col], errors="coerce").to_numpy())
             return out
 
-        # Background sound of every calibration / Vise session (codes 1-3; missing = undefined)
-        sounds = {}
-        try:
-            from modules.validation.sound_background import SOUND_LABELS, subject_session_sounds
-            rec_dir = self.records_base
-            if rec_dir is None or not Path(rec_dir).is_dir():
-                from modules.validation.variation_evaluation import _find_subject_records_dir
-                rec_dir = _find_subject_records_dir(self.results_base.name, self.results_root)
-            sounds = {k: SOUND_LABELS[c] for k, c in subject_session_sounds(rec_dir).items()}
-        except Exception as e:
-            warning(f"could not read the background sound of the sessions: {e}")
-
-        def _session_label(base, sheet):
-            """Axis label of a session (the background sound is not shown on the axis)."""
-            snd = sounds.get(sheet)
-            return base
-
         res = {
             "biomarkers": bm_dict,
             "cognitive_tasks": {},
             "calibrations": {},
             "visechallenges": {},
             "group_data": group_data,
-            "sounds": sounds,
         }
 
         if wb and "cognitive_task" in wb.sheetnames:
@@ -1146,8 +1074,7 @@ class SubjectVariationsTab:
                 df_c = sec_c.get("_default_")
                 res["calibrations"][sname] = {
                     "index": c_idx,
-                    "label": _session_label(f"Calibrazione {c_idx}", sname),
-                    "sound": sounds.get(sname),
+                    "label": f"Calibrazione {c_idx}",
                     "cl": SummaryPlotter._extract_metric_ms(df_c, cl_bm),
                     "cs": SummaryPlotter._extract_metric_ms(df_c, cs_bm),
                     "at": SummaryPlotter._extract_metric_ms(df_c, at_bm),
@@ -1162,8 +1089,7 @@ class SubjectVariationsTab:
                 df_glob = sec_v.get("Global")
                 res["visechallenges"][sname] = {
                     "index": v_idx,
-                    "label": _session_label(f"Vise Task {v_idx}", sname),
-                    "sound": sounds.get(sname),
+                    "label": f"Vise Task {v_idx}",
                     "cl": SummaryPlotter._extract_metric_ms(df_glob, cl_bm),
                     "cs": SummaryPlotter._extract_metric_ms(df_glob, cs_bm),
                     "at": SummaryPlotter._extract_metric_ms(df_glob, at_bm),
@@ -1414,22 +1340,18 @@ class SubjectVariationsTab:
                 cs_deltas.append(s_cs - g_cs)
                 at_deltas.append(s_at - g_at)
 
-        # Calibrations and Vise sessions: every session of the subject, each one
-        # against the cohort sessions with the same background sound
-        # (sound_* sheets). Without a sound, the reference is the cohort column
-        # with the same index ('Calibration <n>' or 'Vise Task <n>').
-        sound_grp = group_data.get("sound") or {}
+        # Calibrations and viseX: each one against the cohort column with the
+        # same index ('Calibration <n>' or 'Vise Task <n>')
+        cal_grp = group_data.get("calibration") or {}
         vise_grp = group_data.get("visechallenge", {})
         for task, sessions, base in (
             ("calibration", self.data["calibrations"], "Calibrazione"),
             ("visechallenge", self.data["visechallenges"], "Vise Task"),
         ):
             for s_key, s_info in sessions.items():
-                snd = s_info.get("sound")
-                ref = sound_grp.get(task, {}).get(snd) if snd else None
-                if ref is None and task == "calibration":
-                    ref = (group_data.get("calibration") or {}).get(s_key)
-                elif ref is None:
+                if task == "calibration":
+                    ref = cal_grp.get(s_key)
+                else:
                     ref = (vise_grp.get(s_key) or {}).get("global")
                 if not ref:
                     continue

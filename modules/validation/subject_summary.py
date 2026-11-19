@@ -23,7 +23,7 @@ In every sheet a black medium line separates the groups of columns (one test
 from the next, the performance from the biomarkers) and, where a subject has
 more than one row, one subject from the next.
 
-The figures come from the per-subject ``variations.xlsx`` (Option 5), the
+The figures come from the per-subject ``variations_<n>.xlsx`` (Option 5), the
 calibration CSVs and interval markers in ``RECORDS`` and the SUS answers in
 ``RECORDS/forms``. The trends are in ``trends.xlsx`` (``trends_summary``).
 
@@ -40,9 +40,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir
+from .utils import RESULTS_DIR, _get_recordings_root, _find_subject_records_dir, variations_file
 from .variation_evaluation import _parse_delimited_blocks, run_variation_evaluation
-from .sound_background import SOUND_LABELS, subject_session_sounds
 from .questionnaire_summary import sus_rating
 from .xlsx_style import (
     GROUP_SIDE,
@@ -112,7 +111,7 @@ def _session_index(sheet_name):
 
 
 def _read_blocks(xls, sheet_name):
-    """The tables of a ``variations.xlsx`` sheet.
+    """The tables of a ``variations_<n>.xlsx`` sheet.
 
     A sheet holds one or more tables; each starts with a ``Metric | Mean |
     Std | N`` header, optionally preceded by a title row (``Task: SART``,
@@ -227,7 +226,7 @@ def _read_calibration_csv_blocks(folders):
     return blocks
 
 
-def _read_calibrations(xls, biomarkers, csv_blocks, sounds):
+def _read_calibrations(xls, biomarkers, csv_blocks):
     """One dict per ``calibration_<n>`` sheet, in session order.
 
     The number of trials and the mean ``maxConfidence`` are only in the raw
@@ -251,7 +250,6 @@ def _read_calibrations(xls, biomarkers, csv_blocks, sounds):
                 succ = float((conf >= _CONFIDENCE_SUCCESS).sum())
         sessions.append({
             "session": sheet,
-            "sound": SOUND_LABELS.get(sounds.get(sheet)),
             "trials": trials,
             "succ": succ,
             "succ_rate": 100.0 * succ / trials if pd.notna(succ) and trials > 0 else np.nan,
@@ -262,7 +260,7 @@ def _read_calibrations(xls, biomarkers, csv_blocks, sounds):
     return sessions
 
 
-def _read_vise_sessions(xls, biomarkers, sounds):
+def _read_vise_sessions(xls, biomarkers):
     """One dict per ``visechallenge_<n>`` sheet, in session order.
 
     The task duration is the mean action duration times the number of actions
@@ -279,7 +277,6 @@ def _read_vise_sessions(xls, biomarkers, sounds):
         n_actions = _block_value(block, "action_duration", 2)
         sessions.append({
             "session": sheet,
-            "sound": SOUND_LABELS.get(sounds.get(sheet)),
             "task_duration": action_dur * n_actions,
             "action_duration": action_dur,
             "n_actions": n_actions,
@@ -292,7 +289,7 @@ def _read_vise_sessions(xls, biomarkers, sounds):
 
 
 def _collect_subjects(results_root, verbose=True):
-    """Read every subject of ``RESULTS`` that has a ``variations.xlsx``.
+    """Read every subject of ``RESULTS`` that has a ``variations_<n>.xlsx``.
 
     Returns:
         tuple[list[dict], tuple[str, str, str]]: one record per subject
@@ -307,9 +304,9 @@ def _collect_subjects(results_root, verbose=True):
         warning("No valid subject recordings found in RESULTS.")
         return [], DEFAULT_BIOMARKERS
 
-    missing = [r for r in recordings if not (results_root / r / "variations.xlsx").is_file()]
+    missing = [r for r in recordings if not variations_file(results_root / r).is_file()]
     if missing:
-        info(f"variations.xlsx missing for {len(missing)} subject(s). Generating variations...")
+        info(f"variations_<n>.xlsx missing for {len(missing)} subject(s). Generating variations...")
         try:
             run_variation_evaluation()
         except Exception as e:
@@ -322,7 +319,7 @@ def _collect_subjects(results_root, verbose=True):
 
     subjects = []
     for rec in recordings:
-        var_xlsx = results_root / rec / "variations.xlsx"
+        var_xlsx = variations_file(results_root / rec)
         if not var_xlsx.is_file():
             continue
 
@@ -330,7 +327,6 @@ def _collect_subjects(results_root, verbose=True):
         records_dir = _find_subject_records_dir(rec, results_root)
         folders, meta = DataManager.get_subject_recording_folders(
             records_dir or (results_root / rec))
-        sounds = subject_session_sounds(records_dir)
 
         with pd.ExcelFile(var_xlsx) as xls:
             subjects.append({
@@ -339,8 +335,8 @@ def _collect_subjects(results_root, verbose=True):
                 "all_recs": meta.get("all_recs", [rec]),
                 "tests": _read_cognitive_tests(xls, biomarkers),
                 "calibrations": _read_calibrations(
-                    xls, biomarkers, _read_calibration_csv_blocks(folders), sounds),
-                "vise": _read_vise_sessions(xls, biomarkers, sounds),
+                    xls, biomarkers, _read_calibration_csv_blocks(folders)),
+                "vise": _read_vise_sessions(xls, biomarkers),
             })
 
     if not subjects:
@@ -564,7 +560,6 @@ def _sheet_cognitive_tests(wb, subjects, biomarkers):
 _CALIBRATION_COLUMNS = [
     ("Subject", "subject", "text"),
     ("Session", "session", "text"),
-    ("Sound", "sound", "text"),
     ("Trials", "trials", "int"),
     (f"Successes (maxConfidence >= {_CONFIDENCE_SUCCESS})", "succ", "int"),
     ("Success rate (%)", "succ_rate", "f2"),
@@ -602,8 +597,8 @@ def _sheet_calibration(wb, subjects, biomarkers):
     """
     bm_columns = _biomarker_columns(biomarkers)
     columns = _CALIBRATION_COLUMNS + bm_columns
-    # Subject, Session, Sound | performance | biomarkers
-    col_groups = [(4, _FILL_PERFORMANCE), (len(_CALIBRATION_COLUMNS) + 1, _FILL_BIOMARKERS)]
+    # Subject, Session | performance | biomarkers
+    col_groups = [(3, _FILL_PERFORMANCE), (len(_CALIBRATION_COLUMNS) + 1, _FILL_BIOMARKERS)]
     all_rows, mean_rows = [], []
     for subj in subjects:
         sessions = [{"subject": subj["subject"], **c} for c in subj["calibrations"]]
@@ -666,12 +661,12 @@ def _sheet_vise(wb, subjects, biomarkers):
     # Per session
     ws = wb.create_sheet("visechallenge")
     columns = ([("Subject", "subject", "text"), ("Session", "session", "text"),
-                ("Sound", "sound", "text"), ("Actions", "n_actions", "int")]
+                ("Actions", "n_actions", "int")]
                + _VISE_METRIC_COLUMNS + bm_columns)
-    # Subject, Session, Sound | performance | biomarkers
+    # Subject, Session | performance | biomarkers
     _write_table(ws, columns,
                  [{"subject": s["subject"], **v} for s in subjects for v in s["vise"]],
-                 col_groups=[(4, _FILL_PERFORMANCE), (len(columns) - 2, _FILL_BIOMARKERS)],
+                 col_groups=[(3, _FILL_PERFORMANCE), (len(columns) - 2, _FILL_BIOMARKERS)],
                  row_block_key="subject")
     _finish_sheet(ws, freeze="C2")
 
@@ -833,7 +828,7 @@ def _readme_sections(sheet_names, biomarkers):
             "over all the trials, of the highest confidence reached in each trial. "
             "Onset to maxConfidence (s): seconds from the start of a trial to its "
             "highest confidence, mean over the successful trials only (empty when no "
-            "trial succeeds). Sound: background sound read from the interval markers.",
+            "trial succeeds).",
         "calibration_mean":
             "The same figures averaged over all the calibration sessions of the "
             "subject. Every session weighs the same. Sessions: how many calibrations "

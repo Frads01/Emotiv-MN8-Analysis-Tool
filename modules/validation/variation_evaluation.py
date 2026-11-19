@@ -2,7 +2,7 @@
 variation_evaluation.py
 ========================
 Summary of changes and trend evaluation across tasks, calibration, and assembly
-conditions (Option 5). Generates per-subject variations.xlsx and aggregated
+conditions (Option 5). Generates per-subject variations_<n>.xlsx and aggregated
 group-level variation_summary.xlsx.
 """
 
@@ -21,9 +21,9 @@ from .utils import (
     is_ignored_recording,
     TASK_SHORT_LABELS,
     _get_recordings_root,
+    variations_file,
 )
 from .global_evaluation import run_global_evaluation
-from .sound_background import SOUND_KEYS, SOUND_LABELS, subject_session_sounds
 from ..logging_utils import error, info, warning
 # This module skips column D and uses a minimum width of 16: both are
 # parameters of the shared function.
@@ -36,8 +36,6 @@ from .xlsx_style import (
 )
 from .. import CONSTANTS as cst
 
-#: Workbook with the comparison by background sound, next to the group summary.
-SOUND_SUMMARY_FILENAME = "variation_summary_sound.xlsx"
 
 def _find_subject_records_dir(rec, results_root):
     """
@@ -246,61 +244,24 @@ def _parse_vise_action_triggers(onset_time, raw_json, error_count):
         return 0, err, np.nan, np.nan, 0, []
 
 
-def _calc_pooled_stats(subj_stats_list):
+def _subject_level_row(metric, rows):
+    """Group row of ``metric`` from the rows of the subjects (one row per subject).
+
+    Every subject weighs the same: Mean and Std are the mean and the sample
+    standard deviation of the subject means, N is the number of subjects with
+    a value. Median, IQR, Min and Max describe the subject medians (the
+    values of the group box plots); for the metrics that are one number per
+    subject (counts) the number itself.
     """
-    Compute pooled mean and standard deviation across subjects using Method 2 (Law of Total Variance).
-    subj_stats_list: list of tuples: (mean_i, std_i, n_i)
-    """
-    valid = []
-    for item in subj_stats_list:
-        if len(item) == 2:
-            m, s = item[0], item[1]
-            n = 1
-        else:
-            m, s, n = item[0], item[1], item[2]
-        if pd.notna(m):
-            valid.append({
-                "m": float(m),
-                "s": float(s) if pd.notna(s) else np.nan,
-                "n": int(n) if (pd.notna(n) and int(n) > 0) else 1
-            })
-
-    if not valid:
-        return np.nan, np.nan
-
-    N = len(valid)
-    if N == 1:
-        return valid[0]["m"], valid[0]["s"]
-
-    # Check if this metric is a pure scalar count without within-subject std (s is NaN for all)
-    all_s_nan = all(np.isnan(v["s"]) for v in valid)
-    if all_s_nan:
-        vals = [v["m"] for v in valid]
-        mean_macro = float(np.mean(vals))
-        std_sample = float(np.std(vals, ddof=1)) if len(vals) > 1 else np.nan
-        return mean_macro, std_sample
-
-    total_n = sum(v["n"] for v in valid)
-    if total_n == 0:
-        return np.nan, np.nan
-
-    # 1. Grand Mean (weighted by n_i)
-    grand_mean = sum(v["n"] * v["m"] for v in valid) / total_n
-
-    # 2. Within-subject variance
-    sum_df_within = sum(v["n"] - 1 for v in valid if not np.isnan(v["s"]))
-    if sum_df_within > 0:
-        ss_within = sum((v["n"] - 1) * (v["s"] ** 2) for v in valid if not np.isnan(v["s"]))
-        var_within = ss_within / sum_df_within
-    else:
-        var_within = 0.0
-
-    # 3. Between-subject variance
-    var_between = sum(v["n"] * ((v["m"] - grand_mean) ** 2) for v in valid) / total_n
-
-    var_total = var_within + var_between
-    pooled_std = float(np.sqrt(var_total))
-    return float(grand_mean), pooled_std
+    means = np.array([r["Mean"] for r in rows if pd.notna(r["Mean"])], dtype=float)
+    medians = [r.get("Median") if pd.notna(r.get("Median", np.nan)) else r["Mean"] for r in rows]
+    return {
+        "Metric": metric,
+        "Mean": float(means.mean()) if means.size else np.nan,
+        "Std": float(means.std(ddof=1)) if means.size > 1 else np.nan,
+        "N": int(means.size),
+        **_dist_stats(medians),
+    }
 
 
 def _append_table_to_sheet(ws, start_row, df_data, title=None, sep_before_metric=None):
@@ -763,7 +724,7 @@ def _build_subject_workbook(rec, rec_results_dir, rec_records_dir, selected_biom
 
 
 def collect_subject_samples(rec_results_dir, rec_records_dir, selected_biomarkers):
-    """The values behind every Mean of the subject's ``variations.xlsx``.
+    """The values behind every Mean of the subject's ``variations_<n>.xlsx``.
 
     Same windows and trials as ``_build_subject_workbook`` (it is the same
     code, run without saving the workbook), for the box plots of one subject.
@@ -793,12 +754,10 @@ def _sheet_idx(sheet_name):
 
 
 def _pool_tables(tables):
-    """Pool several Metric/Mean/Std/N tables (one per session) into one DataFrame.
+    """Put together several Metric/Mean/Std/N tables, one per subject, into one DataFrame.
 
-    Metrics keep their first-seen order; every metric is pooled with
-    :func:`_calc_pooled_stats` over the tables that contain it. Median, IQR,
-    Min and Max describe the session medians (one per table), the values of
-    the group box plots.
+    Metrics keep their first-seen order; every metric gets the row of
+    :func:`_subject_level_row` over the tables that contain it.
     """
     tables = list(tables)
     metrics_order = []
@@ -807,19 +766,10 @@ def _pool_tables(tables):
             if row_dict["Metric"] not in metrics_order:
                 metrics_order.append(row_dict["Metric"])
 
-    rows_agg = []
-    for m in metrics_order:
-        sub_stats = []
-        for tbl in tables:
-            match = next((x for x in tbl if x["Metric"] == m), None)
-            if match:
-                sub_stats.append((match["Mean"], match["Std"], match["N"]))
-        m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-        # N: sessions that have a value for the metric
-        n_sessions = sum(1 for mean, _, _ in sub_stats if pd.notna(mean))
-        medians = [x.get("Median", np.nan) for tbl in tables for x in tbl if x["Metric"] == m]
-        rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, "N": n_sessions, **_dist_stats(medians)})
-    return pd.DataFrame(rows_agg)
+    return pd.DataFrame([
+        _subject_level_row(m, [x for tbl in tables for x in tbl if x["Metric"] == m])
+        for m in metrics_order
+    ])
 
 
 def _group_header(label, sessions):
@@ -831,7 +781,7 @@ def _group_header(label, sessions):
     return f"{label} (sessions: {len(sessions)}, subjects: {n_subj})"
 
 
-#: Columns of each group of the calibration, Vise and sound sheets.
+#: Columns of each group of the calibration and Vise sheets.
 WIDE_COLS = ("Mean", "Std", "N") + STAT_COLS
 
 
@@ -1115,79 +1065,6 @@ def _build_transitions_sheet(wb_out, parsed_subjects):
     _fit_wide_columns(ws, labels, width=len(sub_cols))
 
 
-def _build_sound_workbook(parsed_subjects, out_file):
-    """Write the comparison of the viseX by background sound.
-
-    It is a workbook of its own (``variation_summary_sound.xlsx``): the sound
-    is a side question, and its tables repeat the layout of ``visechallenge``
-    with one column group per sound.
-
-    The category of every viseX comes from ``subj_data["sounds"]`` (read from
-    the ``marker_value`` column of the RECORDS interval markers); the subjects
-    of IGNORE_RECORDINGS are left out. The calibrations are not compared: a
-    subject with several calibrations with the same sound would count several
-    times. Nothing is written if no viseX has a category.
-
-    Sheets: ``vise_sound`` (column groups per sound, side by side, the header
-    with the number of viseX and subjects), then ``readme``.
-
-    Returns:
-        Path | None: the workbook, or None when no sound is defined.
-    """
-    groups = {code: {"visechallenge": []} for code in SOUND_LABELS}
-    for sd in parsed_subjects:
-        if sd.get("ignored"):  # IGNORE_RECORDINGS subjects stay out of the sound comparison
-            continue
-        for sess_key, code in sorted(sd.get("sounds", {}).items()):
-            if sess_key not in sd["sheets"]:
-                continue
-            if sess_key.startswith("visechallenge_"):
-                groups[code]["visechallenge"].append((sd, sess_key))
-
-    if not any(g["visechallenge"] for g in groups.values()):
-        info("No background sound defined in the interval markers: sound comparison skipped.")
-        return None
-
-    wb = openpyxl.Workbook()
-    wb.remove(wb.active)
-
-    # Vise Challenge: same, with the Global and per-action sections
-    _wide_vise_sheet(wb.create_sheet(title="vise_sound"), [
-        (_group_header(label, groups[code]["visechallenge"]),
-         [sd["sheets"][s] for sd, s in groups[code]["visechallenge"]])
-        for code, label in SOUND_LABELS.items()
-    ])
-
-    ignored = ", ".join(getattr(cst, "IGNORE_RECORDINGS", []) or []) or "none"
-    write_readme_sheet(wb, f"{SOUND_SUMMARY_FILENAME}: how to read this file", [
-        ("General", [
-            ("What this file is",
-             "The assembly tasks (viseX) of the whole group, split by the background "
-             "sound that was playing: no sound, ambient music, office noise. "
-             "The same tables without the split are in variation_summary.xlsx, whose "
-             "'readme' sheet explains every metric, Mean, Std and N."),
-            ("Where the sound comes from",
-             "The 'marker_value' column of the interval markers in RECORDS (1 = no sound, "
-             "2 = ambient, 3 = office), set with RECORDS/set_sound_background.py. A session "
-             "without a sound code is left out."),
-            ("Subjects left out",
-             f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are not in this file."),
-            ("Sound and session order",
-             "In this protocol the sound follows the order of the sessions (ambient in the "
-             "first assembly, office in the second). A difference between two sounds is "
-             "also a difference between the first and the second attempt: the two effects "
-             "cannot be told apart."),
-        ]),
-        ("Sheets", [
-            ("vise_sound",
-             "The tables of 'visechallenge' ('Global', then one per action), one group of "
-             "columns per sound."),
-        ]),
-    ])
-    out_file.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(out_file)
-    return out_file
-
 
 def _summary_readme_sections(sheet_names):
     """Text of the ``readme`` sheet of ``variation_summary.xlsx``.
@@ -1204,7 +1081,7 @@ def _summary_readme_sections(sheet_names):
     start = [
         ("What this file is",
          "The summary of the whole GROUP. No single subject appears here: every "
-         "number puts together the variations.xlsx files of the subjects. The "
+         "number puts together the variations_<n>.xlsx files of the subjects. The "
          "values of each subject are in subject_summary.xlsx."),
         ("Cognitive tests (Stroop, SART, Arithmetic)", "Sheet 'cognitive_task': one table per test."),
         ("NextMind calibration", "Sheet 'calibration': the 1st calibration, the 2nd, ... (one subject per value)."),
@@ -1213,7 +1090,6 @@ def _summary_readme_sections(sheet_names):
          "below it are the four actions of the assembly."),
         ("Does a value change from one session to the next?", "Sheet 'nextmind_transitions'."),
         ("Does a value rise or fall DURING a task?", "Not here: see trends.xlsx."),
-        ("Background sound", "A file of its own: variation_summary_sound.xlsx."),
     ]
     general = [
         ("First three rows of every table",
@@ -1221,38 +1097,27 @@ def _summary_readme_sections(sheet_names):
          "sheet 'closest'). With the default choice: ratio.tli.avg = cognitive load "
          "(CL), band.betah.avg = cognitive stress (CS), ratio.ei.avg = attention (AT)."),
         ("Value of a biomarker", variation_definition()),
-        ("Mean (biomarkers and times)",
-         "Mean over all the EEG windows (or all the trials) of all the sessions of "
-         "the group. A session with more windows weighs more."),
-        ("Std (biomarkers and times)",
-         "Pooled standard deviation: how much the single windows are spread around "
-         "the group mean. It adds two parts, the spread inside each session and the "
-         "spread between the sessions (law of total variance). It is NOT the "
-         "standard deviation of the subject means, so it is much larger than that."),
-        ("Mean and Std (counts)",
-         "For the metrics that are one number per session (responses, selections, "
-         "successes, interval_01 ...): plain mean and sample standard deviation "
-         "over the sessions."),
+        ("One value per subject",
+         "Every column puts together one value per subject: the value of that task in "
+         "the subject's variations_<n>.xlsx. Every subject weighs the same, whatever the "
+         "number of its EEG windows or trials."),
+        ("Mean and Std",
+         "Mean and sample standard deviation of the subject means: Std says how much "
+         "the subjects differ from each other (not how much the single windows vary)."),
         ("Median, IQR, Min, Max",
-         "The distribution of the session medians in the column: every session gives "
-         "one value, the median of its EEG windows (or of its trials) in the subject's "
-         "variations.xlsx; Median is their median, IQR the third minus the first "
-         "quartile, Min and Max the lowest and highest. These are the values the "
-         "group box plots are drawn from (where the box plots leave out the "
-         "IGNORE_RECORDINGS subjects, the columns that keep them can differ a little). "
-         "N/A for the metrics that are one number per session (counts)."),
+         "The distribution of the subject medians (for the metrics that are one number "
+         "per subject, such as the counts, of those numbers): Median is their median, "
+         "IQR the third minus the first quartile, Min and Max the lowest and highest. "
+         "These are the values the group box plots are drawn from."),
         ("N",
-         "In 'calibration' and 'visechallenge': the number of SESSIONS that have a "
-         "value for that metric. It is not a number of EEG windows. In "
-         "'nextmind_transitions' it is the number of subjects. Empty in "
-         "'cognitive_task'."),
+         "The number of subjects with a value for that metric. In "
+         "'nextmind_transitions' too it is the number of subjects."),
         ("Group label",
          "'Vise Task 1 (sessions: 18, subjects: 18)' means: 18 sessions, done by 18 "
          "different subjects, are pooled in the three columns below."),
         ("Subjects left out of some groups",
          f"The subjects of IGNORE_RECORDINGS (now: {ignored}) are left out of the "
-         f"groups 'Calibration <n>' and 'Vise Task <n>'. They count in "
-         f"'cognitive_task' and 'nextmind_transitions'."),
+         f"tables, except 'nextmind_transitions'."),
         ("Lines and bands",
          "A dark band opens the table of a task, of an action or of a kind of "
          "transition. A black vertical line separates two groups of columns. A thin "
@@ -1305,7 +1170,7 @@ def _row_median(r):
 
 
 def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
-    """Read the ``variations.xlsx`` of every subject, as ``build_global_report`` does.
+    """Read the ``variations_<n>.xlsx`` of every subject, as ``build_global_report`` does.
 
     Args:
         results_root: the ``RESULTS`` folder.
@@ -1314,7 +1179,7 @@ def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
 
     Returns:
         list[dict]: one dict per subject with a workbook: ``subj_id``,
-        ``ignored``, ``sounds`` (``{session sheet: sound code}``) and
+        ``ignored`` and
         ``sheets``. ``sheets`` maps ``sart`` / ``stroop`` / ``arithmetic`` /
         ``baseline`` / ``calibration_<n>`` to ``{"table": rows}`` and
         ``visechallenge_<n>`` to ``{"global_table": rows, "actions": {action:
@@ -1330,7 +1195,7 @@ def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
 
     parsed_subjects = []
     for subj_dir in recordings:
-        rep_path = subj_dir / "variations.xlsx"
+        rep_path = variations_file(subj_dir)
         if not rep_path.is_file():
             rep_path = subj_dir / "variation_summary.xlsx"
         if not rep_path.is_file():
@@ -1343,9 +1208,6 @@ def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
             # IGNORE_RECORDINGS subjects stay out of the per-session groups only
             "ignored": apply_ignore and is_ignored_recording(subj_dir.name),
             "sheets": {},
-            # Background sound of each calibration_<n> / visechallenge_<n>, read
-            # from RECORDS so the per-subject workbooks need no regeneration.
-            "sounds": subject_session_sounds(_find_subject_records_dir(subj_dir.name, results_root)),
         }
         for sname in wb.sheetnames:
             ws = wb[sname]
@@ -1512,10 +1374,10 @@ def parse_subject_reports(results_root, recordings=None, apply_ignore=True):
     return parsed_subjects
 
 
-def build_global_report(results_root, out_file, recordings=None, apply_ignore=True, with_sound=True):
+def build_global_report(results_root, out_file, recordings=None, apply_ignore=True):
     """
-    Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx)
-    using Method 2 (Pooled Variance: Within + Between) for continuous metrics and sample stats for counts.
+    Generate aggregated group-level Excel report across all subjects (RESULTS/variation_summary.xlsx):
+    one value per subject per task, Mean / Std over the subject means (see ``_subject_level_row``).
 
     Sheets, in order:
 
@@ -1529,12 +1391,8 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
     - 'readme', the last sheet: which sheet answers which question, and how
       every number is computed (see ``_summary_readme_sections``).
 
-    The comparison by background sound goes to a second workbook next to this
-    one, ``variation_summary_sound.xlsx`` (see ``_build_sound_workbook``).
-
-    The subjects of IGNORE_RECORDINGS are left out of the per-session groups
-    ('Calibration <n>', 'Vise Task <n>') and of the sound workbook; they do
-    count in the cognitive tasks and the transitions.
+    The subjects of IGNORE_RECORDINGS are left out of every table except the
+    transitions.
 
     Args:
         results_root: the ``RESULTS`` folder.
@@ -1544,13 +1402,12 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
             pass one folder, so the "group" is that subject alone.
         apply_ignore: leave the IGNORE_RECORDINGS subjects out of the
             per-session groups, as described above. False for one subject.
-        with_sound: also write the background-sound workbook.
     """
 
     parsed_subjects = parse_subject_reports(results_root, recordings, apply_ignore)
 
     if not parsed_subjects:
-        warning("No variations.xlsx or variation_summary.xlsx found to generate group variation summary.")
+        warning("No variations_<n>.xlsx or variation_summary.xlsx found to generate group variation summary.")
         return
 
     wb_out = openpyxl.Workbook()
@@ -1558,39 +1415,22 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
 
     # 1. Baseline: not written. Its values are close to 0 by construction (the
     # variations are measured against the baseline itself) and carry no
-    # information at group level. It stays in the per-subject variations.xlsx.
+    # information at group level. It stays in the per-subject variations_<n>.xlsx.
 
     # 2. Cognitive Tasks: sart, stroop, arithmetic (in a single sheet 'cognitive_task')
     ws_cog = wb_out.create_sheet(title="cognitive_task")
     curr_row_cog = 1
     for task_name in ["sart", "stroop", "arithmetic"]:
-        has_task = any(task_name in sd["sheets"] for sd in parsed_subjects)
-        if not has_task:
+        # One table per subject, IGNORE_RECORDINGS subjects left out
+        tables = [sd["sheets"][task_name]["table"] for sd in parsed_subjects
+                  if task_name in sd["sheets"] and not sd["ignored"]]
+        if not tables:
             continue
-        metrics_order = []
-        for sd in parsed_subjects:
-            if task_name in sd["sheets"]:
-                for row_dict in sd["sheets"][task_name]["table"]:
-                    m = row_dict["Metric"]
-                    if m not in metrics_order:
-                        metrics_order.append(m)
-
-        rows_agg = []
-        for m in metrics_order:
-            sub_stats = []
-            for sd in parsed_subjects:
-                if task_name in sd["sheets"]:
-                    match = next((x for x in sd["sheets"][task_name]["table"] if x["Metric"] == m), None)
-                    if match:
-                        sub_stats.append((match["Mean"], match["Std"], match["N"]))
-            m_pooled, s_pooled = _calc_pooled_stats(sub_stats)
-            medians = [x.get("Median", np.nan) for sd in parsed_subjects if task_name in sd["sheets"]
-                       for x in sd["sheets"][task_name]["table"] if x["Metric"] == m]
-            rows_agg.append({"Metric": m, "Mean": m_pooled, "Std": s_pooled, **_dist_stats(medians)})
+        rows_agg = _pool_tables(tables)
 
         task_title = "Arithmetic" if task_name.lower() == "arithmetic" else TASK_SHORT_LABELS.get(task_name, task_name.title())
         curr_row_cog = _append_table_to_sheet(
-            ws_cog, curr_row_cog, pd.DataFrame(rows_agg),
+            ws_cog, curr_row_cog, rows_agg,
             title=f"Task: {task_title}",
             sep_before_metric="reactionTime"
         )
@@ -1647,17 +1487,11 @@ def build_global_report(results_root, out_file, recordings=None, apply_ignore=Tr
     wb_out.save(out_file)
     print(f"\n[OK] Aggregated global report saved to: {out_file} (sheets: {wb_out.sheetnames})")
 
-    # 8. Comparison by background sound, in a workbook of its own (only if
-    # some session has a category)
-    sound_file = (_build_sound_workbook(parsed_subjects, out_file.with_name(SOUND_SUMMARY_FILENAME))
-                  if with_sound else None)
-    if sound_file is not None:
-        print(f"[OK] Background sound comparison saved to: {sound_file}")
 
 
 def run_variation_evaluation():
     """
-    Generate per-subject multi-sheet Excel reports (RESULTS/<sub>/variations.xlsx)
+    Generate per-subject multi-sheet Excel reports (RESULTS/<sub>/variations_<n>.xlsx)
     and the aggregated group-level report (RESULTS/variation_summary.xlsx) aligned with CL (tsc.stew),
     CS (stress_combined), and AT (pm.attention.scaled).
     """
@@ -1718,10 +1552,10 @@ def run_variation_evaluation():
         rec_rec_dir = _find_subject_records_dir(subj, results_root)
         print(f"\n[INFO] Processing subject: {subj}")
 
-        # 1. Subject variation summary report (variations.xlsx)
+        # 1. Subject variation summary report (variations_<n>.xlsx)
         wb_closest = _build_subject_workbook(subj, rec_res_dir, rec_rec_dir, closest_biomarkers)
         if wb_closest is not None:
-            out_file = rec_res_dir / "variations.xlsx"
+            out_file = variations_file(rec_res_dir)
             wb_closest.save(out_file)
             print(f"  -> Saved subject variations report: {out_file} (sheets: {wb_closest.sheetnames})")
 

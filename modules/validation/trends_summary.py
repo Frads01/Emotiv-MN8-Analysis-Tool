@@ -29,7 +29,7 @@ Sheets:
   the level of each of the four actions, in order (Explode, Left, Center,
   Right): how the assembly goes action by action. A description.
 
-The mean Δ% of a session is the one of ``variations.xlsx`` (read as in
+The mean Δ% of a session is the one of ``variations_<n>.xlsx`` (read as in
 ``subject_summary``); the mean of the calibrations gives every calibration the
 same weight, as the ``calibration_mean`` sheet of ``subject_summary.xlsx``.
 The subjects of IGNORE_RECORDINGS are left out of the NextMind group test
@@ -57,7 +57,7 @@ from .subject_summary import (
     _write_table,
 )
 from .task_trends import cohort_trends, holm_adjust, trend_cells
-from .utils import RESULTS_DIR, _get_recordings_root, is_ignored_recording
+from .utils import RESULTS_DIR, _get_recordings_root, is_ignored_recording, variations_file
 
 OUTPUT_FILENAME = "trends.xlsx"
 
@@ -92,16 +92,16 @@ _ACTIONS = (("Explode Vise", "Explode"), ("Assemble Left", "Left"),
 def subject_action_levels(results_root, subj, biomarkers):
     """Mean Δ% of each action of each Vise session of one subject.
 
-    Read from the ``Action: ...`` tables of the subject's ``variations.xlsx``.
+    Read from the ``Action: ...`` tables of the subject's ``variations_<n>.xlsx``.
     There an action keeps only the EEG windows that lie entirely inside it;
     one shorter than a window (Explode Vise) keeps the window that starts at
     its onset (see ``variation_evaluation._calc_biomarkers_summary``).
 
     Returns:
         dict: ``{"visechallenge_<n>": {"n_explode": windows of Explode,
-        code: {action: level}}}``; empty without ``variations.xlsx``.
+        code: {action: level}}}``; empty without ``variations_<n>.xlsx``.
     """
-    path = Path(results_root) / subj["rec"] / "variations.xlsx"
+    path = variations_file(Path(results_root) / subj["rec"])
     out = {}
     if not path.is_file():
         return out
@@ -122,7 +122,7 @@ def _sheet_subject_actions(wb, subjects, biomarkers, levels):
     ws = wb.create_sheet("subject_vise_actions")
     notes = [
         "How does each biomarker go through the assembly, action by action? One row per subject, Vise session and biomarker, with the level of the four actions in order: a description, not a test.",
-        "Level: mean Δ% of the EEG windows (4 s) that lie entirely inside the action, as in the 'Action:' tables of variations.xlsx. Between two actions there is a fixed pause (3.6 s after Explode, 2.2 s after Left and Center): it is left out.",
+        "Level: mean Δ% of the EEG windows (4 s) that lie entirely inside the action, as in the 'Action:' tables of variations_<n>.xlsx. Between two actions there is a fixed pause (3.6 s after Explode, 2.2 s after Left and Center): it is left out.",
         "Explode Vise lasts about 3.4 s, less than one window: it keeps the window that starts at its onset (mostly Explode, then the pause, never Left). 'Explode windows' says how many windows it has: with 1, its level is one window only.",
         "The trend of the whole assembly, cut into 10 equal pieces of time instead of the four actions, is in the sheet 'subject_task_trends' (rows 'Vise Task 1' and 'Vise Task 2').",
     ]
@@ -234,7 +234,7 @@ def _sheet_subject_cognitive(wb, subjects, biomarkers, cohort):
     ws = wb.create_sheet("subject_cognitive_trends")
     notes = [
         "What happens to the biomarkers WHILE the subject does a cognitive test? One row per subject and test: a description of the subject, not a test.",
-        "Level: mean Δ% of the whole test (% above or below rest), as in variations.xlsx. Trend, change start → end and p: as in the sheet 'subject_task_trends' (10 pieces, line and parabola).",
+        "Level: mean Δ% of the whole test (% above or below rest), as in variations_<n>.xlsx. Trend, change start → end and p: as in the sheet 'subject_task_trends' (10 pieces, line and parabola).",
         "The p-value of one subject comes out smaller than it should (the windows overlap): do not read it as evidence. The test over all the subjects is in the sheet 'group_cognitive_trends'.",
     ]
     start = len(notes) + 2
@@ -367,7 +367,7 @@ def _sheet_subject_levels(wb, subjects, biomarkers):
     ws = wb.create_sheet("subject_calib_to_vise")
     notes = [
         "How high is each biomarker in each NextMind session, and how much does it change from the calibration to the assembly? One row per subject and biomarker: a description, not a test.",
-        "Level: mean Δ% of the whole session (% above or below rest), as in variations.xlsx. Calibrations mean: mean of the calibrations of the subject, each one weighs the same.",
+        "Level: mean Δ% of the whole session (% above or below rest), as in variations_<n>.xlsx. Calibrations mean: mean of the calibrations of the subject, each one weighs the same.",
         "Change: level of the Vise session minus level of the calibration, in Δ% points (positive = higher in the assembly). The test over all the subjects is in the sheet 'group_calib_to_vise'.",
     ]
     start = len(notes) + 2

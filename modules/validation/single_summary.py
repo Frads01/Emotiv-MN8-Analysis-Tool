@@ -4,9 +4,9 @@ single_summary.py
 Single-subject summary bundle (Option 10).
 
 Collects, for one subject, everything the validation pipeline otherwise produces at
-group level, and writes it to RESULTS/SINGLE_SUMMARY/{SubXXX}:
+group level, and writes it to the subject folder, RESULTS/{SubXXX_hhmmss_YYmmDD}:
 
-    SINGLE_SUMMARY/SubXXX/
+    SubXXX_hhmmss_YYmmDD/
         single_summary.xlsx      multi-sheet workbook (info, metrics, metrics_vs_group,
                                  variation tables, forms, nextmind_settings,
                                  cohort_position, legend)
@@ -14,7 +14,7 @@ group level, and writes it to RESULTS/SINGLE_SUMMARY/{SubXXX}:
         extremes_position.txt    where the subject sits in the cohort, per metric family
 
 Data is read back from the artefacts the global options already generate
-(validation/global.xlsx, validation/per_subject.xlsx, the subject's variations.xlsx,
+(validation/global.xlsx, validation/per_subject.xlsx, the subject's variations_<n>.xlsx,
 variation_summary.xlsx, forms_summary.xlsx), regenerating any that are missing.
 That keeps the single-subject figures numerically identical to the group reports.
 Winning biomarkers (B*), Wilcoxon and Friedman are cohort-level by definition and are
@@ -38,6 +38,7 @@ from .utils import (
     EVALUATION_MODE,
     _get_recordings_root,
     _find_subject_records_dir,
+    variations_file,
 )
 from .subject_evaluation import run_subject_evaluation
 from .global_evaluation import run_global_evaluation
@@ -47,7 +48,6 @@ from .nextmind_settings import parse_nextmind_settings
 from .subject_summary import build_cohort_dataframe, DEFAULT_BIOMARKERS
 from ..logging_utils import debug, error, info, warning
 
-SINGLE_SUMMARY_DIRNAME = "SINGLE_SUMMARY"
 
 # Cohort metrics ranked in cohort_position / extremes_position.txt.
 # (column, label, unit, value_format, high_is_extreme)
@@ -238,7 +238,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
     paths = {
         "global": VALIDATION_DIR / "global.xlsx",
         "per_subject": VALIDATION_DIR / "per_subject.xlsx",
-        "variations": results_root / rec / "variations.xlsx",
+        "variations": variations_file(results_root / rec),
         "variation_summary": results_root / "variation_summary.xlsx",
         "forms_summary": results_root / "forms_summary.xlsx",
         "nextmind": results_root / "nextmind_settings.xlsx",
@@ -265,7 +265,7 @@ def _ensure_sources(results_root, rec, records_root=None, regenerate_missing=Tru
 
     # 3. This subject's variation workbook (built on its own, not for the whole cohort)
     if not paths["variations"].is_file():
-        info(f"{rec}/variations.xlsx not found. Building it for this subject...")
+        info(f"{rec}/{paths['variations'].name} not found. Building it for this subject...")
         try:
             cl_bm, cs_bm, at_bm = _read_winning_biomarkers(paths["global"])
             biomarkers = list(dict.fromkeys([cl_bm, cs_bm, at_bm]))
@@ -584,11 +584,11 @@ def _build_metrics_sheets(wb, paths, rec):
 def _build_variation_sheets(wb, paths):
     """
     Copy the subject's variation tables (baseline, cognitive_task, calibration_N,
-    visechallenge_N) verbatim from its variations.xlsx.
+    visechallenge_N) verbatim from its variations_<n>.xlsx.
     """
     var_file = paths.get("variations")
     if not var_file or not Path(var_file).is_file():
-        print("  [WARNING] Subject variations.xlsx unavailable: variation sheets skipped.")
+        print("  [WARNING] Subject variations_<n>.xlsx unavailable: variation sheets skipped.")
         return []
     try:
         src_wb = openpyxl.load_workbook(var_file)
@@ -997,7 +997,7 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
                                regenerate_missing=True, export_plots=True):
     """
     Collect every statistic, table and plot available for one subject and save the
-    bundle to RESULTS/SINGLE_SUMMARY/{SubXXX}.
+    bundle to the subject folder, RESULTS/{SubXXX_hhmmss_YYmmDD}.
 
     Args:
         subject: subject token ('Sub146', '146', the full folder name, or a path).
@@ -1033,7 +1033,7 @@ def run_single_subject_summary(subject=None, results_root=None, records_root=Non
     print(f"      SINGLE SUBJECT SUMMARY - {rec}")
     print("=" * 80)
 
-    out_dir = results_root / SINGLE_SUMMARY_DIRNAME / subj_short
+    out_dir = results_root / rec  # the subject folder, next to its variations workbook
     out_dir.mkdir(parents=True, exist_ok=True)
     info(f"Output directory: {out_dir}")
 

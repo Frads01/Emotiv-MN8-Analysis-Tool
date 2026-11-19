@@ -35,6 +35,16 @@ VALIDATION_DIR = RESULTS_DIR / "validation"
 IGNORE_RECORDINGS = getattr(cst, 'IGNORE_RECORDINGS', set())
 
 
+def variations_file(subject_dir):
+    """The variation workbook of a subject: ``RESULTS/<subject>/variations_<n>.xlsx``.
+
+    ``n`` is the number of the subject folder (``Sub146__...`` -> ``variations_146.xlsx``).
+    """
+    subject_dir = Path(subject_dir)
+    m = re.match(r"(?i)Sub(\d+)", subject_dir.name)
+    return subject_dir / (f"variations_{m.group(1)}.xlsx" if m else "variations.xlsx")
+
+
 def is_ignored_recording(name):
     """True if a recording folder belongs to a subject of ``IGNORE_RECORDINGS``.
 

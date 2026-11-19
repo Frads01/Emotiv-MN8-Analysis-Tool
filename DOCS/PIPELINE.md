@@ -137,6 +137,6 @@ Every constant is documented in the file itself; these are the ones you are most
 | Normalization | `NORM_TYPE`, `INCLUDE_BASELINE` | minmax, True | [0, 1] mapping and whether the baseline enters the range |
 | Plots | `Y_PLOT_RANGE`, `N_THRESH`, `UPLIM`/`DOWNLIM` | threshold, 4, 97.5/2.5 | Y axis of the metric plots |
 | Validation | `EVALUATION_MODE` | `"cosine"` | primary similarity measure (see [VALIDATION.md](VALIDATION.md)) |
-| | `IGNORE_RECORDINGS` | `["Sub149", "Sub153"]` | subjects left out of the per-session groups and of the sound sheets of `variation_summary.xlsx` (see [VALIDATION.md](VALIDATION.md)) |
+| | `IGNORE_RECORDINGS` | `["Sub149", "Sub153"]` | subjects left out of the tables of `variation_summary.xlsx` (except the transitions) (see [VALIDATION.md](VALIDATION.md)) |
 
 `FULL_RECORD_SETTINGS` and `TASK_RECORD_SETTINGS` override some of these values for the two flows. Changing any upper-case constant makes `ANALYSIS_MULTI.py` reprocess the recordings, because their values are stored in `analysis_settings.json` and compared at the next run.

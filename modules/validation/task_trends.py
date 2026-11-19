@@ -7,7 +7,7 @@ flat, or bend, from the start to the end of the task?
 The summary workbooks report the mean level of a biomarker over a task, which
 says nothing about its direction. This module adds the direction. It uses the
 same classifier as the single-subject plots (``modules.plotter.trend``) on the
-same data as the levels of ``variations.xlsx``: the files of the
+same data as the levels of ``variations_<n>.xlsx``: the files of the
 ``1_cognitive_load``, ``2_attention`` and ``3_stress`` folders of the task,
 read by ``variation_evaluation._load_task_eeg``. So the class written in the
 workbooks is the one drawn in those plots, and levels and trends come from the
@@ -48,7 +48,7 @@ def session_key(folder_name):
     ``1_stroop`` -> ``stroop``; ``3_nextmind_calibration_2`` ->
     ``calibration_2``; ``4_nextmind_vise_1`` -> ``visechallenge_1``. A
     calibration or Vise folder without a trailing number is session 1. The
-    keys of the NextMind sessions are the sheet names of ``variations.xlsx``.
+    keys of the NextMind sessions are the sheet names of ``variations_<n>.xlsx``.
     """
     low = str(folder_name).lower()
     for code, _ in _COGNITIVE_TASKS:

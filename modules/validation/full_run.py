@@ -6,7 +6,7 @@ every result of the project:
 
 1. per-subject evaluation (option 2);
 2. global evaluation (option 3);
-3. summary of changes/trends: ``variations.xlsx``, ``variation_summary.xlsx``
+3. summary of changes/trends: ``variations_<n>.xlsx``, ``variation_summary.xlsx``
    and ``trends.xlsx`` (options 5 and 12);
 4. group summary plots exported to PDF in ``RESULTS/plots`` (option 6, headless);
 5. questionnaire summary (option 7);
@@ -97,7 +97,7 @@ def validation_phases():
     )
 
     def variations_and_trends():
-        """Option 5 as in the menu: variations.xlsx, variation_summary.xlsx, then trends.xlsx."""
+        """Option 5 as in the menu: variations_<n>.xlsx, variation_summary.xlsx, then trends.xlsx."""
         run_variation_evaluation()
         run_trends_summary()
 

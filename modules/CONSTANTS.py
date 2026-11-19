@@ -454,7 +454,7 @@ EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 # =============================================================================
 
 # Subjects left out of the per-session groups of variation_summary.xlsx
-# ('Calibration <n>', 'Vise Task <n>') and of its background-sound sheets.
+# ('Calibration <n>', 'Vise Task <n>').
 # They still count everywhere else: session lists, per-subject evaluation and
 # cosine similarity, cognitive tasks
 # and the NextMind transitions.
