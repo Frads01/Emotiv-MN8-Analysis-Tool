@@ -33,16 +33,20 @@ class MetricPlotter:
         "timeout": "blue",
         "aborted": "red",
     }
+    #: Curve colors of the selected metrics, in order (CL, CS, AT first): the
+    #: Okabe-Ito palette, chosen to stay distinct when curves overlap and for
+    #: colour-blind readers.
     PALETTE = (
-        "#E68632",  # orange
-        "#3B82C4",  # blue
-        "#3B9B6D",  # green
-        "#A66BBE",  # purple
-        "#C44E52",  # red
-        "#1B9E77",  # teal
-        "#D95F02",  # rust orange
-        "#7570B3",  # indigo
+        "#0072B2",  # blue (CL)
+        "#D55E00",  # vermillion (CS)
+        "#009E73",  # bluish green (AT)
+        "#CC79A7",  # reddish purple
+        "#E69F00",  # orange
+        "#56B4E9",  # sky blue
+        "#000000",  # black
     )
+    #: Same colors for the same meaning in every plot: load / workload, stress, attention.
+    LOAD_COLOR, STRESS_COLOR, ATTENTION_COLOR = PALETTE[0], PALETTE[1], PALETTE[2]
     THRESHOLD_LABELS = {
         3: ("Low", "Medium", "High"),
         4: ("Low", "Normal", "Moderate", "High"),
@@ -353,7 +357,7 @@ class MetricPlotter:
                     y = self._snap_to_thresholds(y, levels)
             all_y.extend(y[np.isfinite(y)])
 
-            color = self._darken(self.metric_colors[metric], 0.65)
+            color = self.metric_colors[metric]
             kwargs = {"color": color, "alpha": 1.0, "linewidth": 2.0, "linestyle": "-",
                       "label": self._short_metric_label(metric), "zorder": 4}
             x_arr = np.asarray(x, dtype=float)
@@ -881,12 +885,12 @@ class MetricPlotter:
         has_data = False
         if stress_data is not None and len(stress_data[0]):
             x_st, y_st = stress_data
-            plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_st, y_st, color=self.STRESS_COLOR, label="Cognitive Stress", linewidth=2.0, zorder=3)
             has_data = True
 
         if att_data is not None and len(att_data[0]):
             x_at, y_at = att_data
-            plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_at, y_at, color=self.ATTENTION_COLOR, label="Attention", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -899,7 +903,7 @@ class MetricPlotter:
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
-            ax.set_title(f"{task_formatted} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
+            ax.set_title(f"{task_formatted} - PM METRICS", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_pm_metrics.pdf"
@@ -943,12 +947,12 @@ class MetricPlotter:
             has_data = False
             if stress_data is not None and len(stress_data[0]):
                 x_st, y_st = stress_data
-                plot_smooth_line(ax, x_st, y_st, color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_st, y_st, color=self.STRESS_COLOR, label="Cognitive Stress", linewidth=2.0, zorder=3)
                 has_data = True
 
             if att_data is not None and len(att_data[0]):
                 x_at, y_at = att_data
-                plot_smooth_line(ax, x_at, y_at, color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_at, y_at, color=self.ATTENTION_COLOR, label="Attention", linewidth=2.0, zorder=3)
                 has_data = True
 
             if not has_data:
@@ -975,7 +979,7 @@ class MetricPlotter:
         for extra_ax in axes_flat[n_trials:]:
             extra_ax.set_visible(False)
 
-        fig.suptitle(f"{group_name} - PM METRICS", fontsize=14, fontweight="bold", color="#3B82C4", y=0.98)
+        fig.suptitle(f"{group_name} - PM METRICS", fontsize=14, fontweight="bold", color=self.LOAD_COLOR, y=0.98)
         if legend_handles:
             fig.legend(
                 legend_handles,
@@ -1020,14 +1024,14 @@ class MetricPlotter:
             x_st = np.concatenate(all_x_st)
             y_st = np.concatenate(all_y_st)
             idx_sort = np.argsort(x_st)
-            plot_smooth_line(ax, x_st[idx_sort], y_st[idx_sort], color="#C44E52", label="Cognitive Stress", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_st[idx_sort], y_st[idx_sort], color=self.STRESS_COLOR, label="Cognitive Stress", linewidth=2.0, zorder=3)
             has_data = True
 
         if all_x_at:
             x_at = np.concatenate(all_x_at)
             y_at = np.concatenate(all_y_at)
             idx_sort = np.argsort(x_at)
-            plot_smooth_line(ax, x_at[idx_sort], y_at[idx_sort], color="#3B82C4", label="Attention", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_at[idx_sort], y_at[idx_sort], color=self.ATTENTION_COLOR, label="Attention", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -1040,7 +1044,7 @@ class MetricPlotter:
             ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
-            ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color="#3B82C4", fontweight="bold")
+            ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_pm_metrics_unified.pdf"
@@ -1061,11 +1065,11 @@ class MetricPlotter:
 
         has_data = False
         if x_msd is not None and len(x_msd):
-            plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_msd, y_msd, color=self.STRESS_COLOR, label="MSD (Stress)", linewidth=2.0, zorder=3)
             has_data = True
 
         if x_stew is not None and len(x_stew):
-            plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_stew, y_stew, color=self.LOAD_COLOR, label="STEW (Workload)", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -1078,7 +1082,7 @@ class MetricPlotter:
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
-            ax.set_title(f"{task_formatted} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
+            ax.set_title(f"{task_formatted} - INFERENCES (MSD & STEW)", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
         fig.tight_layout()
         filename = f"{self._safe_name(task_name)}_inferences.pdf"
@@ -1123,11 +1127,11 @@ class MetricPlotter:
 
             has_data = False
             if x_msd is not None and len(x_msd):
-                plot_smooth_line(ax, x_msd, y_msd, color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_msd, y_msd, color=self.STRESS_COLOR, label="MSD (Stress)", linewidth=2.0, zorder=3)
                 has_data = True
 
             if x_stew is not None and len(x_stew):
-                plot_smooth_line(ax, x_stew, y_stew, color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+                plot_smooth_line(ax, x_stew, y_stew, color=self.LOAD_COLOR, label="STEW (Workload)", linewidth=2.0, zorder=3)
                 has_data = True
 
             if not has_data:
@@ -1154,7 +1158,7 @@ class MetricPlotter:
         for extra_ax in axes_flat[n_trials:]:
             extra_ax.set_visible(False)
 
-        fig.suptitle(f"{group_name} - INFERENCES (MSD & STEW)", fontsize=14, fontweight="bold", color="#3B82C4", y=0.98)
+        fig.suptitle(f"{group_name} - INFERENCES (MSD & STEW)", fontsize=14, fontweight="bold", color=self.LOAD_COLOR, y=0.98)
         if legend_handles:
             fig.legend(
                 legend_handles,
@@ -1200,14 +1204,14 @@ class MetricPlotter:
             x_msd = np.concatenate(all_x_msd)
             y_msd = np.concatenate(all_y_msd)
             idx_sort = np.argsort(x_msd)
-            plot_smooth_line(ax, x_msd[idx_sort], y_msd[idx_sort], color="#C44E52", label="MSD (Stress)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_msd[idx_sort], y_msd[idx_sort], color=self.STRESS_COLOR, label="MSD (Stress)", linewidth=2.0, zorder=3)
             has_data = True
 
         if all_x_stew:
             x_stew = np.concatenate(all_x_stew)
             y_stew = np.concatenate(all_y_stew)
             idx_sort = np.argsort(x_stew)
-            plot_smooth_line(ax, x_stew[idx_sort], y_stew[idx_sort], color="#3B82C4", label="STEW (Workload)", linewidth=2.0, zorder=3)
+            plot_smooth_line(ax, x_stew[idx_sort], y_stew[idx_sort], color=self.LOAD_COLOR, label="STEW (Workload)", linewidth=2.0, zorder=3)
             has_data = True
 
         if not has_data:
@@ -1220,7 +1224,7 @@ class MetricPlotter:
             ax.set_ylabel("Scaled [0, 1]" if getattr(self, "show_scaled", False) else "Smoothed [0, 1]")
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
-            ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color="#3B82C4", fontweight="bold")
+            ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
         fig.tight_layout()
         filename = f"{self._safe_name(group_name)}_inferences_unified.pdf"
@@ -1408,14 +1412,16 @@ class MetricPlotter:
     def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
         """Draw the channels of a metric on ``ax`` and set up its Y axis.
 
-        The primary channel is drawn bold, T7/T8 thin and dashed. With
+        The primary channel is drawn bold in the metric color, T7 (dashed) and
+        T8 (dotted) thin, in a lighter tint of the same color. With
         ``cst.Y_PLOT_RANGE`` set to ``threshold`` or ``discrete`` the values
         are clipped (and snapped) to the metric thresholds; with
         ``continue`` the Y range is shared by all the tasks of the metric.
         """
         mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
-        main_color = self._darken(base_color, 0.65)
+        channel_color = self._lighten(base_color, 0.4)
+        channel_style = {"T7": "--", "T8": ":"}
 
         base_metric, primary, secondaries = get_metric_components(metric)
         components_to_plot = secondaries + [primary]
@@ -1440,10 +1446,10 @@ class MetricPlotter:
             all_y_vals.extend(y[np.isfinite(y)])
 
             is_primary = (component == primary)
-            color = main_color if is_primary else base_color
-            linewidth = 2.0 if is_primary else 1.0
-            linestyle = "-" if is_primary else "--"
-            alpha = 1.0 if is_primary else 0.5
+            color = base_color if is_primary else channel_color
+            linewidth = 2.2 if is_primary else 1.2
+            linestyle = "-" if is_primary else channel_style.get(component, "--")
+            alpha = 1.0 if is_primary else 0.9
             zorder = 4 if is_primary else 2
 
             comp_label = component.upper() if component == "avg" else component
@@ -2018,6 +2024,12 @@ class MetricPlotter:
         toolbar = NavigationToolbar2Tk(canvas, parent_frame)
         toolbar.update()
         canvas.get_tk_widget().pack(fill="both", expand=True)
+
+    @staticmethod
+    def _lighten(color, amount):
+        """``color`` mixed with white: ``amount`` 0 keeps it, 1 gives white."""
+        rgb = np.array(to_rgb(color))
+        return to_hex(rgb + (1.0 - rgb) * float(amount))
 
     @staticmethod
     def _darken(color, factor):

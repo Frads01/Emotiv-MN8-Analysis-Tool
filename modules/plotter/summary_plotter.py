@@ -623,7 +623,7 @@ COGNITIVE_TASKS = (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arith
 NEXTMIND_VISE = ("visechallenge_1",)
 
 #: Box color of each cognitive biomarker.
-_COG_COLORS = {"cl": "#2b5c8f", "cs": "#c0392b", "at": "#27ae60"}
+_COG_COLORS = {"cl": "#0072B2", "cs": "#D55E00", "at": "#009E73"}  # as the PLOTTER curves (Okabe-Ito)
 
 
 def task_label(key, italian=False):
