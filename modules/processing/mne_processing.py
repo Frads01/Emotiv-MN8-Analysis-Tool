@@ -43,8 +43,8 @@ class MNEProcessing:
 
     @staticmethod
     def filter(raw):
-        """Applies notch and bandpass filters to raw EEG signals."""
-        cleaned_raw = raw.copy()
+        """Cleans raw EEG signals in a fixed order: DC removal, notch, bandpass."""
+        cleaned_raw = MNEProcessing.remove_dc(raw)
 
         # n_jobs=1 on purpose: with two channels the filter takes a fraction of
         # a second, while starting a pool of workers takes several seconds.

@@ -258,7 +258,6 @@ def main(raw_path_csv=None, checkpoint_dir=None, preloaded_models=None):
         cur_markers = processing.data_loader.DataManager.load_markers(cur_markers_path)
         cur_pm_df_valid = processing.data_loader.DataManager.load_emotiv_context(cur_eeg)
         cur_cleaned_raw = processing.mne_processing.MNEProcessing.filter(cur_task_raw)
-        cur_cleaned_raw = processing.mne_processing.MNEProcessing.remove_dc(cur_cleaned_raw)
         _progress("READ", f"folder {r_idx + 1}/{len(folders)}: filters applied, "
                           f"{cur_cleaned_raw.times[-1]:.0f} s of signal")
 
