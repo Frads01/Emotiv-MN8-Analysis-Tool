@@ -607,7 +607,7 @@ def _build_variation_sheets(wb, paths):
 
 def _build_forms_sheet(wb, paths, subj_num, records_root=None):
     """
-    Build the 'forms' sheet: this subject's demographics, NASA-TLX, SUS and GEQ answers,
+    Build the 'forms' sheet: this subject's demographics, NASA-TLX and SUS answers,
     each next to the cohort reference values.
     """
     if not subj_num:
@@ -714,8 +714,8 @@ def _build_forms_sheet(wb, paths, subj_num, records_root=None):
         except Exception as exc:
             print(f"  [WARNING] Could not parse NASA-TLX sheet: {exc}")
 
-    # --- 3 & 4. SUS and GEQ: one row per subject, compared against column statistics
-    for sheet_name, title in (("sus", "SUS"), ("geq", "GEQ")):
+    # --- 3. SUS: one row per subject, compared against column statistics
+    for sheet_name, title in (("sus", "SUS"),):
         if sheet_name not in fwb.sheetnames:
             continue
         try:
@@ -874,7 +874,7 @@ def _build_legend_sheet(wb, biomarkers):
                            "behavioural metrics."),
         ("calibration_N", "One table per NextMind calibration session."),
         ("visechallenge_N", "One table per assembly session: global block followed by one block per action."),
-        ("forms", "This subject's questionnaire answers (demographics, NASA-TLX, SUS, GEQ) next to the "
+        ("forms", "This subject's questionnaire answers (demographics, NASA-TLX, SUS) next to the "
                   "cohort reference values."),
         ("nextmind_settings", "The NextMind parameters used for this subject and how common each value is."),
         ("cohort_position", "Rank, percentile and z-score of the subject for every metric of the "

@@ -927,22 +927,16 @@ class DataLoader:
         df = df[df["Timestamp"].notna() & df["EQ.OVERALL"].notna()]
         return df.reset_index(drop=True) if not df.empty else None
 
-    EQ_CHANNELS = ("EQ.T7", "EQ.T8")
-
     @classmethod
     def eq_below_threshold(cls, quality: pd.DataFrame) -> np.ndarray:
         """Boolean mask of the samples to discard for low EEG quality.
 
-        A sample is discarded when ``EQ.OVERALL`` is at or below
-        ``cst.EQ_REJECT_THRESH`` (50 included), or when one of the two channels (T7, T8)
-        is 0, i.e. no usable signal on that electrode, whatever the overall.
+        A sample is discarded when ``EQ.OVERALL`` is below ``cst.EQ_REJECT_THRESH``
+        (strictly: a sample at the threshold is kept). Nothing else counts, not
+        even a channel (T7, T8) at 0.
         """
-        thresh = float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
-        discard = quality["EQ.OVERALL"].to_numpy(dtype=float) <= thresh
-        for col in cls.EQ_CHANNELS:
-            if col in quality.columns:
-                discard |= quality[col].to_numpy(dtype=float) == 0
-        return discard
+        thresh = float(getattr(cst, "EQ_REJECT_THRESH", 50.0))
+        return quality["EQ.OVERALL"].to_numpy(dtype=float) < thresh
 
     @classmethod
     def _dirty_intervals_from_quality(cls, quality: pd.DataFrame | None) -> list[tuple[float, float]]:

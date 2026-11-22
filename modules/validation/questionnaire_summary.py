@@ -4,7 +4,7 @@ questionnaire_summary.py
 Pre- and post-experience questionnaire data processing, statistical aggregation,
 and publication-quality vector PDF chart generation (Option 7).
 Produces RESULTS/forms_summary.xlsx and the PDF plots (in RESULTS/plots/forms/)
-for Demographics, NASA-TLX, SUS, and GEQ.
+for Demographics, NASA-TLX and SUS (the GEQ is in LEGACY/GEQ).
 """
 
 import os
@@ -817,127 +817,10 @@ def _process_sus(forms_dir, wb, out_dir):
     print(f"[OK] Saved {pdf_path}")
 
 
-def _process_geq(forms_dir, wb, out_dir):
-    """
-    Process optional Game Experience Questionnaire (Core Module): compute the 7 component scores
-    per subject and overall mean, create sheet geq, and generate geq_summary.pdf plot.
-    """
-    geq_file = forms_dir / "Game Experience Questionnaire [ENG].csv"
-    if not geq_file.is_file():
-        candidates = list(forms_dir.glob("*Game Experience*.csv"))
-        geq_file = candidates[0] if candidates else None
-
-    if not geq_file or not geq_file.is_file():
-        info("Optional GEQ questionnaire file not found in RECORDS/forms/. Skipping geq sheet.")
-        return
-
-    df_geq = pd.read_csv(geq_file)
-    item_cols = [c for c in df_geq.columns if c not in ['Informazioni cronologiche', 'ID Tester']]
-    if len(item_cols) != 33:
-        warning(f"Expected 33 items in GEQ Core Module ({geq_file.name}), found {len(item_cols)}")
-
-    geq_components = {
-        "Competence": [2, 10, 15, 17, 21],
-        "Sensory and Imaginative Immersion": [3, 12, 18, 19, 27, 30],
-        "Flow": [5, 13, 25, 28, 31],
-        "Tension/Annoyance": [22, 24, 29],
-        "Challenge": [11, 23, 26, 32, 33],
-        "Negative affect": [7, 8, 9, 16],
-        "Positive affect": [1, 4, 6, 14, 20]
-    }
-
-    for _, r in df_geq.iterrows():
-        sub_id = str(r['ID Tester'])
-        for c in item_cols:
-            v = pd.to_numeric(r[c], errors='coerce')
-            if pd.isna(v) or v < 0 or v > 4:
-                warning(f"Invalid GEQ item value in {geq_file.name} for subject {sub_id}, item {c}: {r[c]}")
-
-    geq_results = []
-    for _, row in df_geq.iterrows():
-        sub_id = str(row['ID Tester'])
-        # A subject with a non-numeric answer (e.g. "xxx" from who did not play
-        # the Vise Challenge) has no GEQ: left out instead of stopping option 7.
-        answers = pd.to_numeric(row[item_cols], errors='coerce')
-        if answers.isna().any():
-            warning(f"GEQ of subject {sub_id} left out: {int(answers.isna().sum())} non-numeric answers")
-            continue
-        comp_vals = {"Subject": sub_id}
-        for comp_name, items in geq_components.items():
-            vals = [float(row[item_cols[i-1]]) for i in items if (i-1) < len(item_cols)]
-            comp_vals[comp_name] = float(np.mean(vals)) if vals else 0.0
-        geq_results.append(comp_vals)
-
-    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
-    section_fill = PatternFill(start_color="DCE6F1", end_color="DCE6F1", fill_type="solid")
-    bold_font = Font(name="Calibri", size=11, bold=True)
-    center_align = Alignment(horizontal="center", vertical="center")
-    left_align = Alignment(horizontal="left", vertical="center")
-
-    ws_geq = wb.create_sheet(title="geq")
-    comp_names = list(geq_components.keys())
-    headers_geq = ["Subject"] + comp_names
-    ws_geq.append(headers_geq)
-
-    for gr in geq_results:
-        ws_geq.append([gr["Subject"]] + [round(gr[c], 2) for c in comp_names])
-
-    mean_row = ["Mean"]
-    for c in comp_names:
-        c_mean = float(np.mean([gr[c] for gr in geq_results]))
-        mean_row.append(round(c_mean, 2))
-    ws_geq.append(mean_row)
-
-    for cell in ws_geq[1]:
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = center_align
-    ws_geq["A1"].alignment = left_align
-
-    last_row = ws_geq.max_row
-    for c in range(1, len(headers_geq) + 1):
-        cell = ws_geq.cell(row=last_row, column=c)
-        cell.font = bold_font
-        cell.fill = section_fill
-        if c > 1:
-            cell.alignment = center_align
-
-    autofit_forms_sheet(ws_geq)
-
-    # Plot: geq_summary.pdf
-    fig, ax = plt.subplots(figsize=(11, 6))
-    means = [float(np.mean([gr[c] for gr in geq_results])) for c in comp_names]
-    stds = [float(np.std([gr[c] for gr in geq_results], ddof=1)) for c in comp_names]
-    x_pos = np.arange(len(comp_names))
-
-    bars = ax.bar(x_pos, means, yerr=stds, capsize=5, color='#3470a3', edgecolor='black',
-                  linewidth=0.8, alpha=0.9, ecolor='#1a334d', error_kw=dict(lw=1.5, capthick=1.5))
-
-    for bar, m, s in zip(bars, means, stds):
-        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + s + 0.1,
-                f"{m:.2f} ± {s:.2f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
-
-    ax.set_xticks(x_pos)
-    wrapped_labels = [textwrap.fill(c, width=14) for c in comp_names]
-    ax.set_xticklabels(wrapped_labels, fontsize=10, fontweight="bold")
-    ax.set_ylabel("Component Score (0-4)", fontsize=11, fontweight="bold")
-    ax.set_ylim(0, 4.8)
-    ax.set_title("Game Experience Questionnaire (GEQ) - Core Module Components (Mean ± SD)",
-                 fontsize=12, fontweight="bold", pad=12)
-    ax.grid(axis='y', linestyle='--', alpha=0.5)
-
-    fig.tight_layout()
-    pdf_path = out_dir / "geq_summary.pdf"
-    fig.savefig(pdf_path, format="pdf", bbox_inches="tight")
-    plt.close(fig)
-    print(f"[OK] Saved {pdf_path}")
-
-
 def run_questionnaire_summary(records_root=None, results_root=None):
     """
     Main entrypoint for Option 7: process pre- and post-experience questionnaires
-    (Demographics, NASA-TLX, SUS, GEQ), export forms_summary.xlsx and vector PDF plots.
+    (Demographics, NASA-TLX, SUS), export forms_summary.xlsx and vector PDF plots.
     """
     print("\n" + "=" * 60)
     print("  QUESTIONNAIRE DATA SUMMARY & ANALYSIS (OPTION 7)")
@@ -965,7 +848,6 @@ def run_questionnaire_summary(records_root=None, results_root=None):
     _process_demographics(forms_dir, wb, out_dir)
     _process_nasatlx(forms_dir, wb, out_dir)
     _process_sus(forms_dir, wb, out_dir)
-    _process_geq(forms_dir, wb, out_dir)
 
     if "Sheet" in wb.sheetnames and len(wb.sheetnames) > 1:
         wb.remove(wb["Sheet"])

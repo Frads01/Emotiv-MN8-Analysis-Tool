@@ -126,7 +126,7 @@ Every constant is documented in the file itself; these are the ones you are most
 | | `PSD_ALGORITHM` | `"welch"` | `"welch"` or `"multitaper"` |
 | | `DO_REJECT` / `REJECT_VOLT_V` | True / 200e-6 | peak-to-peak epoch rejection |
 | | `INTERPOLATE_MISSING_EPOCHS` / `MISSING_EPOCHS_INTERPOLATION` | True / `"pchip"` | fill the dropped epochs (TASK_RECORD); `"pchip"` (monotone curve, no invented peaks) or `"linear"` |
-| | `EQ_REJECT_THRESH` | 50.0 | EEG quality (`EQ.OVERALL`, %) at or below which intervals are marked as dirty in the plots (also when T7 or T8 is 0) |
+| | `EQ_REJECT_THRESH` | 50.0 | EEG quality (`EQ.OVERALL`, %) below which intervals are marked as dirty in the plots |
 | Filtering | `HIGHPASS_FREQ_HZ` / `LOWPASS_FREQ_HZ` | 2.0 / 35.0 | band-pass edges (Hz) |
 | | `NOTCH_FREQ_HZ` | 50.0, 60.0 | power-line notch (Hz) |
 | Bands | `BANDS`, `FREQ_RANGE`, `RATIOS` | see above | band edges, total power range, ratio definitions |

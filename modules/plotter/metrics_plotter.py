@@ -98,11 +98,23 @@ class MetricPlotter:
         self.auto_save = True
         os.makedirs(self.save_dir, exist_ok=True)
 
+    #: gid of the max confidence table, placed by ``_layout``.
+    CALIBRATION_BOX_GID = "calibration_box"
+
     def _layout(self, fig, rect=None):
-        """Scale every text of ``fig`` by ``font_scale``, then fit the layout (``tight_layout``).
+        """Scale every text of ``fig`` by ``font_scale``, then lay the figure out.
 
         Called once per figure, after it is drawn and before it is shown or
-        saved, so a larger text is also larger in the PDF.
+        saved, so a larger text is also larger in the PDF. The sizes are
+        measured after the scaling, so nothing overlaps at any text size:
+
+        - the figure title (``suptitle``) goes at the top, the figure legends
+          (one row above the subplots) right under it, the subplots below;
+        - the max confidence table goes in the top right corner, and the
+          subplots end where it starts.
+
+        Then ``tight_layout`` fits the subplots in the space left (``rect``,
+        as for ``tight_layout``, can only shrink it).
         """
         scale = float(getattr(self, "font_scale", 1.0) or 1.0)
         if abs(scale - 1.0) > 1e-6:
@@ -117,12 +129,38 @@ class MetricPlotter:
             for text in fig.findobj(Text):
                 if id(text) not in tick_labels and text.get_text():
                     text.set_fontsize(text.get_fontsize() * scale)
+
+        left, bottom, right, top = rect if rect is not None else (0.0, 0.0, 1.0, 1.0)
+        try:
+            renderer = fig.canvas.get_renderer() if hasattr(fig.canvas, "get_renderer") else fig._get_renderer()
+            width, height = fig.bbox.width, fig.bbox.height
+            gap = 6.0 / height  # 6 pixels
+            y = 1.0 - gap
+            title = fig._suptitle
+            if title is not None and title.get_text():
+                title.set_y(y)
+                title.set_verticalalignment("top")
+                y -= title.get_window_extent(renderer).height / height + gap
+            for legend in fig.legends:
+                legend.set_loc("upper center")
+                legend.set_bbox_to_anchor((0.5, y), transform=fig.transFigure)
+                y -= legend.get_window_extent(renderer).height / height + gap
+            if (title is not None and title.get_text()) or fig.legends:
+                top = min(top, y)
+            box = next((t for t in fig.texts if t.get_gid() == self.CALIBRATION_BOX_GID), None)
+            if box is not None:
+                pad_px = box.get_fontsize() * 0.5 * fig.dpi / 72.0  # boxstyle pad=0.5
+                pad = pad_px / width
+                text_w = box.get_window_extent(renderer).width / width
+                x = 1.0 - 2 * gap * height / width - pad - text_w
+                box.set_position((x, top - gap - pad_px / height))
+                box.set_verticalalignment("top")
+                right = min(right, x - pad - 2 * gap * height / width)
+        except Exception as e:
+            debug(f"figure title, legend and table not measured, default layout: {e}")
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            if rect is None:
-                fig.tight_layout()
-            else:
-                fig.tight_layout(rect=rect)
+            fig.tight_layout(rect=(left, bottom, right, top))
 
     def _save_figure(self, fig, filename):
         """Remember the PDF path of ``fig``, writing the file if ``auto_save`` is set."""
@@ -570,14 +608,15 @@ class MetricPlotter:
         for label, conf in blocks:
             lines.append(str(label))
             cells = [f"T{i + 1:<2} {c:4.2f}" if np.isfinite(c) else f"T{i + 1:<2}  n.d." for i, c in enumerate(conf)]
-            lines += ["  " + "   ".join(cells[i:i + 2]) for i in range(0, len(cells), 2)]
+            lines += ["  " + "   ".join(cells[i:i + 3]) for i in range(0, len(cells), 3)]
             mean = np.nanmean(conf) if np.isfinite(conf).any() else np.nan
             lines.append(f"  media sessione {mean:4.2f}" if np.isfinite(mean) else "  media sessione n.d.")
             lines.append("")
-        fig.text(0.81, 0.5, "\n".join(lines).rstrip(), ha="left", va="center", fontsize=8.5,
-                 family="monospace", bbox=dict(boxstyle="round,pad=0.5", facecolor="#F4F6F7",
-                                               edgecolor="#AAB7B8"))
-        return 0.80
+        # Placed in the top right corner by _layout, once its size is known
+        fig.text(0.99, 0.95, "\n".join(lines).rstrip(), ha="left", va="top", fontsize=8.5,
+                 family="monospace", gid=self.CALIBRATION_BOX_GID,
+                 bbox=dict(boxstyle="round,pad=0.5", facecolor="#F4F6F7", edgecolor="#AAB7B8"))
+        return 1.0  # the room on the right is made by _layout
 
     def _baseline_offsets(self):
         """Seconds discarded at the start and at the end of the baseline.
@@ -1288,8 +1327,8 @@ class MetricPlotter:
         One column per trial (a single one spanning all trials when
         ``unified``), with EQ on top and CQ below. The X axis is the same as
         in the metric plots, the red bands are the intervals to discard
-        (``EQ.OVERALL`` at or below ``cst.EQ_REJECT_THRESH`` or one channel at 0;
-        see ``DataLoader.eq_below_threshold``). The task markers are the same
+        (``EQ.OVERALL`` below ``cst.EQ_REJECT_THRESH``; see
+        ``DataLoader.eq_below_threshold``). The task markers are the same
         as in the metric plots: the trials of each task (correct, wrong,
         timeout; NextMind trials, selections and max confidence), or the
         calibration and Vise Challenge intervals when ``unified``.
@@ -1331,7 +1370,9 @@ class MetricPlotter:
                     # The legends are drawn once for the whole figure (_quality_legends)
                     if ax.get_legend() is not None:
                         ax.get_legend().remove()
-            title = label if share is None else f"{label}  -  da scartare: {share:.0%} del tempo"
+            # On two lines when there are several columns: side by side the titles would touch
+            sep = "\n" if n > 1 else "  -  "
+            title = label if share is None else f"{label}{sep}da scartare: {share:.0%} del tempo"
             ax_eq.set_title(title, loc="left", fontweight="bold")
             if legend is None:
                 legend = (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels())
@@ -1379,7 +1420,7 @@ class MetricPlotter:
 
     @staticmethod
     def _eq_threshold():
-        return float(getattr(cst, "EQ_REJECT_THRESH", 75.0))
+        return float(getattr(cst, "EQ_REJECT_THRESH", 50.0))
 
     def _task_time_origin(self, task_data, fallback):
         """Unix time of x = 0 in the metric plots of a task, so the quality plot shares their axis."""
@@ -1429,7 +1470,7 @@ class MetricPlotter:
             ax.set_ylabel(f"{name} (%)")
             self._format_axis(ax, show_x_label=ax is ax_cq)
         ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1,
-                      label=f"soglia scarto ($\\leq$ {thresh:g}; scarto anche con T7 o T8 = 0)")
+                      label=f"soglia scarto (EQ overall < {thresh:g})")
         ax_eq.set_xlim(x[0], x[-1] + 0.5)
 
         from .data_loader import DataLoader

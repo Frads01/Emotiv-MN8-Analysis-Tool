@@ -77,7 +77,7 @@ class Indexes:
         for ch in ch_list:
             theta = self._get_val(bp_dict, ch, 'theta')
             alpha = self._get_val(bp_dict, ch, 'alpha')
-            betaH = self._get_val(bp_dict, ch, 'beta')
+            betaH = self._get_val(bp_dict, ch, 'betaH')
             alpha = float(np.interp(ei_w, [0, 1], [0, alpha]))
             res[ch] = round(betaH / (alpha + theta), 6)
 
@@ -107,7 +107,7 @@ class Indexes:
 
         for ch in ch_list:
             alpha = self._get_val(bp_dict, ch, 'alpha')
-            betaH = self._get_val(bp_dict, ch, 'beta')
+            betaH = self._get_val(bp_dict, ch, 'betaH')
             alpha = float(np.interp(bar_w, [0, 1], [1, alpha]))
             res[ch] = round(betaH / alpha, 6)
 

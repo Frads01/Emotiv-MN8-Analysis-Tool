@@ -50,7 +50,7 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 4 | Options 2 + 3 in sequence | both files |
 | 5 | Summary of changes/trends (`run_variation_evaluation`, then `run_trends_summary`) | `RESULTS/<sub>/variations_<n>.xlsx`, `RESULTS/variation_summary.xlsx`, `RESULTS/trends.xlsx` |
 | 6 | Summary plots (GUI and PDF export) | `RESULTS/plots/*.pdf` |
-| 7 | Questionnaire data (demographics, NASA-TLX, SUS, GEQ) | `RESULTS/forms_summary.xlsx` and PDFs in `RESULTS/plots/forms/` |
+| 7 | Questionnaire data (demographics, NASA-TLX, SUS) | `RESULTS/forms_summary.xlsx` and PDFs in `RESULTS/plots/forms/` |
 | 8 | NextMind settings summary | `RESULTS/nextmind_settings.*` |
 | 9 | Subject summary | `RESULTS/subject_summary.xlsx` |
 | 10 | Single-subject summary | the subject folder, `RESULTS/<SubXXX_hhmmss_YYmmDD>/` |
@@ -180,7 +180,7 @@ The behavioral metrics (reaction times, counts, time to max confidence, action d
 
 ### Options 7–9
 
-- **7, questionnaires**: reads the CSV files in `RECORDS/forms/` (demographics, NASA-TLX, SUS, optional GEQ), computes the scores (NASA-TLX weighted workload, SUS score and adjective rating, GEQ components) and writes `RESULTS/forms_summary.xlsx` plus PDF charts in `RESULTS/plots/forms/`.
+- **7, questionnaires**: reads the CSV files in `RECORDS/forms/` (demographics, NASA-TLX, SUS), computes the scores (NASA-TLX weighted workload, SUS score and adjective rating) and writes `RESULTS/forms_summary.xlsx` plus PDF charts in `RESULTS/plots/forms/`.
 - **8, NextMind settings**: frequency distribution of the NextMind parameters chosen by the subjects.
 - **9, subject summary** (`RESULTS/subject_summary.xlsx`): one workbook with a row per subject (or per subject and session) in each sheet, followed by the mean, std, min, max and N of the rows. A black vertical line separates the groups of columns (one test from the next, the performance from the biomarkers) and a horizontal one separates the subjects that have more than one row:
   - `cognitive_tests`: response times, correct/error/timeout counts, accuracy and CL/CS/AT variations of SART, Stroop and Arithmetic;

@@ -11,7 +11,7 @@ Operations:
   4 -- Run per-subject and global evaluation (2+3)
   5 -- Summary of changes/trends (EEG variations_<n>.xlsx, variation_summary.xlsx and trends.xlsx)
   6 -- Print summary plots (multi-tab dashboard & vector PDF export)
-  7 -- Print questionnaire data (demographics, NASA-TLX, SUS, GEQ)
+  7 -- Print questionnaire data (demographics, NASA-TLX, SUS)
   8 -- Print NextMind settings (parameter selection summary & frequency distribution)
   9 -- Subject summary workbook subject_summary.xlsx (cognitive tests, calibrations, Vise Challenge, SUS, correlations)
  10 -- Single subject summary (all stats, tables and plots of one or more subjects -> RESULTS/{SubXXX_hhmmss_YYmmDD})
