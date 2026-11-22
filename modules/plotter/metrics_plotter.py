@@ -99,6 +99,8 @@ class MetricPlotter:
         # Export style (VALIDATION option 13): the title is the task name only
         # and the legend names each metric by its meaning and biomarker
         self.export_labels = False
+        # Legend labels of the metric curves drawn so far (one legend column for them)
+        self._curve_labels = set()
         # False: the figures are not written when drawn, only remembered with
         # their PDF path, so the GUI can save the one shown (see save_shown_figure).
         self.auto_save = True
@@ -121,8 +123,43 @@ class MetricPlotter:
         idx = list(self.selected_metrics).index(metric) if metric in self.selected_metrics else -1
         return {0: "cl", 1: "cs", 2: "at"}.get(idx)
 
-    #: Name of each meaning in the export legend.
-    ROLE_NAMES = {"cl": "Cognitive Load", "cs": "Stress", "at": "Attention"}
+    #: Name of each meaning in the export legend (the exported plots are in Italian).
+    ROLE_NAMES = {"cl": "Carico cognitivo", "cs": "Stress", "at": "Attenzione"}
+
+    #: Texts of the plots translated in the exported plots (whole text).
+    ITALIAN = {
+        "Threshold level": "Livello di soglia",
+        "Time (MM:SS)": "Tempo (MM:SS)",
+        "Variation (%)": "Variazione (%)",
+        "Low": "Basso", "Medium": "Medio", "Normal": "Normale", "Moderate": "Moderato", "High": "Alto",
+        "NextMind calibration trial": "Trial di calibrazione NextMind",
+        "NextMind trial": "Trial NextMind",
+        "Max confidence": "Confidence massima",
+        "Reference window": "Finestra di riferimento",
+        "Baseline (one per metric)": "Baseline (una per metrica)",
+    }
+    #: Words translated inside a text (the status of the Vise actions).
+    ITALIAN_WORDS = {"(Success)": "(successo)", "(Timeout)": "(timeout)", "(Aborted)": "(interrotta)"}
+
+    def _level_labels(self, n_levels):
+        """Tick labels of the threshold levels, in Italian in the exported plots.
+
+        Translated here and not by ``_translate``: matplotlib writes the fixed
+        tick labels again at every draw.
+        """
+        labels = self.THRESHOLD_LABELS[n_levels]
+        return [self.ITALIAN.get(lbl, lbl) for lbl in labels] if self.export_labels else list(labels)
+
+    def _translate(self, fig):
+        """Write the texts of ``fig`` in Italian (export plots only)."""
+        from matplotlib.text import Text
+        for text in fig.findobj(Text):
+            old = text.get_text()
+            new = self.ITALIAN.get(old, old)
+            for en, it in self.ITALIAN_WORDS.items():
+                new = new.replace(en, it)
+            if new != old:
+                text.set_text(new)
 
     def role_label(self, metric):
         """Legend name of a metric by meaning and biomarker, e.g. ``Cognitive Load (Task Load Index)``."""
@@ -132,16 +169,16 @@ class MetricPlotter:
 
     @staticmethod
     def short_task_name(task_name, task_data=None):
-        """Plain task name for the export titles: SART, Stroop, Arithmetic, Calibration n, Vise n."""
+        """Plain task name for the export titles: SART, Stroop, Aritmetica, Calibrazione n, Vise n."""
         name = str(task_name).lower()
-        for key, label in (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic"),
+        for key, label in (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Aritmetica"),
                            ("baseline", "Baseline")):
             if key in name:
                 return label
         m = re.search(r"_(\d+)$", name)
         n = f" {m.group(1)}" if m else ""
         if "calibration" in name or "calibrazione" in name:
-            return f"Calibration{n}"
+            return f"Calibrazione{n}"
         if "vise" in name:
             return f"Vise{n}"
         return MetricPlotter._task_label(task_name, task_data)
@@ -162,6 +199,50 @@ class MetricPlotter:
         """``{"cl", "cs", "at": color}`` in use."""
         return {"cl": self.LOAD_COLOR, "cs": self.STRESS_COLOR, "at": self.ATTENTION_COLOR}
 
+    #: Legend labels of the PM / inference curves (curve column of the legend).
+    CURVE_LABELS = {"Cognitive Stress", "Attention", "MSD (Stress)", "STEW (Workload)"}
+    #: Legend labels of the reference lines (their own legend column).
+    REFERENCE_LABELS = {"Baseline", "Baseline (one per metric)", "Reference window"}
+
+    def _legend_columns(self, handles, labels):
+        """Legend entries arranged so that each column holds one kind of data.
+
+        Columns, in order: the curves (metrics, T7 / T8, PM and inferences),
+        the reference lines (baseline median, reference window), the task
+        events (trials, max confidence, actions, task bands). Duplicates and
+        hidden labels are dropped; the shorter columns are padded with
+        invisible entries, since the legend fills one column after the other.
+
+        Returns:
+            tuple: ``(handles, labels, number of columns)``.
+        """
+        from matplotlib.patches import Rectangle
+        groups = {"curves": [], "reference": [], "events": []}
+        curves = self.CURVE_LABELS | getattr(self, "_curve_labels", set())
+        seen = set()
+        for handle, label in zip(handles, labels):
+            if not label or label.startswith("_") or label in seen:
+                continue
+            seen.add(label)
+            kind = "curves" if label in curves else "reference" if label in self.REFERENCE_LABELS else "events"
+            groups[kind].append((handle, label))
+        columns = [g for g in groups.values() if g]
+        if not columns:
+            return [], [], 1
+        rows = max(len(g) for g in columns)
+        out_h, out_l = [], []
+        for g in columns:
+            g = g + [(Rectangle((0, 0), 0, 0, visible=False), "")] * (rows - len(g))
+            out_h += [h for h, _ in g]
+            out_l += [lbl for _, lbl in g]
+        return out_h, out_l, len(columns)
+
+    def _figure_legend(self, fig, handles, labels):
+        """One legend for a figure of several plots, in columns by kind of data (placed by ``_layout``)."""
+        handles, labels, ncol = self._legend_columns(handles, labels)
+        if handles:
+            fig.legend(handles, labels, loc="upper center", ncol=ncol, fontsize="small", frameon=True)
+
     #: gid of the legends drawn above their plot area (see ``_refresh_legend``).
     ABOVE_AXES_GID = "legend_above_axes"
 
@@ -177,8 +258,8 @@ class MetricPlotter:
 
         - the figure title (``suptitle``) goes at the top, the figure legends
           (one row above the subplots) right under it, the subplots below;
-        - the max confidence table goes in the top right corner, and the
-          subplots end where it starts.
+        - the max confidence table goes below the subplots, centered, its
+          calibrations side by side, so the subplots keep the whole width.
 
         Then ``tight_layout`` fits the subplots in the space left (``rect``,
         as for ``tight_layout``, can only shrink it).
@@ -197,9 +278,19 @@ class MetricPlotter:
                 if id(text) not in tick_labels and text.get_text():
                     text.set_fontsize(text.get_fontsize() * scale)
 
+        if getattr(self, "export_labels", False):
+            self._translate(fig)
+
         left, bottom, right, top = rect if rect is not None else (0.0, 0.0, 1.0, 1.0)
         try:
             renderer = fig.canvas.get_renderer() if hasattr(fig.canvas, "get_renderer") else fig._get_renderer()
+            box = next((t for t in fig.texts if t.get_gid() == self.CALIBRATION_BOX_GID), None)
+            if box is not None:
+                # The table goes below the plots: the figure grows by its height,
+                # so the plots keep their size
+                pad_px = box.get_fontsize() * 0.5 * fig.dpi / 72.0  # boxstyle pad=0.5
+                box_px = box.get_window_extent(renderer).height + 2 * pad_px + 24.0
+                fig.set_size_inches(fig.get_figwidth(), fig.get_figheight() + box_px / fig.dpi)
             width, height = fig.bbox.width, fig.bbox.height
             # A legend above the plot area (_refresh_legend): the axes title goes above it
             for ax in fig.axes:
@@ -220,15 +311,13 @@ class MetricPlotter:
                 y -= legend.get_window_extent(renderer).height / height + gap
             if (title is not None and title.get_text()) or fig.legends:
                 top = min(top, y)
-            box = next((t for t in fig.texts if t.get_gid() == self.CALIBRATION_BOX_GID), None)
             if box is not None:
-                pad_px = box.get_fontsize() * 0.5 * fig.dpi / 72.0  # boxstyle pad=0.5
-                pad = pad_px / width
-                text_w = box.get_window_extent(renderer).width / width
-                x = 1.0 - 2 * gap * height / width - pad - text_w
-                box.set_position((x, top - gap - pad_px / height))
-                box.set_verticalalignment("top")
-                right = min(right, x - pad - 2 * gap * height / width)
+                # Below the plots, centered: the plots keep the whole width
+                box.set_position((0.5, gap + pad_px / height))
+                box.set_horizontalalignment("center")
+                box.set_verticalalignment("bottom")
+                box_h = (box.get_window_extent(renderer).height + 2 * pad_px) / height
+                bottom = max(bottom, box_h + 3 * gap)
         except Exception as e:
             debug(f"figure title, legend and table not measured, default layout: {e}")
         with warnings.catch_warnings():
@@ -356,15 +445,7 @@ class MetricPlotter:
 
         fig.suptitle(f"{group_name} - {metric_formatted}", fontsize=14, fontweight="bold", color=main_color, y=0.98)
         if legend_handles:
-            fig.legend(
-                legend_handles,
-                legend_labels,
-                loc="upper right",
-                bbox_to_anchor=(0.99, 0.99),
-                ncol=min(len(legend_handles), 4),
-                fontsize="small",
-                frameon=True,
-            )
+            self._figure_legend(fig, legend_handles, legend_labels)
 
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
         self._layout(fig, rect=(0, 0.02, right, 0.94))
@@ -506,6 +587,7 @@ class MetricPlotter:
             kwargs = {"color": color, "alpha": 1.0, "linewidth": 2.0, "linestyle": "-",
                       "label": self.role_label(metric) if self.export_labels else self._short_metric_label(metric),
                       "zorder": 4}
+            self._curve_labels.add(kwargs["label"])
             x_arr = np.asarray(x, dtype=float)
             if dirty_intervals:
                 self._plot_segmented_primary_curve(ax, x_arr, y, dirty_intervals, t_start, mode,
@@ -528,7 +610,7 @@ class MetricPlotter:
         for value in levels:
             ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
         ax.set_yticks(levels)
-        ax.set_yticklabels(self.THRESHOLD_LABELS[n_levels])
+        ax.set_yticklabels(self._level_labels(n_levels))
         ax.set_ylabel("Threshold level")
         lo, hi = levels[0], levels[-1]
         if not bounded and all_y:
@@ -598,8 +680,7 @@ class MetricPlotter:
         fig.suptitle(group_name if self.export_labels else f"{group_name} - {self.combined_title()}",
                      fontsize=14, fontweight="bold", y=0.98)
         if legend_handles:
-            fig.legend(legend_handles, legend_labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
-                       ncol=min(len(legend_handles), 4), fontsize="small", frameon=True)
+            self._figure_legend(fig, legend_handles, legend_labels)
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
         self._layout(fig, rect=(0, 0.02, right, 0.94))
         self._save_figure(fig, f"{self._safe_name(group_name)}_combined.pdf")
@@ -683,19 +764,24 @@ class MetricPlotter:
         blocks = [(label, conf) for label, conf in blocks if conf.size]
         if not blocks:
             return 1.0
-        lines = ["MAX CONFIDENCE", "per trial", ""]
+        columns = []
         for label, conf in blocks:
-            lines.append(str(label))
             cells = [f"T{i + 1:<2} {c:4.2f}" if np.isfinite(c) else f"T{i + 1:<2}  n.d." for i, c in enumerate(conf)]
-            lines += ["  " + "   ".join(cells[i:i + 3]) for i in range(0, len(cells), 3)]
             mean = np.nanmean(conf) if np.isfinite(conf).any() else np.nan
-            lines.append(f"  media sessione {mean:4.2f}" if np.isfinite(mean) else "  media sessione n.d.")
-            lines.append("")
-        # Placed in the top right corner by _layout, once its size is known
-        fig.text(0.99, 0.95, "\n".join(lines).rstrip(), ha="left", va="top", fontsize=8.5,
-                 family="monospace", gid=self.CALIBRATION_BOX_GID,
+            columns.append([str(label)]
+                           + ["   ".join(cells[i:i + 3]) for i in range(0, len(cells), 3)]
+                           + [f"media sessione {mean:4.2f}" if np.isfinite(mean) else "media sessione n.d."])
+        # The calibrations side by side, one column each
+        widths = [max(len(line) for line in col) for col in columns]
+        rows = max(len(col) for col in columns)
+        lines = ["CONFIDENCE MASSIMA PER TRIAL", ""]
+        for r in range(rows):
+            lines.append("      ".join((col[r] if r < len(col) else "").ljust(w) for col, w in zip(columns, widths)))
+        # Placed below the plots by _layout, once its size is known
+        fig.text(0.5, 0.0, "\n".join(lines).rstrip(), ha="center", va="bottom", fontsize=8.5,
+                 family="monospace", multialignment="left", gid=self.CALIBRATION_BOX_GID,
                  bbox=dict(boxstyle="round,pad=0.5", facecolor="#F4F6F7", edgecolor="#AAB7B8"))
-        return 1.0  # the room on the right is made by _layout
+        return 1.0  # the room below is made by _layout
 
     def _baseline_offsets(self):
         """Seconds discarded at the start and at the end of the baseline.
@@ -1136,15 +1222,7 @@ class MetricPlotter:
 
         fig.suptitle(f"{group_name} - PM METRICS", fontsize=14, fontweight="bold", color=self.LOAD_COLOR, y=0.98)
         if legend_handles:
-            fig.legend(
-                legend_handles,
-                legend_labels,
-                loc="upper right",
-                bbox_to_anchor=(0.99, 0.99),
-                ncol=min(len(legend_handles), 4),
-                fontsize="small",
-                frameon=True,
-            )
+            self._figure_legend(fig, legend_handles, legend_labels)
 
         self._layout(fig, rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_pm_metrics.pdf"
@@ -1315,15 +1393,7 @@ class MetricPlotter:
 
         fig.suptitle(f"{group_name} - INFERENCES (MSD & STEW)", fontsize=14, fontweight="bold", color=self.LOAD_COLOR, y=0.98)
         if legend_handles:
-            fig.legend(
-                legend_handles,
-                legend_labels,
-                loc="upper right",
-                bbox_to_anchor=(0.99, 0.99),
-                ncol=min(len(legend_handles), 4),
-                fontsize="small",
-                frameon=True,
-            )
+            self._figure_legend(fig, legend_handles, legend_labels)
 
         self._layout(fig, rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_inferences.pdf"
@@ -1620,6 +1690,7 @@ class MetricPlotter:
                           else f"{base_metric}.{comp_label}"),
                 "zorder": zorder,
             }
+            self._curve_labels.add(kwargs["label"])
 
             if is_primary:
                 if dirty_intervals:
@@ -1670,7 +1741,7 @@ class MetricPlotter:
             for value in thresholds:
                 ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
             ax.set_yticks(thresholds)
-            ax.set_yticklabels(self.THRESHOLD_LABELS[len(thresholds)])
+            ax.set_yticklabels(self._level_labels(len(thresholds)))
             y_min, y_max = float(thresholds[0]), float(thresholds[-1])
         else:
             rng = self._metric_continuous_range(metric)
@@ -1979,13 +2050,12 @@ class MetricPlotter:
             return
 
         result_kind = MetricPlotter._result_kind(df)
+        # The legend is built once by the caller (_refresh_legend or _figure_legend)
         if result_kind == "nextmind_calibration":
-            if MetricPlotter._plot_nextmind_calibration_results(ax, df, t_global_start):
-                MetricPlotter._refresh_legend(ax)
+            MetricPlotter._plot_nextmind_calibration_results(ax, df, t_global_start)
             return
         if result_kind == "nextmind":
-            if MetricPlotter._plot_nextmind_results(ax, df, t_global_start):
-                MetricPlotter._refresh_legend(ax)
+            MetricPlotter._plot_nextmind_results(ax, df, t_global_start)
             return
 
         for _, row in df.iterrows():
@@ -2132,24 +2202,15 @@ class MetricPlotter:
 
     _confidence_color = staticmethod(confidence_color)
 
-    @staticmethod
-    def _refresh_legend(ax):
-        """Rebuild the legend without duplicate or hidden (``_``-prefixed) labels."""
-        handles, labels = ax.get_legend_handles_labels()
-        unique_handles = []
-        unique_labels = []
-        seen = set()
-        for handle, label in zip(handles, labels):
-            if not label or label.startswith("_") or label in seen:
-                continue
-            seen.add(label)
-            unique_handles.append(handle)
-            unique_labels.append(label)
-        if unique_handles:
-            # Above the plot area, never over the curves: _layout raises the title over it
-            legend = ax.legend(unique_handles, unique_labels, loc="lower center", bbox_to_anchor=(0.5, 1.0),
-                               fontsize="small", ncol=min(len(unique_handles), 4), framealpha=0.9,
-                               borderaxespad=0.3)
+    def _refresh_legend(self, ax):
+        """Rebuild the legend of ``ax`` above its plot area, one column per kind of data.
+
+        See ``_legend_columns``; ``_layout`` raises the title over the legend.
+        """
+        handles, labels, ncol = self._legend_columns(*ax.get_legend_handles_labels())
+        if handles:
+            legend = ax.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+                               fontsize="small", ncol=ncol, framealpha=0.9, borderaxespad=0.3)
             legend.set_gid(MetricPlotter.ABOVE_AXES_GID)
 
     @staticmethod

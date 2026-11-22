@@ -125,7 +125,7 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
         trials = [(n, tasks[n], "C") for n in cals]
         for fname, with_box in (("3_calibration.pdf", False), ("3_calibration_max_confidence.pdf", True)):
             plotter.show_calibration_box = with_box
-            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibration", trials))
+            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials))
     else:
         warning(f"{results_dir.name}: no calibration.")
 
