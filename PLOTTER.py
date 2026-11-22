@@ -176,7 +176,7 @@ def show_window(subjects):
     combined_var = tk.BooleanVar(value=getattr(cst, "PLOT_METRICS_COMBINED", False))
     show_baseline_var = tk.BooleanVar(value=getattr(cst, "PLOT_SHOW_BASELINE", True))
     calib_box_var = tk.BooleanVar(value=getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
-    font_scales = ["80%", "100%", "125%", "150%", "175%", "200%"]
+    font_scales = ["80%", "100%", "120%", "125%", "150%", "175%", "200%"]
     font_scale_var = tk.StringVar(value=f"{round(float(getattr(cst, 'PLOT_FONT_SCALE', 1.0)) * 100)}%")
     color_vars = {key: tk.StringVar(value=getattr(cst, name, default)) for key, name, default in (
         ("cl", "PLOT_COLOR_CL", "#0072B2"), ("cs", "PLOT_COLOR_CS", "#D55E00"), ("at", "PLOT_COLOR_AT", "#009E73"))}

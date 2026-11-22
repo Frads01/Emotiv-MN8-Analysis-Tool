@@ -537,10 +537,10 @@ PLOT_METRICS_COMBINED = True
 # the dashed line of the baseline median (variation 0) in the metric plots,
 # the max confidence table next to the calibration plots, and the factor that
 # scales every text of a plot (1.0 = normal; larger texts also in the saved PDF).
-# Values: bool, bool, float > 0 (e.g. 1.0, 1.25, 1.5, 2.0)
+# Values: bool, bool, float > 0 (e.g. 1.0, 1.2, 1.5, 2.0)
 PLOT_SHOW_BASELINE = False
 PLOT_SHOW_CALIBRATION_BOX = True
-PLOT_FONT_SCALE = 1.25
+PLOT_FONT_SCALE = 1.2
 
 # PLOTTER curve colors by meaning (also changeable from the OPZIONI tab): cognitive
 # load (CL, and the STEW workload), stress (CS, PM stress, MSD), attention (AT, PM

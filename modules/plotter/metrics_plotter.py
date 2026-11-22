@@ -162,6 +162,9 @@ class MetricPlotter:
         """``{"cl", "cs", "at": color}`` in use."""
         return {"cl": self.LOAD_COLOR, "cs": self.STRESS_COLOR, "at": self.ATTENTION_COLOR}
 
+    #: gid of the legends drawn above their plot area (see ``_refresh_legend``).
+    ABOVE_AXES_GID = "legend_above_axes"
+
     #: gid of the max confidence table, placed by ``_layout``.
     CALIBRATION_BOX_GID = "calibration_box"
 
@@ -198,6 +201,12 @@ class MetricPlotter:
         try:
             renderer = fig.canvas.get_renderer() if hasattr(fig.canvas, "get_renderer") else fig._get_renderer()
             width, height = fig.bbox.width, fig.bbox.height
+            # A legend above the plot area (_refresh_legend): the axes title goes above it
+            for ax in fig.axes:
+                legend = ax.get_legend()
+                if legend is not None and legend.get_gid() == self.ABOVE_AXES_GID:
+                    legend_pt = legend.get_window_extent(renderer).height * 72.0 / fig.dpi
+                    ax._set_title_offset_trans(legend_pt + 8.0)
             gap = 6.0 / height  # 6 pixels
             y = 1.0 - gap
             title = fig._suptitle
@@ -2137,7 +2146,11 @@ class MetricPlotter:
             unique_handles.append(handle)
             unique_labels.append(label)
         if unique_handles:
-            ax.legend(unique_handles, unique_labels, loc="upper right", fontsize="small", ncol=min(len(unique_handles), 4), framealpha=0.6)
+            # Above the plot area, never over the curves: _layout raises the title over it
+            legend = ax.legend(unique_handles, unique_labels, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+                               fontsize="small", ncol=min(len(unique_handles), 4), framealpha=0.9,
+                               borderaxespad=0.3)
+            legend.set_gid(MetricPlotter.ABOVE_AXES_GID)
 
     @staticmethod
     def _as_bool(value):

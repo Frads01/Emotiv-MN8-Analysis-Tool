@@ -228,7 +228,7 @@ The window has two tabs, GRAFICI (the plots) and OPZIONI (every option, grouped)
 - Testo: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
 - Colori delle curve: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention), also used by the box plots of RIASSUNTO VARIAZIONI (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`).
 
-At startup the three metrics share one plot, the baseline median line is hidden and the text is at 125%.
+At startup the three metrics share one plot, the baseline median line is hidden and the text is at 120%.
 
 "Esporta curve (PDF)" (next to "Salva in PDF") writes a fixed set of plots of every open subject in `RESULTS/<subject>/plots/curves/`, with the colors and text size chosen in the window. The title is the task name only, the legend names each metric by its meaning and biomarker (`Cognitive Load (Task Load Index)`, `Stress (...)`, `Attention (...)`), the channels `T7` / `T8`; no baseline median line. The same files without opening the window (`--subjects all` for every recording):
 
