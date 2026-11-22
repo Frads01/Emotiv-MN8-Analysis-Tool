@@ -623,7 +623,9 @@ COGNITIVE_TASKS = (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arith
 NEXTMIND_VISE = ("visechallenge_1",)
 
 #: Box color of each cognitive biomarker.
-_COG_COLORS = {"cl": "#0072B2", "cs": "#D55E00", "at": "#009E73"}  # as the PLOTTER curves (Okabe-Ito)
+_COG_COLORS = {"cl": getattr(cst, "PLOT_COLOR_CL", "#0072B2"),  # as the PLOTTER curves
+               "cs": getattr(cst, "PLOT_COLOR_CS", "#D55E00"),
+               "at": getattr(cst, "PLOT_COLOR_AT", "#009E73")}
 
 
 def task_label(key, italian=False):
@@ -736,7 +738,7 @@ def group_task_medians(results_root, biomarkers):
 
 
 def render_task_boxes(ax, boxes, biomarkers, title, label=task_label, show_n=False,
-                      ylabel="Variation (%)", xtick_fontsize=10):
+                      ylabel="Variation (%)", xtick_fontsize=10, colors=None):
     """Three boxes per task, CL, CS and AT, with the median written above each.
 
     Args:
@@ -749,7 +751,9 @@ def render_task_boxes(ax, boxes, biomarkers, title, label=task_label, show_n=Fal
             (the subjects, in the group plots).
         ylabel: the Y axis label.
         xtick_fontsize: font size of the task labels.
+        colors: ``{"cl", "cs", "at": color}``; default the PLOTTER defaults.
     """
+    colors = {**_COG_COLORS, **(colors or {})}
     ax.clear()
     keys = list(boxes)
     if not keys:
@@ -761,7 +765,7 @@ def render_task_boxes(ax, boxes, biomarkers, title, label=task_label, show_n=Fal
              "cs": SummaryPlotter._get_cognitive_metric_label("Cognitive Stress", biomarkers["cs"]),
              "at": SummaryPlotter._get_cognitive_metric_label("Attention", biomarkers["at"])}
     SummaryPlotter.draw_boxes(
-        ax, xlabels, [(names[m], _COG_COLORS[m], [boxes[k][m] for k in keys]) for m in ("cl", "cs", "at")],
+        ax, xlabels, [(names[m], colors[m], [boxes[k][m] for k in keys]) for m in ("cl", "cs", "at")],
         lambda v: f"{v:+.1f}%", signed=True, xtick_fontsize=xtick_fontsize)
     ax.set_title(title, fontsize=11, fontweight="bold", pad=12)
     ax.set_ylabel(ylabel, fontsize=10, fontweight="bold")
@@ -934,7 +938,8 @@ class SubjectVariationsTab:
     actions), their time course, and the deviation from the group mean.
     """
 
-    def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None):
+    def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None,
+                 colors=None):
         """
         Args:
             parent_frame: Tk frame that hosts the notebook of the tab.
@@ -942,7 +947,9 @@ class SubjectVariationsTab:
             records_base: matching ``RECORDS/`` folder, optional.
             selected_metrics: metrics chosen by the validation (kept for callers).
             metric_labels: display labels of the metrics.
+            colors: ``{"cl", "cs", "at": color}`` of the boxes (default ``_COG_COLORS``).
         """
+        self.colors = colors
         self.parent = parent_frame
         self.results_base = Path(results_base)
         self.records_base = Path(records_base) if records_base else None
@@ -1280,7 +1287,7 @@ class SubjectVariationsTab:
                              "Task cognitivi - Andamento Temporale")
             return
         render_task_boxes(ax, self.data["windows"]["cognitive"], self.data["cog"],
-                          f"Task cognitivi - {self._BOX_TITLE}", ylabel="Variazione (%)")
+                          f"Task cognitivi - {self._BOX_TITLE}", ylabel="Variazione (%)", colors=self.colors)
 
     def _draw_nextmind(self, ax, view_idx):
         """Nextmind tasks of the subject (calibrations, vise1): 0 box plot over the windows, 1 time course."""
@@ -1292,14 +1299,14 @@ class SubjectVariationsTab:
             return
         render_task_boxes(ax, self.data["windows"]["nextmind"], self.data["cog"],
                           f"Task nextmind - {self._BOX_TITLE}", lambda k: task_label(k, italian=True),
-                          ylabel="Variazione (%)")
+                          ylabel="Variazione (%)", colors=self.colors)
 
     def _draw_actions(self, ax, view_idx):
         """Actions of the selected viseX, box plot over the windows of each action."""
         vise = self._vise_keys[view_idx if 0 <= view_idx < len(self._vise_keys) else 0]
         render_task_boxes(ax, self.data["windows"]["actions"][vise], self.data["cog"],
                           f"Azioni {task_label(vise, italian=True)} - {self._BOX_TITLE}", lambda a: a,
-                          ylabel="Variazione (%)", xtick_fontsize=9)
+                          ylabel="Variazione (%)", xtick_fontsize=9, colors=self.colors)
 
     def _draw_dev(self, ax):
         """Draw the difference between the subject's and the group's mean variations per task."""

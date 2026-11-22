@@ -86,6 +86,9 @@ class MetricPlotter:
             metric: self.PALETTE[i % len(self.PALETTE)]
             for i, metric in enumerate(selected_metrics)
         }
+        self.set_role_colors(getattr(cst, "PLOT_COLOR_CL", self.LOAD_COLOR),
+                             getattr(cst, "PLOT_COLOR_CS", self.STRESS_COLOR),
+                             getattr(cst, "PLOT_COLOR_AT", self.ATTENTION_COLOR))
         self._threshold_cache = {}
         self._continuous_range_cache = {}
         # Display options (changed from the PLOTTER window): the baseline median
@@ -93,10 +96,71 @@ class MetricPlotter:
         self.show_baseline = bool(getattr(cst, "PLOT_SHOW_BASELINE", True))
         self.show_calibration_box = bool(getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
         self.font_scale = float(getattr(cst, "PLOT_FONT_SCALE", 1.0))
+        # Export style (VALIDATION option 13): the title is the task name only
+        # and the legend names each metric by its meaning and biomarker
+        self.export_labels = False
         # False: the figures are not written when drawn, only remembered with
         # their PDF path, so the GUI can save the one shown (see save_shown_figure).
         self.auto_save = True
         os.makedirs(self.save_dir, exist_ok=True)
+
+    def _metric_role(self, metric):
+        """``"cl"``, ``"cs"`` or ``"at"``: what a selected metric measures.
+
+        From its label (``COGNITIVE LOAD - ...``, ``STRESS - ...``,
+        ``ATTENTION - ...``), else from its position (the validation lists
+        them as CL, CS, AT); None for a fourth metric.
+        """
+        label = str(self.metric_labels.get(metric, "")).upper()
+        if "LOAD" in label:
+            return "cl"
+        if "STRESS" in label:
+            return "cs"
+        if "ATTENTION" in label or "ENGAGEMENT" in label:
+            return "at"
+        idx = list(self.selected_metrics).index(metric) if metric in self.selected_metrics else -1
+        return {0: "cl", 1: "cs", 2: "at"}.get(idx)
+
+    #: Name of each meaning in the export legend.
+    ROLE_NAMES = {"cl": "Cognitive Load", "cs": "Stress", "at": "Attention"}
+
+    def role_label(self, metric):
+        """Legend name of a metric by meaning and biomarker, e.g. ``Cognitive Load (Task Load Index)``."""
+        from .summary_plotter import SummaryPlotter
+        name = self.ROLE_NAMES.get(self._metric_role(metric), self._short_metric_label(metric).title())
+        return SummaryPlotter._get_cognitive_metric_label(name, metric)
+
+    @staticmethod
+    def short_task_name(task_name, task_data=None):
+        """Plain task name for the export titles: SART, Stroop, Arithmetic, Calibration n, Vise n."""
+        name = str(task_name).lower()
+        for key, label in (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Arithmetic"),
+                           ("baseline", "Baseline")):
+            if key in name:
+                return label
+        m = re.search(r"_(\d+)$", name)
+        n = f" {m.group(1)}" if m else ""
+        if "calibration" in name or "calibrazione" in name:
+            return f"Calibration{n}"
+        if "vise" in name:
+            return f"Vise{n}"
+        return MetricPlotter._task_label(task_name, task_data)
+
+    def set_role_colors(self, cl, cs, at):
+        """Color of every curve by meaning: cognitive load, stress, attention.
+
+        Sets the color of each selected metric (by :meth:`_metric_role`) and of
+        the PM / inference curves with the same meaning; the other metrics keep
+        their palette color.
+        """
+        self.LOAD_COLOR, self.STRESS_COLOR, self.ATTENTION_COLOR = cl, cs, at
+        by_role = {"cl": cl, "cs": cs, "at": at}
+        for i, metric in enumerate(self.selected_metrics):
+            self.metric_colors[metric] = by_role.get(self._metric_role(metric), self.PALETTE[i % len(self.PALETTE)])
+
+    def role_colors(self):
+        """``{"cl", "cs", "at": color}`` in use."""
+        return {"cl": self.LOAD_COLOR, "cs": self.STRESS_COLOR, "at": self.ATTENTION_COLOR}
 
     #: gid of the max confidence table, placed by ``_layout``.
     CALIBRATION_BOX_GID = "calibration_box"
@@ -205,7 +269,9 @@ class MetricPlotter:
             main_color = self._darken(base_color, 0.65)
             metric_formatted = self.metric_labels.get(metric, metric).upper()
             task_formatted = self._task_label(task_name, task_data).upper()
-            ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
+            title = (self.short_task_name(task_name, task_data) if self.export_labels
+                     else f"{task_formatted} - {metric_formatted}")
+            ax.set_title(title, loc="left", color=main_color, fontweight="bold")
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
@@ -429,7 +495,8 @@ class MetricPlotter:
 
             color = self.metric_colors[metric]
             kwargs = {"color": color, "alpha": 1.0, "linewidth": 2.0, "linestyle": "-",
-                      "label": self._short_metric_label(metric), "zorder": 4}
+                      "label": self.role_label(metric) if self.export_labels else self._short_metric_label(metric),
+                      "zorder": 4}
             x_arr = np.asarray(x, dtype=float)
             if dirty_intervals:
                 self._plot_segmented_primary_curve(ax, x_arr, y, dirty_intervals, t_start, mode,
@@ -475,7 +542,9 @@ class MetricPlotter:
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
-            ax.set_title(f"{task_formatted} - {self.combined_title()}", loc="left", fontweight="bold")
+            title = (self.short_task_name(task_name, task_data) if self.export_labels
+                     else f"{task_formatted} - {self.combined_title()}")
+            ax.set_title(title, loc="left", fontweight="bold")
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
@@ -517,7 +586,8 @@ class MetricPlotter:
         for extra_ax in axes_flat[n_trials:]:
             extra_ax.set_visible(False)
 
-        fig.suptitle(f"{group_name} - {self.combined_title()}", fontsize=14, fontweight="bold", y=0.98)
+        fig.suptitle(group_name if self.export_labels else f"{group_name} - {self.combined_title()}",
+                     fontsize=14, fontweight="bold", y=0.98)
         if legend_handles:
             fig.legend(legend_handles, legend_labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
                        ncol=min(len(legend_handles), 4), fontsize="small", frameon=True)
@@ -1537,7 +1607,8 @@ class MetricPlotter:
                 "alpha": alpha,
                 "linewidth": linewidth,
                 "linestyle": linestyle,
-                "label": f"{base_metric}.{comp_label}",
+                "label": ((self.role_label(metric) if is_primary else component) if self.export_labels
+                          else f"{base_metric}.{comp_label}"),
                 "zorder": zorder,
             }
 
@@ -1583,7 +1654,8 @@ class MetricPlotter:
             unit_str = "Z-score"
         else:
             unit_str = "%"
-        ax.set_ylabel(f"Variation ({unit_str})")
+        # With thresholds the ticks are the levels (Low ... High), as in the combined plot
+        ax.set_ylabel("Threshold level" if thresholds is not None else f"Variation ({unit_str})")
 
         if thresholds is not None:
             for value in thresholds:

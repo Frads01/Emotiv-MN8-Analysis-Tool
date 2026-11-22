@@ -531,16 +531,24 @@ PLOT_NEXTMIND_SPLIT_VISE = False
 # channel only (T7/T8 hidden), each scaled on its own thresholds so that the
 # N_THRESH threshold levels coincide. Also switchable from the PLOTTER window.
 # Values: bool (True, False)
-PLOT_METRICS_COMBINED = False
+PLOT_METRICS_COMBINED = True
 
 # PLOTTER display defaults (all changeable from the OPZIONI tab of the window):
 # the dashed line of the baseline median (variation 0) in the metric plots,
 # the max confidence table next to the calibration plots, and the factor that
 # scales every text of a plot (1.0 = normal; larger texts also in the saved PDF).
 # Values: bool, bool, float > 0 (e.g. 1.0, 1.25, 1.5, 2.0)
-PLOT_SHOW_BASELINE = True
+PLOT_SHOW_BASELINE = False
 PLOT_SHOW_CALIBRATION_BOX = True
-PLOT_FONT_SCALE = 1.0
+PLOT_FONT_SCALE = 1.25
+
+# PLOTTER curve colors by meaning (also changeable from the OPZIONI tab): cognitive
+# load (CL, and the STEW workload), stress (CS, PM stress, MSD), attention (AT, PM
+# attention). Default: the Okabe-Ito blue, vermillion and bluish green.
+# Values: str, matplotlib colors (e.g. "#0072B2")
+PLOT_COLOR_CL = "#0072B2"
+PLOT_COLOR_CS = "#D55E00"
+PLOT_COLOR_AT = "#009E73"
 
 # Mapping from internal task identifier to the short label used in the plots.
 # Values: dict[str, str]

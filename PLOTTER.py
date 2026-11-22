@@ -5,16 +5,20 @@ task or metric in one subject switches it in all of them, so the same plot of
 different subjects can be compared by switching subject tab.
 
 Plots are drawn only when their tab is shown for the first time and are not
-written to disk; the "Salva in PDF" button saves the plot currently shown.
+written to disk; the "Salva in PDF" button saves the plot currently shown, the
+"Esporta curve (PDF)" button writes the fixed set of curve plots of every open
+subject (see ``modules.plotter.curve_export``). ``--export-curves`` writes the
+same set without opening the window.
 """
 
 import argparse
 import os
 import tkinter as tk
-from tkinter import ttk
+from tkinter import colorchooser, ttk
 
 import modules.CONSTANTS as cst
 from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
+from modules.plotter.curve_export import export_subject_curves
 from modules.logging_utils import debug, warning
 
 
@@ -86,6 +90,32 @@ def load_subjects(paths):
     return subjects
 
 
+def export_curves_cli(subject_names=None):
+    """Write the curve PDFs of the chosen recordings, without opening the window.
+
+    ``subject_names`` as for ``--subjects`` (``all`` = every recording that has
+    a RESULTS folder); asked on the terminal if empty.
+    """
+    try:
+        if subject_names and [n.lower() for n in subject_names] in (["all"], ["tutti"]):
+            records_dir, entries, _ = DataLoader._list_records()
+            paths = [os.path.join(records_dir, e) for e in entries]
+        elif subject_names:
+            paths = DataLoader.resolve_records(subject_names)
+        else:
+            paths = DataLoader.select_records_cli()
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        return
+    for i, path in enumerate(paths, start=1):
+        results_base = DataLoader._resolve_results_session_dir(path)
+        if not results_base or not os.path.isdir(results_base):
+            print(f"[{i}/{len(paths)}] {os.path.basename(path)}: no RESULTS folder, skipped")
+            continue
+        print(f"\n[{i}/{len(paths)}] Curves of {os.path.basename(path)}")
+        export_subject_curves(results_base, records_dir=path)
+
+
 def main(y_range=None, subject_names=None):
     """Ask for recordings and show their plots, until 0 is entered at the menu.
 
@@ -148,6 +178,8 @@ def show_window(subjects):
     calib_box_var = tk.BooleanVar(value=getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
     font_scales = ["80%", "100%", "125%", "150%", "175%", "200%"]
     font_scale_var = tk.StringVar(value=f"{round(float(getattr(cst, 'PLOT_FONT_SCALE', 1.0)) * 100)}%")
+    color_vars = {key: tk.StringVar(value=getattr(cst, name, default)) for key, name, default in (
+        ("cl", "PLOT_COLOR_CL", "#0072B2"), ("cs", "PLOT_COLOR_CS", "#D55E00"), ("at", "PLOT_COLOR_AT", "#009E73"))}
 
     content = [None]        # frame holding the notebooks, recreated by rebuild_tabs
     top_notebook = [None]   # subject notebook, or the task notebook with one subject
@@ -293,6 +325,7 @@ def show_window(subjects):
                 records_base=subject.records_base,
                 selected_metrics=subject.selected_metrics,
                 metric_labels=subject.metric_labels,
+                colors=subject.plotter.role_colors(),
             )
 
         _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
@@ -316,6 +349,7 @@ def show_window(subjects):
             subject.plotter.show_baseline = show_baseline_var.get()
             subject.plotter.show_calibration_box = calib_box_var.get()
             subject.plotter.font_scale = float(font_scale_var.get().rstrip("%")) / 100.0
+            subject.plotter.set_role_colors(*(color_vars[k].get() for k in ("cl", "cs", "at")))
 
         content[0] = tk.Frame(plots_tab)
         content[0].pack(fill="both", expand=True, padx=5, pady=5)
@@ -348,6 +382,27 @@ def show_window(subjects):
             frame = root.nametowidget(nb.select())
             nb = child_notebook.get(str(frame))
         return frame
+
+    def export_curves():
+        """Write the curve PDFs of every open subject, with the colors and text size chosen."""
+        root.config(cursor="watch")
+        root.update_idletasks()
+        try:
+            written = []
+            for subject in subjects:
+                save_status.config(text=f"Esportazione curve di {subject.name}...")
+                root.update_idletasks()
+                written += export_subject_curves(
+                    subject.results_base, records_dir=subject.records_base,
+                    colors=subject.plotter.role_colors(), font_scale=subject.plotter.font_scale)
+            where = (os.path.join(subjects[0].results_base, "plots", "curves") if len(subjects) == 1
+                     else "RESULTS/<soggetto>/plots/curves")
+            save_status.config(text=f"Esportate {len(written)} curve in {where}")
+        except Exception as e:
+            warning(f"could not export the curves: {e}")
+            save_status.config(text=f"Errore nell'esportazione: {e}")
+        finally:
+            root.config(cursor="")
 
     def save_shown_pdf():
         """Save as PDF the plot shown in the window."""
@@ -434,7 +489,28 @@ def show_window(subjects):
     combo_font.bind("<<ComboboxSelected>>", lambda e: rebuild_tabs())
     combo_font.pack(anchor="w", padx=8, pady=(0, 8))
 
+    colors_box = _section("Colori delle curve", 2, 0)
+    for key, text in (("cl", "Carico cognitivo (CL, STEW)"), ("cs", "Stress (CS, PM stress, MSD)"),
+                      ("at", "Attenzione (AT, PM attention)")):
+        row = ttk.Frame(colors_box)
+        row.pack(anchor="w", padx=8, pady=3)
+        swatch = tk.Label(row, width=3, bg=color_vars[key].get(), relief="solid", borderwidth=1)
+        swatch.pack(side="left", padx=(0, 8))
+
+        def _pick(key=key, swatch=swatch, text=text):
+            """Ask a color for ``key`` and redraw the plots with it."""
+            _rgb, chosen = colorchooser.askcolor(color=color_vars[key].get(), title=f"Colore: {text}",
+                                                 parent=root)
+            if chosen:
+                color_vars[key].set(chosen)
+                swatch.config(bg=chosen)
+                rebuild_tabs()
+
+        ttk.Button(row, text="Cambia", command=_pick).pack(side="left", padx=(0, 8))
+        ttk.Label(row, text=text).pack(side="left")
+
     # ---------------- top bar: save the plot shown in the GRAFICI tab
+    ttk.Button(top_frame, text="Esporta curve (PDF)", command=export_curves).pack(side="right", padx=5, pady=2)
     ttk.Button(top_frame, text="Salva in PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
     save_status = ttk.Label(top_frame, text="")  # result of the last "Salva in PDF"
     save_status.pack(side="right", padx=5, pady=2)
@@ -472,7 +548,18 @@ if __name__ == "__main__":
         "--subjects",
         nargs="+",
         metavar="NAME",
-        help="Recordings to open (folder name in RECORDS/, Sub101 or 101); asked on the terminal if omitted",
+        help="Recordings to open (folder name in RECORDS/, Sub101 or 101; 'all' with --export-curves); "
+             "asked on the terminal if omitted",
+    )
+    parser.add_argument(
+        "--export-curves",
+        action="store_true",
+        help="Write the curve PDFs of the recordings in RESULTS/<subject>/plots/curves without opening the window",
     )
     args = parser.parse_args()
-    main(y_range=args.y_range, subject_names=args.subjects)
+    if args.export_curves:
+        if args.y_range:
+            cst.Y_PLOT_RANGE = args.y_range
+        export_curves_cli(args.subjects)
+    else:
+        main(y_range=args.y_range, subject_names=args.subjects)

@@ -226,6 +226,24 @@ The window has two tabs, GRAFICI (the plots) and OPZIONI (every option, grouped)
 - Schede NextMind: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot.
 - Calibrazione: show or hide the max confidence table (`PLOT_SHOW_CALIBRATION_BOX`).
 - Testo: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
+- Colori delle curve: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention), also used by the box plots of RIASSUNTO VARIAZIONI (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`).
+
+At startup the three metrics share one plot, the baseline median line is hidden and the text is at 125%.
+
+"Esporta curve (PDF)" (next to "Salva in PDF") writes a fixed set of plots of every open subject in `RESULTS/<subject>/plots/curves/`, with the colors and text size chosen in the window. The title is the task name only, the legend names each metric by its meaning and biomarker (`Cognitive Load (Task Load Index)`, `Stress (...)`, `Attention (...)`), the channels `T7` / `T8`; no baseline median line. The same files without opening the window (`--subjects all` for every recording):
+
+```bash
+python PLOTTER.py --export-curves --subjects Sub146 Sub147
+```
+
+| File | Content |
+| :--- | :--- |
+| `1_<task>_<metric>.pdf` | SART, Stroop, Arithmetic: one plot per metric (cognitive load, stress, attention), with the T7 / T8 channels (9 files) |
+| `2_<task>_all_metrics.pdf` | the three metrics of each cognitive task in one plot, main channel only (3 files) |
+| `3_calibration.pdf`, `3_calibration_max_confidence.pdf` | every calibration side by side, the three metrics, without / with the max confidence table |
+| `4_vise1_<metric>.pdf` | vise1, one plot per metric, with T7 / T8 (3 files) |
+| `5_vise1_all_metrics.pdf` | the three metrics of vise1 in one plot |
+
 
 Every calibration plot has a box on the right with the max confidence reached in each trial (T1, T2, ..., the same numbers as on the shaded trials of the plot) and its mean over the session. The "RIASSUNTO VARIAZIONI" tab shows, for the subject, box plots of CL, CS and AT over the windows of every task (cognitive tasks; nextmind tasks: each calibration and vise1; the actions of vise1), their time course, and the deviation from the group mean. The behavioral metrics (reaction times, counts, time to max confidence, action durations, selection intervals) are not plotted: they are in the tables of `variations_<n>.xlsx` and `variation_summary.xlsx`.
 
