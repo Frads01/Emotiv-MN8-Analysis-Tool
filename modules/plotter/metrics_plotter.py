@@ -2,6 +2,7 @@
 
 import os
 import re
+import warnings
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -87,10 +88,41 @@ class MetricPlotter:
         }
         self._threshold_cache = {}
         self._continuous_range_cache = {}
+        # Display options (changed from the PLOTTER window): the baseline median
+        # line, the max confidence table of the calibrations, the text size
+        self.show_baseline = bool(getattr(cst, "PLOT_SHOW_BASELINE", True))
+        self.show_calibration_box = bool(getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
+        self.font_scale = float(getattr(cst, "PLOT_FONT_SCALE", 1.0))
         # False: the figures are not written when drawn, only remembered with
         # their PDF path, so the GUI can save the one shown (see save_shown_figure).
         self.auto_save = True
         os.makedirs(self.save_dir, exist_ok=True)
+
+    def _layout(self, fig, rect=None):
+        """Scale every text of ``fig`` by ``font_scale``, then fit the layout (``tight_layout``).
+
+        Called once per figure, after it is drawn and before it is shown or
+        saved, so a larger text is also larger in the PDF.
+        """
+        scale = float(getattr(self, "font_scale", 1.0) or 1.0)
+        if abs(scale - 1.0) > 1e-6:
+            from matplotlib.text import Text
+            tick_labels = set()
+            for ax in fig.axes:
+                for name, axis in (("x", ax.xaxis), ("y", ax.yaxis)):
+                    ticks = axis.get_major_ticks()
+                    size = ticks[0].label1.get_fontsize() if ticks else plt.rcParams["font.size"]
+                    ax.tick_params(axis=name, which="both", labelsize=size * scale)
+                    tick_labels.update(id(t) for t in axis.get_ticklabels(which="both"))
+            for text in fig.findobj(Text):
+                if id(text) not in tick_labels and text.get_text():
+                    text.set_fontsize(text.get_fontsize() * scale)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            if rect is None:
+                fig.tight_layout()
+            else:
+                fig.tight_layout(rect=rect)
 
     def _save_figure(self, fig, filename):
         """Remember the PDF path of ``fig``, writing the file if ``auto_save`` is set."""
@@ -139,7 +171,7 @@ class MetricPlotter:
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
-        fig.tight_layout(rect=(0, 0, right, 1))
+        self._layout(fig, rect=(0, 0, right, 1))
         filename = f"{self._safe_name(task_name)}_{self._safe_name(metric)}.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -222,7 +254,7 @@ class MetricPlotter:
             )
 
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
-        fig.tight_layout(rect=(0, 0.02, right, 0.94))
+        self._layout(fig, rect=(0, 0.02, right, 0.94))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -258,7 +290,7 @@ class MetricPlotter:
             ax.set_title(f"{group_name.upper()} - {metric_formatted}", loc="left", color=main_color, fontweight="bold")
 
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
-        fig.tight_layout(rect=(0, 0, right, 1))
+        self._layout(fig, rect=(0, 0, right, 1))
         filename = f"{self._safe_name(group_name)}_{self._safe_name(metric)}_unified.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -369,13 +401,16 @@ class MetricPlotter:
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
                 plot_smooth_line(ax, x_arr, y, **kwargs)
-            ax.axhline((0.0 - float(thresholds[0])) * scale, color=color, linestyle="--",
-                       linewidth=0.6, alpha=0.45, zorder=2, label="_nolegend_")
+            if getattr(self, "show_baseline", True):
+                ax.axhline((0.0 - float(thresholds[0])) * scale, color=color, linestyle="--",
+                           linewidth=0.6, alpha=0.45, zorder=2, label="_nolegend_")
 
         if first_payload is None:
             return False, None, None
 
-        ax.plot([], [], color="#4D4D4D", linestyle="--", linewidth=0.6, alpha=0.6, label="Baseline (one per metric)")
+        if getattr(self, "show_baseline", True):
+            ax.plot([], [], color="#4D4D4D", linestyle="--", linewidth=0.6, alpha=0.6,
+                    label="Baseline (one per metric)")
         for value in levels:
             ax.axhline(value, color="gray", linestyle=":", linewidth=0.6, alpha=0.5, zorder=1)
         ax.set_yticks(levels)
@@ -406,7 +441,7 @@ class MetricPlotter:
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
-        fig.tight_layout(rect=(0, 0, right, 1))
+        self._layout(fig, rect=(0, 0, right, 1))
         self._save_figure(fig, f"{self._safe_name(task_name)}_combined.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
@@ -449,7 +484,7 @@ class MetricPlotter:
             fig.legend(legend_handles, legend_labels, loc="upper right", bbox_to_anchor=(0.99, 0.99),
                        ncol=min(len(legend_handles), 4), fontsize="small", frameon=True)
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
-        fig.tight_layout(rect=(0, 0.02, right, 0.94))
+        self._layout(fig, rect=(0, 0.02, right, 0.94))
         self._save_figure(fig, f"{self._safe_name(group_name)}_combined.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
@@ -471,7 +506,7 @@ class MetricPlotter:
             ax.set_title(f"{group_name.upper()} - {self.combined_title()}", loc="left", fontweight="bold")
 
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
-        fig.tight_layout(rect=(0, 0, right, 1))
+        self._layout(fig, rect=(0, 0, right, 1))
         self._save_figure(fig, f"{self._safe_name(group_name)}_combined_unified.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
@@ -525,6 +560,8 @@ class MetricPlotter:
         Returns:
             float: the right edge to pass to ``tight_layout`` (1.0 without box).
         """
+        if not getattr(self, "show_calibration_box", True):
+            return 1.0
         blocks = [(label, self._trial_confidences(t_data)) for label, t_data in trials]
         blocks = [(label, conf) for label, conf in blocks if conf.size]
         if not blocks:
@@ -905,7 +942,7 @@ class MetricPlotter:
             task_formatted = self._task_label(task_name, task_data).upper()
             ax.set_title(f"{task_formatted} - PM METRICS", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
-        fig.tight_layout()
+        self._layout(fig)
         filename = f"{self._safe_name(task_name)}_pm_metrics.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -991,7 +1028,7 @@ class MetricPlotter:
                 frameon=True,
             )
 
-        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        self._layout(fig, rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_pm_metrics.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -1046,7 +1083,7 @@ class MetricPlotter:
             self._refresh_legend(ax)
             ax.set_title(f"{group_name.upper()} - PM METRICS", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
-        fig.tight_layout()
+        self._layout(fig)
         filename = f"{self._safe_name(group_name)}_pm_metrics_unified.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -1084,7 +1121,7 @@ class MetricPlotter:
             task_formatted = self._task_label(task_name, task_data).upper()
             ax.set_title(f"{task_formatted} - INFERENCES (MSD & STEW)", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
-        fig.tight_layout()
+        self._layout(fig)
         filename = f"{self._safe_name(task_name)}_inferences.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -1170,7 +1207,7 @@ class MetricPlotter:
                 frameon=True,
             )
 
-        fig.tight_layout(rect=(0, 0.02, 1, 0.94))
+        self._layout(fig, rect=(0, 0.02, 1, 0.94))
         filename = f"{self._safe_name(group_name)}_inferences.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -1226,7 +1263,7 @@ class MetricPlotter:
             self._refresh_legend(ax)
             ax.set_title(f"{group_name.upper()} - INFERENCES (MSD & STEW)", loc="left", color=self.LOAD_COLOR, fontweight="bold")
 
-        fig.tight_layout()
+        self._layout(fig)
         filename = f"{self._safe_name(group_name)}_inferences_unified.pdf"
         self._save_figure(fig, filename)
         # Close the figure: plt.subplots registers it in a global pyplot list,
@@ -1306,7 +1343,7 @@ class MetricPlotter:
 
         self._quality_legends(fig, axes, legend)
         fig.suptitle(f"{group_name} - QUALITÀ SEGNALE", fontsize=14, fontweight="bold", y=0.995)
-        fig.tight_layout(rect=(0, 0, 1, 0.97))
+        self._layout(fig, rect=(0, 0, 1, 0.97))
         filename = f"{self._safe_name(group_name)}_signal_quality.pdf"
         self._save_figure(fig, filename)
         plt.close(fig)
@@ -1335,7 +1372,7 @@ class MetricPlotter:
         fig.suptitle(f"{title} - QUALITÀ SEGNALE SESSIONE{suffix}", fontsize=14, fontweight="bold")
         self._quality_legends(fig, np.array([[ax_eq], [ax_cq]]),
                               (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels()))
-        fig.tight_layout(rect=(0, 0, 1, 0.93))
+        self._layout(fig, rect=(0, 0, 1, 0.93))
         self._save_figure(fig, "session_signal_quality.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
@@ -1488,16 +1525,17 @@ class MetricPlotter:
                     else:
                         plot_smooth_line(ax, x_arr, y, **kwargs)
 
-        # Baseline and axes
-        ax.axhline(
-            0.0,
-            color="#4D4D4D",
-            linestyle="--",
-            linewidth=1.2,
-            alpha=0.85,
-            zorder=2,
-            label="Baseline",
-        )
+        # Baseline median (variation 0) and axes
+        if getattr(self, "show_baseline", True):
+            ax.axhline(
+                0.0,
+                color="#4D4D4D",
+                linestyle="--",
+                linewidth=1.2,
+                alpha=0.85,
+                zorder=2,
+                label="Baseline",
+            )
         if getattr(cst, "USE_LOG_FOR_VARIATION", True):
             unit_str = "dB"
         elif getattr(cst, "USE_STD_FOR_VARIATION", False):

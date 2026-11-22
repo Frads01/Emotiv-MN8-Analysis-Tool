@@ -220,10 +220,12 @@ Signal quality from the raw Emotiv export (`*.pm.bp.csv`): every task has a "QUA
 
 Plots are drawn when their tab is first opened. The "Salva in PDF" button saves the plot currently shown as a PDF in `RESULTS/plots/<Subject>/`.
 
-Options at the top of the window:
+The window has two tabs, GRAFICI (the plots) and OPZIONI (every option, grouped); the "Salva in PDF" button stays at the top and saves the plot shown in GRAFICI. Options (startup defaults in `modules/CONSTANTS.py`):
 
-- "Unisci CL, CS, ATT in un grafico" (default `PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden). Each metric is scaled on its own thresholds, so the `N_THRESH` threshold levels (Low, Normal, Moderate, High) are the same Y values for all the curves; the baseline of each metric is the dashed line of its color.
-- "Schede NextMind" row: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (defaults `PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot.
+- Curve: "Unisci CL, CS, ATT in un grafico" (`PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden), each metric scaled on its own thresholds so the `N_THRESH` levels (Low, Normal, Moderate, High) are the same Y values for all the curves; "Mostra la mediana della baseline" (`PLOT_SHOW_BASELINE`) shows or hides the dashed line at variation 0, the baseline median (one per metric, in its color, in the combined plot); Baseline Clipping; PM/TSC Scaled; the Y-axis mode.
+- Schede NextMind: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot.
+- Calibrazione: show or hide the max confidence table (`PLOT_SHOW_CALIBRATION_BOX`).
+- Testo: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
 
 Every calibration plot has a box on the right with the max confidence reached in each trial (T1, T2, ..., the same numbers as on the shaded trials of the plot) and its mean over the session. The "RIASSUNTO VARIAZIONI" tab shows, for the subject, box plots of CL, CS and AT over the windows of every task (cognitive tasks; nextmind tasks: each calibration and vise1; the actions of vise1), their time course, and the deviation from the group mean. The behavioral metrics (reaction times, counts, time to max confidence, action durations, selection intervals) are not plotted: they are in the tables of `variations_<n>.xlsx` and `variation_summary.xlsx`.
 

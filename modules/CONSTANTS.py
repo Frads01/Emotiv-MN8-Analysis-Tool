@@ -533,6 +533,15 @@ PLOT_NEXTMIND_SPLIT_VISE = False
 # Values: bool (True, False)
 PLOT_METRICS_COMBINED = False
 
+# PLOTTER display defaults (all changeable from the OPZIONI tab of the window):
+# the dashed line of the baseline median (variation 0) in the metric plots,
+# the max confidence table next to the calibration plots, and the factor that
+# scales every text of a plot (1.0 = normal; larger texts also in the saved PDF).
+# Values: bool, bool, float > 0 (e.g. 1.0, 1.25, 1.5, 2.0)
+PLOT_SHOW_BASELINE = True
+PLOT_SHOW_CALIBRATION_BOX = True
+PLOT_FONT_SCALE = 1.0
+
 # Mapping from internal task identifier to the short label used in the plots.
 # Values: dict[str, str]
 TASK_SHORT_LABELS = {

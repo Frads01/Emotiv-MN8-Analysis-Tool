@@ -128,10 +128,15 @@ def show_window(subjects):
     _set_title()
     root.geometry("1400x900")
 
+    # Always visible: save the plot shown. Below, the plots and the options in two tabs.
     top_frame = tk.Frame(root)
-    top_frame.pack(fill="x", padx=10, pady=(10, 0))
-    nextmind_frame = tk.Frame(root)  # second row: layout of the NextMind tabs
-    nextmind_frame.pack(fill="x", padx=10)
+    top_frame.pack(fill="x", padx=10, pady=(8, 0))
+    main_nb = ttk.Notebook(root)
+    main_nb.pack(fill="both", expand=True, padx=5, pady=5)
+    plots_tab = tk.Frame(main_nb)
+    main_nb.add(plots_tab, text="GRAFICI")
+    options_tab = ttk.Frame(main_nb)
+    main_nb.add(options_tab, text="OPZIONI")
 
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
     split_calibration_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_CALIBRATION", False))
@@ -139,6 +144,10 @@ def show_window(subjects):
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
     combined_var = tk.BooleanVar(value=getattr(cst, "PLOT_METRICS_COMBINED", False))
+    show_baseline_var = tk.BooleanVar(value=getattr(cst, "PLOT_SHOW_BASELINE", True))
+    calib_box_var = tk.BooleanVar(value=getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
+    font_scales = ["80%", "100%", "125%", "150%", "175%", "200%"]
+    font_scale_var = tk.StringVar(value=f"{round(float(getattr(cst, 'PLOT_FONT_SCALE', 1.0)) * 100)}%")
 
     content = [None]        # frame holding the notebooks, recreated by rebuild_tabs
     top_notebook = [None]   # subject notebook, or the task notebook with one subject
@@ -304,8 +313,11 @@ def show_window(subjects):
         for subject in subjects:
             subject.plotter.clip_plotted_data = clip_baseline_var.get()
             subject.plotter.show_scaled = show_scaled_var.get()
+            subject.plotter.show_baseline = show_baseline_var.get()
+            subject.plotter.show_calibration_box = calib_box_var.get()
+            subject.plotter.font_scale = float(font_scale_var.get().rstrip("%")) / 100.0
 
-        content[0] = tk.Frame(root)
+        content[0] = tk.Frame(plots_tab)
         content[0].pack(fill="both", expand=True, padx=5, pady=5)
 
         is_syncing[0] = True
@@ -352,52 +364,25 @@ def show_window(subjects):
         print(f"Plot saved: {path}")
         save_status.config(text=f"Salvato: {os.path.basename(path)}")
 
-    split_checks = []
+    # ---------------- options tab: every option, grouped; each one redraws the plots
+    def _section(title, row, col):
+        frame = ttk.LabelFrame(options_tab, text=title)
+        frame.grid(row=row, column=col, sticky="nsew", padx=10, pady=8)
+        return frame
 
-    def _on_nextmind_layout_changed():
-        """Rebuild the tabs; the split options do nothing while NextMind is compacted."""
-        state = "disabled" if plot_nextmind_single_var.get() else "normal"
-        for check in split_checks:
-            check.config(state=state)
-        rebuild_tabs()
+    def _check(parent, text, var, command=rebuild_tabs):
+        check = ttk.Checkbutton(parent, text=text, variable=var, command=command)
+        check.pack(anchor="w", padx=8, pady=3)
+        return check
 
-    ttk.Label(nextmind_frame, text="Schede NextMind:").pack(side="left", padx=(5, 4), pady=2)
-    ttk.Checkbutton(
-        nextmind_frame,
-        text="Compatta NextMind (Calibrazione + Vise) in unico plot",
-        variable=plot_nextmind_single_var,
-        command=_on_nextmind_layout_changed,
-    ).pack(side="left", padx=5, pady=2)
+    options_tab.columnconfigure(0, weight=1)
+    options_tab.columnconfigure(1, weight=1)
 
-    for text, var in (("Scheda per ogni calibrazione", split_calibration_var),
-                      ("Scheda per ogni Vise Challenge", split_vise_var)):
-        check = ttk.Checkbutton(nextmind_frame, text=text, variable=var, command=_on_nextmind_layout_changed)
-        check.pack(side="left", padx=15, pady=2)
-        split_checks.append(check)
-    if plot_nextmind_single_var.get():
-        for check in split_checks:
-            check.config(state="disabled")
-
-    ttk.Checkbutton(
-        top_frame,
-        text="Baseline Clipping",
-        variable=clip_baseline_var,
-        command=rebuild_tabs,
-    ).pack(side="left", padx=15, pady=2)
-
-    ttk.Checkbutton(
-        top_frame,
-        text="Mostra PM/TSC Scaled",
-        variable=show_scaled_var,
-        command=rebuild_tabs,
-    ).pack(side="left", padx=15, pady=2)
-
-    ttk.Checkbutton(
-        top_frame,
-        text="Unisci CL, CS, ATT in un grafico",
-        variable=combined_var,
-        command=rebuild_tabs,
-    ).pack(side="left", padx=15, pady=2)
+    curves = _section("Curve", 0, 0)
+    _check(curves, "Unisci CL, CS, ATT in un grafico", combined_var)
+    _check(curves, "Mostra la mediana della baseline (linea tratteggiata a 0)", show_baseline_var)
+    _check(curves, "Baseline Clipping", clip_baseline_var)
+    _check(curves, "Mostra PM/TSC Scaled", show_scaled_var)
 
     # Y-axis mode of the metric plots (cst.Y_PLOT_RANGE), changeable without restarting
     y_modes = {
@@ -405,9 +390,9 @@ def show_window(subjects):
         "continue": "continue: nessun taglio, nessuna soglia",
         "discrete": "discrete: ogni valore sulla soglia più vicina",
     }
-    ttk.Label(top_frame, text="Scala asse Y:").pack(side="left", padx=(15, 4), pady=2)
+    ttk.Label(curves, text="Scala asse Y:").pack(anchor="w", padx=8, pady=(8, 2))
     y_mode_var = tk.StringVar(value=y_modes.get(cst.Y_PLOT_RANGE, y_modes["threshold"]))
-    combo_y_mode = ttk.Combobox(top_frame, state="readonly", width=48,
+    combo_y_mode = ttk.Combobox(curves, state="readonly", width=48,
                                 values=list(y_modes.values()), textvariable=y_mode_var)
 
     def _on_y_mode_changed(event=None):
@@ -417,11 +402,44 @@ def show_window(subjects):
         rebuild_tabs()
 
     combo_y_mode.bind("<<ComboboxSelected>>", _on_y_mode_changed)
-    combo_y_mode.pack(side="left", padx=4, pady=2)
+    combo_y_mode.pack(anchor="w", padx=8, pady=(0, 8))
 
+    split_checks = []
+
+    def _on_nextmind_layout_changed():
+        """Rebuild the tabs; the split options do nothing while NextMind is compacted."""
+        state = "disabled" if plot_nextmind_single_var.get() else "normal"
+        for check in split_checks:
+            check.config(state=state)
+        rebuild_tabs()
+
+    nextmind = _section("Schede NextMind", 0, 1)
+    _check(nextmind, "Compatta NextMind (Calibrazione + Vise) in unico plot", plot_nextmind_single_var,
+           _on_nextmind_layout_changed)
+    for text, var in (("Scheda per ogni calibrazione", split_calibration_var),
+                      ("Scheda per ogni Vise Challenge", split_vise_var)):
+        split_checks.append(_check(nextmind, text, var, _on_nextmind_layout_changed))
+    if plot_nextmind_single_var.get():
+        for check in split_checks:
+            check.config(state="disabled")
+
+    calibration = _section("Calibrazione", 1, 0)
+    _check(calibration, "Mostra la tabella con la max confidence di ogni trial", calib_box_var)
+
+    text_box = _section("Testo", 1, 1)
+    ttk.Label(text_box, text="Dimensione del testo dei grafici (anche nel PDF salvato):").pack(
+        anchor="w", padx=8, pady=(4, 2))
+    combo_font = ttk.Combobox(text_box, state="readonly", width=8, values=font_scales,
+                              textvariable=font_scale_var)
+    combo_font.bind("<<ComboboxSelected>>", lambda e: rebuild_tabs())
+    combo_font.pack(anchor="w", padx=8, pady=(0, 8))
+
+    # ---------------- top bar: save the plot shown in the GRAFICI tab
     ttk.Button(top_frame, text="Salva in PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
-    save_status = ttk.Label(nextmind_frame, text="")  # result of the last "Salva in PDF"
+    save_status = ttk.Label(top_frame, text="")  # result of the last "Salva in PDF"
     save_status.pack(side="right", padx=5, pady=2)
+    ttk.Label(top_frame, text="Il pulsante salva il grafico mostrato nella scheda GRAFICI; "
+                              "le opzioni sono nella scheda OPZIONI.").pack(side="left", padx=5, pady=2)
 
     rebuild_tabs()
     print(f"\nUI generated successfully ({len(subjects)} subject(s)). "
