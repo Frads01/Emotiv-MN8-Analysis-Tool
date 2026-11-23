@@ -473,6 +473,45 @@ class MetricPlotter:
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
+    def plot_single_task_metrics_stacked(self, task_name, task_data, parent_frame=None):
+        """Plot the selected metrics (with T7/T8 components) stacked vertically sharing the time axis."""
+        n_metrics = len(self.selected_metrics)
+        fig, axes = plt.subplots(n_metrics, 1, figsize=(self.single_figsize[0], 4.3 * n_metrics),
+                                 sharex=True, squeeze=False)
+        axes_flat = axes.ravel()
+        t_global_start = None
+
+        for idx, metric in enumerate(self.selected_metrics):
+            ax = axes_flat[idx]
+            payload = task_data["metrics"].get(metric)
+            if payload is None:
+                self._empty_axis(ax, metric)
+            else:
+                df = payload["df"]
+                x, t_start = self._time_axis(df)
+                if t_global_start is None:
+                    t_global_start = t_start
+                self._plot_metric_components(ax, x, payload, metric)
+                if self._is_baseline(task_name) and t_global_start is not None:
+                    self._plot_baseline_reference_window(ax, df, x)
+
+            self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
+            self._format_axis(ax, show_x_label=(idx == n_metrics - 1))
+            self._refresh_legend(ax)
+            if not self.export_labels:
+                base_color = self.metric_colors[metric]
+                main_color = self._darken(base_color, 0.65)
+                metric_formatted = self.metric_labels.get(metric, metric).upper()
+                ax.set_title(metric_formatted, loc="left", color=main_color, fontweight="bold")
+
+        right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
+                                            for _ in [0] if self._is_calibration(task_name)])
+        self._layout(fig, rect=(0, 0, right, 1))
+        filename = f"{self._safe_name(task_name)}_metrics_stacked.pdf"
+        self._save_figure(fig, filename)
+        plt.close(fig)
+        self._display_figure(fig, parent_frame)
+
     def plot_multi_trial_metric(self, group_name, trial_tuples, metric, parent_frame=None):
         """Plot one metric for several trials of the same task, one subplot per trial.
 
@@ -718,11 +757,14 @@ class MetricPlotter:
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
-    def plot_multi_trial_combined(self, group_name, trial_tuples, parent_frame=None):
+    def plot_multi_trial_combined(self, group_name, trial_tuples, parent_frame=None, vertical=False):
         """Every selected metric in one axis, one subplot per trial."""
         import math
         n_trials = len(trial_tuples)
-        if n_trials <= 3:
+        if vertical:
+            nrows, ncols = max(n_trials, 1), 1
+            figsize = (16.0, 4.8 * nrows)
+        elif n_trials <= 3:
             nrows, ncols = 1, max(n_trials, 1)
             figsize = (max(5.5 * ncols, 12), 6.5)
         else:
@@ -757,7 +799,8 @@ class MetricPlotter:
             self._figure_legend(fig, legend_handles, legend_labels)
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
         self._layout(fig, rect=(0, 0.02, right, 0.94))
-        self._save_figure(fig, f"{self._safe_name(group_name)}_combined.pdf")
+        suffix = "_vertical" if vertical else ""
+        self._save_figure(fig, f"{self._safe_name(group_name)}_combined{suffix}.pdf")
         plt.close(fig)
         self._display_figure(fig, parent_frame)
 
@@ -1752,6 +1795,7 @@ class MetricPlotter:
             alpha = 1.0 if is_primary else 0.9
             zorder = 4 if is_primary else 2
 
+            ch_name = "Combinato" if is_primary else component
             comp_label = component.upper() if component == "avg" else component
 
             kwargs = {
@@ -1759,7 +1803,7 @@ class MetricPlotter:
                 "alpha": alpha,
                 "linewidth": linewidth,
                 "linestyle": linestyle,
-                "label": ((self.role_label(metric) if is_primary else component) if self.export_labels
+                "label": (f"{self.role_label(metric)} {ch_name}" if self.export_labels
                           else f"{base_metric}.{comp_label}"),
                 "zorder": zorder,
             }

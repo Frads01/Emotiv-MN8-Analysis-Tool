@@ -17,9 +17,13 @@ width), and no baseline median line. Files, in
   and metric, with the T7 / T8 channels (9 files);
 - ``2_<task>_all_metrics.pdf``: the three metrics of every cognitive task, main
   channel only (3 files);
+- ``2b_<task>_metrics_stacked.pdf``: the three metrics of every cognitive task
+  as stacked subplots with T7 / T8 channels sharing the time axis (3 files);
 - ``3_calibration.pdf`` / ``3_calibration_max_confidence.pdf``: every
   calibration of the subject side by side, the three metrics, without and with
   the max confidence table;
+- ``3_calibration_vertical.pdf`` / ``3_calibration_vertical_max_confidence.pdf``:
+  calibrations stacked vertically, without and with the max confidence table;
 - ``4_vise1_<metric>.pdf``: vise1, one file per metric, with T7 / T8;
 - ``5_vise1_all_metrics.pdf``: the three metrics of vise1, main channel only.
 
@@ -130,8 +134,9 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
             _save(f"1_{part}_{roles[metric]}.pdf",
                   lambda t=task, m=metric: plotter.plot_single_metric(t, tasks[t], m))
         _save(f"2_{part}_all_metrics.pdf", lambda t=task: plotter.plot_single_combined(t, tasks[t]))
+        _save(f"2b_{part}_metrics_stacked.pdf", lambda t=task: plotter.plot_single_task_metrics_stacked(t, tasks[t]))
 
-    # 3. Calibrations side by side, without and with the max confidence table
+    # 3. Calibrations side by side and vertical, without and with the max confidence table
     cals = sorted((n for n in names if MetricPlotter._is_calibration(n)), key=_task_index)
     if cals:
         trials = [(n, tasks[n], "C") for n in cals]
@@ -139,6 +144,10 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
             plotter.show_calibration_box = with_box
             plotter.font_scale = calibration_scale
             _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials))
+        for fname, with_box in (("3_calibration_vertical.pdf", False), ("3_calibration_vertical_max_confidence.pdf", True)):
+            plotter.show_calibration_box = with_box
+            plotter.font_scale = calibration_scale
+            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials, vertical=True))
         plotter.font_scale = single_scale
     else:
         warning(f"{results_dir.name}: no calibration.")

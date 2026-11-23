@@ -168,11 +168,13 @@ class SummaryPlotter:
 
         clean_lower = clean.lower()
         if clean_lower == "tli":
-            return "Task Load Index"
+            return "TLI"
         elif clean_lower == "ei":
-            return "Engagement Index"
+            return "EI"
         elif clean_lower == "btr":
-            return "Beta-to-Theta Ratio"
+            return "BTR"
+        elif clean_lower == "bar":
+            return "BAR"
         elif clean_lower in ["betah", "beta_high", "betahigh"]:
             return r"$\beta_{\mathrm{high}}$"
         elif clean_lower in ["betal", "beta_low", "betalow"]:
