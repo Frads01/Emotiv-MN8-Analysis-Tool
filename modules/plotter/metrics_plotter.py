@@ -39,8 +39,8 @@ class MetricPlotter:
     #: colour-blind readers.
     PALETTE = (
         "#0072B2",  # blue (CL)
-        "#D55E00",  # vermillion (CS)
-        "#009E73",  # bluish green (AT)
+        "#FF8000",  # orange (CS)
+        "#00CC00",  # green (AT)
         "#CC79A7",  # reddish purple
         "#E69F00",  # orange
         "#56B4E9",  # sky blue
@@ -96,9 +96,11 @@ class MetricPlotter:
         self.show_baseline = bool(getattr(cst, "PLOT_SHOW_BASELINE", True))
         self.show_calibration_box = bool(getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
         self.font_scale = float(getattr(cst, "PLOT_FONT_SCALE", 1.0))
-        # Export style (VALIDATION option 13): the title is the task name only
-        # and the legend names each metric by its meaning and biomarker
+        # Export style (curve export): no title, Italian texts, the legend
+        # names each metric by its meaning and biomarker
         self.export_labels = False
+        # Size in inches of the single plots (one metric, or all of them, of one task)
+        self.single_figsize = (16, 5)
         # Legend labels of the metric curves drawn so far (one legend column for them)
         self._curve_labels = set()
         # False: the figures are not written when drawn, only remembered with
@@ -150,10 +152,10 @@ class MetricPlotter:
         labels = self.THRESHOLD_LABELS[n_levels]
         return [self.ITALIAN.get(lbl, lbl) for lbl in labels] if self.export_labels else list(labels)
 
-    def _translate(self, fig):
-        """Write the texts of ``fig`` in Italian (export plots only)."""
+    def _translate(self, fig, texts=None):
+        """Write the texts of ``fig`` (or only ``texts``) in Italian (export plots only)."""
         from matplotlib.text import Text
-        for text in fig.findobj(Text):
+        for text in (texts if texts is not None else fig.findobj(Text)):
             old = text.get_text()
             new = self.ITALIAN.get(old, old)
             for en, it in self.ITALIAN_WORDS.items():
@@ -204,14 +206,16 @@ class MetricPlotter:
     #: Legend labels of the reference lines (their own legend column).
     REFERENCE_LABELS = {"Baseline", "Baseline (one per metric)", "Reference window"}
 
-    def _legend_columns(self, handles, labels):
-        """Legend entries arranged so that each column holds one kind of data.
+    def _legend_columns(self, handles, labels, by_rows=True):
+        """Legend entries grouped by kind of data: one row per kind (or one column).
 
-        Columns, in order: the curves (metrics, T7 / T8, PM and inferences),
-        the reference lines (baseline median, reference window), the task
-        events (trials, max confidence, actions, task bands). Duplicates and
-        hidden labels are dropped; the shorter columns are padded with
-        invisible entries, since the legend fills one column after the other.
+        Kinds, in order: the curves (metrics, T7 / T8, PM and inferences), the
+        reference lines (baseline median, reference window), the task events
+        (trials, max confidence, actions, task bands). Duplicates and hidden
+        labels are dropped; the shorter groups are padded with invisible
+        entries, and the entries are given column by column, since that is
+        how the legend fills its grid. With ``by_rows`` False each kind gets a
+        column instead (``_layout`` uses it when the rows are too wide).
 
         Returns:
             tuple: ``(handles, labels, number of columns)``.
@@ -226,22 +230,82 @@ class MetricPlotter:
             seen.add(label)
             kind = "curves" if label in curves else "reference" if label in self.REFERENCE_LABELS else "events"
             groups[kind].append((handle, label))
-        columns = [g for g in groups.values() if g]
-        if not columns:
+        kinds = [g for g in groups.values() if g]
+        if not kinds:
             return [], [], 1
-        rows = max(len(g) for g in columns)
-        out_h, out_l = [], []
-        for g in columns:
-            g = g + [(Rectangle((0, 0), 0, 0, visible=False), "")] * (rows - len(g))
-            out_h += [h for h, _ in g]
-            out_l += [lbl for _, lbl in g]
-        return out_h, out_l, len(columns)
+        size = max(len(g) for g in kinds)
+        kinds = [g + [(Rectangle((0, 0), 0, 0, visible=False), "")] * (size - len(g)) for g in kinds]
+        if by_rows:
+            # Column by column: entry c of every row, then entry c + 1 ...
+            grid = [kinds[r][c] for c in range(size) for r in range(len(kinds))]
+            ncol = size
+        else:
+            grid = [entry for g in kinds for entry in g]
+            ncol = len(kinds)
+        return [h for h, _ in grid], [lbl for _, lbl in grid], ncol
+
+    #: Keyword arguments of every legend of the plots.
+    LEGEND_KW = {"fontsize": "small", "framealpha": 0.9}
+
+    def _make_legend(self, owner, handles, labels, by_rows=True, expand=False, fontsize=None):
+        """Legend of an axes (above its plot area) or of a figure, grouped by kind of data.
+
+        The entries are kept on the legend (``source_entries``), so that
+        ``_layout`` can lay it out again by columns when the rows are wider
+        than the plot. With ``expand`` an axes legend spans the whole width of
+        the plot (export style of the single plots). ``fontsize`` replaces the
+        "small" text, so the handles and the spacing grow with it.
+        """
+        grouped_h, grouped_l, ncol = self._legend_columns(handles, labels, by_rows)
+        if not grouped_h:
+            return None
+        kw = dict(self.LEGEND_KW, fontsize=fontsize) if fontsize else self.LEGEND_KW
+        if hasattr(owner, "legends"):  # a figure
+            legend = owner.legend(grouped_h, grouped_l, loc="upper center", ncol=ncol, frameon=True, **kw)
+        elif expand:
+            legend = owner.legend(grouped_h, grouped_l, loc="lower left", bbox_to_anchor=(0.0, 1.0, 1.0, 0.0),
+                                  mode="expand", ncol=ncol, borderaxespad=1.0, **kw)
+            legend.set_gid(MetricPlotter.ABOVE_AXES_GID)
+        else:
+            legend = owner.legend(grouped_h, grouped_l, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+                                  ncol=ncol, borderaxespad=0.3, **kw)
+            legend.set_gid(MetricPlotter.ABOVE_AXES_GID)
+        legend.source_entries = (list(handles), list(labels), by_rows)
+        return legend
+
+    def _fit_legends(self, fig, renderer):
+        """Rebuild the legends at their final text size, by columns (one per kind of data) if the rows are too wide.
+
+        In the export plots the legend of a single plot then spans the whole
+        width of the plot (thesis style).
+        """
+        export = bool(getattr(self, "export_labels", False))
+        candidates = [(ax, ax.get_legend(), ax.get_window_extent(renderer).width) for ax in fig.axes]
+        candidates += [(fig, leg, fig.bbox.width * 0.98) for leg in list(fig.legends)]
+        for owner, legend, room in candidates:
+            source = getattr(legend, "source_entries", None) if legend is not None else None
+            if source is None:
+                continue
+            is_axes = not hasattr(owner, "legends")
+            expand = export and is_axes
+            fontsize = max((t.get_fontsize() for t in legend.get_texts() if t.get_text()), default=None)
+            by_rows = source[2]
+            if by_rows:
+                # An expanded legend packs its columns closer: a little more room
+                by_rows = legend.get_window_extent(renderer).width <= room * (1.08 if expand else 1.0)
+            # Rebuilt anyway at the final text size, so the handles and the
+            # spacing grow with the text
+            legend.remove()
+            new = self._make_legend(owner, source[0], source[1], by_rows=by_rows, expand=expand,
+                                    fontsize=fontsize)
+            if new is None:
+                continue
+            if export:
+                self._translate(fig, new.get_texts())
 
     def _figure_legend(self, fig, handles, labels):
-        """One legend for a figure of several plots, in columns by kind of data (placed by ``_layout``)."""
-        handles, labels, ncol = self._legend_columns(handles, labels)
-        if handles:
-            fig.legend(handles, labels, loc="upper center", ncol=ncol, fontsize="small", frameon=True)
+        """One legend for a figure of several plots, one row per kind of data (placed by ``_layout``)."""
+        self._make_legend(fig, handles, labels)
 
     #: gid of the legends drawn above their plot area (see ``_refresh_legend``).
     ABOVE_AXES_GID = "legend_above_axes"
@@ -288,10 +352,11 @@ class MetricPlotter:
             if box is not None:
                 # The table goes below the plots: the figure grows by its height,
                 # so the plots keep their size
-                pad_px = box.get_fontsize() * 0.5 * fig.dpi / 72.0  # boxstyle pad=0.5
+                pad_px = box.get_fontsize() * self.BOX_PAD * fig.dpi / 72.0
                 box_px = box.get_window_extent(renderer).height + 2 * pad_px + 24.0
                 fig.set_size_inches(fig.get_figwidth(), fig.get_figheight() + box_px / fig.dpi)
             width, height = fig.bbox.width, fig.bbox.height
+            self._fit_legends(fig, renderer)
             # A legend above the plot area (_refresh_legend): the axes title goes above it
             for ax in fig.axes:
                 legend = ax.get_legend()
@@ -323,6 +388,33 @@ class MetricPlotter:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             fig.tight_layout(rect=(left, bottom, right, top))
+        box = next((t for t in fig.texts if t.get_gid() == self.CALIBRATION_BOX_GID), None)
+        if box is not None:
+            try:
+                self._frame_calibration_box(fig, box)
+            except Exception as e:
+                debug(f"max confidence table not framed: {e}")
+
+    #: Padding of the max confidence table, in units of its text size.
+    BOX_PAD = 1.0
+
+    def _frame_calibration_box(self, fig, box):
+        """Frame the max confidence table across the whole width of the plots, the text centered."""
+        from matplotlib.patches import FancyBboxPatch
+        plots = [ax.get_position() for ax in fig.axes if ax.get_visible()]
+        if not plots:
+            return
+        x0, x1 = min(b.x0 for b in plots), max(b.x1 for b in plots)
+        box.set_x((x0 + x1) / 2)
+        renderer = fig.canvas.get_renderer() if hasattr(fig.canvas, "get_renderer") else fig._get_renderer()
+        ext = box.get_window_extent(renderer).transformed(fig.transFigure.inverted())
+        pad_y = box.get_fontsize() * self.BOX_PAD / 72.0 / fig.get_figheight()
+        x0, x1 = min(x0, ext.x0), max(x1, ext.x1)
+        round_r = box.get_fontsize() * 0.4 / 72.0 / fig.get_figheight()
+        fig.patches.append(FancyBboxPatch(
+            (x0, ext.y0 - pad_y), x1 - x0, ext.height + 2 * pad_y, transform=fig.transFigure, figure=fig,
+            boxstyle=f"round,pad=0,rounding_size={round_r}", facecolor="#F4F6F7", edgecolor="#AAB7B8",
+            zorder=box.get_zorder() - 0.1, mutation_aspect=fig.get_figwidth() / fig.get_figheight()))
 
     def _save_figure(self, fig, filename):
         """Remember the PDF path of ``fig``, writing the file if ``auto_save`` is set."""
@@ -343,10 +435,10 @@ class MetricPlotter:
     def plot_single_metric(self, task_name, task_data, metric, parent_frame=None):
         """Plot one metric (average channel plus T7/T8) for one task and save it as PDF.
 
-        Behavioral trials are shaded in the background and low-quality
-        contact intervals are shown as gaps in the main curve.
+        Behavioral trials are shaded in the background; the curves are drawn
+        whole, also where the EEG quality is low.
         """
-        fig, ax = plt.subplots(figsize=(16, 5))
+        fig, ax = plt.subplots(figsize=self.single_figsize)
         payload = task_data["metrics"].get(metric)
         if payload is None:
             self._empty_axis(ax, metric)
@@ -355,8 +447,6 @@ class MetricPlotter:
             x, t_global_start = self._time_axis(df)
             self._plot_metric_components(
                 ax, x, payload, metric,
-                dirty_intervals=task_data.get("dirty_intervals"),
-                t_global_start=t_global_start,
             )
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             if self._is_baseline(task_name) and t_global_start is not None:
@@ -367,9 +457,9 @@ class MetricPlotter:
             main_color = self._darken(base_color, 0.65)
             metric_formatted = self.metric_labels.get(metric, metric).upper()
             task_formatted = self._task_label(task_name, task_data).upper()
-            title = (self.short_task_name(task_name, task_data) if self.export_labels
-                     else f"{task_formatted} - {metric_formatted}")
-            ax.set_title(title, loc="left", color=main_color, fontweight="bold")
+            if not self.export_labels:  # the exported plots have no title (thesis style)
+                ax.set_title(f"{task_formatted} - {metric_formatted}", loc="left", color=main_color,
+                             fontweight="bold")
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
@@ -423,8 +513,6 @@ class MetricPlotter:
                 x, t_global_start = self._time_axis(df)
                 self._plot_metric_components(
                     ax, x, payload, metric,
-                    dirty_intervals=t_data.get("dirty_intervals"),
-                    t_global_start=t_global_start,
                 )
                 self._plot_test_results(ax, t_data.get("df_test_res"), t_global_start)
                 self._format_axis(ax, show_x_label=True)
@@ -462,7 +550,7 @@ class MetricPlotter:
         """Plot a metric over the NextMind tasks (calibration + Vise) as one continuous curve."""
         fig, ax = plt.subplots(figsize=(16, 5))
 
-        unified_payload, dirty_intervals = self._unified_payload(trial_tuples, metric)
+        unified_payload = self._unified_payload(trial_tuples, metric)
         if unified_payload is None:
             self._empty_axis(ax, metric)
         else:
@@ -470,8 +558,6 @@ class MetricPlotter:
             x, t_global_start = self._time_axis(combined_df)
             self._plot_metric_components(
                 ax, x, unified_payload, metric,
-                dirty_intervals=dirty_intervals,
-                t_global_start=t_global_start,
             )
             rec_base = records_base or self.records_base
             self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
@@ -496,28 +582,21 @@ class MetricPlotter:
 
     @staticmethod
     def _unified_payload(trial_tuples, metric):
-        """One payload of ``metric`` over all the trials, sorted by time, and the dirty intervals.
-
-        Returns:
-            tuple: ``(payload, dirty_intervals)``; the payload is None if no
-            trial has the metric.
-        """
-        dfs, col_map, dirty_intervals = [], None, None
+        """One payload of ``metric`` over all the trials, sorted by time; None if no trial has the metric."""
+        dfs, col_map = [], None
         for _, t_data, _ in trial_tuples:
-            if dirty_intervals is None and "dirty_intervals" in t_data:
-                dirty_intervals = t_data.get("dirty_intervals")
             payload = t_data.get("metrics", {}).get(metric)
             if payload is not None:
                 dfs.append(payload["df"])
                 if col_map is None:
                     col_map = payload.get("columns")
         if not dfs or col_map is None:
-            return None, dirty_intervals
+            return None
         combined_df = pd.concat(dfs, ignore_index=True)
         if "start_timestamp" in combined_df.columns:
             combined_df = (combined_df.drop_duplicates(subset=["start_timestamp"])
                            .sort_values("start_timestamp").reset_index(drop=True))
-        return {"df": combined_df, "columns": col_map}, dirty_intervals
+        return {"df": combined_df, "columns": col_map}
 
     # ------------------------------------------------------------------
     # All the selected metrics in one plot
@@ -530,7 +609,7 @@ class MetricPlotter:
         """Label of a metric without the metric code (``Cognitive Load - ratio.tli.avg`` -> ``Cognitive Load``)."""
         return str(self.metric_labels.get(metric, metric)).split(" - ")[0]
 
-    def _plot_combined_components(self, ax, payloads, dirty_intervals=None):
+    def _plot_combined_components(self, ax, payloads):
         """Draw the main channel of every metric of ``payloads`` on one axis, T7/T8 left out.
 
         Each metric has its own ``N_THRESH`` thresholds (evenly spaced, see
@@ -547,7 +626,6 @@ class MetricPlotter:
         Args:
             ax: the axes to draw on.
             payloads: ``{metric: payload or None}``.
-            dirty_intervals: low-quality intervals (Unix time), drawn faded.
 
         Returns:
             tuple: ``(drawn, t_global_start, first payload drawn)``.
@@ -589,10 +667,7 @@ class MetricPlotter:
                       "zorder": 4}
             self._curve_labels.add(kwargs["label"])
             x_arr = np.asarray(x, dtype=float)
-            if dirty_intervals:
-                self._plot_segmented_primary_curve(ax, x_arr, y, dirty_intervals, t_start, mode,
-                                                   levels if bounded else None, kwargs)
-            elif mode == "discrete":
+            if mode == "discrete":
                 x_plot, y_plot = _extend_step(x_arr, y)
                 ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
@@ -621,9 +696,9 @@ class MetricPlotter:
 
     def plot_single_combined(self, task_name, task_data, parent_frame=None):
         """Plot every selected metric of one task in one axis (see ``_plot_combined_components``)."""
-        fig, ax = plt.subplots(figsize=(16, 5))
+        fig, ax = plt.subplots(figsize=self.single_figsize)
         payloads = {m: task_data["metrics"].get(m) for m in self.selected_metrics}
-        drawn, t_global_start, first = self._plot_combined_components(ax, payloads, task_data.get("dirty_intervals"))
+        drawn, t_global_start, first = self._plot_combined_components(ax, payloads)
         if not drawn:
             self._empty_axis(ax, "metrics")
         else:
@@ -633,9 +708,8 @@ class MetricPlotter:
             self._format_axis(ax, show_x_label=True)
             self._refresh_legend(ax)
             task_formatted = self._task_label(task_name, task_data).upper()
-            title = (self.short_task_name(task_name, task_data) if self.export_labels
-                     else f"{task_formatted} - {self.combined_title()}")
-            ax.set_title(title, loc="left", fontweight="bold")
+            if not self.export_labels:  # the exported plots have no title (thesis style)
+                ax.set_title(f"{task_formatted} - {self.combined_title()}", loc="left", fontweight="bold")
 
         right = self._calibration_box(fig, [(self._task_label(task_name, task_data), task_data)
                                             for _ in [0] if self._is_calibration(task_name)])
@@ -661,7 +735,7 @@ class MetricPlotter:
         for idx, (_t_name, t_data, prefix) in enumerate(trial_tuples):
             ax = axes_flat[idx]
             payloads = {m: t_data["metrics"].get(m) for m in self.selected_metrics}
-            drawn, t_global_start, _ = self._plot_combined_components(ax, payloads, t_data.get("dirty_intervals"))
+            drawn, t_global_start, _ = self._plot_combined_components(ax, payloads)
             if not drawn:
                 self._empty_axis(ax, "metrics")
             else:
@@ -677,8 +751,8 @@ class MetricPlotter:
         for extra_ax in axes_flat[n_trials:]:
             extra_ax.set_visible(False)
 
-        fig.suptitle(group_name if self.export_labels else f"{group_name} - {self.combined_title()}",
-                     fontsize=14, fontweight="bold", y=0.98)
+        if not self.export_labels:  # the exported plots have no title (thesis style)
+            fig.suptitle(f"{group_name} - {self.combined_title()}", fontsize=14, fontweight="bold", y=0.98)
         if legend_handles:
             self._figure_legend(fig, legend_handles, legend_labels)
         right = self._calibration_box(fig, self._calibration_trials(trial_tuples))
@@ -690,11 +764,8 @@ class MetricPlotter:
     def plot_unified_nextmind_combined(self, group_name, trial_tuples, parent_frame=None, records_base=None):
         """Every selected metric over the NextMind tasks (calibration + Vise) as continuous curves."""
         fig, ax = plt.subplots(figsize=(16, 5))
-        payloads, dirty_intervals = {}, None
-        for metric in self.selected_metrics:
-            payloads[metric], dirty = self._unified_payload(trial_tuples, metric)
-            dirty_intervals = dirty_intervals if dirty_intervals is not None else dirty
-        drawn, t_global_start, _ = self._plot_combined_components(ax, payloads, dirty_intervals)
+        payloads = {m: self._unified_payload(trial_tuples, m) for m in self.selected_metrics}
+        drawn, t_global_start, _ = self._plot_combined_components(ax, payloads)
         if not drawn:
             self._empty_axis(ax, "metrics")
         else:
@@ -779,8 +850,8 @@ class MetricPlotter:
             lines.append("      ".join((col[r] if r < len(col) else "").ljust(w) for col, w in zip(columns, widths)))
         # Placed below the plots by _layout, once its size is known
         fig.text(0.5, 0.0, "\n".join(lines).rstrip(), ha="center", va="bottom", fontsize=8.5,
-                 family="monospace", multialignment="left", gid=self.CALIBRATION_BOX_GID,
-                 bbox=dict(boxstyle="round,pad=0.5", facecolor="#F4F6F7", edgecolor="#AAB7B8"))
+                 family="monospace", multialignment="left", gid=self.CALIBRATION_BOX_GID)
+        # The frame, as wide as the plots, is drawn by _layout (_frame_calibration_box)
         return 1.0  # the room below is made by _layout
 
     def _baseline_offsets(self):
@@ -1636,7 +1707,7 @@ class MetricPlotter:
         if h_cq:
             axes[1, -1].legend(h_cq, l_cq, loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize="small")
 
-    def _plot_metric_components(self, ax, x, payload, metric, dirty_intervals=None, t_global_start=None):
+    def _plot_metric_components(self, ax, x, payload, metric):
         """Draw the channels of a metric on ``ax`` and set up its Y axis.
 
         The primary channel is drawn bold in the metric color, T7 (dashed) and
@@ -1644,6 +1715,8 @@ class MetricPlotter:
         ``cst.Y_PLOT_RANGE`` set to ``threshold`` or ``discrete`` the values
         are clipped (and snapped) to the metric thresholds; with
         ``continue`` the Y range is shared by all the tasks of the metric.
+        The curves are drawn whole, also where the EEG quality is low (the
+        "QUALITÀ SEGNALE" tabs show those intervals).
         """
         mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
@@ -1692,30 +1765,12 @@ class MetricPlotter:
             }
             self._curve_labels.add(kwargs["label"])
 
-            if is_primary:
-                if dirty_intervals:
-                    self._plot_segmented_primary_curve(
-                        ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
-                    )
-                else:
-                    x_arr = np.asarray(x, dtype=float)
-                    if mode == "discrete" and thresholds is not None:
-                        x_plot, y_plot = _extend_step(x_arr, y)
-                        ax.step(x_plot, y_plot, where="post", **kwargs)
-                    else:
-                        plot_smooth_line(ax, x_arr, y, **kwargs)
+            x_arr = np.asarray(x, dtype=float)
+            if mode == "discrete" and thresholds is not None:
+                x_plot, y_plot = _extend_step(x_arr, y)
+                ax.step(x_plot, y_plot, where="post", **kwargs)
             else:
-                if dirty_intervals:
-                    self._plot_segmented_secondary_curve(
-                        ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs
-                    )
-                else:
-                    x_arr = np.asarray(x, dtype=float)
-                    if mode == "discrete" and thresholds is not None:
-                        x_plot, y_plot_step = _extend_step(x_arr, y)
-                        ax.step(x_plot, y_plot_step, where="post", **kwargs)
-                    else:
-                        plot_smooth_line(ax, x_arr, y, **kwargs)
+                plot_smooth_line(ax, x_arr, y, **kwargs)
 
         # Baseline median (variation 0) and axes
         if getattr(self, "show_baseline", True):
@@ -1919,130 +1974,6 @@ class MetricPlotter:
         return np.arange(len(df), dtype=float), None
 
     @staticmethod
-    def _plot_segmented_primary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
-        """Draw the main curve in segments, fading the parts inside low-quality intervals."""
-        x_arr = np.asarray(x, dtype=float)
-        y_arr = np.asarray(y, dtype=float)
-
-        if not dirty_intervals or len(x_arr) == 0:
-            if mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(x_arr, y_arr)
-                ax.step(x_plot, y_plot, where="post", **kwargs)
-            else:
-                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
-            return
-
-        rel_dirty = []
-        for s_abs, e_abs in dirty_intervals:
-            s_rel = s_abs - t_global_start if t_global_start is not None else s_abs
-            e_rel = e_abs - t_global_start if t_global_start is not None else e_abs
-            rel_dirty.append((s_rel, e_rel))
-
-        is_dirty = np.zeros(len(x_arr), dtype=bool)
-        for s_rel, e_rel in rel_dirty:
-            is_dirty |= (x_arr >= s_rel) & (x_arr <= e_rel)
-
-        label_used = False
-        i = 0
-        n = len(x_arr)
-        while i < n:
-            start_idx = i
-            current_status = is_dirty[i]
-            while i < n and is_dirty[i] == current_status:
-                i += 1
-            end_idx = min(i + 1, n)
-
-            seg_x = x_arr[start_idx:end_idx]
-            seg_y = y_arr[start_idx:end_idx]
-
-            seg_kwargs = kwargs.copy()
-            if label_used:
-                seg_kwargs["label"] = "_nolegend_"
-            else:
-                label_used = True
-
-            if current_status:
-                seg_kwargs["linestyle"] = kwargs.get("linestyle", "-")
-                seg_kwargs["alpha"] = 0.6
-            else:
-                seg_kwargs["linestyle"] = kwargs.get("linestyle", "-")
-                seg_kwargs["alpha"] = kwargs.get("alpha", 1.0)
-
-            if mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(seg_x, seg_y)
-                ax.step(x_plot, y_plot, where="post", **seg_kwargs)
-            else:
-                plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
-
-    @staticmethod
-    def _plot_segmented_secondary_curve(ax, x, y, dirty_intervals, t_global_start, mode, thresholds, kwargs):
-        """Draw a background (T7/T8) curve, hiding it inside low-quality intervals.
-
-        With ``cst.EQ_REJECT_THRESH`` at 50 or below the curve is drawn whole.
-        """
-        x_arr = np.asarray(x, dtype=float)
-        y_arr = np.asarray(y, dtype=float)
-
-        if not dirty_intervals or len(x_arr) == 0:
-            if mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(x_arr, y_arr)
-                ax.step(x_plot, y_plot, where="post", **kwargs)
-            else:
-                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
-            return
-
-        reject_thresh = float(getattr(cst, "EQ_REJECT_THRESH", 50.0))
-        if reject_thresh <= 50.0:
-            if mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(x_arr, y_arr)
-                ax.step(x_plot, y_plot, where="post", **kwargs)
-            else:
-                plot_smooth_line(ax, x_arr, y_arr, **kwargs)
-            return
-
-        rel_dirty = []
-        for s_abs, e_abs in dirty_intervals:
-            s_rel = s_abs - t_global_start if t_global_start is not None else s_abs
-            e_rel = e_abs - t_global_start if t_global_start is not None else e_abs
-            rel_dirty.append((s_rel, e_rel))
-
-        is_dirty = np.zeros(len(x_arr), dtype=bool)
-        for s_rel, e_rel in rel_dirty:
-            is_dirty |= (x_arr >= s_rel) & (x_arr <= e_rel)
-
-        label_used = False
-        i = 0
-        n = len(x_arr)
-        while i < n:
-            start_idx = i
-            current_status = is_dirty[i]
-            while i < n and is_dirty[i] == current_status:
-                i += 1
-            end_idx = min(i, n)
-
-            # Where the main curve is faded (dirty), the background curves are NOT drawn
-            if current_status:
-                continue
-
-            seg_x = x_arr[start_idx:end_idx]
-            seg_y = y_arr[start_idx:end_idx]
-            if len(seg_x) == 0:
-                continue
-
-            seg_kwargs = kwargs.copy()
-            if label_used:
-                seg_kwargs["label"] = "_nolegend_"
-            else:
-                label_used = True
-
-            if mode == "discrete" and thresholds is not None:
-                x_plot, y_plot = _extend_step(seg_x, seg_y)
-                ax.step(x_plot, y_plot, where="post", **seg_kwargs)
-            else:
-                plot_smooth_line(ax, seg_x, seg_y, **seg_kwargs)
-
-
-    @staticmethod
     def _plot_test_results(ax, df, t_global_start):
         """Shade the behavioral trials (green correct, blue timeout, red wrong) or NextMind trials."""
 
@@ -2203,15 +2134,11 @@ class MetricPlotter:
     _confidence_color = staticmethod(confidence_color)
 
     def _refresh_legend(self, ax):
-        """Rebuild the legend of ``ax`` above its plot area, one column per kind of data.
+        """Rebuild the legend of ``ax`` above its plot area, one row per kind of data.
 
         See ``_legend_columns``; ``_layout`` raises the title over the legend.
         """
-        handles, labels, ncol = self._legend_columns(*ax.get_legend_handles_labels())
-        if handles:
-            legend = ax.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 1.0),
-                               fontsize="small", ncol=ncol, framealpha=0.9, borderaxespad=0.3)
-            legend.set_gid(MetricPlotter.ABOVE_AXES_GID)
+        self._make_legend(ax, *ax.get_legend_handles_labels())
 
     @staticmethod
     def _as_bool(value):

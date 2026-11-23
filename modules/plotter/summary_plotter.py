@@ -624,8 +624,8 @@ NEXTMIND_VISE = ("visechallenge_1",)
 
 #: Box color of each cognitive biomarker.
 _COG_COLORS = {"cl": getattr(cst, "PLOT_COLOR_CL", "#0072B2"),  # as the PLOTTER curves
-               "cs": getattr(cst, "PLOT_COLOR_CS", "#D55E00"),
-               "at": getattr(cst, "PLOT_COLOR_AT", "#009E73")}
+               "cs": getattr(cst, "PLOT_COLOR_CS", "#FF8000"),
+               "at": getattr(cst, "PLOT_COLOR_AT", "#00CC00")}
 
 
 def task_label(key, italian=False):

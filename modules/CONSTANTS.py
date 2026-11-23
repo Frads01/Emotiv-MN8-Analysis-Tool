@@ -527,6 +527,11 @@ PLOT_NEXTMIND_AS_SINGLE_PLOT = False
 PLOT_NEXTMIND_SPLIT_CALIBRATION = False
 PLOT_NEXTMIND_SPLIT_VISE = False
 
+# PLOTTER: if True, only the first Vise Challenge (vise1) is shown, the later
+# ones (vise2, ...) are hidden; changeable from the OPZIONI tab.
+# Values: bool (True, False)
+PLOT_HIDE_LATER_VISE = True
+
 # PLOTTER: if True, the selected metrics (CL, CS, ATT) share one plot per task, main
 # channel only (T7/T8 hidden), each scaled on its own thresholds so that the
 # N_THRESH threshold levels coincide. Also switchable from the PLOTTER window.
@@ -540,15 +545,22 @@ PLOT_METRICS_COMBINED = True
 # Values: bool, bool, float > 0 (e.g. 1.0, 1.2, 1.5, 2.0)
 PLOT_SHOW_BASELINE = False
 PLOT_SHOW_CALIBRATION_BOX = True
-PLOT_FONT_SCALE = 1.2
+PLOT_FONT_SCALE = 1.25
 
 # PLOTTER curve colors by meaning (also changeable from the OPZIONI tab): cognitive
 # load (CL, and the STEW workload), stress (CS, PM stress, MSD), attention (AT, PM
-# attention). Default: the Okabe-Ito blue, vermillion and bluish green.
+# attention). Default: the colors of the thesis plots (blue, orange, green).
 # Values: str, matplotlib colors (e.g. "#0072B2")
 PLOT_COLOR_CL = "#0072B2"
-PLOT_COLOR_CS = "#D55E00"
-PLOT_COLOR_AT = "#009E73"
+PLOT_COLOR_CS = "#FF8000"
+PLOT_COLOR_AT = "#00CC00"
+
+# Text size factors of the curve export ("Esporta curve (PDF)" of PLOTTER), the
+# style of the thesis plots: the single plots (cognitive tasks, vise1) and the
+# calibrations side by side. The export uses the colors above, not the window ones.
+# Values: float > 0
+EXPORT_FONT_SCALE = 2.4
+EXPORT_FONT_SCALE_CALIBRATION = 1.8
 
 # Mapping from internal task identifier to the short label used in the plots.
 # Values: dict[str, str]

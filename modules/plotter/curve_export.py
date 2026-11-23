@@ -3,10 +3,14 @@
 Run from ``PLOTTER.py``: the "Esporta curve (PDF)" button of the window, or
 ``python PLOTTER.py --export-curves --subjects ...`` without opening it.
 
-The plots are the ones of ``PLOTTER.py``, drawn in export style: the title is
-the task name only, the legend names each metric by its meaning and biomarker
-(``Cognitive Load (Task Load Index)``, ``Stress (...)``, ``Attention (...)``)
-and the baseline median line is not drawn. Files, in
+The plots are the ones of ``PLOTTER.py``, drawn in the style of the thesis
+plots: no title, Italian texts, text size ``EXPORT_FONT_SCALE`` (single plots)
+and ``EXPORT_FONT_SCALE_CALIBRATION`` (calibrations side by side), the
+colors ``PLOT_COLOR_*``, the legend naming each metric by its meaning and
+biomarker (``Carico cognitivo (Task Load Index)``, ``Stress (...)``,
+``Attenzione (...)``), one row per kind of data (one column per kind when the
+rows would be wider than the plot; above a single plot it spans its whole
+width), and no baseline median line. Files, in
 ``RESULTS/<subject>/plots/curves/``:
 
 - ``1_<task>_<metric>.pdf``: every cognitive task (SART, Stroop, Arithmetic)
@@ -19,8 +23,6 @@ and the baseline median line is not drawn. Files, in
 - ``4_vise1_<metric>.pdf``: vise1, one file per metric, with T7 / T8;
 - ``5_vise1_all_metrics.pdf``: the three metrics of vise1, main channel only.
 
-Colors and text size are those of the PLOTTER window, by default ``PLOT_COLOR_*``
-and ``PLOT_FONT_SCALE``.
 """
 
 import contextlib
@@ -30,12 +32,18 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 
+from .. import CONSTANTS as cst
 from ..logging_utils import warning
 from .data_loader import DataLoader
 from .metrics_plotter import MetricPlotter
 
 #: Cognitive tasks of the export, in order: (keyword of the task name, file name part).
 COGNITIVE_TASKS = (("sart", "sart"), ("stroop", "stroop"), ("arithmetic", "arithmetic"))
+
+#: Figure sizes in inches of the thesis plots: cognitive tasks, vise1 (its
+#: legend has a column per kind of data, so a narrower and taller figure).
+SINGLE_FIGSIZE = (16, 5.38)
+VISE_FIGSIZE = (13.71, 6.28)
 
 #: File name part of each meaning.
 ROLE_FILES = {"cl": "cognitive_load", "cs": "stress", "at": "attention"}
@@ -57,7 +65,8 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
         output_dir: destination; default ``<results_dir>/plots/curves``.
         verbose: print every file written.
         colors: ``{"cl", "cs", "at": color}``; default the ``PLOT_COLOR_*`` constants.
-        font_scale: text size factor; default ``PLOT_FONT_SCALE``.
+        font_scale: text size factor of every plot; default ``EXPORT_FONT_SCALE`` and
+            ``EXPORT_FONT_SCALE_CALIBRATION``.
 
     Returns:
         list[Path]: the PDF files written.
@@ -81,8 +90,11 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
     plotter.show_baseline = False
     if colors:
         plotter.set_role_colors(colors["cl"], colors["cs"], colors["at"])
-    if font_scale is not None:
-        plotter.font_scale = float(font_scale)
+    single_scale = float(font_scale if font_scale is not None else getattr(cst, "EXPORT_FONT_SCALE", 2.4))
+    calibration_scale = float(font_scale if font_scale is not None
+                              else getattr(cst, "EXPORT_FONT_SCALE_CALIBRATION", 1.8))
+    plotter.font_scale = single_scale
+    plotter.single_figsize = SINGLE_FIGSIZE
     shown = {}
     plotter._display_figure = lambda fig, parent_frame: shown.__setitem__("fig", fig)
 
@@ -125,7 +137,9 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
         trials = [(n, tasks[n], "C") for n in cals]
         for fname, with_box in (("3_calibration.pdf", False), ("3_calibration_max_confidence.pdf", True)):
             plotter.show_calibration_box = with_box
+            plotter.font_scale = calibration_scale
             _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials))
+        plotter.font_scale = single_scale
     else:
         warning(f"{results_dir.name}: no calibration.")
 
@@ -133,6 +147,7 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
     vises = sorted((n for n in names if "vise" in str(n).lower()), key=_task_index)
     vise1 = next((n for n in vises if _task_index(n) == 1), vises[0] if vises else None)
     if vise1 is not None:
+        plotter.single_figsize = VISE_FIGSIZE
         for metric in selected_metrics:
             _save(f"4_vise1_{roles[metric]}.pdf", lambda m=metric: plotter.plot_single_metric(vise1, tasks[vise1], m))
         _save("5_vise1_all_metrics.pdf", lambda: plotter.plot_single_combined(vise1, tasks[vise1]))

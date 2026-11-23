@@ -13,6 +13,7 @@ same set without opening the window.
 
 import argparse
 import os
+import re
 import tkinter as tk
 from tkinter import colorchooser, ttk
 
@@ -45,7 +46,7 @@ class Subject:
         )
         self.plotter.auto_save = False  # saved only with the "Salva in PDF" button
 
-    def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False):
+    def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False, hide_later_vise=False):
         """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
 
         With ``single_nextmind`` every NextMind task goes in one "NEXTMIND" tab.
@@ -53,7 +54,8 @@ class Subject:
         Vise trials the "VISE CHALLENGE" tab, unless ``split_calibration`` /
         ``split_vise`` give each of them its own numbered tab
         ("NEXTMIND CALIBRATION 1", "VISE CHALLENGE 2", ...). A split task has
-        no prefix, so it is drawn like any other single task.
+        no prefix, so it is drawn like any other single task. With
+        ``hide_later_vise`` only the first Vise Challenge is kept (no vise2, ...).
         """
         grouped = {}
         nextmind_tuples = []
@@ -63,6 +65,9 @@ class Subject:
             if "calibration" in t_lower or "calibrazione" in t_lower:
                 group, prefix, split = "NEXTMIND CALIBRATION", "C", split_calibration
             elif "vise" in t_lower:
+                index = re.search(r"_(\d+)$", t_lower)
+                if hide_later_vise and index and int(index.group(1)) != 1:
+                    continue
                 group, prefix, split = "VISE CHALLENGE", "V", split_vise
             else:
                 group, prefix, split = self.plotter._task_label(task_name, task_data).upper(), "", False
@@ -171,6 +176,7 @@ def show_window(subjects):
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
     split_calibration_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_CALIBRATION", False))
     split_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_VISE", False))
+    hide_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_HIDE_LATER_VISE", True))
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
     combined_var = tk.BooleanVar(value=getattr(cst, "PLOT_METRICS_COMBINED", False))
@@ -179,7 +185,7 @@ def show_window(subjects):
     font_scales = ["80%", "100%", "120%", "125%", "150%", "175%", "200%"]
     font_scale_var = tk.StringVar(value=f"{round(float(getattr(cst, 'PLOT_FONT_SCALE', 1.0)) * 100)}%")
     color_vars = {key: tk.StringVar(value=getattr(cst, name, default)) for key, name, default in (
-        ("cl", "PLOT_COLOR_CL", "#0072B2"), ("cs", "PLOT_COLOR_CS", "#D55E00"), ("at", "PLOT_COLOR_AT", "#009E73"))}
+        ("cl", "PLOT_COLOR_CL", "#0072B2"), ("cs", "PLOT_COLOR_CS", "#FF8000"), ("at", "PLOT_COLOR_AT", "#00CC00"))}
 
     content = [None]        # frame holding the notebooks, recreated by rebuild_tabs
     top_notebook = [None]   # subject notebook, or the task notebook with one subject
@@ -314,7 +320,8 @@ def show_window(subjects):
     def _build_subject(parent, subject, single_nextmind):
         """Build the task notebook of one subject, returning it."""
         group_nb = _new_notebook(parent, level="group")
-        groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get())
+        groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get(),
+                                       hide_vise_var.get())
         for group_name, trial_tuples in groups.items():
             _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
 
@@ -384,7 +391,7 @@ def show_window(subjects):
         return frame
 
     def export_curves():
-        """Write the curve PDFs of every open subject, with the colors and text size chosen."""
+        """Write the curve PDFs of every open subject, in the thesis style (``EXPORT_FONT_SCALE``, ``PLOT_COLOR_*``)."""
         root.config(cursor="watch")
         root.update_idletasks()
         try:
@@ -392,9 +399,7 @@ def show_window(subjects):
             for subject in subjects:
                 save_status.config(text=f"Esportazione curve di {subject.name}...")
                 root.update_idletasks()
-                written += export_subject_curves(
-                    subject.results_base, records_dir=subject.records_base,
-                    colors=subject.plotter.role_colors(), font_scale=subject.plotter.font_scale)
+                written += export_subject_curves(subject.results_base, records_dir=subject.records_base)
             where = (os.path.join(subjects[0].results_base, "plots", "curves") if len(subjects) == 1
                      else "RESULTS/<soggetto>/plots/curves")
             save_status.config(text=f"Esportate {len(written)} curve in {where}")
@@ -474,14 +479,12 @@ def show_window(subjects):
     for text, var in (("Scheda per ogni calibrazione", split_calibration_var),
                       ("Scheda per ogni Vise Challenge", split_vise_var)):
         split_checks.append(_check(nextmind, text, var, _on_nextmind_layout_changed))
+    _check(nextmind, "Nascondi vise2 (mostra solo la prima Vise Challenge)", hide_vise_var)
     if plot_nextmind_single_var.get():
         for check in split_checks:
             check.config(state="disabled")
 
-    calibration = _section("Calibrazione", 1, 0)
-    _check(calibration, "Mostra la tabella con la max confidence di ogni trial", calib_box_var)
-
-    text_box = _section("Testo", 1, 1)
+    text_box = _section("Testo", 1, 0)
     ttk.Label(text_box, text="Dimensione del testo dei grafici (anche nel PDF salvato):").pack(
         anchor="w", padx=8, pady=(4, 2))
     combo_font = ttk.Combobox(text_box, state="readonly", width=8, values=font_scales,
@@ -489,7 +492,7 @@ def show_window(subjects):
     combo_font.bind("<<ComboboxSelected>>", lambda e: rebuild_tabs())
     combo_font.pack(anchor="w", padx=8, pady=(0, 8))
 
-    colors_box = _section("Colori delle curve", 2, 0)
+    colors_box = _section("Colori delle curve", 1, 1)
     for key, text in (("cl", "Carico cognitivo (CL, STEW)"), ("cs", "Stress (CS, PM stress, MSD)"),
                       ("at", "Attenzione (AT, PM attention)")):
         row = ttk.Frame(colors_box)
@@ -514,8 +517,9 @@ def show_window(subjects):
     ttk.Button(top_frame, text="Salva in PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
     save_status = ttk.Label(top_frame, text="")  # result of the last "Salva in PDF"
     save_status.pack(side="right", padx=5, pady=2)
-    ttk.Label(top_frame, text="Il pulsante salva il grafico mostrato nella scheda GRAFICI; "
-                              "le opzioni sono nella scheda OPZIONI.").pack(side="left", padx=5, pady=2)
+    ttk.Checkbutton(top_frame, text="Tabella max confidence (calibrazione)", variable=calib_box_var,
+                    command=rebuild_tabs).pack(side="left", padx=5, pady=2)
+    ttk.Label(top_frame, text="Le altre opzioni sono nella scheda OPZIONI.").pack(side="left", padx=5, pady=2)
 
     rebuild_tabs()
     print(f"\nUI generated successfully ({len(subjects)} subject(s)). "
