@@ -6,7 +6,7 @@ Technical documentation of the project. Start from the main [`README.md`](../REA
 | :--- | :--- |
 | [PIPELINE.md](PIPELINE.md) | `MAIN.py`: how a recording becomes features and cognitive metrics (filtering, epoching, band powers, ratios, baseline variations, smoothing, normalization) and the layout of `RESULTS/`. Includes the reference of the configuration flags in `modules/CONSTANTS.py`. |
 | [NETWORK.md](NETWORK.md) | `network/inference.py`: the TSception models trained on MSD and STEW, the pre-trained weights, the inference outputs and how to rebuild the training datasets. |
-| [VALIDATION.md](VALIDATION.md) | `VALIDATION.py`: the statistical comparison between EEG biomarkers and their references (Emotiv PM, TSception), the ten menu options and every Excel file they produce. |
+| [VALIDATION.md](VALIDATION.md) | `VALIDATION.py`: the statistical comparison between EEG biomarkers and their references (Emotiv PM, TSception), the five menu options and every Excel file they produce. |
 
 Folder-specific notes live next to the data they describe:
 
@@ -22,6 +22,6 @@ Every module, class and public function has a docstring (Google style). The pack
 - `modules/features`: band powers, cognitive ratios, statistics and baseline variations.
 - `modules/metrics`: cognitive metrics, global normalization, Emotiv PM and TSception alignment, export.
 - `modules/plotter`: plots and Tkinter windows used by `PLOTTER.py` and `VALIDATION.py`.
-- `modules/validation`: the ten options of `VALIDATION.py`.
+- `modules/validation`: the options of `VALIDATION.py`.
 
 Diagnostic messages go through `modules/logging_utils.py` (`[WARNING]`, `[ERROR]`, `[INFO]` on stderr). Set the environment variable `PAT_DEBUG=1` to also see the `[DEBUG]` messages.

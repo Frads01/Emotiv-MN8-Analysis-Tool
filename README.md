@@ -53,13 +53,13 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 3. **Statistical Validation & Biomarker Discovery (`VALIDATION.py`)**:
    - Visual curve comparison of EEG metrics, Emotiv Performance Metrics (PM), and neural predictions.
    - Per-subject evaluation of 19 candidate–target pairs: cosine similarity (primary), Spearman's rho, normalized Euclidean distance and FastDTW, with within-subject ranks.
-   - Global evaluation: winning biomarker B* per target by mean rank, Friedman omnibus test with Kendall's W, Wilcoxon signed-rank post-hoc tests with Holm correction.
-   - Summary reports: trends, questionnaires, NextMind settings, outlier subjects, single-subject summary.
+   - Global evaluation: winning biomarker B* per target by mean rank.
+   - Questionnaire scores (demographics, NASA-TLX, SUS) and NextMind settings.
 
 4. **Orchestration & Visualization**:
    - **`ANALYSIS_SINGLE.py`**: full pipeline for one selected recording.
-   - **`ANALYSIS_MULTI.py` / `ANALYSIS_MULTI+STATS.py`**: batch processing of all recordings, with caching, error isolation and (in `+STATS`) phase timing and statistics.
-   - **`PLOTTER.py`**: interactive tabbed GUI to explore metrics across recording tasks.
+   - **`ANALYSIS_MULTI.py` / `ANALYSIS_MULTI+STATS.py`**: batch processing of all recordings, with caching, error isolation and (in `+STATS`) phase timing and the validation.
+   - **`PLOTTER.py`**: interactive tabbed GUI to explore metrics across recording tasks, and their time course inside each task.
 
 ---
 
@@ -71,7 +71,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 ├── ANALYSIS_MULTI.py        # Batch pipeline across all subject records
 ├── ANALYSIS_MULTI+STATS.py  # Batch pipeline with warning capture and phase profiling
 ├── PLOTTER.py               # Interactive multi-tab GUI for metric plotting
-├── VALIDATION.py            # Statistical validation, ranking and summary reports
+├── VALIDATION.py            # Statistical validation, biomarker ranking, questionnaires
 ├── requirements.txt
 │
 ├── DOCS/                    # Technical documentation (start from DOCS/README.md)
@@ -95,7 +95,6 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 │   ├── weights/
 │   │   ├── final_weights/   # Pre-trained LOSO checkpoints: TSception-MSD, TSception-STEW
 │   │   └── loso_results_tsception_{msd,stew}.csv   # Per-fold LOSO results
-│   ├── tsception-*.ipynb    # Training notebooks of the two models (see DOCS/NETWORK.md)
 │   └── datasets/            # Official scripts to rebuild the training sets (raw data not included)
 │       ├── MSD_DS/edf2npy.py
 │       └── STEW_DS/dataset_gen.py
@@ -159,7 +158,7 @@ python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weigh
 python ANALYSIS_MULTI+STATS.py [--force]
 ```
 
-`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the whole validation, so one run gives every group result (all the `VALIDATION.py` options except 1, the interactive window, and 10, the single-subject summary); `python VALIDATION.py --mode 11 --non-interactive` runs only the validation part.
+`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the `VALIDATION.py` options 2, 3, 7 and 8 (every option except 1, the interactive window).
 
 The recordings are processed in parallel, each in its own process: at most `MAX_WORKERS` (4) at a time, or the value of `--workers`. Lower it if the RAM runs out.
 
@@ -183,24 +182,16 @@ Other options: `--window <seconds>` (default 4.0), `--non-interactive`. Use `--d
 
 ```bash
 python VALIDATION.py                 # interactive menu
-python VALIDATION.py --mode 4 --non-interactive
-python VALIDATION.py --mode 10 --subject Sub146 Sub147   # or --subject all
+python VALIDATION.py --mode 3 --non-interactive
 ```
 
 | Mode | Operation |
 | :--- | :--- |
 | 1 | Show comparison curves (GUI; `--show-norm` / `--raw`) |
-| 2 | Per-subject evaluation |
-| 3 | Global evaluation |
-| 4 | Per-subject + global evaluation (2 + 3) |
-| 5 | Summary of changes/trends (`variation_summary.xlsx`, `trends.xlsx`) |
-| 6 | Summary plots |
-| 7 | Questionnaire data |
-| 8 | NextMind settings |
-| 9 | Subject summary (`RESULTS/subject_summary.xlsx`) |
-| 10 | Single-subject summary of one or more subjects (`--subject Sub146 Sub147` or `all`, `--no-plots`) |
-| 11 | Full validation: every option except 1 and 10 |
-| 12 | Trends workbook (`RESULTS/trends.xlsx`; mode 5 writes it too) |
+| 2 | Per-subject evaluation (`RESULTS/validation/per_subject.xlsx`) |
+| 3 | Global evaluation: B* of every target (`RESULTS/validation/global.xlsx`; runs 2 first if needed) |
+| 7 | Questionnaire data (`RESULTS/forms_summary.xlsx`) |
+| 8 | NextMind settings (`RESULTS/nextmind_settings.xlsx`) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 
@@ -225,7 +216,7 @@ The window has two tabs, GRAFICI (the plots) and OPZIONI (every option, grouped)
 - Curve: "Unisci CL, CS, ATT in un grafico" (`PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden), each metric scaled on its own thresholds so the `N_THRESH` levels (Low, Normal, Moderate, High) are the same Y values for all the curves; "Mostra la mediana della baseline" (`PLOT_SHOW_BASELINE`) shows or hides the dashed line at variation 0, the baseline median (one per metric, in its color, in the combined plot); Baseline Clipping; PM/TSC Scaled; the Y-axis mode.
 - Schede NextMind: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot; "Nascondi vise2", on by default, shows only the first Vise Challenge (`PLOT_HIDE_LATER_VISE`).
 - Testo: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
-- Colori delle curve: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention), also used by the box plots of RIASSUNTO VARIAZIONI (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`; default `#0072B2`, `#FF8000`, `#00CC00`, the colors of the thesis plots).
+- Colori delle curve: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention), (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`; default `#0072B2`, `#FF8000`, `#00CC00`, the colors of the thesis plots).
 
 At startup the three metrics share one plot, the baseline median line is hidden and the text is at 125%.
 
@@ -244,7 +235,9 @@ python PLOTTER.py --export-curves --subjects Sub146 Sub147
 | `5_vise1_all_metrics.pdf` | the three metrics of vise1 in one plot |
 
 
-Every calibration plot has a box below the plots with the max confidence reached in each trial (T1, T2, ..., the same numbers as on the shaded trials of the plot) and its mean over the session. The "RIASSUNTO VARIAZIONI" tab shows, for the subject, box plots of CL, CS and AT over the windows of every task (cognitive tasks; nextmind tasks: each calibration and vise1; the actions of vise1), their time course, and the deviation from the group mean. The behavioral metrics (reaction times, counts, time to max confidence, action durations, selection intervals) are not plotted: they are in the tables of `variations_<n>.xlsx` and `variation_summary.xlsx`.
+Every calibration plot has a box below the plots with the max confidence reached in each trial (T1, T2, ..., the same numbers as on the shaded trials of the plot) and its mean over the session.
+
+The "ANDAMENTI" tab shows, for the subject, the time course of CL, CS and AT inside every task: the cognitive tasks (SART, Stroop, Arithmetic) and the nextmind tasks (each calibration and vise1). The windows of the task are split into 10 blocks, and the block medians are fitted with a line and a parabola. The class is rising or falling when the slope is significant (p < 0.05) and the change is at least 5 points; it is rises-then-falls or falls-then-rises when the bend is significant, the turning point is between 20% and 80% of the task and both arms are at least 5 points; it is flat otherwise. The label of each cell gives the class and the change from the start to the end of the task (for a bend, the change of each arm). The biomarkers are the B* of `global.xlsx` (VALIDATION option 3).
 
 ### Rebuilding the training datasets (optional)
 
@@ -257,17 +250,9 @@ Not needed to run the pipeline. See [`network/datasets/README.md`](network/datas
 Everything is written to `RESULTS/`:
 - `RESULTS/<Subject>/FULL_RECORD/`: whole-session features, variations, and neural predictions.
 - `RESULTS/<Subject>/TASK_RECORD/`: task-segmented features, baseline-normalized variations, and plots.
-- `RESULTS/validation/`: per-subject and global evaluation tables (e.g., `best_by_subject.xlsx`, `global_ranking.xlsx`, `GLOBAL_BEST.xlsx`) and summary reports.
-
----
-
-## Creating the shareable zip
-
-```bash
-python tools/make_release.py
-```
-
-Builds `python_eeg_analysis_<version>.zip` in `tools/` from the last commit, leaving out the development tools listed in `.gitattributes` (`export-ignore`). Uncommitted changes are **not** included.
+- `RESULTS/validation/`: `per_subject.xlsx` and `global.xlsx` (VALIDATION options 2 and 3).
+- `RESULTS/forms_summary.xlsx`, `RESULTS/nextmind_settings.xlsx`: questionnaires and NextMind settings (options 7 and 8).
+- `RESULTS/<Subject>/plots/curves/`: the curve plots exported by `PLOTTER.py`.
 
 ---
 

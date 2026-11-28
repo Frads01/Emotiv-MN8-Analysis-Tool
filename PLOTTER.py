@@ -21,6 +21,7 @@ import modules.CONSTANTS as cst
 from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
 from modules.plotter.curve_export import export_subject_curves
 from modules.logging_utils import debug, warning
+from modules.release import RELEASE
 
 
 class Subject:
@@ -335,7 +336,8 @@ def show_window(subjects):
                 colors=subject.plotter.role_colors(),
             )
 
-        _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
+        # The release shows only the time course of each task, with no group data
+        _add_lazy_tab(group_nb, "ANDAMENTI" if RELEASE else "RIASSUNTO VARIAZIONI", draw_variations)
         session_quality_draw = lambda f: subject.plotter.plot_session_quality(subject.name, parent_frame=f)
         _add_lazy_tab(group_nb, "QUALITÀ SESSIONE", session_quality_draw)
         return group_nb

@@ -383,6 +383,8 @@ def _process_demographics(forms_dir, wb, out_dir):
 
     _demographics_sheet(wb, df_demo, questions_config, n_participants,
                         age_mean, age_std)
+    if out_dir is None:  # release: tables only, no PDF
+        return
     _plot_demographics_grid(df_demo, questions_config, out_dir)
     _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir)
     _plot_demographics_hbar(df_demo, q_cols, out_dir,
@@ -684,6 +686,8 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     overall_std = float(np.std(all_overalls, ddof=1)) if len(all_overalls) > 1 else 0.0
 
     _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std)
+    if out_dir is None:  # release: tables only, no PDF
+        return
     _plot_nasatlx_stacked(subject_results, out_dir)
     _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir)
 
@@ -782,6 +786,9 @@ def _process_sus(forms_dir, wb, out_dir):
 
     autofit_forms_sheet(ws_sus)
 
+    if out_dir is None:  # release: tables only, no PDF
+        return
+
     # Plot: sus_summary.pdf
     fig, ax = plt.subplots(figsize=(10, 6))
     sub_labels = [f"Sub {sr['Subject']}" for sr in sus_results]
@@ -817,11 +824,18 @@ def _process_sus(forms_dir, wb, out_dir):
     print(f"[OK] Saved {pdf_path}")
 
 
-def run_questionnaire_summary(records_root=None, results_root=None):
+def run_questionnaire_summary(records_root=None, results_root=None, plots=None):
     """
     Main entrypoint for Option 7: process pre- and post-experience questionnaires
     (Demographics, NASA-TLX, SUS), export forms_summary.xlsx and vector PDF plots.
+
+    Args:
+        plots: write the PDF plots. Default: on, off in the release
+            (``modules.release.RELEASE``), where only forms_summary.xlsx is written.
     """
+    if plots is None:
+        from modules.release import RELEASE
+        plots = not RELEASE
     print("\n" + "=" * 60)
     print("  QUESTIONNAIRE DATA SUMMARY & ANALYSIS (OPTION 7)")
     print("=" * 60)
@@ -836,11 +850,16 @@ def run_questionnaire_summary(records_root=None, results_root=None):
     results_dir = Path(results_root) if results_root is not None else RESULTS_DIR
     out_dir = results_dir / "plots" / "forms"  # PDF plots; out_dir.parent is RESULTS/plots
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if plots:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        out_dir = None
+        results_dir.mkdir(parents=True, exist_ok=True)
     out_excel = results_dir / "forms_summary.xlsx"
 
     info(f"Source forms directory: {forms_dir}")
-    info(f"Output forms directory: {out_dir}")
+    if out_dir is not None:
+        info(f"Output forms directory: {out_dir}")
 
     wb = openpyxl.Workbook()
 
@@ -854,6 +873,7 @@ def run_questionnaire_summary(records_root=None, results_root=None):
 
     wb.save(out_excel)
     print(f"\n[OK] Excel summary successfully saved to: {out_excel} (sheets: {wb.sheetnames})")
-    print("[OK] Questionnaire processing and PDF plot generation completed.\n")
+    print("[OK] Questionnaire processing and PDF plot generation completed.\n" if plots
+          else "[OK] Questionnaire processing completed (no PDF plots).\n")
 
 

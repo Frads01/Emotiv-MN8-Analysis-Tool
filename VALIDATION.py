@@ -18,6 +18,10 @@ Operations:
  11 -- Full validation (2, 3, 5+12, 6 headless, 7, 8, 9: the validation phases of ANALYSIS_MULTI+STATS)
  12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
   0 -- Exit
+
+In the release (``modules.release.RELEASE``, set by tools/make_release.py)
+only options 1, 2, 3 (B* by mean rank, without Wilcoxon, Friedman and Holm),
+7 (without PDF) and 8 are available.
 """
 
 import os
@@ -53,6 +57,40 @@ from modules.validation import (
     _select_folder,
     BASE_DIR,
 )
+from modules.release import RELEASE
+
+#: Options of the menu, in order; ``None`` prints a separator.
+MENU = [
+    ("1", "Show comparison curves"),
+    ("2", "Per-subject evaluation"),
+    ("3", "Global evaluation"),
+    None,
+    ("4", "Run per-subject and global evaluation (2+3)"),
+    None,
+    ("5", "Summary of changes/trends"),
+    ("6", "Print summary plots"),
+    ("7", "Print questionnaire data"),
+    ("8", "Print NextMind settings"),
+    ("9", "Subject summary (subject_summary.xlsx)"),
+    None,
+    ("10", "Single subject summary"),
+    ("11", "Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)"),
+    ("12", "Trends workbook (trends.xlsx)"),
+    None,
+]
+if RELEASE:
+    MENU = [
+        ("1", "Show comparison curves"),
+        ("2", "Per-subject evaluation"),
+        ("3", "Global evaluation (B* by mean rank)"),
+        None,
+        ("7", "Questionnaire data (forms_summary.xlsx)"),
+        ("8", "Print NextMind settings"),
+        None,
+    ]
+
+#: Options that can be chosen, from the menu or with ``--mode``.
+OPTIONS = tuple(item[0] for item in MENU if item)
 
 #: Words that select every subject in option 10.
 ALL_SUBJECTS_WORDS = ("all", "tutti")
@@ -98,7 +136,7 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+        choices=list(OPTIONS),
     )
     parser.add_argument("--base-dir", default=None)
     parser.add_argument(
@@ -121,21 +159,6 @@ def main():
     )
     args = parser.parse_args()
 
-    mode_alias = {
-        "1": "1",
-        "2": "2",
-        "3": "3",
-        "4": "4",
-        "5": "5",
-        "6": "6",
-        "7": "7",
-        "8": "8",
-        "9": "9",
-        "10": "10",
-        "11": "11",
-        "12": "12",
-    }
-
     print("=" * 60)
     print("  STATISTICAL ANALYSIS AND VALIDATION")
     print("=" * 60)
@@ -143,22 +166,8 @@ def main():
     while True:
         if not args.non_interactive:
             print("\nAvailable operations:")
-            print("  1 -- Show comparison curves")
-            print("  2 -- Per-subject evaluation")
-            print("  3 -- Global evaluation")
-            print(" ---")
-            print("  4 -- Run per-subject and global evaluation (2+3)")
-            print(" ---")
-            print("  5 -- Summary of changes/trends")
-            print("  6 -- Print summary plots")
-            print("  7 -- Print questionnaire data")
-            print("  8 -- Print NextMind settings")
-            print("  9 -- Subject summary (subject_summary.xlsx)")
-            print(" ---")
-            print(" 10 -- Single subject summary")
-            print(" 11 -- Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)")
-            print(" 12 -- Trends workbook (trends.xlsx)")
-            print(" ---")
+            for item in MENU:
+                print(" ---" if item is None else f" {item[0]:>2} -- {item[1]}")
             print("  0 -- Exit\n")
 
         if args.mode:
@@ -169,12 +178,11 @@ def main():
                 break
             choice = input("Choose operation [default 1]: ").strip().lower() or "1"
 
-        choice = mode_alias.get(choice, choice)
         if choice == '0':
             print("Exiting...")
             break
 
-        if choice not in ('1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'):
+        if choice not in OPTIONS:
             print("Invalid choice.")
             continue
 

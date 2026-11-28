@@ -938,10 +938,14 @@ class SubjectVariationsTab:
     The "RIASSUNTO VARIAZIONI" tab of PLOTTER.py: box plots of CL, CS and AT
     over the windows of every task (cognitive tasks, nextmind tasks, viseX
     actions), their time course, and the deviation from the group mean.
+
+    In the release (``modules.release.RELEASE``) only the time course of each
+    task is shown (the "ANDAMENTI" tab of PLOTTER.py): no box plots, no group
+    data, and nothing read from the variation workbooks.
     """
 
     def __init__(self, parent_frame, results_base, records_base=None, selected_metrics=None, metric_labels=None,
-                 colors=None):
+                 colors=None, release=None):
         """
         Args:
             parent_frame: Tk frame that hosts the notebook of the tab.
@@ -950,7 +954,10 @@ class SubjectVariationsTab:
             selected_metrics: metrics chosen by the validation (kept for callers).
             metric_labels: display labels of the metrics.
             colors: ``{"cl", "cs", "at": color}`` of the boxes (default ``_COG_COLORS``).
+            release: time courses only; default ``modules.release.RELEASE``.
         """
+        if release is None:
+            from modules.release import RELEASE as release
         self.colors = colors
         self.parent = parent_frame
         self.results_base = Path(results_base)
@@ -959,7 +966,7 @@ class SubjectVariationsTab:
         self.metric_labels = metric_labels or {}
         self.results_root = self.results_base.parent
 
-        self.data = self._load_data()
+        self.data = self._load_trends() if release else self._load_data()
 
         self.notebook = ttk.Notebook(self.parent)
         self.notebook.pack(fill="both", expand=True, padx=5, pady=5)
@@ -967,6 +974,14 @@ class SubjectVariationsTab:
         self._canvases = {}
         self._current_views = {}
         self._tabs = []  # (key, combobox or None, draw function), in tab order
+        if release:
+            caption = "Andamento temporale di CL, CS e AT nel task, con la variazione dall'inizio alla fine:"
+            self._add_tab("cog", "TASK COGNITIVI", caption, None, lambda ax, _v: self._draw_cognitive_tasks(ax, 1))
+            self._add_tab("nextmind", "TASK NEXTMIND", caption, None, lambda ax, _v: self._draw_nextmind(ax, 1))
+            self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._render_current_active_tab())
+            self.parent.bind("<Visibility>", lambda e: self._render_current_active_tab())
+            self.parent.after(150, self._render_current_active_tab)
+            return
         views = ["Variazione % (CL, CS, AT), box plot sulle finestre",
                  "Andamento Temporale (Crescente, Decrescente, Costante, ∩, ∪)"]
         self._add_tab("cog", "TASK COGNITIVI", "Vista:", views, self._draw_cognitive_tasks)
@@ -989,6 +1004,58 @@ class SubjectVariationsTab:
         and group-level summary data from variation_summary.xlsx.
         """
         group_data = SummaryPlotter.load_summary_data(self.results_root)
+        return self._load_full(group_data)
+
+    @staticmethod
+    def _task_trends(fld, bm_dict):
+        """Time-course class of CL, CS and AT over the epochs of a task folder."""
+        out = {k: None for k in bm_dict}
+        if not fld:
+            return out
+        # Same files as the levels of variations_<n>.xlsx and the trends sheets:
+        # 1_cognitive_load, 2_attention, 3_stress.
+        from modules.validation.variation_evaluation import _load_task_eeg
+        try:
+            df_v = _load_task_eeg(fld)
+        except Exception as e:
+            warning(f"could not read the biomarker files of {fld.name}: {e}")
+            return out
+        for bm_k, bm_code in bm_dict.items():
+            col = next((c for c in df_v.columns if c.lower() == bm_code.lower()), None)
+            if col:
+                out[bm_k] = classify_trend(pd.to_numeric(df_v[col], errors="coerce").to_numpy())
+        return out
+
+    def _load_trends(self):
+        """Release: the time courses of CL, CS and AT in every task of the subject.
+
+        Read straight from the task folders of ``TASK_RECORD/ANALYSIS_RES``; the
+        biomarkers are the B* of ``validation/global.xlsx`` (``closest`` sheet).
+        No variation workbook and no group data are read.
+        """
+        bms = SummaryPlotter.winning_biomarkers(self.results_root)
+        bm_dict = {"CL": bms["cl"], "CS": bms["cs"], "AT": bms["at"]}
+        ar_dir = self.results_base / "TASK_RECORD" / "ANALYSIS_RES"
+        task_dirs = sorted(d for d in ar_dir.iterdir() if d.is_dir()) if ar_dir.is_dir() else []
+
+        def _index(d):
+            m = re.search(r"_(\d+)$", d.name)
+            return int(m.group(1)) if m else 1
+
+        res = {"biomarkers": bm_dict, "cognitive_tasks": {}, "calibrations": {}, "visechallenges": {}}
+        for t_key, _ in COGNITIVE_TASKS:
+            fld = next((d for d in task_dirs if t_key in d.name.lower()), None)
+            if fld is not None:
+                res["cognitive_tasks"][t_key] = {"trend": self._task_trends(fld, bm_dict)}
+        for keyword, store, prefix in (("calibration", "calibrations", "calibration"),
+                                       ("vise", "visechallenges", "visechallenge")):
+            for fld in sorted((d for d in task_dirs if keyword in d.name.lower()), key=_index):
+                res[store][f"{prefix}_{_index(fld)}"] = {"index": _index(fld),
+                                                         "trend": self._task_trends(fld, bm_dict)}
+        return res
+
+    def _load_full(self, group_data):
+        """Everything of the full tab: see :meth:`_load_data`."""
         cl_bm = group_data.get("biomarkers", {}).get("CL", "ratio.tli.avg") if group_data else "ratio.tli.avg"
         cs_bm = group_data.get("biomarkers", {}).get("CS", "band.betah.avg") if group_data else "band.betah.avg"
         at_bm = group_data.get("biomarkers", {}).get("AT", "ratio.ei.avg") if group_data else "ratio.ei.avg"
@@ -1023,23 +1090,7 @@ class SubjectVariationsTab:
             return exact
 
         def _trends(fld):
-            """Time-course class of CL, CS and AT over the epochs of a task folder."""
-            out = {k: None for k in bm_dict}
-            if not fld:
-                return out
-            # Same files as the levels of variations_<n>.xlsx and the trends sheets:
-            # 1_cognitive_load, 2_attention, 3_stress.
-            from modules.validation.variation_evaluation import _load_task_eeg
-            try:
-                df_v = _load_task_eeg(fld)
-            except Exception as e:
-                warning(f"could not read the biomarker files of {fld.name}: {e}")
-                return out
-            for bm_k, bm_code in bm_dict.items():
-                col = next((c for c in df_v.columns if c.lower() == bm_code.lower()), None)
-                if col:
-                    out[bm_k] = classify_trend(pd.to_numeric(df_v[col], errors="coerce").to_numpy())
-            return out
+            return self._task_trends(fld, bm_dict)
 
         res = {
             "biomarkers": bm_dict,

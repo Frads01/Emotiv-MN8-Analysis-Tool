@@ -84,7 +84,7 @@ def print_phase_summary(phase_reports, total_elapsed, end_time):
 
 
 def validation_phases():
-    """The validation phases as ``(label, function)`` pairs, in run order."""
+    """The validation phases as ``(label, function)`` pairs, in run order (fewer in the release)."""
     from . import (
         export_all_summary_plots,
         run_global_evaluation,
@@ -101,6 +101,15 @@ def validation_phases():
         run_variation_evaluation()
         run_trends_summary()
 
+    from modules.release import RELEASE
+    if RELEASE:
+        # The release has only options 2, 3, 7 (without PDF) and 8
+        return [
+            ("PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", run_subject_evaluation),
+            ("GLOBAL EVALUATION (VALIDATION OPTION 3)", run_global_evaluation),
+            ("QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", run_questionnaire_summary),
+            ("NEXTMIND SETTINGS (VALIDATION OPTION 8)", run_nextmind_settings_summary),
+        ]
     return [
         ("PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", run_subject_evaluation),
         ("GLOBAL STATISTICAL AGGREGATION (VALIDATION OPTION 3)", run_global_evaluation),

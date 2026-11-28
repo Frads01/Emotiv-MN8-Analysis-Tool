@@ -13,7 +13,3 @@ Questionnaire CSV files (demographics, NASA-TLX, SUS) go in
 
 `emotiv_plot_visualizer.py` is a stand-alone Dash app to inspect a raw
 Emotiv CSV in the browser: `python RECORDS/emotiv_plot_visualizer.py`.
-
-The background sound of the calibrations / Vise Challenges (`marker_value` column of
-`*_intervalMarker.csv`) is no longer used: its editor `set_sound_background.py` is in
-`LEGACY/SOUND/RECORDS/`.

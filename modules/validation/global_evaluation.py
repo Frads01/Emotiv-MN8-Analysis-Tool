@@ -86,9 +86,11 @@ def _adjust_holm(p_raws):
     return adj
 
 
-def _build_global_legend_dataframe():
+def _build_global_legend_dataframe(tests=True):
     """
     Generate explanation table for global.xlsx legend sheet.
+
+    Without ``tests`` only the rows of the ``closest`` sheet are kept.
     """
     data = [
         {"sheet": "closest", "item": "b_star_rank", "how to read": "Candidate closest to reference by lowest global_mean_rank (intra-subject mean rank). Ties broken by maximum continuous mean."},
@@ -104,13 +106,24 @@ def _build_global_legend_dataframe():
         {"sheet": "friedman", "item": "q / df / p_friedman", "how to read": "Omnibus Friedman test on intra-subject ranks. Tests for any overall differences across target candidates."},
         {"sheet": "friedman", "item": "kendall_w", "how to read": "Kendall's concordance coefficient (0 to 1) measuring agreement across subjects on candidate rankings."},
     ]
+    if not tests:
+        data = [row for row in data if row["sheet"] == "closest"]
     return pd.DataFrame(data)
 
 
-def run_global_evaluation():
+def run_global_evaluation(tests=None):
     """
     Execute global group-level statistical evaluation and generate global.xlsx.
+
+    Args:
+        tests: run the Friedman test and the Wilcoxon + Holm post-hoc tests and
+            write their sheets. Default: on, off in the release
+            (``modules.release.RELEASE``), where global.xlsx holds only the
+            ``closest`` sheet (B* by mean rank) and the legend.
     """
+    if tests is None:
+        from modules.release import RELEASE
+        tests = not RELEASE
     per_subj_xlsx = VALIDATION_DIR / "per_subject.xlsx"
     if not per_subj_xlsx.is_file():
         info(f"{per_subj_xlsx} not found. Running per-subject evaluation...")
@@ -121,7 +134,8 @@ def run_global_evaluation():
         return
 
     print("================================================================================")
-    print("      GLOBAL EVALUATION (CLOSEST B*, WILCOXON + HOLM, FRIEDMAN)")
+    print("      GLOBAL EVALUATION (CLOSEST B*, WILCOXON + HOLM, FRIEDMAN)" if tests
+          else "      GLOBAL EVALUATION (CLOSEST B* BY MEAN RANK)")
     print("================================================================================")
 
     xls = pd.ExcelFile(per_subj_xlsx)
@@ -187,17 +201,17 @@ def run_global_evaluation():
         best_by_mean_cosine = max(cand_stats, key=lambda x: x["mean_cosine"])["candidate"]
         rank_vs_mean_diverge = bool(b_star["candidate"] != best_by_mean_cosine)
 
-        # Friedman test on intra-subject ranks
+        # Friedman test on intra-subject ranks (not run without tests)
         rank_matrix = [c["rank_array"] for c in cand_stats]
-        try:
-            stat_f, p_f = friedmanchisquare(*rank_matrix)
-            q_stat = float(stat_f)
-            p_friedman = float(p_f)
-        except Exception as e:
-            warning(f"Friedman test failed: the sheet will show N/D instead "
-                    f"of Q, p and Kendall's W: {e}")
-            q_stat = float("nan")
-            p_friedman = float("nan")
+        q_stat = p_friedman = float("nan")
+        if tests:
+            try:
+                stat_f, p_f = friedmanchisquare(*rank_matrix)
+                q_stat = float(stat_f)
+                p_friedman = float(p_f)
+            except Exception as e:
+                warning(f"Friedman test failed: the sheet will show N/D instead "
+                        f"of Q, p and Kendall's W: {e}")
 
         df_f = k - 1
         denom_w = n_subjects * (k - 1)
@@ -215,8 +229,8 @@ def run_global_evaluation():
                 "kendall_w": _nd_if_missing(kendall_w),
             })
 
-        # Wilcoxon tests: B* vs competitors
-        competitors = [c for c in cand_stats if c["candidate"] != b_star["candidate"]]
+        # Wilcoxon tests: B* vs competitors (none without tests)
+        competitors = [c for c in cand_stats if c["candidate"] != b_star["candidate"]] if tests else []
         target_wilcoxon_records = []
         p_raw_list = []
 
@@ -371,13 +385,14 @@ def run_global_evaluation():
     df_closest = pd.DataFrame(closest_rows)
     df_wilcoxon = pd.DataFrame(wilcoxon_rows)
     df_friedman = pd.DataFrame(friedman_rows)
-    df_legend = _build_global_legend_dataframe()
+    df_legend = _build_global_legend_dataframe(tests)
 
     out_xlsx = VALIDATION_DIR / "global.xlsx"
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
         df_closest.to_excel(writer, sheet_name="closest", index=False)
-        df_wilcoxon.to_excel(writer, sheet_name="wilcoxon", index=False)
-        df_friedman.to_excel(writer, sheet_name="friedman", index=False)
+        if tests:
+            df_wilcoxon.to_excel(writer, sheet_name="wilcoxon", index=False)
+            df_friedman.to_excel(writer, sheet_name="friedman", index=False)
         df_legend.to_excel(writer, sheet_name="legend", index=False)
 
     # Styling in openpyxl: 2 decimals, uniform thin black borders, target separators, and autofit
