@@ -133,7 +133,7 @@ def close_tk_window(root):
     Failures are logged with ``debug`` rather than ``warning``: at this point
     the user has already closed the window and a warning would just be noise.
 
-    Used as the ``_on_close`` handler of ``SummaryPlotsApp`` and of
+    Used as the ``_on_close`` handler of the Tkinter windows, such as
     ``InteractiveCurveComparisonApp``.
 
     Args:
@@ -147,3 +147,29 @@ def close_tk_window(root):
         root.destroy()
     except Exception as e:
         debug(f"could not destroy the window: {e}")
+
+
+def format_biomarker(bm_code):
+    """Short name of a biomarker code, as mathtext for the bands: ``ratio.tli.avg`` -> ``TLI``."""
+    clean = str(bm_code).strip()
+    for prefix in ("ratio.", "band."):
+        if clean.startswith(prefix):
+            clean = clean[len(prefix):]
+    if clean.endswith(".avg"):
+        clean = clean[:-len(".avg")]
+    names = {
+        "tli": "TLI", "ei": "EI", "btr": "BTR", "bar": "BAR",
+        "betah": r"$\beta_{\mathrm{high}}$", "beta_high": r"$\beta_{\mathrm{high}}$",
+        "betahigh": r"$\beta_{\mathrm{high}}$",
+        "betal": r"$\beta_{\mathrm{low}}$", "beta_low": r"$\beta_{\mathrm{low}}$",
+        "betalow": r"$\beta_{\mathrm{low}}$",
+        "beta": r"$\beta$", "alpha": r"$\alpha$", "theta": r"$\theta$",
+        "gamma": r"$\gamma$", "delta": r"$\delta$",
+    }
+    return names.get(clean.lower(), clean)
+
+
+def cognitive_metric_label(dim_name, bm_code, newline=False):
+    """Name of a cognitive dimension with its biomarker: ``Cognitive Load (TLI)``."""
+    sep = "\n" if newline else " "
+    return f"{dim_name}{sep}({format_biomarker(bm_code)})"

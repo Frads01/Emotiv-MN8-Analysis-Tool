@@ -1,20 +1,13 @@
-"""Whole validation pipeline in one run (VALIDATION option 11).
+"""The validation phases of ``ANALYSIS_MULTI+STATS.py``, in one run.
 
-The same validation phases that ``ANALYSIS_MULTI+STATS.py`` runs after the
-batch analysis, on the subjects already in ``RESULTS``. Together they write
-every result of the project:
+After the batch analysis, on the subjects in ``RESULTS``:
 
-1. per-subject evaluation (option 2);
-2. global evaluation (option 3);
-3. summary of changes/trends: ``variations_<n>.xlsx``, ``variation_summary.xlsx``
-   and ``trends.xlsx`` (options 5 and 12);
-4. group summary plots exported to PDF in ``RESULTS/plots`` (option 6, headless);
-5. questionnaire summary (option 7);
-6. NextMind settings (option 8);
-7. subject summary, ``subject_summary.xlsx`` (option 9).
+1. per-subject evaluation;
+2. global evaluation;
+3. questionnaire summary;
+4. NextMind settings.
 
-Left out: option 1 (an interactive window) and option 10 (one subject at a
-time, run it from the menu when needed).
+Left out: the comparison curves, an interactive window.
 
 Each phase is timed and isolated: an exception or a warning is reported and
 the next phase still runs.
@@ -84,44 +77,42 @@ def print_phase_summary(phase_reports, total_elapsed, end_time):
 
 
 def validation_phases():
-    """The validation phases as ``(label, function)`` pairs, in run order (fewer in the release)."""
+    """The validation phases as ``(label, function)`` pairs, in run order."""
     from . import (
-        export_all_summary_plots,
         run_global_evaluation,
         run_nextmind_settings_summary,
         run_questionnaire_summary,
         run_subject_evaluation,
-        run_subject_summary,
-        run_trends_summary,
-        run_variation_evaluation,
     )
+
+    phases = [
+        ("PER-SUBJECT EVALUATION", run_subject_evaluation),
+        ("GLOBAL EVALUATION", run_global_evaluation),
+        ("QUESTIONNAIRE DATA SUMMARY", run_questionnaire_summary),
+        ("NEXTMIND SETTINGS", run_nextmind_settings_summary),
+    ]
+    # >>> full
+    # The full version (VALIDATION option 11) also writes the variations and
+    # trends workbooks (options 5 and 12), the group summary plots (option 6,
+    # headless) and the subject summary (option 9).
+    from . import export_all_summary_plots, run_subject_summary, run_trends_summary, run_variation_evaluation
 
     def variations_and_trends():
         """Option 5 as in the menu: variations_<n>.xlsx, variation_summary.xlsx, then trends.xlsx."""
         run_variation_evaluation()
         run_trends_summary()
 
-    from modules.release import RELEASE
-    if RELEASE:
-        # The release has only options 2, 3, 7 (without PDF) and 8
-        return [
-            ("PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", run_subject_evaluation),
-            ("GLOBAL EVALUATION (VALIDATION OPTION 3)", run_global_evaluation),
-            ("QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", run_questionnaire_summary),
-            ("NEXTMIND SETTINGS (VALIDATION OPTION 8)", run_nextmind_settings_summary),
-        ]
-    return [
-        ("PER-SUBJECT EVALUATION (VALIDATION OPTION 2)", run_subject_evaluation),
-        ("GLOBAL STATISTICAL AGGREGATION (VALIDATION OPTION 3)", run_global_evaluation),
-        ("EEG VARIATIONS SUMMARY EXCEL AND TRENDS (VALIDATION OPTION 5)", variations_and_trends),
-        ("GROUP SUMMARY PLOTS PDF (VALIDATION OPTION 6)", export_all_summary_plots),
-        ("QUESTIONNAIRE DATA SUMMARY (VALIDATION OPTION 7)", run_questionnaire_summary),
-        ("NEXTMIND SETTINGS (VALIDATION OPTION 8)", run_nextmind_settings_summary),
-        ("SUBJECT SUMMARY EXCEL (VALIDATION OPTION 9)", run_subject_summary),
+    phases = phases[:2] + [
+        ("EEG VARIATIONS SUMMARY EXCEL AND TRENDS", variations_and_trends),
+        ("GROUP SUMMARY PLOTS PDF", export_all_summary_plots),
+    ] + phases[2:] + [
+        ("SUBJECT SUMMARY EXCEL", run_subject_summary),
     ]
+    # <<< full
+    return phases
 
 
-def run_full_validation(first_phase=1, total_phases=None):
+def run_validation_phases(first_phase=1, total_phases=None):
     """Run every validation phase in order and return their reports.
 
     Args:

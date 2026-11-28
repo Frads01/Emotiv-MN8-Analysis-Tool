@@ -1,26 +1,33 @@
 """
 global_evaluation.py
 ====================
-Global group-level statistical evaluation, B* closest biomarker ranking,
-Friedman omnibus tests, and Wilcoxon signed-rank paired tests with Holm correction
-(Option 3). Generates RESULTS/validation/global.xlsx.
+Global group-level evaluation: the B* closest biomarker of every target, by
+mean rank over the subjects (Option 3). Generates RESULTS/validation/global.xlsx.
 """
 
 import numpy as np
 import pandas as pd
-from scipy.stats import wilcoxon, binomtest, skew, friedmanchisquare, rankdata
 import openpyxl
-from openpyxl.styles import Side, Font, PatternFill
+from openpyxl.styles import Side
+
+from .utils import VALIDATION_DIR, TARGET_CANDIDATES, EVALUATION_MODE, _autofit_columns
+from .subject_evaluation import run_subject_evaluation
+from ..logging_utils import error, info, warning
+from .xlsx_style import apply_border
+
+# >>> full
+# Group tests: Friedman omnibus test and Wilcoxon signed-rank post-hoc tests
+# of B* against every competitor, with Holm correction (sheets wilcoxon and
+# friedman of global.xlsx).
+from scipy.stats import wilcoxon, binomtest, skew, friedmanchisquare, rankdata
+from openpyxl.styles import Font, PatternFill
+
+from ..logging_utils import debug
 
 try:
     from statsmodels.stats.multitest import multipletests
 except ImportError:
     multipletests = None
-
-from .utils import VALIDATION_DIR, TARGET_CANDIDATES, EVALUATION_MODE, _autofit_columns
-from .subject_evaluation import run_subject_evaluation
-from ..logging_utils import debug, error, info, warning
-from .xlsx_style import apply_border
 
 
 def _rank_biserial(d):
@@ -84,13 +91,12 @@ def _adjust_holm(p_raws):
         running_max = max(running_max, val)
         adj[orig_idx] = min(1.0, running_max)
     return adj
+# <<< full
 
 
-def _build_global_legend_dataframe(tests=True):
+def _build_global_legend_dataframe():
     """
     Generate explanation table for global.xlsx legend sheet.
-
-    Without ``tests`` only the rows of the ``closest`` sheet are kept.
     """
     data = [
         {"sheet": "closest", "item": "b_star_rank", "how to read": "Candidate closest to reference by lowest global_mean_rank (intra-subject mean rank). Ties broken by maximum continuous mean."},
@@ -98,6 +104,7 @@ def _build_global_legend_dataframe(tests=True):
         {"sheet": "closest", "item": "rank_vs_mean_diverge", "how to read": "True if rank winner (b_star_rank) differs from continuous mean winner (b_star_mean), indicating potential outlier leverage."},
         {"sheet": "closest", "item": "delta_mean_vs_second", "how to read": "Empirical gap of b_star_rank mean relative to the second-place candidate."},
         {"sheet": "closest", "item": "n_b_star_better_vs_second", "how to read": "Number of subjects out of N where b_star_rank individually outperforms the runner-up."},
+        # >>> full
         {"sheet": "wilcoxon", "item": "median_d", "how to read": "Median of paired differences d_i = score(b_star_rank)_i - score(competitor)_i. Positive values indicate an advantage for b_star_rank."},
         {"sheet": "wilcoxon", "item": "p_raw vs p_holm", "how to read": "Exact two-sided p-value of Wilcoxon signed-rank test (raw and corrected via Holm step-down procedure intra-target)."},
         {"sheet": "wilcoxon", "item": "final_status", "how to read": "'closest group' if p_holm >= 0.05 (difference not statistically significant); 'farther' if p_holm < 0.05 and median_d > 0."},
@@ -105,25 +112,15 @@ def _build_global_legend_dataframe(tests=True):
         {"sheet": "wilcoxon", "item": "summary sub-table", "how to read": "Synthesis table below main block: reports p_holm_vs_second, n_in_closest_group, and b_star_status ('clear winner' or 'closest group')."},
         {"sheet": "friedman", "item": "q / df / p_friedman", "how to read": "Omnibus Friedman test on intra-subject ranks. Tests for any overall differences across target candidates."},
         {"sheet": "friedman", "item": "kendall_w", "how to read": "Kendall's concordance coefficient (0 to 1) measuring agreement across subjects on candidate rankings."},
+        # <<< full
     ]
-    if not tests:
-        data = [row for row in data if row["sheet"] == "closest"]
     return pd.DataFrame(data)
 
 
-def run_global_evaluation(tests=None):
+def run_global_evaluation():
     """
-    Execute global group-level statistical evaluation and generate global.xlsx.
-
-    Args:
-        tests: run the Friedman test and the Wilcoxon + Holm post-hoc tests and
-            write their sheets. Default: on, off in the release
-            (``modules.release.RELEASE``), where global.xlsx holds only the
-            ``closest`` sheet (B* by mean rank) and the legend.
+    Execute the global group-level evaluation and generate global.xlsx.
     """
-    if tests is None:
-        from modules.release import RELEASE
-        tests = not RELEASE
     per_subj_xlsx = VALIDATION_DIR / "per_subject.xlsx"
     if not per_subj_xlsx.is_file():
         info(f"{per_subj_xlsx} not found. Running per-subject evaluation...")
@@ -134,14 +131,19 @@ def run_global_evaluation(tests=None):
         return
 
     print("================================================================================")
-    print("      GLOBAL EVALUATION (CLOSEST B*, WILCOXON + HOLM, FRIEDMAN)" if tests
-          else "      GLOBAL EVALUATION (CLOSEST B* BY MEAN RANK)")
+    title = "      GLOBAL EVALUATION (CLOSEST B* BY MEAN RANK)"
+    # >>> full
+    title = "      GLOBAL EVALUATION (CLOSEST B*, WILCOXON + HOLM, FRIEDMAN)"
+    # <<< full
+    print(title)
     print("================================================================================")
 
     xls = pd.ExcelFile(per_subj_xlsx)
     df_summary = pd.read_excel(xls, sheet_name="summary_stats")
     subject_sheets = [s for s in xls.sheet_names if s not in ('summary_stats', 'legend') and '_part' not in s]
+    # >>> full
     n_subjects = len(subject_sheets)
+    # <<< full
 
     all_data = []
     for s in subject_sheets:
@@ -152,9 +154,11 @@ def run_global_evaluation(tests=None):
     df_all = pd.concat(all_data, ignore_index=True)
 
     closest_rows = []
+    # >>> full
     wilcoxon_rows = []
     friedman_rows = []
     closest_summary_rows = []
+    # <<< full
 
     eval_m = str(EVALUATION_MODE).strip().lower()
     mean_metric_col = f"mean_{eval_m}"
@@ -163,7 +167,6 @@ def run_global_evaluation(tests=None):
     for tg_info in TARGET_CANDIDATES:
         target_name = tg_info["target"]
         candidates = tg_info["candidates"]
-        k = len(candidates)
 
         df_target_sum = df_summary[df_summary["target"] == target_name]
         df_target_all = df_all[df_all["target"] == target_name]
@@ -201,17 +204,19 @@ def run_global_evaluation(tests=None):
         best_by_mean_cosine = max(cand_stats, key=lambda x: x["mean_cosine"])["candidate"]
         rank_vs_mean_diverge = bool(b_star["candidate"] != best_by_mean_cosine)
 
-        # Friedman test on intra-subject ranks (not run without tests)
+        # >>> full
+        # Friedman test on intra-subject ranks
+        k = len(candidates)
         rank_matrix = [c["rank_array"] for c in cand_stats]
-        q_stat = p_friedman = float("nan")
-        if tests:
-            try:
-                stat_f, p_f = friedmanchisquare(*rank_matrix)
-                q_stat = float(stat_f)
-                p_friedman = float(p_f)
-            except Exception as e:
-                warning(f"Friedman test failed: the sheet will show N/D instead "
-                        f"of Q, p and Kendall's W: {e}")
+        try:
+            stat_f, p_f = friedmanchisquare(*rank_matrix)
+            q_stat = float(stat_f)
+            p_friedman = float(p_f)
+        except Exception as e:
+            warning(f"Friedman test failed: the sheet will show N/D instead "
+                    f"of Q, p and Kendall's W: {e}")
+            q_stat = float("nan")
+            p_friedman = float("nan")
 
         df_f = k - 1
         denom_w = n_subjects * (k - 1)
@@ -229,8 +234,8 @@ def run_global_evaluation(tests=None):
                 "kendall_w": _nd_if_missing(kendall_w),
             })
 
-        # Wilcoxon tests: B* vs competitors (none without tests)
-        competitors = [c for c in cand_stats if c["candidate"] != b_star["candidate"]] if tests else []
+        # Wilcoxon tests: B* vs competitors
+        competitors = [c for c in cand_stats if c["candidate"] != b_star["candidate"]]
         target_wilcoxon_records = []
         p_raw_list = []
 
@@ -356,6 +361,7 @@ def run_global_evaluation(tests=None):
 
         n_in_closest_group = 1 + n_closest_competitors
         b_star_status = "clear winner" if n_closest_competitors == 0 else "closest group"
+        # <<< full
 
         d_second = b_star["cos_array"] - second["cos_array"]
         n_better_vs_second = int(np.sum(d_second > 0))
@@ -373,6 +379,7 @@ def run_global_evaluation(tests=None):
             "n_b_star_better_vs_second": int(n_better_vs_second),
         })
 
+        # >>> full
         closest_summary_rows.append({
             "target": target_name,
             "b_star_rank": b_star["candidate"],
@@ -381,18 +388,18 @@ def run_global_evaluation(tests=None):
             "n_in_closest_group": int(n_in_closest_group),
             "b_star_status": b_star_status,
         })
+        # <<< full
 
     df_closest = pd.DataFrame(closest_rows)
-    df_wilcoxon = pd.DataFrame(wilcoxon_rows)
-    df_friedman = pd.DataFrame(friedman_rows)
-    df_legend = _build_global_legend_dataframe(tests)
+    df_legend = _build_global_legend_dataframe()
 
     out_xlsx = VALIDATION_DIR / "global.xlsx"
     with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
         df_closest.to_excel(writer, sheet_name="closest", index=False)
-        if tests:
-            df_wilcoxon.to_excel(writer, sheet_name="wilcoxon", index=False)
-            df_friedman.to_excel(writer, sheet_name="friedman", index=False)
+        # >>> full
+        pd.DataFrame(wilcoxon_rows).to_excel(writer, sheet_name="wilcoxon", index=False)
+        pd.DataFrame(friedman_rows).to_excel(writer, sheet_name="friedman", index=False)
+        # <<< full
         df_legend.to_excel(writer, sheet_name="legend", index=False)
 
     # Styling in openpyxl: 2 decimals, uniform thin black borders, target separators, and autofit
@@ -430,6 +437,7 @@ def run_global_evaluation(tests=None):
                 apply_border(ws_cl.cell(row=r, column=6), right=sep_side)
             _autofit_columns(ws_cl, min_width=14, padding=3)
 
+        # >>> full
         # 2. Sheet wilcoxon
         if "wilcoxon" in wb.sheetnames:
             ws_w = wb["wilcoxon"]
@@ -537,6 +545,7 @@ def run_global_evaluation(tests=None):
 
             _autofit_columns(ws_f, min_width=14, padding=3)
 
+        # <<< full
         # 4. Sheet legend
         if "legend" in wb.sheetnames:
             ws_leg = wb["legend"]

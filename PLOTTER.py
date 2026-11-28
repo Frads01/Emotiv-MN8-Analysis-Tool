@@ -18,10 +18,9 @@ import tkinter as tk
 from tkinter import colorchooser, ttk
 
 import modules.CONSTANTS as cst
-from modules.plotter import DataLoader, MetricPlotter, SubjectVariationsTab
+from modules.plotter import DataLoader, MetricPlotter
 from modules.plotter.curve_export import export_subject_curves
 from modules.logging_utils import debug, warning
-from modules.release import RELEASE
 
 
 class Subject:
@@ -326,6 +325,10 @@ def show_window(subjects):
         for group_name, trial_tuples in groups.items():
             _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
 
+        # >>> full
+        # Box plots of the windows, time courses and deviation from the group mean.
+        from modules.plotter import SubjectVariationsTab
+
         def draw_variations(frame, subject=subject):
             SubjectVariationsTab(
                 parent_frame=frame,
@@ -336,8 +339,8 @@ def show_window(subjects):
                 colors=subject.plotter.role_colors(),
             )
 
-        # The release shows only the time course of each task, with no group data
-        _add_lazy_tab(group_nb, "ANDAMENTI" if RELEASE else "RIASSUNTO VARIAZIONI", draw_variations)
+        _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
+        # <<< full
         session_quality_draw = lambda f: subject.plotter.plot_session_quality(subject.name, parent_frame=f)
         _add_lazy_tab(group_nb, "QUALITÀ SESSIONE", session_quality_draw)
         return group_nb

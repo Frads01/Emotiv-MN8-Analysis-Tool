@@ -4,21 +4,22 @@ modules.validation.xlsx_style
 Formatting of the Excel sheets produced by the options of ``VALIDATION.py``.
 
 These helpers are shared by ``global_evaluation.py``,
-``subject_evaluation.py``, ``questionnaire_summary.py``,
-``variation_evaluation.py`` and ``validation/utils.py``. The two callers of
-``autofit_columns`` differ (one skips column D and uses a minimum width of 16
-instead of 14); the difference is expressed through two parameters.
+``subject_evaluation.py``, ``questionnaire_summary.py`` and
+``validation/utils.py``.
 """
 
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.styles import Border
 from openpyxl.utils import get_column_letter
+
+__all__ = ["apply_border", "autofit_columns", "autofit_forms_sheet"]
+
+# >>> full
+# Helpers of the summary workbooks (variations, subject summary, trends).
+from openpyxl.styles import Alignment, Font, PatternFill, Side
 
 from .. import CONSTANTS as cst
 
-__all__ = [
-    "GROUP_SIDE", "apply_border", "autofit_columns", "autofit_forms_sheet",
-    "paint_title_band", "variation_definition", "write_readme_sheet",
-]
+__all__ += ["GROUP_SIDE", "paint_title_band", "variation_definition", "write_readme_sheet"]
 
 #: Black medium line that separates two groups of columns or of rows (two
 #: tasks, two sessions, two subjects) in the summary workbooks.
@@ -29,6 +30,7 @@ _BAND_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
 _README_TITLE_FONT = Font(name="Calibri", size=14, bold=True, color="1F497D")
 _README_ITEM_FONT = Font(name="Calibri", size=11, bold=True)
 _README_TEXT_FONT = Font(name="Calibri", size=11)
+# <<< full
 
 
 def apply_border(cell, top=None, bottom=None, left=None, right=None):
@@ -109,6 +111,7 @@ def autofit_forms_sheet(ws):
         ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
 
 
+# >>> full
 def paint_title_band(ws, row, first_col, last_col):
     """Turn a title row into a dark band as wide as the table below it.
 
@@ -206,3 +209,4 @@ def write_readme_sheet(wb, title, sections, name="readme"):
     ws.column_dimensions["B"].width = 125
     ws.sheet_view.showGridLines = False
     return ws
+# <<< full

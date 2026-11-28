@@ -2,19 +2,13 @@
 
 One run gives every result of the project. Sequential phases:
 1. Batch processing via ANALYSIS_MULTI.
-2. Subject-level coherence evaluation (VALIDATION Option 2).
-3. Global statistical ranking across subjects (VALIDATION Option 3).
-4. EEG variations summary and trends: variations.xlsx, variation_summary.xlsx,
-   trends.xlsx (VALIDATION Options 5 and 12).
-5. Group-level summary bar plots exported to PDF in RESULTS/plots (VALIDATION Option 6).
-6. Questionnaire data processing and report generation (VALIDATION Option 7).
-7. NextMind settings (VALIDATION Option 8).
-8. Subject summary, subject_summary.xlsx (VALIDATION Option 9).
+2. Subject-level coherence evaluation (VALIDATION per-subject evaluation).
+3. Global ranking across subjects (VALIDATION global evaluation).
+4. Questionnaire data processing (VALIDATION questionnaire data).
+5. NextMind settings (VALIDATION NextMind settings).
 
-Phases 2-8 are ``modules.validation.full_run.run_full_validation``, which
-VALIDATION option 11 runs on its own (without the batch analysis). Not run:
-VALIDATION option 1 (an interactive window) and option 10 (one subject at a
-time, from the VALIDATION menu).
+Phases 2-5 are ``modules.validation.phases.run_validation_phases``. Not run:
+the VALIDATION comparison curves (an interactive window).
 """
 
 import sys
@@ -26,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.getcwd())
 
 import ANALYSIS_MULTI
-from modules.validation.full_run import (print_phase_summary, run_full_validation, run_phase,
+from modules.validation.phases import (print_phase_summary, run_validation_phases, run_phase,
                                          validation_phases)
 
 # Monkey-patch ANALYSIS_MULTI weights selection to avoid Tkinter popup
@@ -48,8 +42,8 @@ def main(force=False, max_workers=None):
     phase_reports = [run_phase(f"PHASE 1/{total}: BATCH PIPELINE (ANALYSIS_MULTI)", ANALYSIS_MULTI.main,
                                force=force, max_workers=max_workers)]
 
-    # Phases 2-8: the whole validation (same as VALIDATION option 11)
-    phase_reports += run_full_validation(first_phase=2, total_phases=total)
+    # The validation phases
+    phase_reports += run_validation_phases(first_phase=2, total_phases=total)
 
     print_phase_summary(phase_reports, time.perf_counter() - total_start,
                         datetime.now().strftime('%Y-%m-%d %H:%M:%S'))

@@ -11,7 +11,6 @@ Technical documentation of the project. Start from the main [`README.md`](../REA
 Folder-specific notes live next to the data they describe:
 
 - [`RECORDS/README.md`](../RECORDS/README.md): how to organize the subject recordings and questionnaires.
-- [`RESULTS/README.md`](../RESULTS/README.md): what each output subfolder contains.
 - [`network/datasets/README.md`](../network/datasets/README.md): where to put the official MSD and STEW datasets.
 
 ## Code documentation

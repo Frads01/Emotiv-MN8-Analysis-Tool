@@ -1,11 +1,10 @@
 """
 nextmind_settings.py
 ====================
-NextMind device and challenge settings summarizer (Option 8).
+NextMind device and challenge settings summarizer.
 Parses nextmind_settings.csv from each subject in RECORDS/, groups settings per subject
 (collapsing identical session settings into a single entry), computes frequency distributions
-across parameters, and exports the summary to RESULTS/nextmind_settings.xlsx and
-RESULTS/variation_summary.xlsx (worksheet 'nextmind_settings').
+across parameters, and exports the summary to RESULTS/nextmind_settings.xlsx.
 """
 
 import os
@@ -223,14 +222,14 @@ def save_nextmind_settings_to_excel(
 
 def run_nextmind_settings_summary(records_dir: Path = None, results_dir: Path = None):
     """
-    Main runner for Option 8: NextMind settings extraction, frequency aggregation,
-    and export to RESULTS/nextmind_settings.csv and RESULTS/variation_summary.xlsx.
+    Main runner of the NextMind settings summary: NextMind settings extraction, frequency aggregation,
+    and export to RESULTS/nextmind_settings.xlsx.
     """
     records_dir = Path(records_dir or (BASE_DIR / "RECORDS"))
     results_dir = Path(results_dir or RESULTS_DIR)
 
     print("\n" + "=" * 60)
-    print("  NEXTMIND SETTINGS SUMMARY (Option 8)")
+    print("  NEXTMIND SETTINGS SUMMARY")
     print("=" * 60)
     print(f"Reading subjects from: {records_dir}")
 
@@ -246,10 +245,12 @@ def run_nextmind_settings_summary(records_dir: Path = None, results_dir: Path = 
     standalone_xlsx = results_dir / "nextmind_settings.xlsx"
     save_nextmind_settings_to_excel(standalone_xlsx, df_subjects, df_frequencies, sheet_name="nextmind_settings")
 
+    # >>> full
     # 2. Save/Update worksheet in RESULTS/variation_summary.xlsx if present
     var_summary_xlsx = results_dir / "variation_summary.xlsx"
     if var_summary_xlsx.is_file():
         save_nextmind_settings_to_excel(var_summary_xlsx, df_subjects, df_frequencies, sheet_name="nextmind_settings")
+    # <<< full
 
     # Display clean table in terminal
     print("\n--- PARAMETER FREQUENCY SUMMARY ---")

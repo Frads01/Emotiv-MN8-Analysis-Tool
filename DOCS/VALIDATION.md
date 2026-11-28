@@ -29,7 +29,7 @@ All the statistics are computed on 19 candidate–target pairs grouped in 5 targ
 
 > **Sign convention and standardization.** Before the computation every series is standardized to zero mean and unit standard deviation (z-score). In the literature the expected relation between each candidate and its construct is positive (e.g. Beta power and the Beta/Alpha ratio increase with stress), so the **signed value** is used: a negative score penalizes the candidate.
 
-Cognitive load, stress and attention are later summarized by one winning biomarker each: the B* of `tsc.stew` (CL), `stress_combined` (CS) and `pm.attention.scaled` (AT). `PLOTTER.py` uses them for its curves and for the time courses of the `ANDAMENTI` tab.
+Cognitive load, stress and attention are later summarized by one winning biomarker each: the B* of `tsc.stew` (CL), `stress_combined` (CS) and `pm.attention.scaled` (AT). `PLOTTER.py` uses them for its curves.
 
 ---
 
@@ -37,7 +37,7 @@ Cognitive load, stress and attention are later summarized by one winning biomark
 
 ```bash
 python VALIDATION.py                                  # interactive menu
-python VALIDATION.py --mode <1|2|3|7|8> [--non-interactive]
+python VALIDATION.py --mode <1-5> [--non-interactive]
 python VALIDATION.py --mode 1 --show-norm | --raw
 ```
 
@@ -46,12 +46,12 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 1 | Comparison curves (Tkinter GUI) | — |
 | 2 | Per-subject evaluation (`run_subject_evaluation`) | `RESULTS/validation/per_subject.xlsx` |
 | 3 | Global evaluation (`run_global_evaluation`) | `RESULTS/validation/global.xlsx` |
-| 7 | Questionnaire data (demographics, NASA-TLX, SUS) | `RESULTS/forms_summary.xlsx` |
-| 8 | NextMind settings summary | `RESULTS/nextmind_settings.xlsx` |
+| 4 | Questionnaire data (demographics, NASA-TLX, SUS) | `RESULTS/forms_summary.xlsx` |
+| 5 | NextMind settings summary | `RESULTS/nextmind_settings.xlsx` |
 
 Option 3 needs `per_subject.xlsx` and runs option 2 automatically when it is missing.
 
-`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then options 2, 3, 7 and 8 in this order (`modules/validation/full_run.py`). Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase.
+`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then options 2, 3, 4 and 5 in this order (`modules/validation/phases.py`). Each phase is timed and isolated (an error or warning is reported and the next phase still runs), and a final table lists the outcome of every phase.
 
 ```mermaid
 flowchart TD
@@ -59,7 +59,7 @@ flowchart TD
     Op2 --> PerSub[per_subject.xlsx]
     PerSub --> Op3[Option 3: run_global_evaluation]
     Op3 --> Global[global.xlsx: B* of every target]
-    Global --> Plotter[PLOTTER.py: curves and time courses of CL, CS, AT]
+    Global --> Plotter[PLOTTER.py: curves of CL, CS, AT]
 ```
 
 ---
@@ -116,11 +116,11 @@ The candidate with the **lowest mean rank** is **B\*** (the series systematicall
   - `second`: the runner-up, `delta_mean_vs_second` (gap of the mean cosine from it) and `n_b_star_better_vs_second` (subjects in which B\* has a higher cosine than the runner-up);
 - `legend`: how to read the columns.
 
-### Option 7: questionnaires (`run_questionnaire_summary`)
+### Option 4: questionnaires (`run_questionnaire_summary`)
 
 Reads the CSV files in `RECORDS/forms/` (demographics, NASA-TLX, SUS), computes the scores (NASA-TLX weighted workload, SUS score and adjective rating) and writes `RESULTS/forms_summary.xlsx`, one sheet per questionnaire (`demographics`, `nasatlx`, `sus`). No plot is written.
 
-### Option 8: NextMind settings (`run_nextmind_settings_summary`)
+### Option 5: NextMind settings (`run_nextmind_settings_summary`)
 
 Reads the NextMind parameters chosen by every subject and writes `RESULTS/nextmind_settings.xlsx`: the settings of each subject and the frequency distribution of every parameter (count and percentage), also printed in the terminal.
 

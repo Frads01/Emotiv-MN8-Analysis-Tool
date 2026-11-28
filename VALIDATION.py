@@ -7,6 +7,13 @@ Dispatches operations to modular subpackages in modules/validation/.
 Operations:
   1 -- Show comparison curves (interactive UI)
   2 -- Per-subject evaluation (cosine, Spearman, Euclidean, DTW)
+  3 -- Global evaluation (closest B* by mean rank)
+  4 -- Questionnaire data (demographics, NASA-TLX, SUS)
+  5 -- NextMind settings (parameter selection summary & frequency distribution)
+  0 -- Exit
+# >>> full
+
+Full version (the numbers of the menu below):
   3 -- Global evaluation (closest B*, Wilcoxon + Holm, Friedman)
   4 -- Run per-subject and global evaluation (2+3)
   5 -- Summary of changes/trends (EEG variations_<n>.xlsx, variation_summary.xlsx and trends.xlsx)
@@ -17,15 +24,10 @@ Operations:
  10 -- Single subject summary (all stats, tables and plots of one or more subjects -> RESULTS/{SubXXX_hhmmss_YYmmDD})
  11 -- Full validation (2, 3, 5+12, 6 headless, 7, 8, 9: the validation phases of ANALYSIS_MULTI+STATS)
  12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
-  0 -- Exit
-
-In the release (``modules.release.RELEASE``, set by tools/make_release.py)
-only options 1, 2, 3 (B* by mean rank, without Wilcoxon, Friedman and Holm),
-7 (without PDF) and 8 are available.
+# <<< full
 """
 
 import os
-import re
 import sys
 import argparse
 from pathlib import Path
@@ -45,52 +47,58 @@ from modules.validation import (
     run_plot_curve_comparison,
     run_subject_evaluation,
     run_global_evaluation,
+    run_questionnaire_summary,
+    run_nextmind_settings_summary,
+    _select_folder,
+    BASE_DIR,
+)
+
+#: The menu: ``(key, operation, text)``, in order; ``None`` prints a separator.
+MENU = [
+    ("1", "curves", "Show comparison curves"),
+    ("2", "subject", "Per-subject evaluation"),
+    ("3", "global", "Global evaluation"),
+    None,
+    ("4", "forms", "Print questionnaire data"),
+    ("5", "nextmind", "Print NextMind settings"),
+    None,
+]
+# >>> full
+from modules.validation import (
     run_variation_evaluation,
     run_summary_plots,
     export_all_summary_plots,
-    run_questionnaire_summary,
-    run_nextmind_settings_summary,
     run_subject_summary,
     run_trends_summary,
     run_single_subject_summary,
     list_available_subjects,
-    _select_folder,
-    BASE_DIR,
 )
-from modules.release import RELEASE
 
-#: Options of the menu, in order; ``None`` prints a separator.
 MENU = [
-    ("1", "Show comparison curves"),
-    ("2", "Per-subject evaluation"),
-    ("3", "Global evaluation"),
+    ("1", "curves", "Show comparison curves"),
+    ("2", "subject", "Per-subject evaluation"),
+    ("3", "global", "Global evaluation"),
     None,
-    ("4", "Run per-subject and global evaluation (2+3)"),
+    ("4", "subject+global", "Run per-subject and global evaluation (2+3)"),
     None,
-    ("5", "Summary of changes/trends"),
-    ("6", "Print summary plots"),
-    ("7", "Print questionnaire data"),
-    ("8", "Print NextMind settings"),
-    ("9", "Subject summary (subject_summary.xlsx)"),
+    ("5", "variations", "Summary of changes/trends"),
+    ("6", "summary_plots", "Print summary plots"),
+    ("7", "forms", "Print questionnaire data"),
+    ("8", "nextmind", "Print NextMind settings"),
+    ("9", "subject_summary", "Subject summary (subject_summary.xlsx)"),
     None,
-    ("10", "Single subject summary"),
-    ("11", "Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)"),
-    ("12", "Trends workbook (trends.xlsx)"),
+    ("10", "single", "Single subject summary"),
+    ("11", "all", "Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)"),
+    ("12", "trends", "Trends workbook (trends.xlsx)"),
     None,
 ]
-if RELEASE:
-    MENU = [
-        ("1", "Show comparison curves"),
-        ("2", "Per-subject evaluation"),
-        ("3", "Global evaluation (B* by mean rank)"),
-        None,
-        ("7", "Questionnaire data (forms_summary.xlsx)"),
-        ("8", "Print NextMind settings"),
-        None,
-    ]
+# <<< full
 
-#: Options that can be chosen, from the menu or with ``--mode``.
-OPTIONS = tuple(item[0] for item in MENU if item)
+#: Operation of every menu key.
+ACTIONS = {item[0]: item[1] for item in MENU if item}
+
+# >>> full
+import re
 
 #: Words that select every subject in option 10.
 ALL_SUBJECTS_WORDS = ("all", "tutti")
@@ -128,6 +136,7 @@ def _option10_subjects(tokens, subjects):
         out += [p for p in picked if p not in out]
     return out
 
+# <<< full
 
 def main():
     """
@@ -136,9 +145,10 @@ def main():
     parser = argparse.ArgumentParser(description="Statistical validation analysis and EEG curves inspection")
     parser.add_argument(
         "--mode", default=None,
-        choices=list(OPTIONS),
+        choices=list(ACTIONS),
     )
     parser.add_argument("--base-dir", default=None)
+    # >>> full
     parser.add_argument(
         "--subject", nargs="+", default=None,
         help="Option 10: one or more subjects ('Sub146', '146', the full recording folder name "
@@ -148,6 +158,7 @@ def main():
         "--no-plots", dest="single_plots", action="store_false", default=True,
         help="Option 10: skip the per-subject plot PDFs",
     )
+    # <<< full
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument(
         "--show-norm", dest="show_norm", action="store_true", default=None,
@@ -167,7 +178,7 @@ def main():
         if not args.non_interactive:
             print("\nAvailable operations:")
             for item in MENU:
-                print(" ---" if item is None else f" {item[0]:>2} -- {item[1]}")
+                print(" ---" if item is None else f" {item[0]:>2} -- {item[2]}")
             print("  0 -- Exit\n")
 
         if args.mode:
@@ -182,11 +193,12 @@ def main():
             print("Exiting...")
             break
 
-        if choice not in OPTIONS:
+        if choice not in ACTIONS:
             print("Invalid choice.")
             continue
+        action = ACTIONS[choice]
 
-        if choice == '1':
+        if action == "curves":
             if args.non_interactive:
                 print("  [SKIP] Option 1 not supported in --non-interactive")
                 break
@@ -245,28 +257,29 @@ def main():
             show_norm = True if args.show_norm is None else args.show_norm
             run_plot_curve_comparison(base_dir, show_norm=show_norm)
 
-        elif choice == '2':
+        elif action == "subject":
             run_subject_evaluation()
-        elif choice == '3':
+        elif action == "global":
             run_global_evaluation()
-        elif choice == '4':
+        elif action == "forms":
+            run_questionnaire_summary()
+        elif action == "nextmind":
+            run_nextmind_settings_summary()
+        # >>> full
+        elif action == "subject+global":
             run_subject_evaluation()
             run_global_evaluation()
-        elif choice == '5':
+        elif action == "variations":
             run_variation_evaluation()
             run_trends_summary()
-        elif choice == '6':
+        elif action == "summary_plots":
             if args.non_interactive:
                 export_all_summary_plots()
             else:
                 run_summary_plots()
-        elif choice == '7':
-            run_questionnaire_summary()
-        elif choice == '8':
-            run_nextmind_settings_summary()
-        elif choice == '9':
+        elif action == "subject_summary":
             run_subject_summary()
-        elif choice == '10':
+        elif action == "single":
             subject_tokens = args.subject
             args.subject = None
             subjects = list_available_subjects()
@@ -312,15 +325,16 @@ def main():
             if len(chosen) > 1:
                 print(f"\n[OPTION 10] Done: {len(chosen) - len(failed)}/{len(chosen)} subjects"
                       + (f"; failed: {', '.join(failed)}" if failed else ""))
-        elif choice == '11':
+        elif action == "all":
             import time
             from datetime import datetime
-            from modules.validation.full_run import print_phase_summary, run_full_validation
+            from modules.validation.phases import print_phase_summary, run_validation_phases
             t0 = time.perf_counter()
-            reports = run_full_validation()
+            reports = run_validation_phases()
             print_phase_summary(reports, time.perf_counter() - t0, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
-        elif choice == '12':
+        elif action == "trends":
             run_trends_summary()
+        # <<< full
 
         if args.non_interactive:
             break

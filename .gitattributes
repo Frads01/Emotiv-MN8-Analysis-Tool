@@ -1,11 +1,20 @@
 # Files left out of the zip built by tools/make_release.py (git archive).
 # They stay in the repository but are not part of the shareable release.
 # Files that are not tracked at all are handled by .gitignore instead.
+# Inside the files that remain, make_release.py also removes the blocks
+# between "# >>> full" and "# <<< full".
 
 # Git configuration and development tools
 /.gitignore export-ignore
 /.gitattributes export-ignore
 /tools export-ignore
 
-# network: the training notebooks are not part of the release
-/network/*.ipynb export-ignore
+# Features of the full version only
+/modules/validation/variation_evaluation.py export-ignore
+/modules/validation/summary_plots.py export-ignore
+/modules/validation/subject_summary.py export-ignore
+/modules/validation/single_summary.py export-ignore
+/modules/validation/trends_summary.py export-ignore
+/modules/validation/task_trends.py export-ignore
+/modules/plotter/summary_plotter.py export-ignore
+/modules/plotter/trend.py export-ignore

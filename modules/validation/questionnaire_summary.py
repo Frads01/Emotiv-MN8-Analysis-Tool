@@ -1,25 +1,29 @@
 """
 questionnaire_summary.py
 ========================
-Pre- and post-experience questionnaire data processing, statistical aggregation,
-and publication-quality vector PDF chart generation (Option 7).
-Produces RESULTS/forms_summary.xlsx and the PDF plots (in RESULTS/plots/forms/)
-for Demographics, NASA-TLX and SUS (the GEQ is in LEGACY/GEQ).
+Pre- and post-experience questionnaire data processing and aggregation
+(questionnaire data). Produces RESULTS/forms_summary.xlsx for Demographics, NASA-TLX and SUS.
 """
 
 import os
-import textwrap
 from pathlib import Path
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
 import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill
 
 from .utils import BASE_DIR, RESULTS_DIR
 from ..logging_utils import error, info, warning
 from .xlsx_style import autofit_forms_sheet
+
+# >>> full
+# The full version also writes the PDF plots, in RESULTS/plots/forms/ (the GEQ
+# is in LEGACY/GEQ).
+import textwrap
+
+import matplotlib.pyplot as plt
+import matplotlib.ticker as ticker
+# <<< full
 
 #: The four closed questions of the demographics questionnaire, in the same
 #: order as the CSV columns (fourth to seventh). The actual column is attached
@@ -47,6 +51,7 @@ _DEMO_QUESTIONS = (
     },
 )
 
+# >>> full
 #: The three yes/no questions repeated in Italian in the individual plots.
 #: Each entry holds the title and the two file names the PDF is saved under.
 _DEMO_QUESTIONS_ITA = (
@@ -73,6 +78,8 @@ _DEMO_BAR_COLORS = ["#27ae60", "#c0392b"]
 #: How many subjects the horizontal yes/no plot includes: the first ones by
 #: ascending ``ID Tester``. ``None`` includes all of them.
 DEMO_HBAR_MAX_SUBJECTS = 12
+# <<< full
+
 
 #: The five option letters used as column headers.
 _DEMO_LETTERS = ["A", "B", "C", "D", "E"]
@@ -156,6 +163,7 @@ def _demographics_sheet(wb, df_demo, questions_config, n_participants,
     autofit_forms_sheet(ws_demo)
 
 
+# >>> full
 def _plot_demographics_grid(df_demo, questions_config, out_dir):
     """The English summary PDF: four horizontal bar charts."""
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
@@ -351,12 +359,16 @@ def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
         fig.savefig(dest_dir / file_name, format="pdf", bbox_inches="tight")
     plt.close(fig)
     print(f"[OK] Saved {out_dir / file_name} ({n_subjects} subjects)")
+# <<< full
 
 
-def _process_demographics(forms_dir, wb, out_dir):
+def _process_demographics(forms_dir, wb):
     """
     Process Demographics questionnaire: compute participant count, age stats,
-    multiple-choice contingency counts, correspondence table, and horizontal bar plots.
+    multiple-choice contingency counts and correspondence table.
+
+    Returns:
+        dict | None: the answers and the question layout, None without the CSV file.
     """
     demo_file = forms_dir / "Cognitive State Analysis in XR Environments - Demographic Analysis [ENG].csv"
     if not demo_file.is_file():
@@ -365,7 +377,7 @@ def _process_demographics(forms_dir, wb, out_dir):
 
     if not demo_file or not demo_file.is_file():
         error("Demographics CSV file not found in RECORDS/forms/")
-        return
+        return None
 
     df_demo = pd.read_csv(demo_file)
     q_cols = list(df_demo.columns[3:7])
@@ -383,12 +395,8 @@ def _process_demographics(forms_dir, wb, out_dir):
 
     _demographics_sheet(wb, df_demo, questions_config, n_participants,
                         age_mean, age_std)
-    if out_dir is None:  # release: tables only, no PDF
-        return
-    _plot_demographics_grid(df_demo, questions_config, out_dir)
-    _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir)
-    _plot_demographics_hbar(df_demo, q_cols, out_dir,
-                            max_subjects=DEMO_HBAR_MAX_SUBJECTS)
+    return {"df_demo": df_demo, "questions_config": questions_config, "q_cols": q_cols,
+            "n_participants": n_participants}
 
 
 
@@ -397,6 +405,7 @@ def _process_demographics(forms_dir, wb, out_dir):
 _NASA_SUBSCALES = ['Mental Demand', 'Physical Demand', 'Temporal Demand',
                    'Performance', 'Effort', 'Frustration']
 
+# >>> full
 #: The color of each subscale in the stacked bar chart.
 _NASA_COLORS = {
     'Mental Demand': '#377eb8',
@@ -406,6 +415,8 @@ _NASA_COLORS = {
     'Effort': '#e41a1c',
     'Frustration': '#a65628'
 }
+# <<< full
+
 
 #: The questionnaire compares the subscales in pairs: six subscales give
 #: fifteen comparisons, and the counts of each subject must sum to fifteen.
@@ -528,6 +539,7 @@ def _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std)
     autofit_forms_sheet(ws_nasa)
 
 
+# >>> full
 def _plot_nasatlx_stacked(subject_results, out_dir):
     """The stacked bar PDF: the weight of each subscale, subject by subject."""
     subscales = _NASA_SUBSCALES
@@ -656,13 +668,16 @@ def _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir):
     fig.savefig(pdf_path, format="pdf", bbox_inches="tight")
     plt.close(fig)
     print(f"[OK] Saved {pdf_path}")
+# <<< full
 
 
-def _process_nasatlx(forms_dir, wb, out_dir):
+def _process_nasatlx(forms_dir, wb):
     """
     Process NASA Task Load Index: invert Performance scale (1=Poor -> 10=Excellent),
-    verify 15 comparison tallies, compute weighted subscales and overall scores,
-    and generate stacked bar and boxplot summary PDF charts.
+    verify 15 comparison tallies, compute weighted subscales and overall scores.
+
+    Returns:
+        dict | None: the results of every subject and the overall scores, None without the CSV file.
     """
     nasa_file = forms_dir / "NASA Task Load Index (NASA-TLX) [ENG].csv"
     if not nasa_file.is_file():
@@ -671,7 +686,7 @@ def _process_nasatlx(forms_dir, wb, out_dir):
 
     if not nasa_file or not nasa_file.is_file():
         error("NASA-TLX CSV file not found in RECORDS/forms/")
-        return
+        return None
 
     df_nasa = pd.read_csv(nasa_file)
     comp_cols = [c for c in df_nasa.columns if c.startswith('Comparison')]
@@ -686,10 +701,7 @@ def _process_nasatlx(forms_dir, wb, out_dir):
     overall_std = float(np.std(all_overalls, ddof=1)) if len(all_overalls) > 1 else 0.0
 
     _nasatlx_sheet(wb, subject_results, summary_rows, overall_mean, overall_std)
-    if out_dir is None:  # release: tables only, no PDF
-        return
-    _plot_nasatlx_stacked(subject_results, out_dir)
-    _plot_nasatlx_boxplot(subject_results, all_overalls, out_dir)
+    return {"subject_results": subject_results, "all_overalls": all_overalls}
 
 
 def sus_rating(score):
@@ -706,10 +718,13 @@ def sus_rating(score):
         return "Poor"
 
 
-def _process_sus(forms_dir, wb, out_dir):
+def _process_sus(forms_dir, wb):
     """
     Process System Usability Scale (SUS): compute positive, negative, and overall scores,
-    classify adjective rating, append sheet sus, and export sus_summary.pdf plot.
+    classify adjective rating and append sheet sus.
+
+    Returns:
+        dict | None: the scores of every subject and the overall score, None without the CSV file.
     """
     sus_file = forms_dir / "System Usability Evaluation (SUS) - NextMind [ENG].csv"
     if not sus_file.is_file():
@@ -718,7 +733,7 @@ def _process_sus(forms_dir, wb, out_dir):
 
     if not sus_file or not sus_file.is_file():
         error("SUS CSV file not found in RECORDS/forms/")
-        return
+        return None
 
     df_sus = pd.read_csv(sus_file)
     item_cols = [c for c in df_sus.columns if c not in ['Informazioni cronologiche', 'ID Tester']]
@@ -734,7 +749,7 @@ def _process_sus(forms_dir, wb, out_dir):
                 warning(f"Invalid SUS item value in {sus_file.name} for subject {sub_id}, item {col}: {row[col]}")
 
         # A subject with a non-numeric answer (e.g. "xxx" from who did not do
-        # the assembly) has no SUS: left out, as in subject_summary.xlsx.
+        # the assembly) has no SUS: left out.
         if pd.to_numeric(row[item_cols], errors='coerce').isna().any():
             warning(f"SUS of subject {sub_id} left out: non-numeric answers")
             continue
@@ -785,11 +800,13 @@ def _process_sus(forms_dir, wb, out_dir):
             cell.alignment = center_align
 
     autofit_forms_sheet(ws_sus)
+    return {"sus_results": sus_results, "mean_sus_raw": mean_sus_raw, "int_mean_sus": int_mean_sus,
+            "overall_rating": overall_rating}
 
-    if out_dir is None:  # release: tables only, no PDF
-        return
 
-    # Plot: sus_summary.pdf
+# >>> full
+def _plot_sus(sus_results, mean_sus_raw, int_mean_sus, overall_rating, out_dir):
+    """The SUS PDF: the score of every subject over the adjective bands."""
     fig, ax = plt.subplots(figsize=(10, 6))
     sub_labels = [f"Sub {sr['Subject']}" for sr in sus_results]
     scores = [sr["SUS Score"] for sr in sus_results]
@@ -822,22 +839,16 @@ def _process_sus(forms_dir, wb, out_dir):
     fig.savefig(pdf_path, format="pdf", bbox_inches="tight")
     plt.close(fig)
     print(f"[OK] Saved {pdf_path}")
+# <<< full
 
 
-def run_questionnaire_summary(records_root=None, results_root=None, plots=None):
+def run_questionnaire_summary(records_root=None, results_root=None):
     """
-    Main entrypoint for Option 7: process pre- and post-experience questionnaires
-    (Demographics, NASA-TLX, SUS), export forms_summary.xlsx and vector PDF plots.
-
-    Args:
-        plots: write the PDF plots. Default: on, off in the release
-            (``modules.release.RELEASE``), where only forms_summary.xlsx is written.
+    Main entrypoint of the questionnaire data: process pre- and post-experience questionnaires
+    (Demographics, NASA-TLX, SUS) and export forms_summary.xlsx.
     """
-    if plots is None:
-        from modules.release import RELEASE
-        plots = not RELEASE
     print("\n" + "=" * 60)
-    print("  QUESTIONNAIRE DATA SUMMARY & ANALYSIS (OPTION 7)")
+    print("  QUESTIONNAIRE DATA SUMMARY & ANALYSIS")
     print("=" * 60)
 
     if records_root is not None:
@@ -848,32 +859,39 @@ def run_questionnaire_summary(records_root=None, results_root=None, plots=None):
         forms_dir = Path(os.getcwd()) / "RECORDS" / "forms"
 
     results_dir = Path(results_root) if results_root is not None else RESULTS_DIR
-    out_dir = results_dir / "plots" / "forms"  # PDF plots; out_dir.parent is RESULTS/plots
-
-    if plots:
-        out_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        out_dir = None
-        results_dir.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
     out_excel = results_dir / "forms_summary.xlsx"
 
     info(f"Source forms directory: {forms_dir}")
-    if out_dir is not None:
-        info(f"Output forms directory: {out_dir}")
 
     wb = openpyxl.Workbook()
 
     # Process all questionnaires
-    _process_demographics(forms_dir, wb, out_dir)
-    _process_nasatlx(forms_dir, wb, out_dir)
-    _process_sus(forms_dir, wb, out_dir)
+    demo = _process_demographics(forms_dir, wb)
+    nasa = _process_nasatlx(forms_dir, wb)
+    sus = _process_sus(forms_dir, wb)
 
     if "Sheet" in wb.sheetnames and len(wb.sheetnames) > 1:
         wb.remove(wb["Sheet"])
 
     wb.save(out_excel)
     print(f"\n[OK] Excel summary successfully saved to: {out_excel} (sheets: {wb.sheetnames})")
-    print("[OK] Questionnaire processing and PDF plot generation completed.\n" if plots
-          else "[OK] Questionnaire processing completed (no PDF plots).\n")
+
+    # >>> full
+    out_dir = results_dir / "plots" / "forms"  # PDF plots; out_dir.parent is RESULTS/plots
+    out_dir.mkdir(parents=True, exist_ok=True)
+    info(f"Output forms directory: {out_dir}")
+    if demo:
+        _plot_demographics_grid(demo["df_demo"], demo["questions_config"], out_dir)
+        _plot_demographics_ita(demo["df_demo"], demo["q_cols"], demo["n_participants"], out_dir)
+        _plot_demographics_hbar(demo["df_demo"], demo["q_cols"], out_dir, max_subjects=DEMO_HBAR_MAX_SUBJECTS)
+    if nasa:
+        _plot_nasatlx_stacked(nasa["subject_results"], out_dir)
+        _plot_nasatlx_boxplot(nasa["subject_results"], nasa["all_overalls"], out_dir)
+    if sus:
+        _plot_sus(**sus, out_dir=out_dir)
+    # <<< full
+    done = [name for name, res in (("Demographics", demo), ("NASA-TLX", nasa), ("SUS", sus)) if res]
+    print(f"[OK] Questionnaire processing completed: {', '.join(done) or 'no questionnaire'}.\n")
 
 

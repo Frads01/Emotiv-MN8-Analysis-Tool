@@ -31,7 +31,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 RESULTS_DIR = BASE_DIR / "RESULTS"
 VALIDATION_DIR = RESULTS_DIR / "validation"
 
-# Constants from modules.CONSTANTS
+# >>> full
 IGNORE_RECORDINGS = getattr(cst, 'IGNORE_RECORDINGS', set())
 
 
@@ -54,6 +54,7 @@ def is_ignored_recording(name):
     """
     name = Path(str(name)).name
     return name in IGNORE_RECORDINGS or name.split("_")[0] in IGNORE_RECORDINGS
+# <<< full
 
 
 BP_METRICS_RAW = getattr(cst, 'BP_METRICS_RAW', [])

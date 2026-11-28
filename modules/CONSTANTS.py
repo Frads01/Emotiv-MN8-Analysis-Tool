@@ -453,6 +453,7 @@ EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 # VALIDATION AND COHERENCE CONSTANTS
 # =============================================================================
 
+# >>> full
 # Subjects left out of the per-session groups of variation_summary.xlsx
 # ('Calibration <n>', 'Vise Task <n>').
 # They still count everywhere else: session lists, per-subject evaluation and
@@ -460,6 +461,7 @@ EVALUATION_MODE = "cosine" # ['spearman', 'euclidean', 'cosine', 'dwt']
 # and the NextMind transitions.
 # Values: list[str], subject codes (e.g. ['Sub149']) or full folder names
 IGNORE_RECORDINGS = ["Sub149", "Sub153"]
+# <<< full
 
 # Column names of the band powers in the *_bp.csv files.
 # Canonical form: band.<band>.<channel>, with the channel in the last position.

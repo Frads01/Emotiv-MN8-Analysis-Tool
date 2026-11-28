@@ -165,9 +165,9 @@ class MetricPlotter:
 
     def role_label(self, metric):
         """Legend name of a metric by meaning and biomarker, e.g. ``Cognitive Load (Task Load Index)``."""
-        from .summary_plotter import SummaryPlotter
+        from .utils import cognitive_metric_label
         name = self.ROLE_NAMES.get(self._metric_role(metric), self._short_metric_label(metric).title())
-        return SummaryPlotter._get_cognitive_metric_label(name, metric)
+        return cognitive_metric_label(name, metric)
 
     @staticmethod
     def short_task_name(task_name, task_data=None):

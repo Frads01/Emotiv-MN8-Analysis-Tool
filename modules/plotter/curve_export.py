@@ -77,7 +77,7 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
     """
     results_dir = Path(results_dir)
     if records_dir is None:
-        from modules.validation.variation_evaluation import _find_subject_records_dir
+        from modules.validation.utils import _find_subject_records_dir
         records_dir = _find_subject_records_dir(results_dir.name, results_dir.parent)
     if records_dir is None:
         warning(f"{results_dir.name}: RECORDS folder not found, curves not exported.")

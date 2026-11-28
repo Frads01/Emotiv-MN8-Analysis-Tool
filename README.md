@@ -59,7 +59,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 4. **Orchestration & Visualization**:
    - **`ANALYSIS_SINGLE.py`**: full pipeline for one selected recording.
    - **`ANALYSIS_MULTI.py` / `ANALYSIS_MULTI+STATS.py`**: batch processing of all recordings, with caching, error isolation and (in `+STATS`) phase timing and the validation.
-   - **`PLOTTER.py`**: interactive tabbed GUI to explore metrics across recording tasks, and their time course inside each task.
+   - **`PLOTTER.py`**: interactive tabbed GUI to explore metrics across recording tasks.
 
 ---
 
@@ -95,6 +95,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
 │   ├── weights/
 │   │   ├── final_weights/   # Pre-trained LOSO checkpoints: TSception-MSD, TSception-STEW
 │   │   └── loso_results_tsception_{msd,stew}.csv   # Per-fold LOSO results
+│   ├── tsception-*.ipynb    # Training notebooks of the two models (see DOCS/NETWORK.md)
 │   └── datasets/            # Official scripts to rebuild the training sets (raw data not included)
 │       ├── MSD_DS/edf2npy.py
 │       └── STEW_DS/dataset_gen.py
@@ -158,7 +159,7 @@ python ANALYSIS_MULTI.py [--force] [--checkpoint-dir network/weights/final_weigh
 python ANALYSIS_MULTI+STATS.py [--force]
 ```
 
-`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the `VALIDATION.py` options 2, 3, 7 and 8 (every option except 1, the interactive window).
+`ANALYSIS_MULTI+STATS.py` runs the batch analysis and then the `VALIDATION.py` options 2, 3, 4 and 5 (every option except 1, the interactive window).
 
 The recordings are processed in parallel, each in its own process: at most `MAX_WORKERS` (4) at a time, or the value of `--workers`. Lower it if the RAM runs out.
 
@@ -190,8 +191,8 @@ python VALIDATION.py --mode 3 --non-interactive
 | 1 | Show comparison curves (GUI; `--show-norm` / `--raw`) |
 | 2 | Per-subject evaluation (`RESULTS/validation/per_subject.xlsx`) |
 | 3 | Global evaluation: B* of every target (`RESULTS/validation/global.xlsx`; runs 2 first if needed) |
-| 7 | Questionnaire data (`RESULTS/forms_summary.xlsx`) |
-| 8 | NextMind settings (`RESULTS/nextmind_settings.xlsx`) |
+| 4 | Questionnaire data (`RESULTS/forms_summary.xlsx`) |
+| 5 | NextMind settings (`RESULTS/nextmind_settings.xlsx`) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 
@@ -237,7 +238,6 @@ python PLOTTER.py --export-curves --subjects Sub146 Sub147
 
 Every calibration plot has a box below the plots with the max confidence reached in each trial (T1, T2, ..., the same numbers as on the shaded trials of the plot) and its mean over the session.
 
-The "ANDAMENTI" tab shows, for the subject, the time course of CL, CS and AT inside every task: the cognitive tasks (SART, Stroop, Arithmetic) and the nextmind tasks (each calibration and vise1). The windows of the task are split into 10 blocks, and the block medians are fitted with a line and a parabola. The class is rising or falling when the slope is significant (p < 0.05) and the change is at least 5 points; it is rises-then-falls or falls-then-rises when the bend is significant, the turning point is between 20% and 80% of the task and both arms are at least 5 points; it is flat otherwise. The label of each cell gives the class and the change from the start to the end of the task (for a bend, the change of each arm). The biomarkers are the B* of `global.xlsx` (VALIDATION option 3).
 
 ### Rebuilding the training datasets (optional)
 
@@ -251,7 +251,7 @@ Everything is written to `RESULTS/`:
 - `RESULTS/<Subject>/FULL_RECORD/`: whole-session features, variations, and neural predictions.
 - `RESULTS/<Subject>/TASK_RECORD/`: task-segmented features, baseline-normalized variations, and plots.
 - `RESULTS/validation/`: `per_subject.xlsx` and `global.xlsx` (VALIDATION options 2 and 3).
-- `RESULTS/forms_summary.xlsx`, `RESULTS/nextmind_settings.xlsx`: questionnaires and NextMind settings (options 7 and 8).
+- `RESULTS/forms_summary.xlsx`, `RESULTS/nextmind_settings.xlsx`: questionnaires and NextMind settings (options 4 and 5).
 - `RESULTS/<Subject>/plots/curves/`: the curve plots exported by `PLOTTER.py`.
 
 ---
