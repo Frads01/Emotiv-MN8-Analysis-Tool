@@ -176,7 +176,6 @@ def show_window(subjects):
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
     split_calibration_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_CALIBRATION", False))
     split_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_VISE", False))
-    hide_vise_var = tk.BooleanVar(value=getattr(cst, "PLOT_HIDE_LATER_VISE", True))
     clip_baseline_var = tk.BooleanVar(value=getattr(cst, "BASELINE_PLOT_CLIP", False))
     show_scaled_var = tk.BooleanVar(value=False)
     combined_var = tk.BooleanVar(value=getattr(cst, "PLOT_METRICS_COMBINED", False))
@@ -321,7 +320,7 @@ def show_window(subjects):
         """Build the task notebook of one subject, returning it."""
         group_nb = _new_notebook(parent, level="group")
         groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get(),
-                                       hide_vise_var.get())
+                                       getattr(cst, "PLOT_HIDE_LATER_VISE", True))
         for group_name, trial_tuples in groups.items():
             _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
 
@@ -484,7 +483,6 @@ def show_window(subjects):
     for text, var in (("One tab per calibration", split_calibration_var),
                       ("One tab per Vise Challenge", split_vise_var)):
         split_checks.append(_check(nextmind, text, var, _on_nextmind_layout_changed))
-    _check(nextmind, "Hide vise2 (show only the first Vise Challenge)", hide_vise_var)
     if plot_nextmind_single_var.get():
         for check in split_checks:
             check.config(state="disabled")

@@ -530,7 +530,7 @@ PLOT_NEXTMIND_SPLIT_CALIBRATION = False
 PLOT_NEXTMIND_SPLIT_VISE = False
 
 # PLOTTER: if True, only the first Vise Challenge (vise1) is shown, the later
-# ones (vise2, ...) are hidden; changeable from the OPZIONI tab.
+# ones (vise2, ...) are hidden.
 # Values: bool (True, False)
 PLOT_HIDE_LATER_VISE = True
 
