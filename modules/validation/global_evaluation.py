@@ -46,18 +46,18 @@ def _rank_biserial(d):
 
 
 def _nd_if_missing(value, digits=2):
-    """Round the value, or return ``"N/D"`` (not available) if it is missing.
+    """Round the value, or return ``"N/A"`` (not available) if it is missing.
 
     A test that was not run must not appear in the sheet as a number:
     ``p = 1`` reads as "no significant difference", while in truth the test
-    was not computed. With ``"N/D"`` the difference is visible.
+    was not computed. With ``"N/A"`` the difference is visible.
     """
     try:
         if value is None or (isinstance(value, float) and np.isnan(value)):
-            return "N/D"
+            return "N/A"
         return round(float(value), digits)
     except (TypeError, ValueError):
-        return "N/D"
+        return "N/A"
 
 
 def _adjust_holm(p_raws):
@@ -213,7 +213,7 @@ def run_global_evaluation():
             q_stat = float(stat_f)
             p_friedman = float(p_f)
         except Exception as e:
-            warning(f"Friedman test failed: the sheet will show N/D instead "
+            warning(f"Friedman test failed: the sheet will show N/A instead "
                     f"of Q, p and Kendall's W: {e}")
             q_stat = float("nan")
             p_friedman = float("nan")
@@ -270,7 +270,7 @@ def run_global_evaluation():
                         w_stat = float(res_w.statistic)
                         p_raw = float(res_w.pvalue)
                     except Exception as e:
-                        warning(f"Wilcoxon test failed: the sheet will show N/D instead "
+                        warning(f"Wilcoxon test failed: the sheet will show N/A instead "
                                 f"of W, raw p and Holm p: {e}")
                         w_stat = float("nan")
                         p_raw = float("nan")
@@ -306,7 +306,7 @@ def run_global_evaluation():
             if np.isnan(p_h):
                 # Without p it cannot be said whether the competitor is close
                 # or far: writing it would make up an outcome.
-                rec["final_status"] = "test non eseguito"
+                rec["final_status"] = "test not run"
                 wilcoxon_rows.append({
                     "target": rec["target"],
                     "b_star": rec["b_star"],

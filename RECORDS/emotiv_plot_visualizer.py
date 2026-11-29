@@ -423,7 +423,7 @@ app.layout = html.Div([
                 html.Div([
                     dcc.Checklist(
                         id='toggle-split-nextmind',
-                        options=[{'label': ' Separa Calibrazione / Vise', 'value': 'split'}],
+                        options=[{'label': ' Split Calibration / Vise', 'value': 'split'}],
                         value=['split'] if not getattr(cst, 'PLOT_NEXTMIND_AS_SINGLE_PLOT', True) else [],
                         style={'fontSize': '0.85em', 'fontWeight': 'bold', 'cursor': 'pointer'}
                     ),
@@ -712,7 +712,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
 
     seg = df_full[(df_full['Timestamp'] >= start_e) & (df_full['Timestamp'] <= end_e)].copy()
     if seg.empty:
-        return {'data': [], 'layout': {'title': 'Nessun dato trovato per questo intervallo'}}
+        return {'data': [], 'layout': {'title': 'No data found for this interval'}}
 
     # Interpolation and smoothing of the low-rate secondary data
     if selected_plot not in ['eeg', 'inf']:
@@ -729,7 +729,7 @@ def update_graph(selected_interval, selected_plot, selected_channel, y_scale_mod
 
     plot_df = downsample(seg, MAX_DISPLAY_PTS).copy()
     if plot_df.empty:
-        return {'data': [], 'layout': {'title': 'Nessun dato disponibile'}}
+        return {'data': [], 'layout': {'title': 'No data available'}}
 
     plot_df['time_dt'] = pd.to_datetime(plot_df['time_sec'], unit='s')
 

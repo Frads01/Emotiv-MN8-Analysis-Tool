@@ -24,7 +24,7 @@ from modules.validation.phases import (print_phase_summary, run_validation_phase
                                          validation_phases)
 
 # Monkey-patch ANALYSIS_MULTI weights selection to avoid Tkinter popup
-WEIGHTS_DIR = r"c:\Users\franc\Desktop\Tesi\Codice\python_analysis_tool\network\weights\final_weights"
+WEIGHTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "network", "weights", "final_weights")
 ANALYSIS_MULTI._ask_checkpoint_dir = lambda: WEIGHTS_DIR
 
 

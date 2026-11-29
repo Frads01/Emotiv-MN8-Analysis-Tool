@@ -158,7 +158,7 @@ class ComparisonPlotter:
         token = re.sub(r'^\d+_', '', token)
         token = re.sub(r'_\d+$', '', token)
         compact = token.replace('_', '')
-        if 'calibration' in compact or 'calibrazione' in compact:
+        if 'calibration' in compact:
             return 'nextmind_calibration'
         if 'vise' in compact:
             return 'vise_challenge'
@@ -535,8 +535,8 @@ class ComparisonPlotter:
                 start -= t_global_start
                 end -= t_global_start
 
-            if 'calibration' in m_type or 'calibrazione' in m_type:
-                label = 'Calibrazione' if not has_cal_label else '_nolegend_'
+            if 'calibration' in m_type:
+                label = 'Calibration' if not has_cal_label else '_nolegend_'
                 ax.axvspan(start, end, color='#808080', alpha=0.15, zorder=0, label=label)
                 has_cal_label = True
             elif 'vise' in m_type:
@@ -1189,7 +1189,7 @@ class ComparisonPlotter:
             folder_name = os.path.basename(os.path.normpath(self.base_dir))
             m = re.match(r"^Sub(\d+)", folder_name)
             if m:
-                subj_str = f" - Soggetto {m.group(1)}"
+                subj_str = f" - Subject {m.group(1)}"
 
         ax.set_title(f"{task_name.upper()}{subj_str}")
         ax.grid(True, alpha=0.2, axis='x')

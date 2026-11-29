@@ -1537,7 +1537,7 @@ def run_variation_evaluation():
         closest_group_biomarkers = list(dict.fromkeys(
             df_wilcoxon[
                 (df_wilcoxon["target"].isin(target_filter)) &
-                (df_wilcoxon["final_status"].isin(["closest group", "gruppo dei più vicini"]))
+                (df_wilcoxon["final_status"].isin(["closest group"]))
             ]["competitor"].astype(str).str.strip().tolist()
         ))
 

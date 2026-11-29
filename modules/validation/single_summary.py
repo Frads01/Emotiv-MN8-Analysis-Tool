@@ -83,19 +83,19 @@ COHORT_METRICS = [
 
 # Sections of extremes_position.txt, mirroring the 7 families of Option 9.
 EXTREMES_SECTIONS = [
-    ("1. TEMPO MEDIO DI COMPLETAMENTO TASK DI ASSEMBLAGGIO",
+    ("1. MEAN COMPLETION TIME OF THE ASSEMBLY TASKS",
      ["mean_task_duration", "mean_action_duration"]),
-    ("2. ERRORI COMMESSI DURANTE I TASK DI ASSEMBLAGGIO",
+    ("2. ERRORS MADE DURING THE ASSEMBLY TASKS",
      ["total_errors", "mean_errors"]),
-    ("3. MAXCONFIDENCE RAGGIUNTA NELL'ULTIMA CALIBRAZIONE",
+    ("3. MAXCONFIDENCE REACHED IN THE LAST CALIBRATION",
      ["last_cal_succ", "last_cal_mean_conf"]),
-    ("4. VARIAZIONI COGNITIVE MEDIE (ASSEMBLAGGIO E COMPLESSIVE)",
+    ("4. MEAN COGNITIVE VARIATIONS (ASSEMBLY AND OVERALL)",
      ["vise_cl", "vise_cs", "vise_at", "overall_cl", "overall_cs", "overall_at"]),
-    ("5. TEST COGNITIVI STANDARD: TEMPI DI RISPOSTA",
+    ("5. STANDARD COGNITIVE TESTS: RESPONSE TIMES",
      ["sart_rt", "stroop_rt", "arithmetic_rt"]),
-    ("6. TEST COGNITIVI STANDARD: ERRORI COMMESSI",
+    ("6. STANDARD COGNITIVE TESTS: ERRORS MADE",
      ["sart_err", "stroop_err", "arithmetic_err"]),
-    ("7. TEST COGNITIVI STANDARD: VALORI COGNITIVI MEDI",
+    ("7. STANDARD COGNITIVE TESTS: MEAN COGNITIVE VALUES",
      ["sart_cl", "sart_cs", "sart_at",
       "stroop_cl", "stroop_cs", "stroop_at",
       "arithmetic_cl", "arithmetic_cs", "arithmetic_at"]),
@@ -428,7 +428,7 @@ def _fmt_value(value, unit="", fmt=".2f"):
     Format a metric value with its unit, as used in the text report.
     """
     if value is None or pd.isna(value):
-        return "N/D"
+        return "N/A"
     try:
         v = float(value)
     except (TypeError, ValueError) as e:
@@ -912,19 +912,19 @@ def _build_extremes_position_report(df_cohort, rec, biomarkers, results_root):
 
     lines = []
     lines.append("=" * 80)
-    lines.append("        POSIZIONE DEL SOGGETTO NELLA COORTE - ANALISI SPERIMENTALE")
+    lines.append("        POSITION OF THE SUBJECT IN THE COHORT - EXPERIMENTAL ANALYSIS")
     lines.append("=" * 80)
-    lines.append(f"Soggetto         : {display}")
-    lines.append(f"Data generazione : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    lines.append(f"Cartella dati    : {Path(results_root).resolve()}")
-    lines.append(f"Soggetti coorte  : {len(df_cohort)}")
-    lines.append(f"Biomarcatori     : Carico Cognitivo (CL) = {cl_bm}")
-    lines.append(f"                   Stress Cognitivo (CS) = {cs_bm}")
-    lines.append(f"                   Attenzione       (AT) = {at_bm}")
+    lines.append(f"Subject          : {display}")
+    lines.append(f"Generated on     : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    lines.append(f"Data folder      : {Path(results_root).resolve()}")
+    lines.append(f"Cohort subjects  : {len(df_cohort)}")
+    lines.append(f"Biomarkers       : Cognitive Load   (CL) = {cl_bm}")
+    lines.append(f"                   Cognitive Stress (CS) = {cs_bm}")
+    lines.append(f"                   Attention        (AT) = {at_bm}")
     if bool(srow.get("is_split", False)):
-        lines.append(f"Sessione split   : include rec {'; '.join(srow.get('all_recs', []))}")
+        lines.append(f"Split session    : includes rec {'; '.join(srow.get('all_recs', []))}")
     lines.append("-" * 80)
-    lines.append("Rank 1 = soggetto piu' estremo nella direzione indicata fra parentesi.")
+    lines.append("Rank 1 = most extreme subject in the direction shown in brackets.")
     lines.append("")
 
     meta = {col: (label, unit, fmt, high) for col, label, unit, fmt, high in COHORT_METRICS}
@@ -942,20 +942,20 @@ def _build_extremes_position_report(df_cohort, rec, biomarkers, results_root):
             direction = "max" if high_first else "min"
 
             lines.append(f"   * {label}")
-            lines.append(f"     - Valore soggetto : {_fmt_value(value, unit, fmt)}")
+            lines.append(f"     - Subject value   : {_fmt_value(value, unit, fmt)}")
             if series.notna().any():
                 mean_fmt = ".2f" if fmt == ".0f" else fmt
                 lines.append(
-                    f"     - Coorte          : media {_fmt_value(series.mean(), unit, mean_fmt)}"
+                    f"     - Cohort          : mean {_fmt_value(series.mean(), unit, mean_fmt)}"
                     f" | min {_fmt_value(series.min(), unit, fmt)}"
                     f" | max {_fmt_value(series.max(), unit, fmt)}"
                 )
             if rank:
                 pos = f"{rank}/{n}"
-                extreme_note = "  <-- SOGGETTO ELETTO" if rank == 1 else ""
-                lines.append(f"     - Posizione       : {pos} ({direction}) | percentile {pct:.1f}%{extreme_note}")
+                extreme_note = "  <-- MOST EXTREME" if rank == 1 else ""
+                lines.append(f"     - Position        : {pos} ({direction}) | percentile {pct:.1f}%{extreme_note}")
             else:
-                lines.append("     - Posizione       : N/D (metrica non disponibile per questo soggetto)")
+                lines.append("     - Position        : N/A (metric not available for this subject)")
 
             valid = df_cohort.dropna(subset=[col])
             if not valid.empty:
@@ -963,13 +963,13 @@ def _build_extremes_position_report(df_cohort, rec, biomarkers, results_root):
                 names = valid[valid[col] == target_val]["display"].astype(str).tolist()
                 holders = ", ".join(names[:4])
                 if len(names) > 4:
-                    holders += f" (+{len(names) - 4} altri a pari merito)"
-                lines.append(f"     - Estremo coorte  : {holders} -> {_fmt_value(target_val, unit, fmt)}")
+                    holders += f" (+{len(names) - 4} more tied)"
+                lines.append(f"     - Cohort extreme  : {holders} -> {_fmt_value(target_val, unit, fmt)}")
             lines.append("")
         lines.append("")
 
     lines.append("=" * 80)
-    lines.append("SINTESI: metriche in cui il soggetto e' il piu' estremo della coorte")
+    lines.append("SUMMARY: metrics in which the subject is the most extreme of the cohort")
     lines.append("=" * 80)
     firsts = []
     for col, label, unit, fmt, high_first in COHORT_METRICS:
@@ -979,11 +979,11 @@ def _build_extremes_position_report(df_cohort, rec, biomarkers, results_root):
         value = pd.to_numeric(pd.Series([srow.get(col)]), errors="coerce").iloc[0]
         rank, _, _ = _rank_in_cohort(series.tolist(), value, high_is_first=high_first)
         if rank == 1:
-            firsts.append(f"   - {label}: {_fmt_value(value, unit, fmt)} ({'max' if high_first else 'min'} di coorte)")
+            firsts.append(f"   - {label}: {_fmt_value(value, unit, fmt)} ({'max' if high_first else 'min'} of the cohort)")
     if firsts:
         lines.extend(firsts)
     else:
-        lines.append("   - Nessuna: il soggetto non e' estremo su nessuna delle metriche analizzate.")
+        lines.append("   - None: the subject is not the most extreme on any of the metrics analysed.")
     lines.append("=" * 80)
 
     return "\n".join(lines)

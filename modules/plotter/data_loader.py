@@ -174,7 +174,7 @@ class DataLoader:
           range that exist; a single subject must exist.
         """
         n_entries = len(entries)
-        if choice in {"all", "*", "tutti"}:
+        if choice in {"all", "*"}:
             return list(range(1, n_entries + 1))
 
         by_subject = {}

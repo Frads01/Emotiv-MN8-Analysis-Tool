@@ -52,23 +52,23 @@ _DEMO_QUESTIONS = (
 )
 
 # >>> full
-#: The three yes/no questions repeated in Italian in the individual plots.
+#: The three yes/no questions of the individual plots.
 #: Each entry holds the title and the two file names the PDF is saved under.
-_DEMO_QUESTIONS_ITA = (
+_DEMO_YES_NO_QUESTIONS = (
     {
-        "title": "Sai cos'è una Brain-Computer Interface (BCI)?",
-        "file_tag": "1_conoscenza_bci",
-        "alt_tag": "demographics_q1_conoscenza_bci"
+        "title": "Do you know what a Brain-Computer Interface (BCI) is?",
+        "file_tag": "1_bci_knowledge",
+        "alt_tag": "demographics_q1_bci_knowledge"
     },
     {
-        "title": "Hai mai utilizzato una Brain-Computer Interface (BCI)?",
-        "file_tag": "2_utilizzo_bci",
-        "alt_tag": "demographics_q2_utilizzo_bci"
+        "title": "Have you ever used a Brain-Computer Interface (BCI)?",
+        "file_tag": "2_bci_use",
+        "alt_tag": "demographics_q2_bci_use"
     },
     {
-        "title": "Presenti difetti visivi che richiedono\no potrebbero richiedere l'uso di occhiali?",
-        "file_tag": "3_difetti_visivi",
-        "alt_tag": "demographics_q3_difetti_visivi"
+        "title": "Do you have visual defects that require\nor might require the use of glasses?",
+        "file_tag": "3_visual_defects",
+        "alt_tag": "demographics_q3_visual_defects"
     },
 )
 
@@ -199,8 +199,8 @@ def _plot_demographics_grid(df_demo, questions_config, out_dir):
     print(f"[OK] Saved {pdf_path}")
 
 
-def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
-    """The Italian PDFs: one per question plus the three-panel summary.
+def _plot_demographics_yes_no(df_demo, q_cols, n_participants, out_dir):
+    """The yes/no PDFs: one per question plus the three-panel summary.
 
     Each individual plot is written to three folders (``RESULTS/plots/pdf``,
     ``plots/pdf`` in the project root and ``out_dir``) and under two
@@ -213,7 +213,7 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
 
     bar_colors = _DEMO_BAR_COLORS
     questions_ita = [dict(q, col=col)
-                     for q, col in zip(_DEMO_QUESTIONS_ITA, q_cols)]
+                     for q, col in zip(_DEMO_YES_NO_QUESTIONS, q_cols)]
 
     # 1. Generate 1 individual plot per question, saved inside plots/pdf/
     for q in questions_ita:
@@ -221,7 +221,7 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
         v_yes = int(counts.get("yes", 0))
         v_no = int(counts.get("no", 0))
         vals = [v_yes, v_no]
-        opts = ["Sì", "No"]
+        opts = ["Yes", "No"]
         x_pos = np.arange(len(opts))
 
         fig_single, ax_s = plt.subplots(figsize=(5.0, 3.8))
@@ -231,7 +231,7 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
         max_y = max(vals) if vals else n_participants
         ax_s.set_ylim(0, max_y + 2.2)
         ax_s.yaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=6))
-        ax_s.set_ylabel("Numero di partecipanti", fontsize=10.5, fontweight="bold")
+        ax_s.set_ylabel("Number of participants", fontsize=10.5, fontweight="bold")
         ax_s.set_title(q["title"], fontsize=10.0, fontweight="bold", pad=12)
         ax_s.grid(axis="y", linestyle="--", alpha=0.5, zorder=0)
 
@@ -252,8 +252,8 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
         plt.close(fig_single)
         print(f"[OK] Saved individual plot: {plots_pdf_dir / (q['file_tag'] + '.pdf')}")
 
-    # 2. Also generate the updated 3-in-1 Italian summary plot with coherent colors
-    fig_ita, axes_ita = plt.subplots(1, 3, figsize=(9.2, 3.2), sharey=True)
+    # 2. Also generate the 3-in-1 summary plot with coherent colors
+    fig_yes_no, axes_yes_no = plt.subplots(1, 3, figsize=(9.2, 3.2), sharey=True)
     all_vals = []
     for q in questions_ita:
         counts = _option_counts(df_demo, q["col"], lowercase=True)
@@ -262,14 +262,14 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
     max_v = max(max(v) for v in all_vals) if all_vals else n_participants
     y_top = max_v + 2.5
 
-    for idx, (ax, q, (v_yes, v_no)) in enumerate(zip(axes_ita, questions_ita, all_vals)):
-        opts_ita = ["Sì", "No"]
+    for idx, (ax, q, (v_yes, v_no)) in enumerate(zip(axes_yes_no, questions_ita, all_vals)):
+        opts_yes_no = ["Yes", "No"]
         vals = [v_yes, v_no]
-        x_pos = np.arange(len(opts_ita))
+        x_pos = np.arange(len(opts_yes_no))
 
         bars = ax.bar(x_pos, vals, color=bar_colors, width=0.42, edgecolor="#1c2833", linewidth=0.8, zorder=3)
         ax.set_xticks(x_pos)
-        ax.set_xticklabels(opts_ita, fontsize=9.5, fontweight="bold")
+        ax.set_xticklabels(opts_yes_no, fontsize=9.5, fontweight="bold")
         ax.set_ylim(0, y_top)
         ax.yaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=6))
         wrapped_t = textwrap.fill(q["title"].replace("\n", " "), width=26)
@@ -286,23 +286,22 @@ def _plot_demographics_ita(df_demo, q_cols, n_participants, out_dir):
         ax.spines["right"].set_visible(False)
 
         if idx == 0:
-            ax.set_ylabel("Numero di partecipanti", fontsize=9.5, fontweight="bold")
+            ax.set_ylabel("Number of participants", fontsize=9.5, fontweight="bold")
 
-    fig_ita.tight_layout()
-    pdf_ita_path = out_dir / "demographics_bci_vision_summary.pdf"
-    fig_ita.savefig(pdf_ita_path, format="pdf", bbox_inches="tight")
-    fig_ita.savefig(out_dir / "demographics_bci_vision_ita.pdf", format="pdf", bbox_inches="tight")
-    fig_ita.savefig(plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
-    fig_ita.savefig(root_plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
-    plt.close(fig_ita)
-    print(f"[OK] Saved {pdf_ita_path}")
+    fig_yes_no.tight_layout()
+    pdf_yes_no_path = out_dir / "demographics_bci_vision_summary.pdf"
+    fig_yes_no.savefig(pdf_yes_no_path, format="pdf", bbox_inches="tight")
+    fig_yes_no.savefig(plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
+    fig_yes_no.savefig(root_plots_pdf_dir / "demographics_bci_vision_summary.pdf", format="pdf", bbox_inches="tight")
+    plt.close(fig_yes_no)
+    print(f"[OK] Saved {pdf_yes_no_path}")
 
 
 def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
-    """The compact Italian PDF: the three yes/no questions as horizontal bars.
+    """The compact PDF: the three yes/no questions as horizontal bars.
 
     The questions are labelled (a), (b) and (c), in the order of
-    ``_DEMO_QUESTIONS_ITA``: their text belongs in the caption of the figure.
+    ``_DEMO_YES_NO_QUESTIONS``: their text belongs in the caption of the figure.
     ``max_subjects`` restricts the plot to the first subjects by ascending
     ``ID Tester``. Each bar is labelled with its count only.
     """
@@ -313,7 +312,7 @@ def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
         df_demo = df_demo.head(max_subjects)
     n_subjects = len(df_demo)
 
-    questions = list(zip(_DEMO_QUESTIONS_ITA, q_cols))
+    questions = list(zip(_DEMO_YES_NO_QUESTIONS, q_cols))
     labels = [f"({chr(ord('a') + i)})" for i in range(len(questions))]
     yes_vals, no_vals = [], []
     for _, col in questions:
@@ -325,7 +324,7 @@ def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
     # Question (a) at the top; within each question, "yes" above "no".
     y_centers = np.arange(len(questions))[::-1]
     fig, ax = plt.subplots(figsize=(7.4, 3.4))
-    series = (("Sì", yes_vals, y_centers + bar_h / 2, _DEMO_BAR_COLORS[0]),
+    series = (("Yes", yes_vals, y_centers + bar_h / 2, _DEMO_BAR_COLORS[0]),
               ("No", no_vals, y_centers - bar_h / 2, _DEMO_BAR_COLORS[1]))
     for name, vals, y_pos, color in series:
         bars = ax.barh(y_pos, vals, height=bar_h, color=color, label=name,
@@ -337,8 +336,8 @@ def _plot_demographics_hbar(df_demo, q_cols, out_dir, max_subjects=None):
 
     ax.set_yticks(y_centers)
     ax.set_yticklabels(labels, fontsize=10.5, fontweight="bold")
-    ax.set_ylabel("Quesito", fontsize=10.5, fontweight="bold")
-    ax.set_xlabel("Numero di partecipanti", fontsize=10.5, fontweight="bold")
+    ax.set_ylabel("Question", fontsize=10.5, fontweight="bold")
+    ax.set_xlabel("Number of participants", fontsize=10.5, fontweight="bold")
     # Room on the right for the count of a bar as long as the whole sample.
     ax.set_xlim(0, max(n_subjects, 1) * 1.08)
     ax.xaxis.set_major_locator(ticker.MaxNLocator(integer=True, nbins=8, steps=[1, 2, 5, 10]))
@@ -883,7 +882,7 @@ def run_questionnaire_summary(records_root=None, results_root=None):
     info(f"Output forms directory: {out_dir}")
     if demo:
         _plot_demographics_grid(demo["df_demo"], demo["questions_config"], out_dir)
-        _plot_demographics_ita(demo["df_demo"], demo["q_cols"], demo["n_participants"], out_dir)
+        _plot_demographics_yes_no(demo["df_demo"], demo["q_cols"], demo["n_participants"], out_dir)
         _plot_demographics_hbar(demo["df_demo"], demo["q_cols"], out_dir, max_subjects=DEMO_HBAR_MAX_SUBJECTS)
     if nasa:
         _plot_nasatlx_stacked(nasa["subject_results"], out_dir)

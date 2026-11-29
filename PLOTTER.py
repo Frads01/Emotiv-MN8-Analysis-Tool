@@ -5,8 +5,8 @@ task or metric in one subject switches it in all of them, so the same plot of
 different subjects can be compared by switching subject tab.
 
 Plots are drawn only when their tab is shown for the first time and are not
-written to disk; the "Salva in PDF" button saves the plot currently shown, the
-"Esporta curve (PDF)" button writes the fixed set of curve plots of every open
+written to disk; the "Save as PDF" button saves the plot currently shown, the
+"Export curves (PDF)" button writes the fixed set of curve plots of every open
 subject (see ``modules.plotter.curve_export``). ``--export-curves`` writes the
 same set without opening the window.
 """
@@ -44,7 +44,7 @@ class Subject:
             records_base=records_base,
             results_base=self.results_base,
         )
-        self.plotter.auto_save = False  # saved only with the "Salva in PDF" button
+        self.plotter.auto_save = False  # saved only with the "Save as PDF" button
 
     def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False, hide_later_vise=False):
         """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
@@ -62,7 +62,7 @@ class Subject:
         counts = {}
         for task_name, task_data in self.all_tasks_data.items():
             t_lower = str(task_name).lower()
-            if "calibration" in t_lower or "calibrazione" in t_lower:
+            if "calibration" in t_lower:
                 group, prefix, split = "NEXTMIND CALIBRATION", "C", split_calibration
             elif "vise" in t_lower:
                 index = re.search(r"_(\d+)$", t_lower)
@@ -102,7 +102,7 @@ def export_curves_cli(subject_names=None):
     a RESULTS folder); asked on the terminal if empty.
     """
     try:
-        if subject_names and [n.lower() for n in subject_names] in (["all"], ["tutti"]):
+        if subject_names and [n.lower() for n in subject_names] == ["all"]:
             records_dir, entries, _ = DataLoader._list_records()
             paths = [os.path.join(records_dir, e) for e in entries]
         elif subject_names:
@@ -169,9 +169,9 @@ def show_window(subjects):
     main_nb = ttk.Notebook(root)
     main_nb.pack(fill="both", expand=True, padx=5, pady=5)
     plots_tab = tk.Frame(main_nb)
-    main_nb.add(plots_tab, text="GRAFICI")
+    main_nb.add(plots_tab, text="PLOTS")
     options_tab = ttk.Frame(main_nb)
-    main_nb.add(options_tab, text="OPZIONI")
+    main_nb.add(options_tab, text="OPTIONS")
 
     plot_nextmind_single_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_AS_SINGLE_PLOT", False))
     split_calibration_var = tk.BooleanVar(value=getattr(cst, "PLOT_NEXTMIND_SPLIT_CALIBRATION", False))
@@ -238,7 +238,7 @@ def show_window(subjects):
                     draw(frame)
                 except Exception as e:
                     warning(f"could not draw the tab '{nb.tab(sel, 'text')}': {e}")
-                    ttk.Label(frame, text=f"Errore nel disegno del grafico: {e}").pack(pady=20)
+                    ttk.Label(frame, text=f"Error while drawing the plot: {e}").pack(pady=20)
                 finally:
                     root.config(cursor="")
             nb = child_notebook.get(sel)
@@ -313,7 +313,7 @@ def show_window(subjects):
         else:
             tabs = [(subject.metric_labels.get(m, m).upper(), metric_draw(m)) for m in subject.selected_metrics]
         quality_draw = lambda f: plotter.plot_signal_quality(group_name, trial_tuples, unified=unified, parent_frame=f)
-        tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw), ("QUALITÀ SEGNALE", quality_draw)]
+        tabs += [("PM METRICS", pm_draw), ("INFERENCES", inf_draw), ("SIGNAL QUALITY", quality_draw)]
         for text, draw in tabs:
             _add_lazy_tab(metric_nb, text, draw)
 
@@ -339,10 +339,10 @@ def show_window(subjects):
                 colors=subject.plotter.role_colors(),
             )
 
-        _add_lazy_tab(group_nb, "RIASSUNTO VARIAZIONI", draw_variations)
+        _add_lazy_tab(group_nb, "VARIATIONS SUMMARY", draw_variations)
         # <<< full
         session_quality_draw = lambda f: subject.plotter.plot_session_quality(subject.name, parent_frame=f)
-        _add_lazy_tab(group_nb, "QUALITÀ SESSIONE", session_quality_draw)
+        _add_lazy_tab(group_nb, "SESSION QUALITY", session_quality_draw)
         return group_nb
 
     def rebuild_tabs():
@@ -402,15 +402,15 @@ def show_window(subjects):
         try:
             written = []
             for subject in subjects:
-                save_status.config(text=f"Esportazione curve di {subject.name}...")
+                save_status.config(text=f"Exporting the curves of {subject.name}...")
                 root.update_idletasks()
                 written += export_subject_curves(subject.results_base, records_dir=subject.records_base)
             where = (os.path.join(subjects[0].results_base, "plots", "curves") if len(subjects) == 1
-                     else "RESULTS/<soggetto>/plots/curves")
-            save_status.config(text=f"Esportate {len(written)} curve in {where}")
+                     else "RESULTS/<subject>/plots/curves")
+            save_status.config(text=f"Exported {len(written)} curves to {where}")
         except Exception as e:
             warning(f"could not export the curves: {e}")
-            save_status.config(text=f"Errore nell'esportazione: {e}")
+            save_status.config(text=f"Export error: {e}")
         finally:
             root.config(cursor="")
 
@@ -421,13 +421,13 @@ def show_window(subjects):
             path = MetricPlotter.save_shown_figure(frame) if frame is not None else None
         except Exception as e:
             warning(f"could not save the plot: {e}")
-            save_status.config(text=f"Errore nel salvataggio: {e}")
+            save_status.config(text=f"Save error: {e}")
             return
         if path is None:
-            save_status.config(text="Questa scheda non ha un grafico da salvare")
+            save_status.config(text="This tab has no plot to save")
             return
         print(f"Plot saved: {path}")
-        save_status.config(text=f"Salvato: {os.path.basename(path)}")
+        save_status.config(text=f"Saved: {os.path.basename(path)}")
 
     # ---------------- options tab: every option, grouped; each one redraws the plots
     def _section(title, row, col):
@@ -443,19 +443,19 @@ def show_window(subjects):
     options_tab.columnconfigure(0, weight=1)
     options_tab.columnconfigure(1, weight=1)
 
-    curves = _section("Curve", 0, 0)
-    _check(curves, "Unisci CL, CS, ATT in un grafico", combined_var)
-    _check(curves, "Mostra la mediana della baseline (linea tratteggiata a 0)", show_baseline_var)
+    curves = _section("Curves", 0, 0)
+    _check(curves, "Combine CL, CS, ATT in one plot", combined_var)
+    _check(curves, "Show the baseline median (dashed line at 0)", show_baseline_var)
     _check(curves, "Baseline Clipping", clip_baseline_var)
-    _check(curves, "Mostra PM/TSC Scaled", show_scaled_var)
+    _check(curves, "Show PM/TSC Scaled", show_scaled_var)
 
     # Y-axis mode of the metric plots (cst.Y_PLOT_RANGE), changeable without restarting
     y_modes = {
-        "threshold": "threshold: curve tagliate ai limiti, soglie sull'asse",
-        "continue": "continue: nessun taglio, nessuna soglia",
-        "discrete": "discrete: ogni valore sulla soglia più vicina",
+        "threshold": "threshold: curves clipped at the limits, thresholds on the axis",
+        "continue": "continue: no clipping, no thresholds",
+        "discrete": "discrete: every value on the nearest threshold",
     }
-    ttk.Label(curves, text="Scala asse Y:").pack(anchor="w", padx=8, pady=(8, 2))
+    ttk.Label(curves, text="Y axis scale:").pack(anchor="w", padx=8, pady=(8, 2))
     y_mode_var = tk.StringVar(value=y_modes.get(cst.Y_PLOT_RANGE, y_modes["threshold"]))
     combo_y_mode = ttk.Combobox(curves, state="readonly", width=48,
                                 values=list(y_modes.values()), textvariable=y_mode_var)
@@ -478,28 +478,28 @@ def show_window(subjects):
             check.config(state=state)
         rebuild_tabs()
 
-    nextmind = _section("Schede NextMind", 0, 1)
-    _check(nextmind, "Compatta NextMind (Calibrazione + Vise) in unico plot", plot_nextmind_single_var,
+    nextmind = _section("NextMind tabs", 0, 1)
+    _check(nextmind, "Compact NextMind (Calibration + Vise) in one plot", plot_nextmind_single_var,
            _on_nextmind_layout_changed)
-    for text, var in (("Scheda per ogni calibrazione", split_calibration_var),
-                      ("Scheda per ogni Vise Challenge", split_vise_var)):
+    for text, var in (("One tab per calibration", split_calibration_var),
+                      ("One tab per Vise Challenge", split_vise_var)):
         split_checks.append(_check(nextmind, text, var, _on_nextmind_layout_changed))
-    _check(nextmind, "Nascondi vise2 (mostra solo la prima Vise Challenge)", hide_vise_var)
+    _check(nextmind, "Hide vise2 (show only the first Vise Challenge)", hide_vise_var)
     if plot_nextmind_single_var.get():
         for check in split_checks:
             check.config(state="disabled")
 
-    text_box = _section("Testo", 1, 0)
-    ttk.Label(text_box, text="Dimensione del testo dei grafici (anche nel PDF salvato):").pack(
+    text_box = _section("Text", 1, 0)
+    ttk.Label(text_box, text="Text size of the plots (also in the saved PDF):").pack(
         anchor="w", padx=8, pady=(4, 2))
     combo_font = ttk.Combobox(text_box, state="readonly", width=8, values=font_scales,
                               textvariable=font_scale_var)
     combo_font.bind("<<ComboboxSelected>>", lambda e: rebuild_tabs())
     combo_font.pack(anchor="w", padx=8, pady=(0, 8))
 
-    colors_box = _section("Colori delle curve", 1, 1)
-    for key, text in (("cl", "Carico cognitivo (CL, STEW)"), ("cs", "Stress (CS, PM stress, MSD)"),
-                      ("at", "Attenzione (AT, PM attention)")):
+    colors_box = _section("Curve colors", 1, 1)
+    for key, text in (("cl", "Cognitive load (CL, STEW)"), ("cs", "Stress (CS, PM stress, MSD)"),
+                      ("at", "Attention (AT, PM attention)")):
         row = ttk.Frame(colors_box)
         row.pack(anchor="w", padx=8, pady=3)
         swatch = tk.Label(row, width=3, bg=color_vars[key].get(), relief="solid", borderwidth=1)
@@ -507,24 +507,24 @@ def show_window(subjects):
 
         def _pick(key=key, swatch=swatch, text=text):
             """Ask a color for ``key`` and redraw the plots with it."""
-            _rgb, chosen = colorchooser.askcolor(color=color_vars[key].get(), title=f"Colore: {text}",
+            _rgb, chosen = colorchooser.askcolor(color=color_vars[key].get(), title=f"Color: {text}",
                                                  parent=root)
             if chosen:
                 color_vars[key].set(chosen)
                 swatch.config(bg=chosen)
                 rebuild_tabs()
 
-        ttk.Button(row, text="Cambia", command=_pick).pack(side="left", padx=(0, 8))
+        ttk.Button(row, text="Change", command=_pick).pack(side="left", padx=(0, 8))
         ttk.Label(row, text=text).pack(side="left")
 
-    # ---------------- top bar: save the plot shown in the GRAFICI tab
-    ttk.Button(top_frame, text="Esporta curve (PDF)", command=export_curves).pack(side="right", padx=5, pady=2)
-    ttk.Button(top_frame, text="Salva in PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
-    save_status = ttk.Label(top_frame, text="")  # result of the last "Salva in PDF"
+    # ---------------- top bar: save the plot shown in the PLOTS tab
+    ttk.Button(top_frame, text="Export curves (PDF)", command=export_curves).pack(side="right", padx=5, pady=2)
+    ttk.Button(top_frame, text="Save as PDF", command=save_shown_pdf).pack(side="right", padx=5, pady=2)
+    save_status = ttk.Label(top_frame, text="")  # result of the last "Save as PDF"
     save_status.pack(side="right", padx=5, pady=2)
-    ttk.Checkbutton(top_frame, text="Tabella max confidence (calibrazione)", variable=calib_box_var,
+    ttk.Checkbutton(top_frame, text="Max confidence table (calibration)", variable=calib_box_var,
                     command=rebuild_tabs).pack(side="left", padx=5, pady=2)
-    ttk.Label(top_frame, text="Le altre opzioni sono nella scheda OPZIONI.").pack(side="left", padx=5, pady=2)
+    ttk.Label(top_frame, text="The other options are in the OPTIONS tab.").pack(side="left", padx=5, pady=2)
 
     rebuild_tabs()
     print(f"\nUI generated successfully ({len(subjects)} subject(s)). "

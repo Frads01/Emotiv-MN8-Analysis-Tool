@@ -450,34 +450,34 @@ class InteractiveCurveComparisonApp:
 
         show_norm_var = tk.BooleanVar(value=self.default_show_norm)
         self.show_norm_vars[task] = show_norm_var
-        cb_norm = tk.Checkbutton(ctrl_frame, text="Mostra NORM", variable=show_norm_var, font=("Arial", 9, "bold"),
+        cb_norm = tk.Checkbutton(ctrl_frame, text="Show NORM", variable=show_norm_var, font=("Arial", 9, "bold"),
                                  command=lambda t=task: self._on_show_norm_changed(t))
         cb_norm.pack(side='left', padx=(10, 5))
 
         show_bg_var = tk.BooleanVar(value=False)
         self.show_original_bg_vars[task] = show_bg_var
-        cb_bg = tk.Checkbutton(ctrl_frame, text="Mostra originale in background", variable=show_bg_var, font=("Arial", 9),
+        cb_bg = tk.Checkbutton(ctrl_frame, text="Show original in background", variable=show_bg_var, font=("Arial", 9),
                                command=lambda t=task: self._on_show_original_bg_changed(t))
         cb_bg.pack(side='left', padx=(10, 5))
         self.cb_bg_widgets[task] = cb_bg
 
         show_bl_var = tk.BooleanVar(value=True)
         self.show_baseline_vars[task] = show_bl_var
-        tk.Checkbutton(ctrl_frame, text="Mostra baseline", variable=show_bl_var, font=("Arial", 9),
+        tk.Checkbutton(ctrl_frame, text="Show baseline", variable=show_bl_var, font=("Arial", 9),
                        command=lambda t=task: self._on_show_baseline_changed(t)).pack(side='left', padx=(10, 5))
 
         trend_pm_var = tk.BooleanVar(value=False)
         self.trend_pm_vars[task] = trend_pm_var
-        tk.Checkbutton(ctrl_frame, text="Trend per PM", variable=trend_pm_var, font=("Arial", 9),
+        tk.Checkbutton(ctrl_frame, text="Trend for PM", variable=trend_pm_var, font=("Arial", 9),
                        command=lambda t=task: self._on_trend_pm_changed(t)).pack(side='left', padx=(10, 5))
 
         prob_class_1_var = tk.BooleanVar(value=False)
         self.prob_class_1_vars[task] = prob_class_1_var
-        tk.Checkbutton(ctrl_frame, text="Predizioni come PROB_CLASS_1", variable=prob_class_1_var, font=("Arial", 9),
+        tk.Checkbutton(ctrl_frame, text="Predictions as PROB_CLASS_1", variable=prob_class_1_var, font=("Arial", 9),
                        command=lambda t=task: self._on_prob_class_1_changed(t)).pack(side='left', padx=(10, 5))
 
         if 'nextmind' in task.lower() or 'vise' in task.lower() or 'calib' in task.lower():
-            tk.Checkbutton(ctrl_frame, text="Separa Calibrazione / Vise", variable=self.split_nextmind_var, font=("Arial", 9),
+            tk.Checkbutton(ctrl_frame, text="Split Calibration / Vise", variable=self.split_nextmind_var, font=("Arial", 9),
                            command=self._on_split_nextmind_changed).pack(side='left', padx=(10, 5))
 
         # SSA N_COMPONENTS slider (hidden by default)
@@ -652,7 +652,7 @@ class InteractiveCurveComparisonApp:
         
         t0, t1 = self._get_task_x_limits(task)
         mid_x = (t0 + t1) / 2
-        ax.text(mid_x, 0.5, "Nessuna curva selezionata", 
+        ax.text(mid_x, 0.5, "No curve selected", 
                 ha='center', va='center', color='gray', fontsize=12, alpha=0.7)
 
     def _add_checkbox(self, task, parent, text, value_id, category, mk, indent=False, side='top'):
@@ -1175,7 +1175,7 @@ class InteractiveCurveComparisonApp:
                 continue
             
             is_nm_unified = (t_low == 'nextmind')
-            is_nm_split = ('calibration' in t_low or 'calibrazione' in t_low or 'vise' in t_low)
+            is_nm_split = ('calibration' in t_low or 'vise' in t_low)
             
             if is_nm_unified and split_nm:
                 continue
@@ -1193,7 +1193,7 @@ class InteractiveCurveComparisonApp:
             m_tr = re.search(r"_(\d+)$", task)
             trial_suffix = f" {m_tr.group(1)}" if m_tr else ""
             if 'calibration' in task.lower():
-                display_title = f"CALIBRAZIONE{trial_suffix}"
+                display_title = f"CALIBRATION{trial_suffix}"
             elif 'vise' in task.lower():
                 display_title = f"VISE CHALLENGE{trial_suffix}"
             self.notebook.add(self.task_tabs[task], text=display_title)

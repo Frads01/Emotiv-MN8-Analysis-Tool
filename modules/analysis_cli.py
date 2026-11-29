@@ -39,7 +39,7 @@ def ask_checkpoint_folder(default_folder=None, title=None):
     Args:
         default_folder: folder to start from. If it does not exist, or is not
             given, the dialog starts from the current working directory.
-        title: window title. If not given, the default (Italian) title is used.
+        title: window title. If not given, a default title is used.
 
     Returns:
         str | None: the selected path, or ``None`` if the user cancels.
@@ -53,7 +53,7 @@ def ask_checkpoint_folder(default_folder=None, title=None):
     root.withdraw()
     root.attributes("-topmost", True)
     selected = filedialog.askdirectory(
-        title=title or "Seleziona la cartella con i pesi/checkpoint",
+        title=title or "Select the folder with the weights/checkpoints",
         initialdir=initial_folder,
     )
     root.destroy()

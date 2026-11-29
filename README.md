@@ -117,6 +117,8 @@ Each folder contains:
 
 To inspect a raw Emotiv CSV in the browser: `python RECORDS/emotiv_plot_visualizer.py`.
 
+No recordings yet? `python RECORDS/generate_mock_recording.py --subjects 3` writes mock subjects (`Sub901`, `Sub902`, ...) with the structure of a real session and synthetic values, and adds them to the questionnaires of `RECORDS/forms/`; see [`RECORDS/README.md`](RECORDS/README.md).
+
 ---
 
 ## Configuration (`modules/CONSTANTS.py`)
@@ -204,24 +206,24 @@ python PLOTTER.py [--y-range threshold|continue|discrete] [--subjects Sub113 Sub
 
 Closing the plot window goes back to the recording selection menu; enter `0` there to quit.
 
-`--y-range` sets the starting Y-axis mode of the metric plots; it can also be changed from the window ("Scala asse Y" menu at the top), without restarting.
+`--y-range` sets the starting Y-axis mode of the metric plots; it can also be changed from the window ("Y axis scale" menu in the OPTIONS tab), without restarting.
 
 Several subjects can be opened in the same window: list them with `--subjects` (folder name, `Sub113` or `113`), or, without the option, enter several numbers at the terminal prompt (`1,4,7`, `2-5` or `all`). The prompt also takes subject numbers: `Sub145`, `Sub145-150`, or bare `145` / `145-150` when the number is larger than the list (smaller bare numbers are list positions). Each subject gets its own tab; changing task or metric in one subject changes it in all of them, so the same plot can be compared by switching subject tab.
 
-Signal quality from the raw Emotiv export (`*.pm.bp.csv`): every task has a "QUALITÀ SEGNALE" sub-tab with EQ (top) and CQ (bottom) over the task window, on the same time axis as the metric plots, and the "QUALITÀ SESSIONE" tab shows the whole session with the tasks shaded. Overall values are 0-100, per-channel T7/T8 values (0-4) are multiplied by 25; red bands mark the samples to discard, where `EQ.OVERALL` is below `EQ_REJECT_THRESH` (`modules/CONSTANTS.py`); the metric curves are drawn whole, at full opacity, also inside those intervals.
+Signal quality from the raw Emotiv export (`*.pm.bp.csv`): every task has a "SIGNAL QUALITY" sub-tab with EQ (top) and CQ (bottom) over the task window, on the same time axis as the metric plots, and the "SESSION QUALITY" tab shows the whole session with the tasks shaded. Overall values are 0-100, per-channel T7/T8 values (0-4) are multiplied by 25; red bands mark the samples to discard, where `EQ.OVERALL` is below `EQ_REJECT_THRESH` (`modules/CONSTANTS.py`); the metric curves are drawn whole, at full opacity, also inside those intervals.
 
-Plots are drawn when their tab is first opened. The "Salva in PDF" button saves the plot currently shown as a PDF in `RESULTS/plots/<Subject>/`.
+Plots are drawn when their tab is first opened. The "Save as PDF" button saves the plot currently shown as a PDF in `RESULTS/plots/<Subject>/`.
 
-The window has two tabs, GRAFICI (the plots) and OPZIONI (every option, grouped). In every plot the legend sits above the plot area, one row per kind of data (curves, reference lines, task events); the "Salva in PDF" button stays at the top and saves the plot shown in GRAFICI, next to the "Tabella max confidence (calibrazione)" check, which shows or hides the max confidence table below the calibration plots (`PLOT_SHOW_CALIBRATION_BOX`). Options (startup defaults in `modules/CONSTANTS.py`):
+The window has two tabs, PLOTS (the plots) and OPTIONS (every option, grouped). In every plot the legend sits above the plot area, one row per kind of data (curves, reference lines, task events); the "Save as PDF" button stays at the top and saves the plot shown in PLOTS, next to the "Max confidence table (calibration)" check, which shows or hides the max confidence table below the calibration plots (`PLOT_SHOW_CALIBRATION_BOX`). Options (startup defaults in `modules/CONSTANTS.py`):
 
-- Curve: "Unisci CL, CS, ATT in un grafico" (`PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden), each metric scaled on its own thresholds so the `N_THRESH` levels (Low, Normal, Moderate, High) are the same Y values for all the curves; "Mostra la mediana della baseline" (`PLOT_SHOW_BASELINE`) shows or hides the dashed line at variation 0, the baseline median (one per metric, in its color, in the combined plot); Baseline Clipping; PM/TSC Scaled; the Y-axis mode.
-- Schede NextMind: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot; "Nascondi vise2", on by default, shows only the first Vise Challenge (`PLOT_HIDE_LATER_VISE`).
-- Testo: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
-- Colori delle curve: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention), (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`; default `#0072B2`, `#FF8000`, `#00CC00`, the colors of the thesis plots).
+- Curves: "Combine CL, CS, ATT in one plot" (`PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden), each metric scaled on its own thresholds so the `N_THRESH` levels (Low, Normal, Moderate, High) are the same Y values for all the curves; "Show the baseline median" (`PLOT_SHOW_BASELINE`) shows or hides the dashed line at variation 0, the baseline median (one per metric, in its color, in the combined plot); Baseline Clipping; PM/TSC Scaled; the Y-axis mode.
+- NextMind tabs: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot; "Hide vise2", on by default, shows only the first Vise Challenge (`PLOT_HIDE_LATER_VISE`).
+- Text: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
+- Curve colors: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention) (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`; default `#0072B2`, `#FF8000`, `#00CC00`, the colors of the thesis plots).
 
 At startup the three metrics share one plot, the baseline median line is hidden and the text is at 125%.
 
-"Esporta curve (PDF)" (next to "Salva in PDF") writes a fixed set of plots of every open subject in `RESULTS/<subject>/plots/curves/`, in the style of the thesis plots whatever the window options: the `PLOT_COLOR_*` colors, text at `EXPORT_FONT_SCALE` (2.4, single plots) and `EXPORT_FONT_SCALE_CALIBRATION` (1.8, calibrations side by side), no title. These plots are in Italian. Above a single plot the legend spans its whole width, one row per kind of data, or one column per kind when the rows do not fit (vise1, in a narrower and taller figure); the legend names each metric by its meaning and biomarker (`Carico cognitivo (Task Load Index)`, `Stress (...)`, `Attenzione (...)`), the channels `T7` / `T8`; no baseline median line. The max confidence table goes below the calibration plots, one calibration per column, in a frame as wide as the plots. The same files without opening the window (`--subjects all` for every recording):
+"Export curves (PDF)" (next to "Save as PDF") writes a fixed set of plots of every open subject in `RESULTS/<subject>/plots/curves/`, in the style of the thesis plots whatever the window options: the `PLOT_COLOR_*` colors, text at `EXPORT_FONT_SCALE` (2.4, single plots) and `EXPORT_FONT_SCALE_CALIBRATION` (1.8, calibrations side by side), no title. Above a single plot the legend spans its whole width, one row per kind of data, or one column per kind when the rows do not fit (vise1, in a narrower and taller figure); the legend names each metric by its meaning and biomarker (`Cognitive load (Task Load Index)`, `Stress (...)`, `Attention (...)`), the channels `T7` / `T8`; no baseline median line. The max confidence table goes below the calibration plots, one calibration per column, in a frame as wide as the plots. The same files without opening the window (`--subjects all` for every recording):
 
 ```bash
 python PLOTTER.py --export-curves --subjects Sub146 Sub147

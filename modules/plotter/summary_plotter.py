@@ -586,12 +586,12 @@ _COG_COLORS = {"cl": getattr(cst, "PLOT_COLOR_CL", "#0072B2"),  # as the PLOTTER
                "at": getattr(cst, "PLOT_COLOR_AT", "#00CC00")}
 
 
-def task_label(key, italian=False):
+def task_label(key):
     """Axis label of a task: ``sart`` -> ``SART``, ``calibration_2`` -> ``Calibration 2``, ``visechallenge_1`` -> ``Vise 1``."""
     if key in dict(COGNITIVE_TASKS):
         return dict(COGNITIVE_TASKS)[key]
     if key.startswith("calibration_"):
-        return f"{'Calibrazione' if italian else 'Calibration'} {_sheet_index(key)}"
+        return f"Calibration {_sheet_index(key)}"
     if key.startswith("visechallenge_"):
         return f"Vise {_sheet_index(key)}"
     return str(key)
@@ -731,7 +731,7 @@ def render_task_boxes(ax, boxes, biomarkers, title, label=task_label, show_n=Fal
     ax.set_axisbelow(True)
 
 
-def box_figures(boxes, biomarkers, group=True, italian=False):
+def box_figures(boxes, biomarkers, group=True):
     """Every box plot figure of ``boxes``: ``[(file name, tab label, figure size, draw(ax))]``.
 
     Args:
@@ -739,17 +739,11 @@ def box_figures(boxes, biomarkers, group=True, italian=False):
             :func:`subject_task_windows` of one subject.
         biomarkers: ``{"cl", "cs", "at": biomarker code}``.
         group: one value per subject (else the windows of one subject).
-        italian: Italian titles and labels.
     """
-    if italian:
-        note = "mediana di ogni soggetto" if group else "box plot sulle finestre"
-        names = ("Task cognitivi", "Task nextmind", "Azioni Vise {n}", "TASK COGNITIVI", "TASK NEXTMIND",
-                 "AZIONI VISE {n}", "Variazione (%)")
-    else:
-        note = "one value per subject: the median of its windows" if group else "box plot over the windows"
-        names = ("Cognitive Tasks", "NextMind Tasks", "Vise {n} Actions", "COGNITIVE TASKS", "NEXTMIND TASKS",
-                 "VISE {n} ACTIONS", "Variation (%)")
-    lbl = lambda k: task_label(k, italian)  # noqa: E731
+    note = "one value per subject: the median of its windows" if group else "box plot over the windows"
+    names = ("Cognitive Tasks", "NextMind Tasks", "Vise {n} Actions", "COGNITIVE TASKS", "NEXTMIND TASKS",
+             "VISE {n} ACTIONS", "Variation (%)")
+    lbl = task_label
     figs = []
     if boxes.get("cognitive"):
         figs.append(("1_cognitive_tasks.pdf", names[3], (8.5, 4.8),
@@ -923,16 +917,16 @@ class SubjectVariationsTab:
         self._canvases = {}
         self._current_views = {}
         self._tabs = []  # (key, combobox or None, draw function), in tab order
-        views = ["Variazione % (CL, CS, AT), box plot sulle finestre",
-                 "Andamento Temporale (Crescente, Decrescente, Costante, ∩, ∪)"]
-        self._add_tab("cog", "TASK COGNITIVI", "Vista:", views, self._draw_cognitive_tasks)
+        views = ["Variation % (CL, CS, AT), box plot over the windows",
+                 "Time course (Rising, Falling, Flat, ∩, ∪)"]
+        self._add_tab("cog", "COGNITIVE TASKS", "Vista:", views, self._draw_cognitive_tasks)
         self._add_tab("nextmind", "TASK NEXTMIND", "Vista:", views, self._draw_nextmind)
         self._vise_keys = list(self.data["windows"]["actions"])
         if self._vise_keys:
-            self._add_tab("actions", "AZIONI VISE", "Vise:",
-                          [task_label(k, italian=True) for k in self._vise_keys], self._draw_actions)
-        self._add_tab("dev", "SCOSTAMENTO DALLA MEDIA",
-                      "Scostamento rispetto alla media di gruppo (RESULTS/variation_summary.xlsx):", None,
+            self._add_tab("actions", "VISE ACTIONS", "Vise:",
+                          [task_label(k) for k in self._vise_keys], self._draw_actions)
+        self._add_tab("dev", "DEVIATION FROM THE MEAN",
+                      "Deviation from the group mean (RESULTS/variation_summary.xlsx):", None,
                       lambda ax, _v: self._draw_dev(ax))
 
         self.notebook.bind("<<NotebookTabChanged>>", lambda e: self._render_current_active_tab())
@@ -1039,7 +1033,7 @@ class SubjectVariationsTab:
                 df_c = sec_c.get("_default_")
                 res["calibrations"][sname] = {
                     "index": c_idx,
-                    "label": f"Calibrazione {c_idx}",
+                    "label": f"Calibration {c_idx}",
                     "cl": SummaryPlotter._extract_metric_ms(df_c, cl_bm),
                     "cs": SummaryPlotter._extract_metric_ms(df_c, cs_bm),
                     "at": SummaryPlotter._extract_metric_ms(df_c, at_bm),
@@ -1184,7 +1178,7 @@ class SubjectVariationsTab:
         fig.clf()
         if not sessions:
             ax = fig.add_subplot(1, 1, 1)
-            ax.text(0.5, 0.5, "Nessuna sessione disponibile", ha='center', va='center')
+            ax.text(0.5, 0.5, "No session available", ha='center', va='center')
             ax.set_axis_off()
             return
 
@@ -1211,11 +1205,11 @@ class SubjectVariationsTab:
                 if r == 0:
                     cax.set_title(s_label, fontsize=10, fontweight='bold')
                 if c == 0:
-                    cax.set_ylabel(f"{row_label}\nVariazione (%)", fontsize=8.5, fontweight='bold')
+                    cax.set_ylabel(f"{row_label}\nVariation (%)", fontsize=8.5, fontweight='bold')
                 if r == len(rows) - 1:
-                    cax.set_xlabel("Avanzamento task (%)", fontsize=8.5)
+                    cax.set_xlabel("Task progress (%)", fontsize=8.5)
                 if res is None:
-                    cax.text(0.5, 0.5, "n.d.", transform=cax.transAxes, ha='center', va='center', color='gray')
+                    cax.text(0.5, 0.5, "n/a", transform=cax.transAxes, ha='center', va='center', color='gray')
                     continue
                 color = self._TREND_COLORS[res["code"]]
                 cax.plot(res["t"] * 100, res["y"], 'o-', color="#566573", alpha=0.55, linewidth=1.0, markersize=3.5)
@@ -1231,47 +1225,47 @@ class SubjectVariationsTab:
                 cax.tick_params(labelleft=False)
             axes[r][0].set_xlim(0, 100)
 
-        fig.suptitle(f"{title}\nMediane di {TREND_BINS} blocchi temporali; classe da fit lineare/quadratico "
-                     f"(p < {TREND_ALPHA:g}, variazione $\\geq$ {TREND_MIN_DELTA:g} punti %)",
+        fig.suptitle(f"{title}\nMedians of {TREND_BINS} time blocks; class from a linear/quadratic fit "
+                     f"(p < {TREND_ALPHA:g}, change $\\geq$ {TREND_MIN_DELTA:g} % points)",
                      fontsize=10.5, fontweight='bold')
 
-    _BOX_TITLE = "CL, CS, AT (box plot sulle finestre)"
+    _BOX_TITLE = "CL, CS, AT (box plot over the windows)"
 
     def _draw_cognitive_tasks(self, ax, view_idx):
         """Cognitive tasks of the subject: 0 box plot over the windows, 1 time course."""
         if view_idx == 1:
             t_data = self.data["cognitive_tasks"]
             self._draw_trend(ax, [(task_label(t), t_data[t]["trend"]) for t, _ in COGNITIVE_TASKS if t in t_data],
-                             "Task cognitivi - Andamento Temporale")
+                             "Cognitive tasks - Time course")
             return
         render_task_boxes(ax, self.data["windows"]["cognitive"], self.data["cog"],
-                          f"Task cognitivi - {self._BOX_TITLE}", ylabel="Variazione (%)", colors=self.colors)
+                          f"Cognitive tasks - {self._BOX_TITLE}", ylabel="Variation (%)", colors=self.colors)
 
     def _draw_nextmind(self, ax, view_idx):
         """Nextmind tasks of the subject (calibrations, vise1): 0 box plot over the windows, 1 time course."""
         if view_idx == 1:
-            sessions = [(task_label(k, italian=True), v["trend"]) for k, v in self.data["calibrations"].items()]
-            sessions += [(task_label(k, italian=True), v["trend"]) for k, v in self.data["visechallenges"].items()
+            sessions = [(task_label(k), v["trend"]) for k, v in self.data["calibrations"].items()]
+            sessions += [(task_label(k), v["trend"]) for k, v in self.data["visechallenges"].items()
                          if k in NEXTMIND_VISE]
-            self._draw_trend(ax, sessions, "Task nextmind - Andamento Temporale")
+            self._draw_trend(ax, sessions, "NextMind tasks - Time course")
             return
         render_task_boxes(ax, self.data["windows"]["nextmind"], self.data["cog"],
-                          f"Task nextmind - {self._BOX_TITLE}", lambda k: task_label(k, italian=True),
-                          ylabel="Variazione (%)", colors=self.colors)
+                          f"NextMind tasks - {self._BOX_TITLE}", task_label,
+                          ylabel="Variation (%)", colors=self.colors)
 
     def _draw_actions(self, ax, view_idx):
         """Actions of the selected viseX, box plot over the windows of each action."""
         vise = self._vise_keys[view_idx if 0 <= view_idx < len(self._vise_keys) else 0]
         render_task_boxes(ax, self.data["windows"]["actions"][vise], self.data["cog"],
-                          f"Azioni {task_label(vise, italian=True)} - {self._BOX_TITLE}", lambda a: a,
-                          ylabel="Variazione (%)", xtick_fontsize=9, colors=self.colors)
+                          f"{task_label(vise)} actions - {self._BOX_TITLE}", lambda a: a,
+                          ylabel="Variation (%)", xtick_fontsize=9, colors=self.colors)
 
     def _draw_dev(self, ax):
         """Draw the difference between the subject's and the group's mean variations per task."""
         ax.clear()
         group_data = self.data["group_data"]
         if not group_data:
-            ax.text(0.5, 0.5, "Dati riassuntivi di coorte (variation_summary.xlsx) non disponibili", ha='center', va='center')
+            ax.text(0.5, 0.5, "Cohort summary data (variation_summary.xlsx) not available", ha='center', va='center')
             return
 
         cl_bm = self.data["biomarkers"]["CL"]
@@ -1310,7 +1304,7 @@ class SubjectVariationsTab:
         cal_grp = group_data.get("calibration") or {}
         vise_grp = group_data.get("visechallenge", {})
         for task, sessions, base in (
-            ("calibration", self.data["calibrations"], "Calibrazione"),
+            ("calibration", self.data["calibrations"], "Calibration"),
             ("visechallenge", self.data["visechallenges"], "Vise Task"),
         ):
             for s_key, s_info in sessions.items():
@@ -1327,7 +1321,7 @@ class SubjectVariationsTab:
                 at_deltas.append(s_info["at"][0] - SummaryPlotter._get_mean_std(ref["at"])[0])
 
         if not task_keys:
-            ax.text(0.5, 0.5, "Nessun task disponibile per il calcolo dello scostamento", ha='center', va='center')
+            ax.text(0.5, 0.5, "No task available to compute the deviation", ha='center', va='center')
             return
 
         x = np.arange(len(task_keys))
@@ -1338,8 +1332,8 @@ class SubjectVariationsTab:
         b3 = ax.bar(x + w, at_deltas, width=w, label=f"{lbl_at} (Δ%)", color="#27ae60", edgecolor="#196f3d", alpha=0.9)
 
         self._format_bars_single(ax, [(b1, cl_deltas), (b2, cs_deltas), (b3, at_deltas)], fmt="{val:+.1f}%")
-        ax.set_title("Scostamento del Soggetto dalla Media di Coorte (Δ%)", fontsize=11, fontweight="bold", pad=12)
-        ax.set_ylabel("Differenza dalla Media di Coorte (Δ%)", fontsize=10, fontweight="bold")
+        ax.set_title("Deviation of the Subject from the Cohort Mean (Δ%)", fontsize=11, fontweight="bold", pad=12)
+        ax.set_ylabel("Difference from the Cohort Mean (Δ%)", fontsize=10, fontweight="bold")
         ax.axhline(0, color='gray', linestyle='--', linewidth=0.8)
         ax.legend(loc="upper right", framealpha=0.9, fontsize=9)
 

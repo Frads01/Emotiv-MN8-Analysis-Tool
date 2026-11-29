@@ -101,7 +101,7 @@ ACTIONS = {item[0]: item[1] for item in MENU if item}
 import re
 
 #: Words that select every subject in option 10.
-ALL_SUBJECTS_WORDS = ("all", "tutti")
+ALL_SUBJECTS_WORDS = ("all",)
 
 
 def _option10_subjects(tokens, subjects):
@@ -111,7 +111,7 @@ def _option10_subjects(tokens, subjects):
         tokens: what the user gave, one item per subject: a position in the
             list (``1``, ``2`` ...), a range of positions (``2-5``), a subject
             id (``Sub146``, ``146``), a recording folder name or a path;
-            ``all`` / ``tutti`` selects every subject. Positions and ranges
+            ``all`` selects every subject. Positions and ranges
             work as in the PLOTTER prompt.
         subjects: ``list_available_subjects()``, the ``(short id, folder)`` pairs.
 
@@ -228,7 +228,7 @@ def main():
                     user_pick = input("Choose session [default 1, or 's' to browse]: ").strip().lower()
                     if not user_pick:
                         user_pick = "1"
-                    if user_pick in ('0', 'q', 'exit', 'annulla', 'cancel'):
+                    if user_pick in ('0', 'q', 'exit', 'cancel'):
                         print("Returning to menu.")
                         continue
                     elif user_pick == 's':
@@ -305,7 +305,7 @@ def main():
                                   "[default 1; 'all' for every subject]: ").strip()
                 if not user_pick:
                     user_pick = "1"
-                if user_pick.lower() in ('0', 'q', 'exit', 'annulla', 'cancel'):
+                if user_pick.lower() in ('0', 'q', 'exit', 'cancel'):
                     print("Returning to menu.")
                     continue
                 subject_tokens = user_pick.replace(",", " ").split()

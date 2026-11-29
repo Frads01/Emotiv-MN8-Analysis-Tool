@@ -228,7 +228,7 @@ def load_edf(path: str):
     try:
         import mne
     except ImportError:
-        sys.exit("Errore: 'mne' non installato. Esegui:  pip install mne")
+        sys.exit("Error: 'mne' is not installed. Run:  pip install mne")
 
     raw = mne.io.read_raw_edf(path, preload=True, verbose=False)
     fs  = raw.info['sfreq']
@@ -276,7 +276,7 @@ def load_csv(path: str):
     else:
         numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
         if len(numeric_cols) < 2:
-            sys.exit("Errore: CSV non contiene almeno 2 colonne numeriche.")
+            sys.exit("Error: the CSV does not contain at least 2 numeric columns.")
         print(f"  [WARN] T7/T8 columns not found. "
               f"Using: [{numeric_cols[0]}, {numeric_cols[1]}]")
         data = df[numeric_cols[:2]].to_numpy(dtype=np.float32).T
@@ -309,7 +309,7 @@ def load_signal(path: str):
     elif ext in ('.csv', '.tsv'):
         return load_csv(path)
     else:
-        sys.exit(f"Formato non supportato: {ext}  (usare .edf o .csv)")
+        sys.exit(f"Unsupported format: {ext}  (use .edf or .csv)")
 
 
 def find_interval_marker_file(eeg_path: str) -> str:
@@ -632,7 +632,7 @@ def ask_record_dir() -> str:
     records_dir = os.path.join(os.getcwd(), 'RECORDS')
     path = filedialog.askdirectory(
         parent=root,
-        title="Seleziona la cartella della registrazione (es. Sub39)",
+        title="Select the recording folder (e.g. Sub39)",
         initialdir=records_dir if os.path.isdir(records_dir) else os.getcwd()
     )
     root.destroy()
@@ -644,7 +644,7 @@ def ask_checkpoint_dir() -> str:
     weights_dir = os.path.join(os.getcwd(), 'network', 'weights')
     path = filedialog.askdirectory(
         parent=root,
-        title="Seleziona la cartella dei checkpoint (checkpoints/)",
+        title="Select the checkpoint folder (checkpoints/)",
         initialdir=weights_dir if os.path.isdir(weights_dir) else os.getcwd()
     )
     root.destroy()
@@ -836,7 +836,7 @@ def run_inference_on_record(record_dir: str, checkpoint_dir: str, preloaded_mode
 
 def main(args=None, preloaded_models=None):
     """Coordinate neural inference execution across full record and task intervals."""
-    _ORIGINAL_PRINT("[DEBUG] === INIZIO main() ===")
+    _ORIGINAL_PRINT("[DEBUG] === main() START ===")
     if args is None:
         parser = argparse.ArgumentParser(description="EEG inference — Emotiv MN8")
         parser.add_argument("--window", type=float, default=4.0, help="Window duration in seconds")
@@ -915,8 +915,8 @@ def main(args=None, preloaded_models=None):
             if not args.non_interactive:
                 root = _make_root()
                 messagebox.showerror(
-                    "Marker non trovato",
-                    f"Nessun file *_intervalMarker.csv trovato in {fld}.",
+                    "Marker not found",
+                    f"No *_intervalMarker.csv file found in {fld}.",
                     parent=root)
                 root.destroy()
             print(f"[ABORT] _intervalMarker.csv file not found in: {fld}")
@@ -947,7 +947,7 @@ def main(args=None, preloaded_models=None):
     except Exception as exc:
         if not args.non_interactive:
             root = _make_root()
-            messagebox.showerror("Marker non validi", str(exc), parent=root)
+            messagebox.showerror("Invalid markers", str(exc), parent=root)
             root.destroy()
         print(f"[ABORT] Error while selecting the markers: {exc}")
         return False
@@ -979,8 +979,8 @@ def main(args=None, preloaded_models=None):
         if not args.non_interactive:
             root = _make_root()
             messagebox.showerror(
-                "Nessun checkpoint",
-                f"Nessun file .pt trovato in:\n{ckpt_dir}",
+                "No checkpoint",
+                f"No .pt file found in:\n{ckpt_dir}",
                 parent=root)
             root.destroy()
         return False
@@ -1265,6 +1265,6 @@ if __name__ == '__main__':
     except SystemExit:
         raise
     except Exception as exc:
-        error(f"esecuzione di inference.py interrotta: {exc}")
+        error(f"inference.py stopped: {exc}")
         traceback.print_exc(file=sys.__stdout__)
         sys.exit(1)

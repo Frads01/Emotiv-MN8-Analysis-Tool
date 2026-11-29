@@ -31,14 +31,14 @@ TREND_MIN_DELTA = 5.0
 #: The vertex must fall in this part of the task to call the curve parabolic.
 VERTEX_RANGE = (0.2, 0.8)
 
-#: Trend code -> (symbol, Italian label). The symbols are matplotlib mathtext:
+#: Trend code -> (symbol, label). The symbols are matplotlib mathtext:
 #: the plot fonts (Arial, Latin Modern Roman) have no arrow or cap/cup glyphs.
 TREND_LABELS = {
-    "up": (r"$\nearrow$", "Crescente"),
-    "down": (r"$\searrow$", "Decrescente"),
-    "flat": (r"$\rightarrow$", "Costante"),
-    "peak": (r"$\cap$", "Sale poi scende"),
-    "valley": (r"$\cup$", "Scende poi sale"),
+    "up": (r"$\nearrow$", "Rising"),
+    "down": (r"$\searrow$", "Falling"),
+    "flat": (r"$\rightarrow$", "Flat"),
+    "peak": (r"$\cap$", "Rises then falls"),
+    "valley": (r"$\cup$", "Falls then rises"),
 }
 
 
@@ -145,7 +145,7 @@ def trend_text(result, unit="%"):
     can go straight into ``Axes.text``.
     """
     if result is None:
-        return "n.d."
+        return "n/a"
     symbol, label = TREND_LABELS[result["code"]]
     if result["arms"] is not None:
         a1, a2 = result["arms"]

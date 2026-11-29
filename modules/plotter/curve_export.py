@@ -1,14 +1,14 @@
 """Export of the PLOTTER curves of one subject as PDF files.
 
-Run from ``PLOTTER.py``: the "Esporta curve (PDF)" button of the window, or
+Run from ``PLOTTER.py``: the "Export curves (PDF)" button of the window, or
 ``python PLOTTER.py --export-curves --subjects ...`` without opening it.
 
 The plots are the ones of ``PLOTTER.py``, drawn in the style of the thesis
-plots: no title, Italian texts, text size ``EXPORT_FONT_SCALE`` (single plots)
+plots: no title, text size ``EXPORT_FONT_SCALE`` (single plots)
 and ``EXPORT_FONT_SCALE_CALIBRATION`` (calibrations side by side), the
 colors ``PLOT_COLOR_*``, the legend naming each metric by its meaning and
-biomarker (``Carico cognitivo (Task Load Index)``, ``Stress (...)``,
-``Attenzione (...)``), one row per kind of data (one column per kind when the
+biomarker (``Cognitive load (Task Load Index)``, ``Stress (...)``,
+``Attention (...)``), one row per kind of data (one column per kind when the
 rows would be wider than the plot; above a single plot it spans its whole
 width), and no baseline median line. Files, in
 ``RESULTS/<subject>/plots/curves/``:
@@ -143,11 +143,11 @@ def export_subject_curves(results_dir, records_dir=None, output_dir=None, verbos
         for fname, with_box in (("3_calibration.pdf", False), ("3_calibration_max_confidence.pdf", True)):
             plotter.show_calibration_box = with_box
             plotter.font_scale = calibration_scale
-            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials))
+            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibration", trials))
         for fname, with_box in (("3_calibration_vertical.pdf", False), ("3_calibration_vertical_max_confidence.pdf", True)):
             plotter.show_calibration_box = with_box
             plotter.font_scale = calibration_scale
-            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibrazione", trials, vertical=True))
+            _save(fname, lambda: plotter.plot_multi_trial_combined("Calibration", trials, vertical=True))
         plotter.font_scale = single_scale
     else:
         warning(f"{results_dir.name}: no calibration.")

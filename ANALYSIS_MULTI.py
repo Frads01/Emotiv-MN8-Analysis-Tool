@@ -440,7 +440,7 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
         for rec_name, status, detail, why in report:
             print(f"- {rec_name}: {status} ({detail})")
         print("-" * 70)
-        print(f"Totale: {len(report)} | OK: {len(report)} | PARTIAL: 0 | FAIL: 0 | SKIP: 0")
+        print(f"Total: {len(report)} | OK: {len(report)} | PARTIAL: 0 | FAIL: 0 | SKIP: 0")
         return
 
     report = [None] * len(records)
@@ -454,7 +454,7 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
 
     n_workers = max(1, min(max_workers or MAX_WORKERS, len(pending)))
     print(f"Recordings to process: {len(pending)} | parallel processes: {n_workers}")
-    pbar = tqdm(total=len(pending), desc="Elaborazione Registrazioni", unit="rec") if HAS_TQDM else None
+    pbar = tqdm(total=len(pending), desc="Processing recordings", unit="rec") if HAS_TQDM else None
 
     # "spawn" on every platform: each worker starts from a clean interpreter
     # with its own CONSTANTS module and its own models.
@@ -490,7 +490,7 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
                 took = f" in {_format_duration(elapsed)}" if elapsed is not None else ""
                 progress_queue.put((rec_name, "DONE", f"{status}{took} ({done}/{len(pending)} completed)"))
                 if pbar:
-                    pbar.set_postfix_str(f"Ultimo: {_short_name(rec_name)} ({status})")
+                    pbar.set_postfix_str(f"Last: {_short_name(rec_name)} ({status})")
                     pbar.update(1)
     finally:
         # Let the printer flush what is left, then stop it
@@ -513,9 +513,9 @@ def main(force=False, checkpoint_dir=None, max_workers=None):
             print(f"  -> {why}")
     print("-" * 70)
     print(
-        f"Totale: {len(report)} | OK: {counters['OK']} | PARTIAL: {counters['PARTIAL']} | "
+        f"Total: {len(report)} | OK: {counters['OK']} | PARTIAL: {counters['PARTIAL']} | "
         f"FAIL: {counters['FAIL']} | SKIP: {counters['SKIP']} | "
-        f"Tempo: {_format_duration(time.perf_counter() - batch_start)}"
+        f"Time: {_format_duration(time.perf_counter() - batch_start)}"
     )
 
 

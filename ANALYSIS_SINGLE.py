@@ -51,7 +51,7 @@ def _run_with_details(cmd):
     if returncode == 0:
         return True, ""
 
-    tail = " | ".join(last_lines) if last_lines else "nessun dettaglio disponibile"
+    tail = " | ".join(last_lines) if last_lines else "no details available"
     return False, f"rc={returncode}, output: {tail}"
 
 
@@ -61,7 +61,7 @@ def _ask_record_dir():
     root.withdraw()
     root.attributes("-topmost", True)
     selected = filedialog.askdirectory(
-        title="Seleziona la cartella della registrazione (es. Sub39)",
+        title="Select the recording folder (e.g. Sub39)",
         initialdir=RECORDS_DIR if os.path.isdir(RECORDS_DIR) else os.getcwd(),
     )
     root.destroy()
@@ -114,7 +114,7 @@ def run_validation_with_details(record_dir):
     if not ok2:
         return False, f"mode2: {det2}"
 
-    return True, "validazione completata"
+    return True, "validation completed"
 
 
 def main():

@@ -96,7 +96,7 @@ class MetricPlotter:
         self.show_baseline = bool(getattr(cst, "PLOT_SHOW_BASELINE", True))
         self.show_calibration_box = bool(getattr(cst, "PLOT_SHOW_CALIBRATION_BOX", True))
         self.font_scale = float(getattr(cst, "PLOT_FONT_SCALE", 1.0))
-        # Export style (curve export): no title, Italian texts, the legend
+        # Export style (curve export): no title, the legend
         # names each metric by its meaning and biomarker
         self.export_labels = False
         # Size in inches of the single plots (one metric, or all of them, of one task)
@@ -125,65 +125,18 @@ class MetricPlotter:
         idx = list(self.selected_metrics).index(metric) if metric in self.selected_metrics else -1
         return {0: "cl", 1: "cs", 2: "at"}.get(idx)
 
-    #: Name of each meaning in the export legend (the exported plots are in Italian).
-    ROLE_NAMES = {"cl": "Carico cognitivo", "cs": "Stress", "at": "Attenzione"}
-
-    #: Texts of the plots translated in the exported plots (whole text).
-    ITALIAN = {
-        "Threshold level": "Livello di soglia",
-        "Time (MM:SS)": "Tempo (MM:SS)",
-        "Variation (%)": "Variazione (%)",
-        "Low": "Basso", "Medium": "Medio", "Normal": "Normale", "Moderate": "Moderato", "High": "Alto",
-        "NextMind calibration trial": "Trial di calibrazione NextMind",
-        "NextMind trial": "Trial NextMind",
-        "Max confidence": "Confidence massima",
-        "Reference window": "Finestra di riferimento",
-        "Baseline (one per metric)": "Baseline (una per metrica)",
-    }
-    #: Words translated inside a text (the status of the Vise actions).
-    ITALIAN_WORDS = {"(Success)": "(successo)", "(Timeout)": "(timeout)", "(Aborted)": "(interrotta)"}
+    #: Name of each meaning in the export legend.
+    ROLE_NAMES = {"cl": "Cognitive load", "cs": "Stress", "at": "Attention"}
 
     def _level_labels(self, n_levels):
-        """Tick labels of the threshold levels, in Italian in the exported plots.
-
-        Translated here and not by ``_translate``: matplotlib writes the fixed
-        tick labels again at every draw.
-        """
-        labels = self.THRESHOLD_LABELS[n_levels]
-        return [self.ITALIAN.get(lbl, lbl) for lbl in labels] if self.export_labels else list(labels)
-
-    def _translate(self, fig, texts=None):
-        """Write the texts of ``fig`` (or only ``texts``) in Italian (export plots only)."""
-        from matplotlib.text import Text
-        for text in (texts if texts is not None else fig.findobj(Text)):
-            old = text.get_text()
-            new = self.ITALIAN.get(old, old)
-            for en, it in self.ITALIAN_WORDS.items():
-                new = new.replace(en, it)
-            if new != old:
-                text.set_text(new)
+        """Tick labels of the threshold levels."""
+        return list(self.THRESHOLD_LABELS[n_levels])
 
     def role_label(self, metric):
         """Legend name of a metric by meaning and biomarker, e.g. ``Cognitive Load (Task Load Index)``."""
         from .utils import cognitive_metric_label
         name = self.ROLE_NAMES.get(self._metric_role(metric), self._short_metric_label(metric).title())
         return cognitive_metric_label(name, metric)
-
-    @staticmethod
-    def short_task_name(task_name, task_data=None):
-        """Plain task name for the export titles: SART, Stroop, Aritmetica, Calibrazione n, Vise n."""
-        name = str(task_name).lower()
-        for key, label in (("sart", "SART"), ("stroop", "Stroop"), ("arithmetic", "Aritmetica"),
-                           ("baseline", "Baseline")):
-            if key in name:
-                return label
-        m = re.search(r"_(\d+)$", name)
-        n = f" {m.group(1)}" if m else ""
-        if "calibration" in name or "calibrazione" in name:
-            return f"Calibrazione{n}"
-        if "vise" in name:
-            return f"Vise{n}"
-        return MetricPlotter._task_label(task_name, task_data)
 
     def set_role_colors(self, cl, cs, at):
         """Color of every curve by meaning: cognitive load, stress, attention.
@@ -300,8 +253,6 @@ class MetricPlotter:
                                     fontsize=fontsize)
             if new is None:
                 continue
-            if export:
-                self._translate(fig, new.get_texts())
 
     def _figure_legend(self, fig, handles, labels):
         """One legend for a figure of several plots, one row per kind of data (placed by ``_layout``)."""
@@ -341,9 +292,6 @@ class MetricPlotter:
             for text in fig.findobj(Text):
                 if id(text) not in tick_labels and text.get_text():
                     text.set_fontsize(text.get_fontsize() * scale)
-
-        if getattr(self, "export_labels", False):
-            self._translate(fig)
 
         left, bottom, right, top = rect if rect is not None else (0.0, 0.0, 1.0, 1.0)
         try:
@@ -830,7 +778,7 @@ class MetricPlotter:
     def _is_calibration(task_name):
         """True for a NextMind calibration task."""
         name = str(task_name).lower()
-        return "calibration" in name or "calibrazione" in name
+        return "calibration" in name
 
     def _calibration_trials(self, trial_tuples):
         """``(label, task data)`` of the calibrations among ``trial_tuples``, labeled as in the subplots."""
@@ -880,15 +828,15 @@ class MetricPlotter:
             return 1.0
         columns = []
         for label, conf in blocks:
-            cells = [f"T{i + 1:<2} {c:4.2f}" if np.isfinite(c) else f"T{i + 1:<2}  n.d." for i, c in enumerate(conf)]
+            cells = [f"T{i + 1:<2} {c:4.2f}" if np.isfinite(c) else f"T{i + 1:<2}  n/a" for i, c in enumerate(conf)]
             mean = np.nanmean(conf) if np.isfinite(conf).any() else np.nan
             columns.append([str(label)]
                            + ["   ".join(cells[i:i + 3]) for i in range(0, len(cells), 3)]
-                           + [f"media sessione {mean:4.2f}" if np.isfinite(mean) else "media sessione n.d."])
+                           + [f"session mean {mean:4.2f}" if np.isfinite(mean) else "session mean n/a"])
         # The calibrations side by side, one column each
         widths = [max(len(line) for line in col) for col in columns]
         rows = max(len(col) for col in columns)
-        lines = ["CONFIDENCE MASSIMA PER TRIAL", ""]
+        lines = ["MAX CONFIDENCE PER TRIAL", ""]
         for r in range(rows):
             lines.append("      ".join((col[r] if r < len(col) else "").ljust(w) for col, w in zip(columns, widths)))
         # Placed below the plots by _layout, once its size is known
@@ -984,8 +932,8 @@ class MetricPlotter:
                 start -= t_global_start
                 end -= t_global_start
 
-            if "calibration" in m_type or "calibrazione" in m_type:
-                label = "Calibrazione" if not has_cal_label else "_nolegend_"
+            if "calibration" in m_type:
+                label = "Calibration" if not has_cal_label else "_nolegend_"
                 ax.axvspan(start, end, color="#808080", alpha=0.15, zorder=0, label=label)
                 has_cal_label = True
             elif "vise" in m_type:
@@ -1249,7 +1197,7 @@ class MetricPlotter:
             has_data = True
 
         if not has_data:
-            self._empty_axis(ax, "PM METRICS: Nessun dato")
+            self._empty_axis(ax, "PM METRICS: no data")
         else:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             ax.set_ylim(0.0, 1.0)
@@ -1382,7 +1330,7 @@ class MetricPlotter:
             has_data = True
 
         if not has_data:
-            self._empty_axis(ax, "PM METRICS: Nessun dato")
+            self._empty_axis(ax, "PM METRICS: no data")
         else:
             rec_base = records_base or self.records_base
             self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
@@ -1420,7 +1368,7 @@ class MetricPlotter:
             has_data = True
 
         if not has_data:
-            self._empty_axis(ax, "INFERENCES: Nessun dato")
+            self._empty_axis(ax, "INFERENCES: no data")
         else:
             self._plot_test_results(ax, task_data.get("df_test_res"), t_global_start)
             ax.set_ylim(0.0, 1.0)
@@ -1554,7 +1502,7 @@ class MetricPlotter:
             has_data = True
 
         if not has_data:
-            self._empty_axis(ax, "INFERENCES: Nessun dato")
+            self._empty_axis(ax, "INFERENCES: no data")
         else:
             rec_base = records_base or self.records_base
             self._plot_nextmind_marker_intervals(ax, t_global_start, records_base=rec_base)
@@ -1635,7 +1583,7 @@ class MetricPlotter:
                         ax.get_legend().remove()
             # On two lines when there are several columns: side by side the titles would touch
             sep = "\n" if n > 1 else "  -  "
-            title = label if share is None else f"{label}{sep}da scartare: {share:.0%} del tempo"
+            title = label if share is None else f"{label}{sep}to discard: {share:.0%} of the time"
             ax_eq.set_title(title, loc="left", fontweight="bold")
             if legend is None:
                 legend = (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels())
@@ -1646,7 +1594,7 @@ class MetricPlotter:
                 axes[3, c].set_visible(False)
 
         self._quality_legends(fig, axes, legend)
-        fig.suptitle(f"{group_name} - QUALITÀ SEGNALE", fontsize=14, fontweight="bold", y=0.995)
+        fig.suptitle(f"{group_name} - SIGNAL QUALITY", fontsize=14, fontweight="bold", y=0.995)
         self._layout(fig, rect=(0, 0, 1, 0.97))
         filename = f"{self._safe_name(group_name)}_signal_quality.pdf"
         self._save_figure(fig, filename)
@@ -1672,8 +1620,8 @@ class MetricPlotter:
                     ax.axvspan(s - t0, e - t0, color="#7F7F7F", alpha=0.10 if i % 2 else 0.18, lw=0, zorder=0)
                 ax_eq.text((s + e) / 2 - t0, 1.01, self._task_label(task_name, t_data), rotation=90,
                            transform=ax_eq.get_xaxis_transform(), ha="center", va="bottom", fontsize=7)
-        suffix = "" if share is None else f"  -  da scartare: {share:.0%} del tempo"
-        fig.suptitle(f"{title} - QUALITÀ SEGNALE SESSIONE{suffix}", fontsize=14, fontweight="bold")
+        suffix = "" if share is None else f"  -  to discard: {share:.0%} of the time"
+        fig.suptitle(f"{title} - SESSION SIGNAL QUALITY{suffix}", fontsize=14, fontweight="bold")
         self._quality_legends(fig, np.array([[ax_eq], [ax_cq]]),
                               (ax_eq.get_legend_handles_labels(), ax_cq.get_legend_handles_labels()))
         self._layout(fig, rect=(0, 0, 1, 0.93))
@@ -1710,7 +1658,7 @@ class MetricPlotter:
             window = quality[(ts >= t_start) & (ts <= t_end)]
         if window is None or window.empty:
             for ax in (ax_eq, ax_cq):
-                ax.text(0.5, 0.5, "EQ/CQ non disponibili per questo intervallo",
+                ax.text(0.5, 0.5, "EQ/CQ not available for this interval",
                         transform=ax.transAxes, ha="center", va="center", color="gray")
                 ax.set_yticks([])
             return None
@@ -1733,7 +1681,7 @@ class MetricPlotter:
             ax.set_ylabel(f"{name} (%)")
             self._format_axis(ax, show_x_label=ax is ax_cq)
         ax_eq.axhline(thresh, color="#C44E52", ls="--", lw=1,
-                      label=f"soglia scarto (EQ overall < {thresh:g})")
+                      label=f"discard threshold (EQ overall < {thresh:g})")
         ax_eq.set_xlim(x[0], x[-1] + 0.5)
 
         from .data_loader import DataLoader
@@ -1759,7 +1707,7 @@ class MetricPlotter:
         are clipped (and snapped) to the metric thresholds; with
         ``continue`` the Y range is shared by all the tasks of the metric.
         The curves are drawn whole, also where the EEG quality is low (the
-        "QUALITÀ SEGNALE" tabs show those intervals).
+        "SIGNAL QUALITY" tabs show those intervals).
         """
         mode = getattr(cst, "Y_PLOT_RANGE", "continue")
         base_color = self.metric_colors[metric]
@@ -2237,7 +2185,7 @@ class MetricPlotter:
     def _empty_axis(ax, metric):
         """Show a "no data" placeholder on an axis."""
         ax.set_title(metric, loc="left")
-        ax.text(0.5, 0.5, "Nessun dato", ha="center", va="center", transform=ax.transAxes)
+        ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
 
     @staticmethod
     def _is_baseline(task_name):
