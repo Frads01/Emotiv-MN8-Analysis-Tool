@@ -37,7 +37,7 @@ Cognitive load, stress and attention are later summarized by one winning biomark
 
 ```bash
 python VALIDATION.py                                  # interactive menu
-python VALIDATION.py --mode <1-5> [--non-interactive]
+python VALIDATION.py --mode <1-6> [--non-interactive]
 python VALIDATION.py --mode 1 --show-norm | --raw
 ```
 
@@ -48,6 +48,7 @@ python VALIDATION.py --mode 1 --show-norm | --raw
 | 3 | Global evaluation (`run_global_evaluation`) | `RESULTS/validation/global.xlsx` |
 | 4 | Questionnaire data (demographics, NASA-TLX, SUS) | `RESULTS/forms_summary.xlsx` |
 | 5 | NextMind settings summary | `RESULTS/nextmind_settings.xlsx` |
+| 6 | Performance data (`run_performance_summary`) | `RESULTS/performances.xlsx` |
 
 Option 3 needs `per_subject.xlsx` and runs option 2 automatically when it is missing.
 
@@ -123,6 +124,14 @@ Reads the CSV files in `RECORDS/forms/` (demographics, NASA-TLX, SUS), computes 
 ### Option 5: NextMind settings (`run_nextmind_settings_summary`)
 
 Reads the NextMind parameters chosen by every subject and writes `RESULTS/nextmind_settings.xlsx`: the settings of each subject and the frequency distribution of every parameter (count and percentage), also printed in the terminal.
+
+### Performance data (`run_performance_summary`)
+
+Reads the raw CSVs in `RECORDS` of every subject in `RESULTS` and writes `RESULTS/performances.xlsx`. No EEG value is used. Every sheet ends with Mean, Std, Min, Max and N.
+
+- `subj_cognitive_tests`: one row per subject. For SART, Stroop and Arithmetic: mean and standard deviation of the response time (answered trials only), correct answers, errors (wrong answer), timeouts (no answer) and accuracy (% of correct answers over all the trials).
+- `subj_calibration_mean`: one row per subject, mean over its NextMind calibrations (every session weighs the same): trials, successes (`maxConfidence` >= 0.999) per session and in total, success rate, mean `maxConfidence`, seconds from the onset of a successful trial to its maximum confidence.
+- `subj_visechallenge`: one row per subject and Vise Challenge session: actions, task duration (time spent in the actions), mean action duration, correct and wrong selections, mean seconds between two correct selections (the first one from the onset of the action).
 
 ---
 

@@ -10,6 +10,7 @@ Exposed operations:
 - run_global_evaluation (from .global_evaluation): global evaluation
 - run_questionnaire_summary (from .questionnaire_summary): questionnaire data
 - run_nextmind_settings_summary (from .nextmind_settings): NextMind settings
+- run_performance_summary (from .performance_summary): performance data
 """
 
 
@@ -56,6 +57,7 @@ from .subject_evaluation import run_subject_evaluation
 from .global_evaluation import run_global_evaluation
 from .questionnaire_summary import run_questionnaire_summary
 from .nextmind_settings import run_nextmind_settings_summary
+from .performance_summary import run_performance_summary
 
 # Backward-compatible aliases
 run_coherence_evaluation = run_subject_evaluation
@@ -99,6 +101,7 @@ __all__ = [
     "_select_folder",
     "run_global_evaluation",
     "run_nextmind_settings_summary",
+    "run_performance_summary",
     "run_plot_curve_comparison",
     "run_questionnaire_summary",
     "run_subject_evaluation",

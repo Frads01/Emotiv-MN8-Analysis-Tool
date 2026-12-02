@@ -13,7 +13,6 @@ same set without opening the window.
 
 import argparse
 import os
-import re
 import tkinter as tk
 from tkinter import colorchooser, ttk
 
@@ -46,7 +45,7 @@ class Subject:
         )
         self.plotter.auto_save = False  # saved only with the "Save as PDF" button
 
-    def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False, hide_later_vise=False):
+    def grouped_tasks(self, single_nextmind, split_calibration=False, split_vise=False):
         """Group the tasks into the main tabs: ``{tab name: [(task, data, prefix)]}``.
 
         With ``single_nextmind`` every NextMind task goes in one "NEXTMIND" tab.
@@ -54,8 +53,7 @@ class Subject:
         Vise trials the "VISE CHALLENGE" tab, unless ``split_calibration`` /
         ``split_vise`` give each of them its own numbered tab
         ("NEXTMIND CALIBRATION 1", "VISE CHALLENGE 2", ...). A split task has
-        no prefix, so it is drawn like any other single task. With
-        ``hide_later_vise`` only the first Vise Challenge is kept (no vise2, ...).
+        no prefix, so it is drawn like any other single task.
         """
         grouped = {}
         nextmind_tuples = []
@@ -65,9 +63,6 @@ class Subject:
             if "calibration" in t_lower:
                 group, prefix, split = "NEXTMIND CALIBRATION", "C", split_calibration
             elif "vise" in t_lower:
-                index = re.search(r"_(\d+)$", t_lower)
-                if hide_later_vise and index and int(index.group(1)) != 1:
-                    continue
                 group, prefix, split = "VISE CHALLENGE", "V", split_vise
             else:
                 group, prefix, split = self.plotter._task_label(task_name, task_data).upper(), "", False
@@ -319,8 +314,7 @@ def show_window(subjects):
     def _build_subject(parent, subject, single_nextmind):
         """Build the task notebook of one subject, returning it."""
         group_nb = _new_notebook(parent, level="group")
-        groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get(),
-                                       getattr(cst, "PLOT_HIDE_LATER_VISE", True))
+        groups = subject.grouped_tasks(single_nextmind, split_calibration_var.get(), split_vise_var.get())
         for group_name, trial_tuples in groups.items():
             _build_group(group_nb, subject, group_name, trial_tuples, single_nextmind)
 

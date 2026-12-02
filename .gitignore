@@ -19,7 +19,10 @@ include/
 !/RECORDS/emotiv_plot_visualizer.py
 !/RECORDS/set_sound_background.py
 /RECORDS_EMOTIV_APP/
+/RECORDS_OLD/
 /RESULTS/*
+# Copy of the per-subject curve plots (RESULTS/<subject>/plots/curves)
+/Subject_Plots/
 /network/datasets/
 /network/models/
 # Cartella unica del codice archiviato (vedi LEGACY/README.md).

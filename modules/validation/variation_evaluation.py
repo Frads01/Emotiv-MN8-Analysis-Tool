@@ -8,7 +8,6 @@ group-level variation_summary.xlsx.
 
 import os
 import re
-import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -24,6 +23,8 @@ from .utils import (
     variations_file,
 )
 from .global_evaluation import run_global_evaluation
+# Readers of the raw NextMind CSVs, shared with the performance data
+from .performance_summary import _parse_delimited_blocks, _parse_vise_action_triggers
 from ..logging_utils import error, info, warning
 # This module skips column D and uses a minimum width of 16: both are
 # parameters of the shared function.
@@ -48,38 +49,6 @@ def _find_subject_records_dir(rec, results_root):
     if candidate.is_dir():
         return candidate
     return None
-
-
-def _parse_delimited_blocks(csv_path):
-    """
-    Parse CSV files where distinct runs/sessions are delimited by lines starting with '========'.
-    """
-    if not csv_path or not Path(csv_path).is_file():
-        return []
-    with open(csv_path, "r", encoding="utf-8", errors="ignore") as f:
-        lines = f.readlines()
-    if not lines:
-        return []
-    header = lines[0].strip()
-    blocks = []
-    current_lines = []
-    for line in lines[1:]:
-        stripped = line.strip()
-        if stripped.startswith("========"):
-            if current_lines:
-                blocks.append(current_lines)
-                current_lines = []
-        elif stripped:
-            current_lines.append(stripped)
-    if current_lines:
-        blocks.append(current_lines)
-
-    import io
-    dfs = []
-    for blk in blocks:
-        csv_data = header + "\n" + "\n".join(blk)
-        dfs.append(pd.read_csv(io.StringIO(csv_data)))
-    return dfs
 
 
 def _load_task_eeg(task_dir):
@@ -192,56 +161,6 @@ def _calc_biomarkers_summary(df_eeg, selected_biomarkers, t_start=None, t_end=No
             samples_out[bm] = vals.to_numpy(dtype=float)
         rows.append({"Metric": bm, "Mean": mean_val, "Std": std_val, "N": n_val, **_dist_stats(vals)})
     return pd.DataFrame(rows)
-
-
-def _parse_vise_action_triggers(onset_time, raw_json, error_count):
-    """
-    Parse selectionTriggers JSON for a single Vise Challenge action.
-    Returns:
-        corr_cnt (int): number of correct triggers
-        wrong_cnt (int): number of wrong triggers
-        m (float): mean of intervals between correct triggers
-        s (float): std of intervals between correct triggers
-        n (int): number of intervals
-        discrete_intervals (list): list of tuples ('interval_01', d0), ('interval_12', d1), ...
-    """
-    err = int(error_count) if pd.notna(error_count) else 0
-    if not raw_json or not isinstance(raw_json, str) or str(raw_json).strip() in ("", "nan"):
-        return 0, err, np.nan, np.nan, 0, []
-    try:
-        data = json.loads(raw_json)
-        if not data:
-            return 0, err, np.nan, np.nan, 0, []
-
-        correct_ts = [float(item["timestampUnix"]) for item in data if item.get("isCorrect") is True and "timestampUnix" in item]
-        wrong_cnt = sum(1 for item in data if item.get("isCorrect") is False)
-        if wrong_cnt == 0 and err > 0:
-            wrong_cnt = err
-        corr_cnt = len(correct_ts)
-
-        deltas = []
-        discrete_intervals = []
-        if correct_ts:
-            d0 = float(correct_ts[0] - onset_time)
-            deltas.append(d0)
-            discrete_intervals.append(("interval_01", d0))
-            for i in range(1, len(correct_ts)):
-                d = float(correct_ts[i] - correct_ts[i - 1])
-                deltas.append(d)
-                discrete_intervals.append((f"interval_{i}{i+1}", d))
-
-        if deltas:
-            m = float(np.mean(deltas))
-            s = float(np.std(deltas, ddof=1)) if len(deltas) > 1 else 0.0
-            n = len(deltas)
-        else:
-            m, s, n = np.nan, np.nan, 0
-
-        return corr_cnt, wrong_cnt, m, s, n, discrete_intervals
-    except Exception as e:
-        warning(f"unparsable selectionTriggers: the action is counted "
-                f"with zero correct selections and no intervals: {e}")
-        return 0, err, np.nan, np.nan, 0, []
 
 
 def _subject_level_row(metric, rows):

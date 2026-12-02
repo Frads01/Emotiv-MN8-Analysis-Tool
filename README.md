@@ -55,6 +55,7 @@ The toolkit provides an end-to-end workflow for cognitive state assessment (cogn
    - Per-subject evaluation of 19 candidate–target pairs: cosine similarity (primary), Spearman's rho, normalized Euclidean distance and FastDTW, with within-subject ranks.
    - Global evaluation: winning biomarker B* per target by mean rank.
    - Questionnaire scores (demographics, NASA-TLX, SUS) and NextMind settings.
+   - Performance of every subject: response times and errors of the cognitive tests, NextMind calibration and Vise Challenge results.
 
 4. **Orchestration & Visualization**:
    - **`ANALYSIS_SINGLE.py`**: full pipeline for one selected recording.
@@ -195,6 +196,7 @@ python VALIDATION.py --mode 3 --non-interactive
 | 3 | Global evaluation: B* of every target (`RESULTS/validation/global.xlsx`; runs 2 first if needed) |
 | 4 | Questionnaire data (`RESULTS/forms_summary.xlsx`) |
 | 5 | NextMind settings (`RESULTS/nextmind_settings.xlsx`) |
+| 6 | Performance data (`RESULTS/performances.xlsx`) |
 
 See [`DOCS/VALIDATION.md`](DOCS/VALIDATION.md) for the methods and output files.
 
@@ -217,7 +219,7 @@ Plots are drawn when their tab is first opened. The "Save as PDF" button saves t
 The window has two tabs, PLOTS (the plots) and OPTIONS (every option, grouped). In every plot the legend sits above the plot area, one row per kind of data (curves, reference lines, task events); the "Save as PDF" button stays at the top and saves the plot shown in PLOTS, next to the "Max confidence table (calibration)" check, which shows or hides the max confidence table below the calibration plots (`PLOT_SHOW_CALIBRATION_BOX`). Options (startup defaults in `modules/CONSTANTS.py`):
 
 - Curves: "Combine CL, CS, ATT in one plot" (`PLOT_METRICS_COMBINED`) replaces the tab of each metric with one plot of all of them, main channel only (T7/T8 hidden), each metric scaled on its own thresholds so the `N_THRESH` levels (Low, Normal, Moderate, High) are the same Y values for all the curves; "Show the baseline median" (`PLOT_SHOW_BASELINE`) shows or hides the dashed line at variation 0, the baseline median (one per metric, in its color, in the combined plot); Baseline Clipping; PM/TSC Scaled; the Y-axis mode.
-- NextMind tabs: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot. Only the first Vise Challenge is shown (`PLOT_HIDE_LATER_VISE`).
+- NextMind tabs: the calibrations and the Vise Challenges in one tab each, or one tab per calibration and/or per challenge (`PLOT_NEXTMIND_SPLIT_CALIBRATION`, `PLOT_NEXTMIND_SPLIT_VISE`), or everything in a single "NEXTMIND" plot.
 - Text: the size of every text of the plots, 80% to 200% (`PLOT_FONT_SCALE`); the saved PDF keeps it.
 - Curve colors: one color for cognitive load (CL and STEW), one for stress (CS, PM stress, MSD), one for attention (AT, PM attention) (`PLOT_COLOR_CL`, `PLOT_COLOR_CS`, `PLOT_COLOR_AT`; default `#0072B2`, `#FF8000`, `#00CC00`, the colors of the thesis plots).
 
@@ -254,6 +256,7 @@ Everything is written to `RESULTS/`:
 - `RESULTS/<Subject>/TASK_RECORD/`: task-segmented features, baseline-normalized variations, and plots.
 - `RESULTS/validation/`: `per_subject.xlsx` and `global.xlsx` (VALIDATION options 2 and 3).
 - `RESULTS/forms_summary.xlsx`, `RESULTS/nextmind_settings.xlsx`: questionnaires and NextMind settings (options 4 and 5).
+- `RESULTS/performances.xlsx`: performance of every subject (performance data in the menu).
 - `RESULTS/<Subject>/plots/curves/`: the curve plots exported by `PLOTTER.py`.
 
 ---

@@ -81,7 +81,9 @@ def parse_nextmind_settings(records_dir: Path) -> tuple[pd.DataFrame, pd.DataFra
                     break
 
         if are_equal and len(parsed_rows) > 1:
-            entry = {"Subject": sub_label, "Session": "ViseChallenge_1 & 2", **parsed_rows[0][1]}
+            # one row for all the challenges: "ViseChallenge_1" or "ViseChallenge_1 & 2 & ..."
+            sessions = list(dict.fromkeys(name.rsplit("_", 1)[1] for name, _ in parsed_rows))
+            entry = {"Subject": sub_label, "Session": "ViseChallenge_" + " & ".join(sessions), **parsed_rows[0][1]}
             subject_entries.append(entry)
         elif len(parsed_rows) == 1:
             entry = {"Subject": sub_label, "Session": parsed_rows[0][0], **parsed_rows[0][1]}

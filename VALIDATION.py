@@ -10,6 +10,7 @@ Operations:
   3 -- Global evaluation (closest B* by mean rank)
   4 -- Questionnaire data (demographics, NASA-TLX, SUS)
   5 -- NextMind settings (parameter selection summary & frequency distribution)
+  6 -- Performance data performances.xlsx (response times, errors, calibration and Vise Challenge results)
   0 -- Exit
 # >>> full
 
@@ -24,6 +25,7 @@ Full version (the numbers of the menu below):
  10 -- Single subject summary (all stats, tables and plots of one or more subjects -> RESULTS/{SubXXX_hhmmss_YYmmDD})
  11 -- Full validation (2, 3, 5+12, 6 headless, 7, 8, 9: the validation phases of ANALYSIS_MULTI+STATS)
  12 -- Trends workbook trends.xlsx (biomarker trends inside each task, levels from calibration to Vise; also written by 5)
+ 13 -- Performance data performances.xlsx (response times, errors, calibration and Vise Challenge results)
 # <<< full
 """
 
@@ -49,6 +51,7 @@ from modules.validation import (
     run_global_evaluation,
     run_questionnaire_summary,
     run_nextmind_settings_summary,
+    run_performance_summary,
     _select_folder,
     BASE_DIR,
 )
@@ -61,6 +64,7 @@ MENU = [
     None,
     ("4", "forms", "Print questionnaire data"),
     ("5", "nextmind", "Print NextMind settings"),
+    ("6", "performance", "Performance data (performances.xlsx)"),
     None,
 ]
 # >>> full
@@ -90,6 +94,7 @@ MENU = [
     ("10", "single", "Single subject summary"),
     ("11", "all", "Full validation (everything except 1 and 10, as in ANALYSIS_MULTI+STATS)"),
     ("12", "trends", "Trends workbook (trends.xlsx)"),
+    ("13", "performance", "Performance data (performances.xlsx)"),
     None,
 ]
 # <<< full
@@ -265,6 +270,8 @@ def main():
             run_questionnaire_summary()
         elif action == "nextmind":
             run_nextmind_settings_summary()
+        elif action == "performance":
+            run_performance_summary()
         # >>> full
         elif action == "subject+global":
             run_subject_evaluation()

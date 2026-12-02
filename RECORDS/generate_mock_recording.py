@@ -105,16 +105,16 @@ FORMS = {
     "sus": (
         "System Usability Evaluation (SUS) - NextMind [ENG].csv",
         ["Informazioni cronologiche", "ID Tester",
-         "1. I think I could use this system frequently.",
+         "1. I think that I would like to use this system frequently.",
          "2. I found the system unnecessarily complex.",
-         "3. I found the system easy to use.",
-         "4. I think I would need the support of a technician to use the system.",
-         "5. The various functions of the system seemed well integrated to me.",
-         "6. I found too many inconsistencies in the system.",
-         "7. Most people would learn to use the system very quickly.",
-         "8. I found the system cumbersome to use.",
+         "3. I thought the system was easy to use.",
+         "4. I think that I would need the support of a technical person to be able to use this system.",
+         "5. I found the various functions in this system were well-integrated.",
+         "6. I thought there was too much inconsistency in this system.",
+         "7. I would imagine that most people would learn to use this system very quickly.",
+         "8. I found the system very cumbersome to use.",
          "9. I felt very confident using the system.",
-         "10. I had to learn a lot of things before I could use the system."]),
+         "10. I needed to learn a lot of things before I could get going with this system."]),
 }
 
 NASA_SCALES = ["Mental Demand", "Physical Demand", "Temporal Demand", "Performance", "Effort", "Frustration"]

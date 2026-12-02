@@ -529,11 +529,6 @@ PLOT_NEXTMIND_AS_SINGLE_PLOT = False
 PLOT_NEXTMIND_SPLIT_CALIBRATION = False
 PLOT_NEXTMIND_SPLIT_VISE = False
 
-# PLOTTER: if True, only the first Vise Challenge (vise1) is shown, the later
-# ones (vise2, ...) are hidden.
-# Values: bool (True, False)
-PLOT_HIDE_LATER_VISE = True
-
 # PLOTTER: if True, the selected metrics (CL, CS, ATT) share one plot per task, main
 # channel only (T7/T8 hidden), each scaled on its own thresholds so that the
 # N_THRESH threshold levels coincide. Also switchable from the PLOTTER window.

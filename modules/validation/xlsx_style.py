@@ -8,22 +8,22 @@ These helpers are shared by ``global_evaluation.py``,
 ``validation/utils.py``.
 """
 
-from openpyxl.styles import Border
+from openpyxl.styles import Border, Side
 from openpyxl.utils import get_column_letter
 
-__all__ = ["apply_border", "autofit_columns", "autofit_forms_sheet"]
+__all__ = ["GROUP_SIDE", "apply_border", "autofit_columns", "autofit_forms_sheet"]
+
+#: Black medium line that separates two groups of columns or of rows (two
+#: tests, two sessions, two subjects).
+GROUP_SIDE = Side(style="medium", color="000000")
 
 # >>> full
 # Helpers of the summary workbooks (variations, subject summary, trends).
-from openpyxl.styles import Alignment, Font, PatternFill, Side
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from .. import CONSTANTS as cst
 
-__all__ += ["GROUP_SIDE", "paint_title_band", "variation_definition", "write_readme_sheet"]
-
-#: Black medium line that separates two groups of columns or of rows (two
-#: tasks, two sessions, two subjects) in the summary workbooks.
-GROUP_SIDE = Side(style="medium", color="000000")
+__all__ += ["paint_title_band", "variation_definition", "write_readme_sheet"]
 
 _BAND_FILL = PatternFill(start_color="1F497D", end_color="1F497D", fill_type="solid")
 _BAND_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
